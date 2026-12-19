@@ -680,7 +680,7 @@ impl Engine {
         let handle = |m: &Value| format!("@{}", m["agent"].as_str().unwrap_or(""));
         // A word drawn for this telling marks whose each line is. An agent writes its own line's text and cannot know
         // the word, so it cannot end its words early and go on as the person, or as a teammate.
-        let mark = super::messages::fresh_mark(&me["task_id"].to_string());
+        let mark = super::messages::fresh_mark();
         // The person's files, from the lines that were for this agent; the newest are kept when there are more than
         // one message takes.
         let mut extra = composer::Extra::default();

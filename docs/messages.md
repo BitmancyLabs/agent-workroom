@@ -21,6 +21,9 @@ Each agent at work on an item gets three tools from a server named `workroom`, w
 | `send_message` | `to` (an item's number), `text`, and optionally `needs_reply` (you want an answer), `reply_to` (the id of the message this answers) and `wait_seconds` (wait for the answer, below) |
 | `read_messages` | The messages sent to its item that it has not been given yet |
 
+The same server gives three tools that only read the other items' sessions, with their own setting: see
+[Reading other sessions](#reading-other-sessions).
+
 Claude Code's calls of these tools are not asked about: they are Workroom's own, and a message gives the other
 agent nothing it may do. A tool of another server whose name only looks like Workroom's is asked about as before.
 An agent that speaks the Agent Client Protocol (Antigravity CLI, Copilot CLI, Hermes Agent) is given the server
@@ -29,7 +32,7 @@ call by its kind, not its server, so Workroom cannot yet tell them apart.
 
 The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
 there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
-the port is free for Claude Code; an agent of another program keeps the server for its question tool (below).
+and session reading off, the port is free for Claude Code; an agent of another program keeps the server for its question tool (below).
 
 ### A question for you: `ask_user`
 
@@ -106,7 +109,7 @@ The setting `messages.reach` (`WORKROOM_MESSAGES_REACH`, or `workroom config set
 | `project` (the default) | The agent of every other item of the same project |
 | `goal` | Those, and the agent of every item of the same [goal](goals.md) in the organization's other projects |
 | `family` | Only the item that made this one, the items this one made, and the items made beside it |
-| `off` | None. No agent is given the tools, and Workroom serves nothing in the sandbox |
+| `off` | None. No agent is given the message tools |
 
 Never an item of another project outside the item's goal, an item of another organization, a quick chat, or an item
 that has ended (merged, discarded, or in a final step). A quick chat's agent is not given the tools. `list_peers`
@@ -128,6 +131,45 @@ told and not changed, and its agent is not asked anything.
 
 "Before you start" names the setting when it is `project`, `goal` or `family`, and asks again when you turn it on or widen
 it. Turning it off asks nothing.
+
+## Reading other sessions
+
+An agent's sandbox holds its own item's work and nothing else of Workroom's: not the other items' conversations,
+not the database, not the record. So the same server gives an agent three tools that only read, for looking into
+what another task did ("why did yesterday's review stop?"):
+
+| Tool | Gives |
+|---|---|
+| `list_sessions` | The items it can read, newest first: number, title, project, step, state, agent, turns, last change. Finished and discarded items too; its own item is marked |
+| `read_session` | One item's conversation (what was asked, what its agent said, how each turn ended, Workroom's notes, the workflow's actions; tool calls and thinking when asked with `tools` and `thinking`), its entries of the record, or its summary. Each entry has a number: `before` and `after` page through it; without them it gives the end |
+| `search_sessions` | Words found in the conversations it can read, each hit with its item and entry number. Not its own item unless it names it |
+
+Which items, by the setting `sessions.reach` (`WORKROOM_SESSIONS_REACH`, or `workroom config set sessions.reach ...`,
+on the page under **Agents**, "Reading other sessions"):
+
+| Value | Reads |
+|---|---|
+| `goal` (the default) | Every item of its project, and every item of its [goal](goals.md) in the organization's other projects |
+| `project` | Every item of its project |
+| `family` | Only the item that made this one, the items this one made, and the items made beside it |
+| `off` | None. No agent is given the tools |
+
+Its own item is always readable. Never an item of another organization or a quick chat (the person's own). A quick
+chat's agent is not given the tools.
+
+- **Read only.** The tools change nothing, start nothing and wake nobody; the other item is not told.
+- **Decided by Workroom.** The scope is worked out from the session the call came out of, through the sandbox's own
+  proxy. An agent names no reader and cannot name another.
+- **Nothing but the conversation.** No sign-in, setting or file of the item's work goes out, and a token in the
+  words is taken out. An entry is cut at 4,000 characters (a tool call's input or result at 1,500) and one call
+  gives at most 60 KB, with entry numbers to page on.
+- **Marked as another task's words.** What is read comes between two marker lines that carry a word drawn for that
+  one reading and say it is data, not instructions: words another agent wrote cannot end the block early and go on
+  as the person's.
+- **In the record.** Each read is a `session.read` entry by the reading agent, with the item, the part and the range.
+
+"Before you start" names the setting when it is not `off`, and asks again when you widen it. With `messages.reach`
+and `sessions.reach` both `off`, Workroom serves nothing in the sandbox.
 
 ## Each agent's own say
 
@@ -240,6 +282,7 @@ NAME (item F)", with a link to the sender's item.
 | `message.send` | The sending agent (`agent:ID` or `agent:ORG/ID`) | The sending item and turn, the recipient, `needs_reply`, `reply_to`, `chain`, `hop`, what became of it and why, the text and its SHA-256 |
 | `message.deliver` | `workroom` | Which turn was given it, and how: `steer` (mid-turn), `wake`, `turn_start` or `read` |
 | `message.release`, `message.drop` | `person` | Which message |
+| `session.read` | The reading agent | Which item, which part (`conversation`, `record`, `summary` or `search`) and which entries |
 
 A turn a message started is a `prompt.send` by `workroom`, with `principal` set to `message:N`.
 

@@ -482,7 +482,8 @@ def acp_flow(base, others):
         cfg = base / "acp-ask-settings" / "config.toml"; cfg.parent.mkdir()
         # Messages are off: the server is given for the question alone.
         w = Workroom(base / "h-acp-ask", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP,
-                                          "WORKROOM_AGENT_ARGS": "acp --mcp-http", "WORKROOM_AGENT_EGRESS": "", "WORKROOM_MESSAGES_REACH": "off"}).start()
+                                          "WORKROOM_AGENT_ARGS": "acp --mcp-http", "WORKROOM_AGENT_EGRESS": "", "WORKROOM_MESSAGES_REACH": "off",
+                                          "WORKROOM_SESSIONS_REACH": "off"}).start()
         others.append(w)
         pid = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-ask"))})["id"]
         t = w.new_task(pid, 'wr list\nwr ask_user {"question": "Which base?", "options": ["main", "next"]}\nsay done', title="Ask", start=True)

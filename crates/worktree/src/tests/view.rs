@@ -104,12 +104,21 @@ fn a_view_shows_status_diff_log_and_branches_of_the_work_copy() {
     std::fs::write(work.join("new.txt"), "new\n").unwrap();
     std::fs::create_dir_all(work.join("out")).unwrap();
     std::fs::write(work.join("out/x"), "x").unwrap();
+    // What the agent program's command sandbox puts over names in the folder a command runs in: not the agent's.
+    for name in [".bashrc", ".gitconfig", ".mcp.json"] {
+        std::fs::write(work.join(name), "").unwrap();
+    }
+    std::fs::create_dir_all(work.join(".claude")).unwrap();
+    std::fs::write(work.join(".claude/settings.json"), "").unwrap();
+    std::fs::write(work.join("src/.bashrc"), "").unwrap();
     read_only(&made.dir);
 
     let sub = work.join("src");
     let (code, out, err) = in_sandbox(&made, &sub, &["status", "--short"]);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(out, " M b.txt\n?? ../new.txt\n");
+    // Only at the top: a `.bashrc` below it is the project's, as git shows it.
+    assert_eq!(out, " M b.txt\n?? ../new.txt\n?? .bashrc\n");
+    std::fs::remove_file(work.join("src/.bashrc")).unwrap();
     let (_, out, _) = in_sandbox(&made, &work, &["diff", "--stat"]);
     assert!(out.contains("src/b.txt | 1 +"), "{out}");
     let (_, out, _) = in_sandbox(&made, &work, &["log", "--format=%s"]);

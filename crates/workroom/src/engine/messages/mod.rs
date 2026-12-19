@@ -279,25 +279,30 @@ fn awaited_words(to: i64) -> String {
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.
 fn told(m: &Value, from_title: &str) -> String {
-    told_with(m, from_title, &fresh_mark(m["text"].as_str().unwrap_or("")))
+    told_with(m, from_title, &fresh_mark())
 }
 
 /// A word drawn for one telling, which whoever wrote the text told cannot know ahead.
-pub(super) fn fresh_mark(salt: &str) -> String {
+pub(in crate::engine) fn fresh_mark() -> String {
     match crate::password::random_hex::<6>() {
         // leak-gate: allow password module call, no secret
         Ok(mark) => mark,
-        // No random bytes: a word from the clock and the text, which the sender cannot know ahead either.
-        Err(_) => ledger::hex::sha256_hex(format!("{:?}{salt}", std::time::SystemTime::now()))
-            .chars()
-            .take(12)
-            .collect(),
+        // No random bytes: a word from the clock and a count of this program's marks, which the sender cannot know
+        // ahead either. Nothing of the text goes in: the word is a marker, not a secret or a hash of anything.
+        Err(_) => {
+            static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ledger::hex::sha256_hex(format!("{:?} {n}", std::time::SystemTime::now()))
+                .chars()
+                .take(12)
+                .collect()
+        }
     }
 }
 
 /// `text` with every copy of `mark` taken out, again until none is left: copies that overlap (`markmarkwordword` for
 /// `markword`) would build the word back after one pass.
-pub(super) fn without_mark(text: &str, mark: &str) -> String {
+pub(in crate::engine) fn without_mark(text: &str, mark: &str) -> String {
     let mut text = text.to_string();
     if mark.is_empty() {
         return text;
@@ -310,7 +315,7 @@ pub(super) fn without_mark(text: &str, mark: &str) -> String {
 
 /// A name or title as it is put inside a header line of Workroom's: on one line, with no quote or bracket that would
 /// close the header early, and without the telling's word. Such a title can come from outside (a webhook's body).
-pub(super) fn in_header(text: &str, mark: &str) -> String {
+pub(in crate::engine) fn in_header(text: &str, mark: &str) -> String {
     let one_line: String = without_mark(text, mark)
         .chars()
         .map(|c| match c {
@@ -393,7 +398,7 @@ impl Engine {
     /// With messages off and no question tool, there is no server, and a sandbox with no place listed has no network
     /// at all: the person shares folders from the task's details or the project's settings then.
     pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
-        self.messaging_for(task_id) || self.asks_here(task_id)
+        self.messaging_for(task_id) || self.asks_here(task_id) || self.reading_for(task_id)
     }
 
     /// The word of a task's named agent for messages (`messages`), as the task keeps it; empty is `both`.
@@ -516,6 +521,9 @@ impl Engine {
                     json!([])
                 };
                 if let Some(l) = list.as_array_mut() {
+                    if self.reading_for(task_id) {
+                        l.extend(session_reading::tools());
+                    }
                     if self.asks_here(task_id) {
                         l.push(asking::ask_tool());
                     }
@@ -547,6 +555,26 @@ impl Engine {
                         }
                         said(text, false)
                     }
+                    Err(e) => said(e.text, true),
+                }
+            }
+            "tools/call"
+                if matches!(
+                    msg["params"]["name"].as_str(),
+                    Some("list_sessions" | "read_session" | "search_sessions")
+                ) =>
+            {
+                let task_id = self.task_of_session(sid);
+                let read = self.running_turn(sid).and_then(|turn_id| {
+                    self.reading_call(
+                        task_id,
+                        turn_id,
+                        msg["params"]["name"].as_str().unwrap_or(""),
+                        &msg["params"]["arguments"],
+                    )
+                });
+                match read {
+                    Ok(text) => said(text, false),
                     Err(e) => said(e.text, true),
                 }
             }
@@ -688,6 +716,9 @@ impl Engine {
         let mut out = Vec::new();
         if self.messaging_for(task_id) {
             out.push(INSTRUCTIONS);
+        }
+        if self.reading_for(task_id) {
+            out.push(session_reading::INSTRUCTIONS);
         }
         if self.asks_here(task_id) {
             out.push(ASK_INSTRUCTIONS);

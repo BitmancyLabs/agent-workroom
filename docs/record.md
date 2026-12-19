@@ -139,6 +139,7 @@ prints it as it is. Another document that names an action names one of these.
 | `message.deliver` | gave message #{message} to the agent | Workroom |
 | `message.release` | released held message #{message} | Workroom |
 | `message.drop` | dropped message #{message} | Workroom |
+| `session.read` | read item {item}'s {part} | Workroom |
 | `proposal.make` | proposed a task: {title} | Workroom |
 | `proposal.accept` | started proposal #{proposal} as a task | Workroom |
 | `proposal.dismiss` | dismissed proposal #{proposal}: {title} | Workroom |

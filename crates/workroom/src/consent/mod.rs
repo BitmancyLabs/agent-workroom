@@ -99,6 +99,29 @@ pub fn messages_line(reach: &str) -> Option<&'static str> {
     }
 }
 
+/// The line "Before you start" says for `sessions.reach`: none when it is `off`.
+pub fn sessions_line(reach: &str) -> Option<&'static str> {
+    match reach {
+        "goal" => Some(
+            "Agents read other sessions (sessions.reach = goal): an agent at work may read the conversation and record \
+             of any other item of its project, and of any item of its goal in another project of its organization, \
+             finished ones included; it only reads, each read is in the record, and what it reads is given to it as \
+             another task's words, not yours",
+        ),
+        "project" => Some(
+            "Agents read other sessions (sessions.reach = project): an agent at work may read the conversation and \
+             record of any other item of its project, finished ones included; it only reads, each read is in the \
+             record, and what it reads is given to it as another task's words, not yours",
+        ),
+        "family" => Some(
+            "Agents read other sessions (sessions.reach = family): an agent at work may read the conversation and \
+             record of an item its own item made, was made by, or was made beside; it only reads, each read is in \
+             the record, and what it reads is given to it as another task's words, not yours",
+        ),
+        _ => None,
+    }
+}
+
 /// What the text says when an item a webhook made runs by itself.
 pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
@@ -112,6 +135,7 @@ impl Facts {
             .with_new_work(agents)
             .with_intake(agents.schedules_on, agents.hooks_run)
             .with_messages(agents.messages_reach)
+            .with_sessions(agents.sessions_reach)
             .with_mcp(&agents.mcp)
             .with_names(&agents.accounts)
     }
@@ -198,6 +222,12 @@ impl Facts {
     /// With agents that message each other, as `messages.reach` says: one more line of what starts by itself.
     pub fn with_messages(mut self, reach: &str) -> Facts {
         self.intake.extend(messages_line(reach).map(str::to_string));
+        self
+    }
+
+    /// With what `sessions.reach` lets an agent read of other items.
+    pub fn with_sessions(mut self, reach: &str) -> Facts {
+        self.intake.extend(sessions_line(reach).map(str::to_string));
         self
     }
 

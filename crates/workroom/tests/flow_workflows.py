@@ -466,5 +466,18 @@ def blank_endings(base, others):
         check(v["task"]["step"] == "work" and len(v["turns"]) == 2 and v["workflow"]["needs_person"] and "had asked the agent once more" in v["workflow"]["why"]
               and [e["detail"]["result"] for e in h.acted(tid, "use_outcome")] == ["asked again", "no outcome"],
               "the agent is asked again once a visit; an answer that reports none either waits for the person, who is told it was asked", v["workflow"]["why"])
+
+        # Seen on a local model: resuming a stopped conversation, Claude Code first answers on its own ("No response
+        # requested.", with no model) and sends a result with no model turn; the model's answer to the prompt comes
+        # long after. That first result is not the turn's end: the program is not closed, and the answer is read.
+        tid, v = run("placeholder\nsay The review found one bug.\noutcome done", "strict")
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
+        sayings = [e["data"]["text"] for e in v["events"] if e["kind"] == "say"]
+        check(v["task"]["step"] == "closed" and len(v["turns"]) == 1 and [e["detail"]["word"] for e in h.acted(tid, "use_outcome")] == ["done"]
+              and "The review found one bug." in json.dumps(h.task(tid)["workflow"])
+              and any("settled something of its own first" in n for n in notes) and any("not the model: No response requested." in n for n in notes)
+              and not any("No response requested." in x for x in sayings),
+              "a result Claude Code sends with no model turn before the prompt's answer does not end the turn: the answer and its outcome are read, and Claude Code's own words are not the agent's",
+              json.dumps([v["workflow"], notes[-3:], v["turns"][-1:]])[:700])
     except Exception as e:
         check(False, "the blank-ending checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

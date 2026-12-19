@@ -199,7 +199,19 @@ pub fn view(
     for (from, to) in [("info/exclude", "info/exclude"), ("shallow", "shallow")] {
         let to = dir.join(to);
         match std::fs::read(common.join(from)) {
-            Ok(bytes) => {
+            Ok(mut bytes) => {
+                if from == "info/exclude" {
+                    with_placeholders(&mut bytes);
+                }
+                if let Some(parent) = to.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                std::fs::write(&to, bytes)
+                    .map_err(|e| format!("cannot write {}: {e}", to.display()))?;
+            }
+            Err(_) if from == "info/exclude" => {
+                let mut bytes = Vec::new();
+                with_placeholders(&mut bytes);
                 if let Some(parent) = to.parent() {
                     let _ = std::fs::create_dir_all(parent);
                 }
@@ -250,5 +262,38 @@ fn refresh(view: &Path) {
             wait_bounded(&mut child, REFRESH, None, |_| {}),
             Ok(Waited::Ended(_))
         );
+    }
+}
+
+/// The names over which the agent program's command sandbox (Claude Code's) puts an empty read-only file while a
+/// command runs, in the folder it runs in: a `git status` in that command lists each as new, and an agent then warns
+/// the person not to commit files that are not there. The view leaves them out, as the repository's own exclude
+/// does; only files git does not track are left out, so a tracked `.gitmodules` or `.vscode` stays as it is.
+pub const PLACEHOLDER_NAMES: [&str; 12] = [
+    "/.bashrc",
+    "/.bash_profile",
+    "/.profile",
+    "/.zshrc",
+    "/.zprofile",
+    "/.gitconfig",
+    "/.gitmodules",
+    "/.mcp.json",
+    "/.ripgreprc",
+    "/.claude/",
+    "/.idea/",
+    "/.vscode/",
+];
+
+/// The view's exclude file: the repository's, then [`PLACEHOLDER_NAMES`].
+fn with_placeholders(bytes: &mut Vec<u8>) {
+    if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+        bytes.push(b'\n');
+    }
+    bytes.extend_from_slice(
+        b"# Workroom: what the agent program's command sandbox puts in the work folder while a command runs\n",
+    );
+    for name in PLACEHOLDER_NAMES {
+        bytes.extend_from_slice(name.as_bytes());
+        bytes.push(b'\n');
     }
 }

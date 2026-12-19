@@ -54,6 +54,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             INTAKE_SCHEDULES,
             INTAKE_HOOKS_START,
             MESSAGES_REACH,
+            SESSIONS_REACH,
         ]
     );
     assert_eq!(
@@ -93,6 +94,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "rules.edits",
             "rules.other_tools",
             "rules.read_commands",
+            "sessions.reach",
         ]
     );
     assert_eq!(
@@ -138,6 +140,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             (INTAKE_SCHEDULES, vec!["off", "on"]),
             (INTAKE_HOOKS_START, vec!["wait", "run"]),
             (MESSAGES_REACH, vec!["project", "goal", "family", "off"]),
+            (SESSIONS_REACH, vec!["goal", "project", "family", "off"]),
         ]
     );
     // Hermes Agent is a kind agent.kind takes, but runs only as an account: the page does not offer it.

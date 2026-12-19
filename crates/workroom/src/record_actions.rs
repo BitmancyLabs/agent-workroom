@@ -320,6 +320,8 @@ pub const ACTIONS: &[Action] = &[
     a("message.deliver", "gave message #{message} to the agent"),
     a("message.release", "released held message #{message}"),
     a("message.drop", "dropped message #{message}"),
+    // Reading other sessions (docs/messages.md, Reading other sessions).
+    a("session.read", "read item {item}'s {part}"),
     // Follow-up tasks an agent proposes (docs/messages.md).
     a("proposal.make", "proposed a task: {title}"),
     a("proposal.accept", "started proposal #{proposal} as a task"),

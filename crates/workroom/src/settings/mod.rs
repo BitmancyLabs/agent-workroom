@@ -131,6 +131,12 @@ pub const AGENT_DEFAULT: &str = "agent.default";
 /// can start another's turn, so this is one of the settings that ask "Before you start" again.
 pub const MESSAGES_REACH: &str = "messages.reach";
 
+/// Which other items' sessions an agent at work may read (`engine::session_reading`): their conversations and records,
+/// read-only. The items of its project and of its goal in the organization's other projects (`goal`, the default),
+/// of its project (`project`), of its item's family (`family`), or none (`off`). What an agent reads can steer it, so
+/// this is one of the settings that ask "Before you start" again when widened.
+pub const SESSIONS_REACH: &str = "sessions.reach";
+
 /// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
 /// `engine::rest`). None by default: an item waits for its own account's reset.
 pub const FALLBACK: &str = "agent.fallback";
@@ -461,6 +467,12 @@ impl Settings {
     /// `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
         self.word(MESSAGES_REACH).unwrap_or("off")
+    }
+
+    /// Which other items' sessions an agent may read: `goal`, `project`, `family` or `off` ([`SESSIONS_REACH`]). A word
+    /// written into the file by hand that is not one of them reads as `off`, the narrowest.
+    pub fn sessions_reach(&self) -> &'static str {
+        self.word(SESSIONS_REACH).unwrap_or("off")
     }
 
     /// Does a task look at the remote branch its project's base follows ([`BASE_CHECK_REMOTE`])? A word the file

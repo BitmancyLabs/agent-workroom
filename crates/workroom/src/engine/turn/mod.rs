@@ -897,6 +897,33 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn a_result_with_no_model_turn_is_not_the_answer_to_a_prompt_of_words() {
+        use super::stream::is_placeholder_result;
+        let r = |turns: i64, text: &str, error: bool| serde_json::json!({"type": "result", "subtype": "success", "is_error": error, "num_turns": turns, "result": text});
+        // What Claude Code sent on resuming a stopped conversation, before the model had answered the prompt.
+        assert!(is_placeholder_result(
+            &r(0, "", false),
+            "where did we leave off?"
+        ));
+        assert!(is_placeholder_result(
+            &r(0, " \n", false),
+            "Review the week."
+        ));
+        // The model answered, the result has words, it is an error, or the prompt is one of Claude Code's commands.
+        assert!(!is_placeholder_result(
+            &r(1, "", false),
+            "where did we leave off?"
+        ));
+        assert!(!is_placeholder_result(&r(0, "Compacted.", false), "hi"));
+        assert!(!is_placeholder_result(&r(0, "", true), "hi"));
+        assert!(!is_placeholder_result(&r(0, "", false), "/compact"));
+        assert!(!is_placeholder_result(
+            &serde_json::json!({"type": "result", "subtype": "success", "result": ""}),
+            "hi"
+        ));
+    }
+
+    #[test]
     fn an_empty_result_falls_back_to_the_last_words_of_the_turn() {
         let said = "Found it.\n\nOUTCOME: done";
         let r = |text: &str| serde_json::json!({"type": "result", "result": text});

@@ -59,6 +59,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            outcome line first and then sends an empty message; `think` puts the outcome line in a
                            thinking block and writes no reply (start the prompt with `quiet` for a turn with no words
                            at all); `tool` ends right after a Read, with no reply after it
+  placeholder [SECONDS]    as Claude Code does on resuming a conversation whose last turn was stopped while helper
+                           agents ran: before the prompt's answer it writes a message of its own ("No response
+                           requested.", model <synthetic>) and a result with no model turn and no words, then the model
+                           takes SECONDS (14 by default) before the rest of the prompt is answered
   onask WORD               later in this conversation, when Workroom asks again for an outcome ("could not read an
                            outcome from your last turn"), answer with a line and `OUTCOME: WORD`, as a model that
                            follows the ask does
@@ -305,6 +309,13 @@ while True:
     out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
          "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
     last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
+    held = [l.strip().partition(" ")[2] for l in prompt.split("\n") if l.strip().partition(" ")[0] == "placeholder"]
+    if held:
+        out({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]},
+             "parent_tool_use_id": None, "session_id": sid})
+        out({"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": sid,
+             "total_cost_usd": state.get("cost", 0.0), "num_turns": 0, "duration_ms": 48})
+        time.sleep(float(held[0] or 14))
     if not prompt.startswith("quiet"):
         say(last)
     steps = 0

@@ -216,11 +216,18 @@ def messages(base, others):
     status, said = h.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
+    # Reading other sessions is on the same server, with its own setting: off here, so the server is the messages'.
+    h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "off"})
     for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):
         tid = h.new_task(project, "mcp", title=f"{name} item", agent=agent_id, start=True)
         made[name] = h.wait(tid, idle)
     check(f"mcp servers: none" in says(made["Quiet"]) and f"mcp servers: {OWN_SERVER}" in says(made["Teller"]),
           "an agent that neither sends nor is messaged is given no message tools", str(says(made["Quiet"])[-1:]))
+    h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "goal"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+    quiet_reads = h.wait(h.new_task(project, "mcp\nwr list_sessions {}\nwr list_peers {}", title="Quiet reader", agent="quiet", start=True), idle)
+    check(any(x.startswith("workroom said: ") for x in says(quiet_reads)) and says(quiet_reads)[-1].startswith("workroom refused: "),
+          "an agent whose file says off for messages still reads other sessions, and is given no message tools", str(says(quiet_reads)[-3:]))
     teller, listener, quiet = (made[n]["task"]["id"] for n in ("Teller", "Listener", "Quiet"))
     v = turn(sec, "wr list_peers {}")
     items = [p["item"] for p in said_json(v).get("peers", [])]
@@ -320,8 +327,9 @@ def messages(base, others):
           "a messages.reach that is not project, goal, family or off is refused, from the page and from the terminal",
           f"{status} {said} {cli.stderr[-200:]} {rows['messages.reach'].get('value')}")
 
-    # Off: no server, no tools.
+    # Off, and reading other sessions off too: no server, no tools.
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
+    h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "off"})
     v = turn(sec, "mcp\nwr list_peers {}\nnet example.com 443")
     check("mcp servers: none" in says(v) and "no workroom server is loaded" in says(v),
           "with messages.reach off, the agent is given no message tools", str(says(v)[-3:]))
