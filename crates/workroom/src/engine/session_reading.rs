@@ -573,7 +573,7 @@ impl Engine {
             json!({"part": "search", "query": clip(&query, 200), "hits": hits.len(),
                 "principal": format!("turn:{turn_id}")}),
         );
-        let mark = fresh_mark(&query);
+        let mark = fresh_mark();
         let shown: Vec<Value> = hits
             .into_iter()
             .map(|mut h| {
@@ -628,7 +628,7 @@ fn enveloped(
     body: &str,
     more: &str,
 ) -> String {
-    let mark = fresh_mark(body);
+    let mark = fresh_mark();
     let header_title = super::messages::in_header(title, &mark);
     let body = without_mark(body, &mark);
     let mut out = format!(

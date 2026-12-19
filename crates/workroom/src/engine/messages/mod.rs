@@ -279,19 +279,24 @@ fn awaited_words(to: i64) -> String {
 /// telling, so the sender, who writes the text, cannot end the message early and go on in words that read as the
 /// person's or as Workroom's.
 fn told(m: &Value, from_title: &str) -> String {
-    told_with(m, from_title, &fresh_mark(m["text"].as_str().unwrap_or("")))
+    told_with(m, from_title, &fresh_mark())
 }
 
 /// A word drawn for one telling, which whoever wrote the text told cannot know ahead.
-pub(in crate::engine) fn fresh_mark(salt: &str) -> String {
+pub(in crate::engine) fn fresh_mark() -> String {
     match crate::password::random_hex::<6>() {
         // leak-gate: allow password module call, no secret
         Ok(mark) => mark,
-        // No random bytes: a word from the clock and the text, which the sender cannot know ahead either.
-        Err(_) => ledger::hex::sha256_hex(format!("{:?}{salt}", std::time::SystemTime::now()))
-            .chars()
-            .take(12)
-            .collect(),
+        // No random bytes: a word from the clock and a count of this program's marks, which the sender cannot know
+        // ahead either. Nothing of the text goes in: the word is a marker, not a secret or a hash of anything.
+        Err(_) => {
+            static DRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = DRAWN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            ledger::hex::sha256_hex(format!("{:?} {n}", std::time::SystemTime::now()))
+                .chars()
+                .take(12)
+                .collect()
+        }
     }
 }
 
