@@ -110,17 +110,27 @@ def flow(h, home, repo):
     # 4b. a finished task takes more work: a question leaves it finished, a change reopens it from the base branch
     tip = git(repo, "rev-parse", "HEAD").strip()
     turns_before = len(h.task(t_r)["turns"])
+
+    def at_tip(v):
+        """The finished task's worktree is at the base branch's tip, or Workroom's first look after its start (five
+        seconds in) has tidied the merged task away, as it may, and said so: either way no commit was added."""
+        try:
+            return git(wt_r, "rev-parse", "HEAD").strip() == tip and (wt_r / "hello.txt").exists()
+        except subprocess.CalledProcessError:
+            tidied = lambda v: any("a message to this task makes them again" in e["data"].get("text", "")
+                                   for e in v["events"] if e["kind"] == "note")
+            return tidied(h.wait(t_r, tidied, 10))
     h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "say it is all merged"})
     v = h.wait(t_r, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == turns_before + 1 and v["turns"][-1]["state"] != "running")
     reopened = record_of(h, t_r, "task.reopen")
     notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
     check("it is all merged" in says(v) and len(reopened) == 1 and reopened[0]["was"] == "merged" and reopened[0]["base_sha"] == tip
           and any(n.startswith("Reopened.") for n in notes) and any("stays finished" in n for n in notes)
-          and git(wt_r, "rev-parse", "HEAD").strip() == tip and (wt_r / "hello.txt").exists(),
+          and at_tip(v),
           "a message to a finished task reopens it from the base branch's tip; when nothing changed it is finished again", str(notes[-3:]))
     h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow __pycache__/r.cpython-312.pyc built"})
     v = h.wait(t_r, lambda v: v["task"]["state"] in ("merged", "idle") and len(v["turns"]) == turns_before + 2 and v["turns"][-1]["state"] != "running")
-    check(v["task"]["state"] == "merged" and git(wt_r, "rev-parse", "HEAD").strip() == tip,
+    check(v["task"]["state"] == "merged" and at_tip(v),
           "a turn that leaves only build output its commits leave out (a __pycache__ a test run wrote) leaves the finished task finished",
           v["task"]["state"])
     h.ok("POST", f"/api/tasks/{t_r}/prompt", {"text": "writenow more.txt more"})
