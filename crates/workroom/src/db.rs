@@ -215,6 +215,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),
+        // the person's standing instructions for every agent that works on the project, written on the page; empty is
+        // none (`engine/instructions.rs`)
+        ("projects", "instructions"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all

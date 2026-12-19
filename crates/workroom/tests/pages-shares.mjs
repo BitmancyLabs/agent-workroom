@@ -1,7 +1,7 @@
 // Shared folders on the page: an agent asks to read a folder (ask_for_folder); its card waits in Needs you and in the
 // task's conversation, with the folder it named offered; Allow for this task shares it, and the agent's next turn
 // starts by itself and reads it at /opt/ref/NAME. The task's Details list it, with Stop sharing. A project's settings
-// share a folder with every task of the project, typed as a person types it, and take it back.
+// share a folder with every task of the project, typed as a person types it, and hold the project's instructions.
 //   node pages-shares.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
@@ -82,6 +82,17 @@ try {
   await b.wait("#ps-shares [data-share][data-scope=project]", 10000);
   ok(/\/opt\/ref\/team-notes/.test(await b.text("#ps-shares")), "the project's settings share a folder with every task", await b.text("#ps-shares"));
   await w.shot("shares-project-settings.png");
+
+  // The same settings hold the project's instructions, which every agent on it is told from its next turn.
+  ok(await b.evaluate("document.querySelector('#ps-instructions-save').disabled"), "Save the instructions waits for a change");
+  await b.type("#ps-instructions-text", "Keep pages fast on phones.");
+  await b.click("#ps-instructions-save");
+  await b.until("/every agent on this project follows them/.test(document.querySelector('#toast')?.textContent ?? '')", "the instructions to be saved", 10000);
+  const saved = (await get("/api/state")).projects.find((p) => p.id === pid);
+  ok(saved.instructions === "Keep pages fast on phones.", "the project's settings save its instructions", JSON.stringify(saved.instructions));
+  await b.until("document.querySelectorAll('#ps-instructions').length === 1", "one Instructions section after the save", 5000).catch(() => {});
+  ok(await b.evaluate("document.querySelectorAll('#ps-instructions').length") === 1, "after the save the section shows once");
+  await w.shot("project-instructions.png");
   await turn(t, "cat /opt/ref/team-notes/plan.txt");
   ok(says(await view(t)).some((x) => /the plan in the notes/.test(x)), "a task of the project reads it from its next turn");
 } catch (e) { await w.done(e); }

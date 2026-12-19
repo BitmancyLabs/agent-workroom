@@ -324,6 +324,7 @@ pub const ACTIONS: &[Action] = &[
     a("proposal.make", "proposed a task: {title}"),
     a("proposal.accept", "started proposal #{proposal} as a task"),
     a("proposal.dismiss", "dismissed proposal #{proposal}: {title}"),
+    a("project.instructions", "set the instructions of project {project}"),
     // Folders shared with a task or project, read-only (engine/shares.rs).
     a("share.ask", "asked to read a folder: {what}"),
     a("share.allow", "shared {folder} at {at}"),
