@@ -681,6 +681,7 @@ impl Engine {
     fn flush_acp(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
         let thought = std::mem::take(&mut end.acp.thought);
         if !thought.trim().is_empty() {
+            end.parts.saw("thinking");
             self.emit(
                 ctx.task_id,
                 ctx.sid,
@@ -690,6 +691,7 @@ impl Engine {
         }
         let message = std::mem::take(&mut end.acp.message);
         if !message.trim().is_empty() {
+            end.parts.saw("text");
             self.emit(
                 ctx.task_id,
                 ctx.sid,
@@ -706,6 +708,9 @@ impl Engine {
             "agent_message_chunk" => {
                 if !end.acp.thought.is_empty() {
                     let thought = std::mem::take(&mut end.acp.thought);
+                    if !thought.trim().is_empty() {
+                        end.parts.saw("thinking");
+                    }
                     self.emit(task_id, sid, "think", json!({"text": clip(&thought, 4000)}));
                 }
                 end.acp.message.push_str(&text_of(&u["content"]));
@@ -757,6 +762,7 @@ impl Engine {
                 self.flush_acp(ctx, end);
                 let id = u["toolCallId"].as_str().unwrap_or("").to_string();
                 if end.acp.tools.insert(id.clone()) {
+                    end.parts.saw("tool_use");
                     let input = if u["rawInput"].is_null() {
                         json!({"title": u["title"], "locations": u["locations"]})
                     } else {

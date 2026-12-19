@@ -155,8 +155,8 @@ def review_example(base, others):
               json.dumps({"state": v["task"]["state"], "step": v["task"]["step"], "moves": mv, "merged": merged[0], "starts": [e["detail"]["agent"] for e in h.acted(a, "start_agent")][n_starts:],
                           "notes": [e["data"].get("text", "")[:80] for e in v["events"] if e["kind"] == "note"][-4:]})[:900])
 
-        # A review that reports no word leaves the item in the reading step: there a message goes to the step's
-        # agent, the reviewer, and its turn only reads, as the view says.
+        # A review that reports no word (asked once more, it reports none either) leaves the item in the reading
+        # step: there a message goes to the step's agent, the reviewer, and its turn only reads, as the view says.
         (root / "prompts" / "review.md").write_text("say the reviewer is not sure\n")
         c = new("Unsure")
         h.ok("POST", f"/api/tasks/{c}/move", {"step": "build"})
@@ -164,12 +164,13 @@ def review_example(base, others):
         to = v["workflow"]["reply_to"]
         reviewers = v["sessions"][0]["agent_session"]
         h.prompt(c, "writenow sneak.txt x\nsay the reviewer answered")
-        v = h.wait(c, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
+        v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 4 and len(h.acted(c, "use_outcome")) >= 4, secs=60)
         check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "of": "step", "access": "read", "step": "review", "by": "message"}
               and v["sessions"][0]["agent_session"] == reviewers and h.entries("task.agent", task=c) == [] and "could not write sneak.txt" in " ".join(says(v))
-              and v["turns"][2]["commit_sha"] == "" and not (pathlib.Path(v["task"]["worktree"]) / "sneak.txt").exists(),
-              "in a step that only reads, a person's message goes to that step's agent, whose turn only reads: the restriction is the step's, with the agent that receives the message",
-              json.dumps({"to": to, "says": says(v)[-3:], "turn": v["turns"][2]})[:900])
+              and v["turns"][3]["commit_sha"] == "" and not (pathlib.Path(v["task"]["worktree"]) / "sneak.txt").exists()
+              and [e["detail"]["result"] for e in h.acted(c, "use_outcome")] == ["followed", "asked again", "no outcome", "no outcome"],
+              "in a step that only reads, a person's message goes to that step's agent, whose turn only reads: the restriction is the step's, with the agent that receives the message; a person's message is not followed by asking again",
+              json.dumps({"acted": [e["detail"]["result"] for e in h.acted(c, "use_outcome")], "to": to, "says": says(v)[-3:], "turn": v["turns"][3]})[:900])
 
         # A reviewer that asks for changes every time: the loop between the two agents ends at max_visits.
         (root / "prompts" / "review.md").write_text("md Not yet: work.txt needs a second line.\noutcome changes\n")

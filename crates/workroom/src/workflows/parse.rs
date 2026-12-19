@@ -384,6 +384,7 @@ impl Reader {
         let entries = self.map(item, "a step")?;
         let mut step = Step {
             max_visits: DEFAULT_MAX_VISITS,
+            ask_again: DEFAULT_ASK_AGAIN,
             manual: true,
             access: ACCESS[0].to_string(),
             line: item.line,
@@ -457,6 +458,11 @@ impl Reader {
                         .unwrap_or(DEFAULT_MAX_VISITS)
                 }
                 "on_cap" => step.on_cap = self.word(v, "on_cap").unwrap_or_default(),
+                "ask_again" => {
+                    step.ask_again = self
+                        .whole(v, "ask_again", 0, MAX_ASK_AGAIN)
+                        .unwrap_or(DEFAULT_ASK_AGAIN)
+                }
                 "manual" => match v.node {
                     Node::Bool(b) => step.manual = b,
                     _ => self.no(v.line, "manual must be true or false"),

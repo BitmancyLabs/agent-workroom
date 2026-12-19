@@ -27,7 +27,7 @@ from flow_account_fallback import account_fallback
 from flow_quiet_turns import quiet_turns
 from flow_accounts import accounts
 from flow_orgs import orgs
-from flow_workflows import workflows
+from flow_workflows import blank_endings, workflows
 from flow_workflow_actions import workflow_actions
 from flow_restart_sweeps import restart_sweeps
 from flow_intake import intake
@@ -105,7 +105,7 @@ def main():
 
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
-LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
+LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns"]

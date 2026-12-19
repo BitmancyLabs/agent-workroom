@@ -156,10 +156,9 @@ fn a_plain_board_reads_with_what_it_leaves_out_filled_in() {
     let w = p.workflow;
     assert_eq!((w.id.as_str(), w.start.as_str()), ("plain", "todo"));
     assert_eq!(w.steps.len(), 3);
-    assert!(w
-        .steps
-        .iter()
-        .all(|s| s.manual && s.max_visits == DEFAULT_MAX_VISITS));
+    assert!(w.steps.iter().all(|s| s.manual
+        && s.max_visits == DEFAULT_MAX_VISITS
+        && s.ask_again == DEFAULT_ASK_AGAIN));
     assert_eq!(w.edges(), []);
     assert!(w.step("done").unwrap().is_final() && !w.step("doing").unwrap().is_final());
     assert_eq!(w.steps[1].line, 9);
@@ -485,6 +484,14 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
             "max_visits must be a whole number from 1 to 50",
         ),
         (with("max_visits: 4", "max_visits: 51"), "from 1 to 50"),
+        (
+            with("max_visits: 4", "max_visits: 4\n    ask_again: 4"),
+            "ask_again must be a whole number from 0 to 3",
+        ),
+        (
+            with("max_visits: 4", "max_visits: 4\n    ask_again: -1"),
+            "ask_again must be a whole number from 0 to 3",
+        ),
         (
             with("max_visits: 4", "max_visits: 2.5"),
             "max_visits must be a whole number",
