@@ -194,6 +194,15 @@ fn answer_wait(c: &Connection, task_id: i64) -> Result<bool, String> {
     Ok(true)
 }
 
+/// What an agent said last in a turn: the program's result, its model's last message, unless that is empty or only
+/// blanks; then the last words the model wrote in the turn (`said`, kept as they came), which may be empty too.
+pub(in crate::engine) fn said_of(result: Option<&Value>, said: &str) -> String {
+    match result.and_then(|r| r["result"].as_str()) {
+        Some(r) if !r.trim().is_empty() => r.to_string(),
+        _ => said.to_string(),
+    }
+}
+
 impl Engine {
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
         self.begin_turn_with(sid, text, by, composer::Extra::default())
@@ -496,13 +505,12 @@ impl Engine {
             .spawn(move || {
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let end = me.drive(&live, &ctx);
-                    // What the agent said last, for the task's workflow: an outcome is read from it.
-                    let said = end
-                        .result
-                        .as_ref()
-                        .and_then(|r| r["result"].as_str())
-                        .unwrap_or(&end.said)
-                        .to_string();
+                    // What the agent said last, for the task's workflow: an outcome is read from it. The program's
+                    // result is its model's last message; when that was empty (a local model often ends a turn
+                    // with an empty message after its answer and its outcome line), the last words the model wrote
+                    // in the turn are what it said.
+                    let said = said_of(end.result.as_ref(), &end.said);
+                    let silence = end.parts.silence();
                     // As this turn's end decided it, not as the database says a moment later: a person's
                     // message in between must not make the cut turn's end read as a finished one's.
                     match me.finish(&live, &ctx, end) {
@@ -540,7 +548,7 @@ impl Engine {
                             // The project's check, on what this turn committed.
                             me.check_after_turn(ctx.task_id);
                             // The task's workflow, when its step says what follows a turn.
-                            me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
+                            me.flow_turn_end(ctx.task_id, ctx.turn_id, &said, silence);
                             // A team chat's agent: its answer goes into the room, and the next one speaks.
                             me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
                         }
@@ -882,11 +890,29 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 mod tests {
     use super::Watching;
     use super::{begin_in_db, TurnRow};
-    use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
+    use super::{bridge_named, commit_message, model_flag, said_of, takeback_lines, turn_cost};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
     use std::time::Duration;
+
+    #[test]
+    fn an_empty_result_falls_back_to_the_last_words_of_the_turn() {
+        let said = "Found it.\n\nOUTCOME: done";
+        let r = |text: &str| serde_json::json!({"type": "result", "result": text});
+        assert_eq!(said_of(Some(&r("")), said), said);
+        assert_eq!(said_of(Some(&r(" \n\t")), said), said);
+        assert_eq!(
+            said_of(Some(&serde_json::json!({"type": "result"})), said),
+            said
+        );
+        assert_eq!(said_of(None, said), said);
+        assert_eq!(
+            said_of(Some(&r("OUTCOME: blocked")), said),
+            "OUTCOME: blocked"
+        );
+        assert_eq!(said_of(Some(&r("")), ""), "");
+    }
 
     #[test]
     fn a_turns_watchers_are_woken_by_its_end_and_not_at_their_next_look() {

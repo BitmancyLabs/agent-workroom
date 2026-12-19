@@ -42,7 +42,7 @@ const moves = async (id) => (await get(`/api/record?task=${id}`)).entries.filter
 try {
   await post("/api/orgs/default/workflows", { text: FLOW });
   const id = (await post("/api/tasks", { project_id: pid, title: "Write the notice", prompt: "say hi", workflow: "make-and-look" })).id;
-  // The stand-in agent reports no outcome word, so the workflow stops for the person.
+  // The stand-in agent reports no outcome word, even when asked once more, so the workflow stops for the person.
   await waitFor(async () => (await flowOf(id)).needs_person, "the workflow to stop for the person");
   await b.goto(`${w.url}#task-${id}`);
   await b.wait("#t-flow", 20000);
@@ -56,7 +56,8 @@ try {
   await b.click("#t-flow-again");
   await waitFor(async () => (await moves(id)).some((m) => m.detail.again === true && m.actor === "person"), "the run again in the record");
   const turns = async () => (await get(`/api/tasks/${id}`)).turns.length;
-  await waitFor(async () => (await turns()) >= 2 && (await flowOf(id)).needs_person, "the step's agent to run again");
+  // Its agent runs, and is asked once more for the outcome it did not report: two turns more than the first two.
+  await waitFor(async () => (await turns()) >= 4 && (await flowOf(id)).needs_person, "the step's agent to run again");
   ok(true, "Run this step again enters the step once more and starts its agent");
 
   // Move to another step by hand.

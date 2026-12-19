@@ -81,7 +81,20 @@ impl Engine {
                         end.context = Some((used, model));
                     }
                 }
+                // Only the model's own messages say what the turn was made of: a subagent's are its own.
+                let own = v["parent_tool_use_id"].is_null();
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
+                    if own {
+                        match block["type"].as_str().unwrap_or("") {
+                            "text" if block["text"].as_str().unwrap_or("").trim().is_empty() => {
+                                end.parts.saw("blank")
+                            }
+                            "text" => end.parts.saw("text"),
+                            "thinking" | "redacted_thinking" => end.parts.saw("thinking"),
+                            "tool_use" | "server_tool_use" => end.parts.saw("tool_use"),
+                            _ => {}
+                        }
+                    }
                     match block["type"].as_str().unwrap_or("") {
                         "text" => {
                             let text = block["text"].as_str().unwrap_or("");

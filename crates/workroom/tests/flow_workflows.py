@@ -1,6 +1,6 @@
 """The flow check's `workflows` part, in a Workroom of its own: `flow.py WORKROOM --only workflows` runs it alone.
 What the parts share is in flowlib.py."""
-import json, signal, subprocess
+import json, signal, subprocess, time
 from flowlib import check, idle, new_repo, record_of, rested, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
@@ -239,15 +239,16 @@ def workflows(base, others):
               and all(e["detail"]["workflow"] == "build" and e["detail"]["workflow_sha"] == sha1 and e["detail"]["org"] == "default" for e in mine) and mine[-1]["detail"]["visits"] == 3,
               "each move is in the record by the person, with the steps, the workflow, its version and the organization; visits are counted, and a person's move is not held by the cap",
               str([(e["actor"], e["detail"]) for e in mine])[:500])
-        # Again: the step the task is in is entered once more, as a move, and its agent starts again. It is how a
-        # person runs a step whose start failed; a message to the item does not set off the step's actions.
+        # Again: the step the task is in is entered once more, as a move, and its agent starts again (and, reporting
+        # no outcome, is asked once more for one). It is how a person runs a step whose start failed; a message to
+        # the item does not set off the step's actions.
         turns_before = len(h.task(tid)["turns"])
         bad = [h.call("POST", f"/api/tasks/{tid}/move", body) for body in ({"step": "todo", "again": True}, {"step": "make", "again": "yes"})]
         again = (h.ok("POST", f"/api/tasks/{tid}/move", {"step": "make", "again": True}), h.wait(tid, rested))[0]
         va, last = h.task(tid), moves(tid)[-1]["detail"]
         check([b[0] for b in bad] == [400, 400] and "once more" in bad[0][1].get("error", "") and row(tid)["step"] == "make"
               and (again["again"], again["visits"]) == (True, 4) and (last["from"], last["to"], last["again"], last["visits"]) == ("make", "make", True, 4)
-              and len(va["turns"]) == turns_before + 1 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
+              and len(va["turns"]) == turns_before + 2 and any("Making started again by a person." == e["data"].get("text") for e in va["events"]),
               "a person runs the step a task is in again: it is a move in the record, counted as a visit, and the step's agent starts again; again names only that step",
               json.dumps({"bad": bad, "again": {k: again.get(k) for k in ("again", "visits")}, "last": last, "turns": [len(va["turns"]), turns_before]})[:700])
         busy = h.new_task(pb, "sleep 3\nsay hi", title="Busy", start=True)
@@ -410,3 +411,60 @@ def workflows(base, others):
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+def blank_endings(base, others):
+    """An agent whose last message holds no words, as local models through Claude Code often end a turn: the outcome
+    it wrote before is read from the last words it wrote; a turn that wrote none says what the model did instead (only
+    thinking, a tool call last); and the step asks the same agent once more for its outcome (`ask_again`, once when
+    not said) before it waits for the person."""
+    try:
+        cfg = base / "be-settings" / "config.toml"
+        root = cfg.parent
+        (root / "prompts").mkdir(parents=True)
+        (root / "prompts" / "quiet.md").write_text("quiet\n")
+        h = Workroom(base / "h-be", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-be"))})["id"]
+        for wid, more in (("ends", {}), ("strict", {"ask_again": 0})):
+            h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(wid, "work",
+                step_yaml("work", "Working", "active", prompt="prompts/quiet.md", **more,
+                          on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "closed"}),
+                step_yaml("closed", "Closed", "done"))})
+        settled = lambda v: rested(v) and (v["task"]["step"] == "closed" or v["workflow"]["needs_person"])
+        def run(prompt, workflow="ends"):
+            tid = h.new_task(pa, prompt, title="Look", workflow=workflow)
+            return tid, h.wait(tid, settled, secs=60)
+        prompts = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+
+        # The words and the outcome line, then an empty last message (the result is ""): the outcome is read.
+        tid, v = run("say Found two bugs in the parser.\noutcome done\nendblank")
+        check(v["task"]["step"] == "closed" and len(v["turns"]) == 1 and [e["detail"]["word"] for e in h.acted(tid, "use_outcome")] == ["done"]
+              and "Found two bugs in the parser." in json.dumps(h.task(tid)["workflow"]),
+              "an agent that writes its answer and outcome line and then ends with an empty message reports that outcome, and its words are the item's note",
+              json.dumps(v["workflow"])[:500])
+
+        # No words in the turn: the reason says what the model did, and a step with ask_again: 0 waits for the person.
+        _, v = run("endblank think\noutcome done", "strict")
+        check(v["task"]["step"] == "work" and len(v["turns"]) == 1 and "only thought" in v["workflow"]["why"] and "reported no outcome" in v["workflow"]["why"],
+              "a turn whose model only thought says so, and a step that asks no more waits for the person at once", v["workflow"]["why"])
+        _, v = run("endblank tool", "strict")
+        check(v["task"]["step"] == "work" and "right after a tool call" in v["workflow"]["why"],
+              "a turn that ended right after a tool call says so", v["workflow"]["why"])
+
+        # Asked once more: an agent that answers with its outcome goes on.
+        tid, v = run("onask done\nendblank think")
+        asked = h.acted(tid, "use_outcome")
+        check(v["task"]["step"] == "closed" and len(v["turns"]) == 2 and [e["detail"]["result"] for e in asked] == ["asked again", "followed"]
+              and "only thought" in prompts(v)[1] and "one of: done" in prompts(v)[1] and asked[0]["actor"] == "workflow:default/ends",
+              "a turn with no outcome is asked once more, in the same conversation, with the reason and the step's words; the answer's outcome is followed",
+              json.dumps([prompts(v)[1:], [e["detail"] for e in asked]])[:700])
+
+        # An agent that answers with none: once only, then the person, told that it was asked.
+        tid, v = run("endblank")
+        time.sleep(1)  # nothing more may start by itself: give it the time it would take to show
+        v = h.task(tid)
+        check(v["task"]["step"] == "work" and len(v["turns"]) == 2 and v["workflow"]["needs_person"] and "had asked the agent once more" in v["workflow"]["why"]
+              and [e["detail"]["result"] for e in h.acted(tid, "use_outcome")] == ["asked again", "no outcome"],
+              "the agent is asked again once a visit; an answer that reports none either waits for the person, who is told it was asked", v["workflow"]["why"])
+    except Exception as e:
+        check(False, "the blank-ending checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

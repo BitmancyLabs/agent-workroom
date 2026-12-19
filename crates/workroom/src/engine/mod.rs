@@ -664,6 +664,32 @@ impl TurnCtx {
     }
 }
 
+/// What the model's messages in a turn held (`TurnEnd::parts`).
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+struct Parts {
+    texts: usize,
+    thoughts: usize,
+    tools: usize,
+    last: &'static str,
+}
+
+impl Parts {
+    /// One more part of the model's: `text` with words, `blank` text, `thinking` or `tool_use`.
+    fn saw(&mut self, kind: &'static str) {
+        match kind {
+            "text" => self.texts += 1,
+            "thinking" => self.thoughts += 1,
+            "tool_use" => self.tools += 1,
+            _ => {}
+        }
+        self.last = kind;
+    }
+
+    fn silence(&self) -> crate::workflows::Silence {
+        crate::workflows::Silence::of(self.texts, self.thoughts, self.tools, self.last)
+    }
+}
+
 #[derive(Default)]
 struct TurnEnd {
     outcome: Option<Outcome>,
@@ -671,6 +697,10 @@ struct TurnEnd {
     stderr: String,
     error: Option<String>,
     said: String,
+    /// What the model's messages in this turn held, for why a turn left no words (`workflows::Silence`): how many
+    /// parts held words, thinking and tool calls, and what the last part was (`text`, `blank`, `thinking`,
+    /// `tool_use`).
+    parts: Parts,
     init_seen: bool,
     /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
     context: Option<(i64, String)>,

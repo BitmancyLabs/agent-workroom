@@ -54,6 +54,14 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            holds TEXT or the time is up, and say the first line it held last
   outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
                            later one replaces an earlier one, and `outcome -` takes it away again
+  endblank [MODE]          end the turn as local models (Qwen 4 through Claude Code) often do, with a last message
+                           that holds no words, so the result is "": `after` (the default) says the answer and its
+                           outcome line first and then sends an empty message; `think` puts the outcome line in a
+                           thinking block and writes no reply (start the prompt with `quiet` for a turn with no words
+                           at all); `tool` ends right after a Read, with no reply after it
+  onask WORD               later in this conversation, when Workroom asks again for an outcome ("could not read an
+                           outcome from your last turn"), answer with a line and `OUTCOME: WORD`, as a model that
+                           follows the ask does
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
@@ -304,6 +312,10 @@ while True:
     linger = 0.0
     quiet = False
     ending = None
+    blank = None
+    # Asked again for its outcome by Workroom, it answers with the word it was told to keep for that (`onask`).
+    if "could not read an outcome from your last turn" in prompt and state.get("onask"):
+        ending = state["onask"]
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -376,6 +388,10 @@ while True:
             quiet = True
         elif verb == "outcome":
             ending = None if rest.strip() == "-" else rest
+        elif verb == "endblank":
+            blank = rest.strip() or "after"
+        elif verb == "onask":
+            state["onask"] = rest.strip(); save_state(state)
         elif verb == "ask":
             parts = rest.split("|")
             q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}
@@ -656,8 +672,21 @@ while True:
             sys.stderr.write("stand-in: asked to fail\n"); sys.exit(3)
         else:
             steps -= 1
-    if ending is not None:
+    if ending is not None and blank != "think":
         last = f"{last}\n\nOUTCOME: {ending}"; say(last)
+    if blank == "think":
+        out({"type": "assistant", "message": {"role": "assistant", "model": MODEL_ID, "usage": usage(), "content": [
+            {"type": "thinking", "thinking": "The work is done." + (f" OUTCOME: {ending}" if ending is not None else ""), "signature": "stand-in"}]},
+            "parent_tool_use_id": None, "session_id": sid})
+        last = ""
+    elif blank == "tool":
+        tid, _, _ = tool("Read", {"file_path": os.path.join(os.getcwd(), "README.md")}, ask=False)
+        result_of(tid, "(read)")
+        last = ""
+    elif blank is not None:
+        out({"type": "assistant", "message": {"role": "assistant", "model": MODEL_ID, "usage": usage(), "content": [{"type": "text", "text": ""}]},
+             "parent_tool_use_id": None, "session_id": sid})
+        last = ""
     # Like the real program, a resumed conversation reports what it has cost since it began (total_cost_usd: 0.001 a
     # turn here, or what `cost` said), and each message that came too late for this answer gets one of its own, after
     # it. A result's `usage` is of its own answer alone: 12 tokens in, 300 out, 500 written to the cache, 2188 read.

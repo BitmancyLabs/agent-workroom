@@ -570,6 +570,7 @@ impl Engine {
         task_id: i64,
         turn_id: i64,
         said: &str,
+        silence: crate::workflows::Silence,
     ) {
         let own = self
             .row("tasks", task_id)
@@ -584,6 +585,11 @@ impl Engine {
             );
             return;
         };
+        // Whether the workflow started this turn (`start_agent`, or asking again for an outcome), not a person's
+        // message: only such a turn is asked again for an outcome it did not report.
+        let started_by_flow = self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent");
         self.flow_put(task_id, |f| {
             if f["running"]["action"] == "start_agent" {
                 f["running"] = Value::Null;
@@ -618,7 +624,8 @@ impl Engine {
             );
         } else if listens {
             let mut chain = Chain::new(Cause::event(format!("turn:{turn_id}"), "turn_end"));
-            chain.reported = Some(outcome_of_message(said));
+            chain.reported = Some(outcome_of_turn(said, silence));
+            chain.may_ask_again = started_by_flow;
             // The commit the outcome is about: where the turn left the task's branch. It is followed only
             // while the branch is still there when the outcome is read.
             let (head_start, head_end, commit_sha) = match &turn {
@@ -661,6 +668,12 @@ impl Engine {
             return;
         };
         let text = clip(&message_without_outcome(said), MAX_NOTE);
+        // The answer to being asked again for an outcome, when it is no more than the outcome, leaves the note the
+        // agent's turn before kept: that one has what it found.
+        let flow = Flow::of(&self.row("tasks", task_id).unwrap_or(Value::Null));
+        if text.trim().is_empty() && flow.0["asked_again"]["turn"] == json!(turn.id) {
+            return;
+        }
         let step_id = task.step.clone();
         let step_name = self
             .version(&task.workflow_sha)
