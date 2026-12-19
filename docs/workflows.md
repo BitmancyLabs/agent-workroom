@@ -232,6 +232,7 @@ A step's keys:
 | `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
 | `on_cap` | | the step an item goes to when it has been here that often |
+| `ask_again` | | how often, in one visit, the step's agent is asked once more for its outcome when its turn reported none this step can follow: 0 to 3, 1 when not said. See [When the agent reports no outcome](#when-the-agent-reports-no-outcome) |
 | `manual` | | `false`: a person may not move an item into this step by hand. `true` when not said |
 | `on` | | actions, by what sets them off |
 | `outcomes` | | words, each with the step it leads to |
@@ -400,11 +401,28 @@ OUTCOME: done
 ```
 
 A word in the middle of the message, in other letters, with a full stop after it or inside `**` is not an
-outcome. A word the step does not have, or no such line, moves nothing: the item stays in its step and is shown
-as needing you, with the reason, and you choose (an outcome, a move, or a message). Workroom never guesses. A
-word can only choose among the step's `outcomes`; an agent cannot name a step, a command or a workflow. (Inside
-Workroom an outcome is a word and where it came from, so a tool call of the agent's can report it later in place
-of the last line.)
+outcome. A word the step does not have, or no such line, moves nothing by itself: the agent is asked once more
+(below), and then the item stays in its step and is shown as needing you, with the reason, and you choose (an
+outcome, a move, or a message). Workroom never guesses. A word can only choose among the step's `outcomes`; an
+agent cannot name a step, a command or a workflow. (Inside Workroom an outcome is a word and where it came from,
+so a tool call of the agent's can report it later in place of the last line.)
+
+The last message is the agent program's own answer. Some models, local ones through Claude Code especially, write
+their answer and its outcome line and then end the turn with one more message that holds no words; the answer is
+then the last words the model wrote in the turn. A turn that wrote no words at all says what the model did
+instead: it only thought (its words stayed in its thinking), it ended right after a tool call, or it sent nothing.
+So you can tell a model that said nothing from a message that was lost.
+
+#### When the agent reports no outcome
+
+When an agent's turn reports no outcome the step can follow (no outcome line, a word the step does not have, or no
+words at all), the step asks the same agent once more, in the same conversation: Workroom tells it why its turn
+reported none and which words it may end with, and reads its answer as any. The step's `ask_again` says how often
+this happens in one visit: 1 when not said, at most 3, and 0 never asks (the item waits for you at once). After the
+last ask, the reason you are shown says that the agent was asked. Asking again is a turn like any other, with the
+same sandbox, rules and budgets, and in the record (`workflow.action`, result `asked again`). An answer that holds no
+more than its outcome line leaves the item's note what the agent said before. A turn that did not finish (it failed
+or was stopped) is not asked again: the item waits for you, as before.
 
 **An outcome is about one commit.** Workroom keeps the commit a turn started on, which is the one its agent's
 work copy holds, and the one the branch was at when the turn had ended: the same commit, or the turn's own commit

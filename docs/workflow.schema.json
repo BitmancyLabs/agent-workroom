@@ -80,6 +80,13 @@
           "description": "How often one item may come into this step."
         },
         "on_cap": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has been here max_visits times." },
+        "ask_again": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3,
+          "default": 1,
+          "description": "How often, in one visit, the agent is asked once more for its outcome when its turn reported none this step can follow. 0: never; the item then waits for you at once."
+        },
         "manual": { "type": "boolean", "default": true, "description": "May a person move an item into this step by hand?" },
         "on": {
           "type": "object",

@@ -73,7 +73,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 12] = [
+pub const STEP_KEYS: [&str; 13] = [
     "id",
     "name",
     "category",
@@ -83,6 +83,7 @@ pub const STEP_KEYS: [&str; 12] = [
     "show",
     "max_visits",
     "on_cap",
+    "ask_again",
     "manual",
     "on",
     "outcomes",
@@ -103,6 +104,10 @@ pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
 /// How often an item may come into a step, where the step does not say.
 pub const DEFAULT_MAX_VISITS: i64 = 3;
 pub const MAX_VISITS: i64 = 50;
+/// How often a step's agent is asked once more for its outcome, in one visit, when its turn reported none the step
+/// can follow, where the step does not say (`ask_again`); and the most a step may say.
+pub const DEFAULT_ASK_AGAIN: i64 = 1;
+pub const MAX_ASK_AGAIN: i64 = 3;
 /// How long a command may run, in seconds, where it does not say; and the longest it may say.
 pub const DEFAULT_TIMEOUT: i64 = 600;
 pub const MAX_TIMEOUT: i64 = 3600;
@@ -265,6 +270,9 @@ pub struct Step {
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
+    /// How often, in one visit, the agent is asked once more for its outcome when its turn reported none that the
+    /// step can follow (`DEFAULT_ASK_AGAIN` when not said; 0: never).
+    pub ask_again: i64,
     /// May a person move an item here by hand?
     pub manual: bool,
     /// The actions of each trigger, in the file's order.
@@ -349,7 +357,7 @@ impl Workflow {
             .map(|s| {
                 let mut v = json!({
                     "id": s.id, "name": s.name, "category": s.category, "final": s.is_final(),
-                    "max_visits": s.max_visits, "manual": s.manual, "line": s.line,
+                    "max_visits": s.max_visits, "ask_again": s.ask_again, "manual": s.manual, "line": s.line,
                     "access": s.access, "show": s.show,
                 });
                 for (key, text) in [
@@ -549,6 +557,59 @@ pub struct Reported {
     pub word: String,
     /// `message` (the agent's last line), `command` or `person`.
     pub from: &'static str,
+}
+
+/// What a turn that left no words was made of, as the program reported it: so the reason a person reads says why
+/// the agent's last message was empty, and that it was the model's doing, not a message Workroom lost.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Silence {
+    /// Not known, or the turn wrote words.
+    #[default]
+    Unknown,
+    /// Nothing at all came from the model: no words, no thinking, no tool call.
+    Nothing,
+    /// The model only thought: its words stayed in its thinking, and it wrote no reply.
+    OnlyThinking,
+    /// The turn ended right after a tool call, with no reply after it.
+    AfterTool,
+    /// The model's messages held only empty text.
+    BlankText,
+}
+
+impl Silence {
+    /// From what a turn's messages held: how many held words, thinking and tool calls, and what the last part was
+    /// (`text`, `blank`, `thinking`, `tool_use`, or empty when there was none).
+    pub fn of(texts: usize, thoughts: usize, tools: usize, last: &str) -> Silence {
+        if texts > 0 {
+            Silence::Unknown
+        } else if last == "tool_use" {
+            Silence::AfterTool
+        } else if thoughts > 0 {
+            Silence::OnlyThinking
+        } else if tools > 0 {
+            Silence::AfterTool
+        } else if last == "blank" {
+            Silence::BlankText
+        } else {
+            Silence::Nothing
+        }
+    }
+}
+
+/// The outcome a turn reports: `outcome_of_message` on the agent's last words, where a turn with none says what
+/// the model did instead (`Silence`).
+pub fn outcome_of_turn(text: &str, silence: Silence) -> Result<Reported, String> {
+    if !text.trim().is_empty() {
+        return outcome_of_message(text);
+    }
+    Err(match silence {
+        Silence::Unknown => return outcome_of_message(text),
+        Silence::Nothing => "the agent's turn ended with no reply at all: the model sent no words, no thinking and no tool call, so it reported no outcome",
+        Silence::OnlyThinking => "the agent's last message was empty: the model only thought (its words stayed in its thinking) and wrote no reply, so it reported no outcome",
+        Silence::AfterTool => "the agent's last message was empty: its turn ended right after a tool call, with no reply after it, so it reported no outcome",
+        Silence::BlankText => "the agent's last message was empty: the model wrote only empty messages in its turn, so it reported no outcome",
+    }
+    .to_string())
 }
 
 /// The outcome an agent's last message reports: its last line that is not empty, when that line is exactly

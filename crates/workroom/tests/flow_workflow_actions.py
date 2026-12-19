@@ -145,7 +145,7 @@ def workflow_actions(base, others):
 
         # A person's message: what the step's comment list says. An unknown outcome, or none, moves nothing.
         add(workflow_yaml("talk", "inbox",
-            step_yaml("inbox", "Inbox", "backlog", on={"comment": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "closed"}),
+            step_yaml("inbox", "Inbox", "backlog", ask_again=0, on={"comment": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "closed"}),
             step_yaml("closed", "Closed", "done")))
         c = new("Talks", "talk")
         time.sleep(0.3)  # nothing may run before a message: give it the time it would take to show

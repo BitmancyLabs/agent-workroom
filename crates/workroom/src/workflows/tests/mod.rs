@@ -4,6 +4,37 @@ mod files;
 mod parse;
 
 #[test]
+fn a_turn_with_no_words_says_what_the_model_did_instead() {
+    // Words win: what the turn wrote is read as any message.
+    assert_eq!(
+        outcome_of_turn("found it\nOUTCOME: done", Silence::OnlyThinking).map(|r| r.word),
+        Ok("done".into())
+    );
+    let why = |s| outcome_of_turn(" \n", s).unwrap_err();
+    assert!(why(Silence::OnlyThinking).contains("only thought"));
+    assert!(why(Silence::AfterTool).contains("right after a tool call"));
+    assert!(why(Silence::Nothing).contains("no words, no thinking and no tool call"));
+    assert!(why(Silence::BlankText).contains("only empty messages"));
+    assert_eq!(why(Silence::Unknown), outcome_of_message("").unwrap_err());
+    for s in [
+        Silence::OnlyThinking,
+        Silence::AfterTool,
+        Silence::Nothing,
+        Silence::BlankText,
+    ] {
+        assert!(why(s).ends_with("so it reported no outcome"), "{s:?}");
+    }
+    // From what the turn's messages held.
+    assert_eq!(Silence::of(1, 3, 2, "blank"), Silence::Unknown);
+    assert_eq!(Silence::of(0, 2, 0, "thinking"), Silence::OnlyThinking);
+    assert_eq!(Silence::of(0, 2, 0, "blank"), Silence::OnlyThinking);
+    assert_eq!(Silence::of(0, 2, 1, "tool_use"), Silence::AfterTool);
+    assert_eq!(Silence::of(0, 0, 1, "blank"), Silence::AfterTool);
+    assert_eq!(Silence::of(0, 0, 0, "blank"), Silence::BlankText);
+    assert_eq!(Silence::of(0, 0, 0, ""), Silence::Nothing);
+}
+
+#[test]
 fn an_outcome_is_the_last_line_exactly_and_nothing_is_guessed() {
     let word = |text: &str| outcome_of_message(text).map(|r| r.word);
     assert_eq!(word("OUTCOME: done"), Ok("done".into()));

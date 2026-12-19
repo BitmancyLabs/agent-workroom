@@ -39,9 +39,9 @@ use super::check::{tail, Fenced, FencedEnd};
 use super::workflows::{step_of, visits_of};
 use super::*;
 use crate::workflows::{
-    commit_of_turn, follow, message_without_outcome, outcome_of_message, still_at, words_of,
-    Reported, BUILTIN, COMMAND_FAILED, COMMAND_OK, MAX_AUTO_MOVES, MAX_CHAIN, MAX_CHILDREN,
-    MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
+    commit_of_turn, follow, message_without_outcome, outcome_of_turn, still_at, words_of, Reported,
+    BUILTIN, COMMAND_FAILED, COMMAND_OK, DEFAULT_ASK_AGAIN, MAX_AUTO_MOVES, MAX_CHAIN,
+    MAX_CHILDREN, MAX_ITEMS_PER_ACTION, MAX_ITEM_DEPTH, OUTCOME_LINE,
 };
 
 mod agents;
@@ -155,6 +155,9 @@ pub(super) struct Chain {
     about: Option<(String, &'static str)>,
     /// Why the reported outcome is about no commit that can be named: the branch was moved under the turn.
     stale: Option<String>,
+    /// The turn whose outcome this is was started by the workflow, not by a person's message: when it reported no
+    /// outcome the step can follow, its agent may be asked once more (`Engine::flow_ask_again`).
+    may_ask_again: bool,
     /// A person's message that set this off, until an agent is given it.
     comment: Option<(String, composer::Extra)>,
     /// How the task came to the step it is in, for the agent that is started there.
@@ -171,11 +174,23 @@ impl Chain {
             reported: None,
             about: None,
             stale: None,
+            may_ask_again: false,
             comment: None,
             came: None,
             command: None,
         }
     }
+}
+
+/// What became of asking the agent once more for its outcome (`Engine::flow_ask_again`).
+enum AskedAgain {
+    /// It was asked: its answer comes back to the step's `turn_end`.
+    Asked,
+    /// It was not asked this time: the step allows no more (or has no words to ask for). How often it was asked
+    /// before, in this visit.
+    Before(i64),
+    /// Its turn did not start, and why.
+    Failed(String),
 }
 
 /// Where a task stands in its workflow besides its step, as its row keeps it (`tasks.flow`, JSON).
@@ -398,6 +413,76 @@ const BUSY: &str = "the task's workflow is acting on it now; wait for it, or sto
 impl Engine {
     fn me(&self) -> Option<Arc<Engine>> {
         self.me.get().and_then(std::sync::Weak::upgrade)
+    }
+
+    // ------------------------------------------------------------------ asking again for an outcome
+
+    /// How often the item's agent was asked again for its outcome in the item's present visit of the step `step`.
+    fn asked_again(task: &Value, step: &str) -> i64 {
+        let flow = Flow::of(task);
+        let asked = &flow.0["asked_again"];
+        let visit = visits_of(task)[step].as_i64().unwrap_or(0);
+        if asked["step"] == step && asked["visit"] == visit {
+            asked["times"].as_i64().unwrap_or(0)
+        } else {
+            0
+        }
+    }
+
+    /// The agent's turn reported no outcome the step can follow (`why`): where the step allows it (`ask_again`,
+    /// once per visit when not said), the same agent is asked once more, in the same conversation, for its outcome
+    /// with the words it may use. The turn is the workflow's, as `start_agent`'s is, with its sandbox, rules and
+    /// budgets; its end comes back to `turn_end`. Nothing is guessed for the agent: its answer is read as any.
+    fn flow_ask_again(self: &Arc<Self>, at: &At, chain: &Chain, why: &str) -> AskedAgain {
+        let task_id = at.task_id;
+        let Ok(task) = self.row("tasks", task_id) else {
+            return AskedAgain::Before(0);
+        };
+        let step_id = at.step_id().to_string();
+        let allowed = at.step["ask_again"].as_i64().unwrap_or(DEFAULT_ASK_AGAIN);
+        let times = Self::asked_again(&task, &step_id);
+        let words = words_of(&at.step);
+        if times >= allowed || words.is_empty() {
+            return AskedAgain::Before(times);
+        }
+        let sid = match self.author_session(task_id) {
+            Ok(s) => s["id"].as_i64().unwrap_or(0),
+            Err(e) => return AskedAgain::Failed(e.text),
+        };
+        let told = format!(
+            "Workroom could not read an outcome from your last turn: {why}.\n\nThe step {:?} goes on only with your outcome. Reply now: say in a few lines what you found or did (your last reply did not reach the person), then end your message with one line of its own, `{OUTCOME_LINE}word`, where the word is one of: {}.",
+            at.step_name(),
+            words.join(", ")
+        );
+        let head = self.head_now(task_id);
+        let visit = visits_of(&task)[step_id.as_str()].as_i64().unwrap_or(0);
+        self.flow_put(task_id, |f| {
+            f["waiting"] = json!("");
+            f["why"] = json!("");
+            f["running"] = json!({"action": "start_agent", "step": step_id, "since": now(), "head": head, "asks_again": true});
+            f["asked_again"] = json!({"step": step_id, "visit": visit, "times": times + 1, "turn": 0});
+        });
+        match self.begin_turn_with(sid, &told, &at.actor, composer::Extra::default()) {
+            Ok(turn) => {
+                self.flow_put(task_id, |f| f["asked_again"]["turn"] = json!(turn));
+                self.flow_log(
+                    at,
+                    chain,
+                    "use_outcome",
+                    "asked again",
+                    &format!("asked the agent once more for its outcome: {why}"),
+                    json!({"why": why, "turn": turn, "times": times + 1, "allowed": allowed, "offered": words}),
+                );
+                AskedAgain::Asked
+            }
+            Err(refused) => {
+                self.flow_put(task_id, |f| {
+                    f["running"] = Value::Null;
+                    f["asked_again"]["times"] = json!(times);
+                });
+                AskedAgain::Failed(refused.text)
+            }
+        }
     }
 
     // ------------------------------------------------------------------ one list at a time
@@ -901,6 +986,18 @@ impl Engine {
                     return Did::Flag(why);
                 }
                 let about = chain.about.as_ref().map(|(head, _)| head.clone());
+                // What the agent's own turn reported (no word, or one the step does not have), as opposed to a
+                // command's word or a list that has nothing to use: the agent can be asked again.
+                let by_agent = chain.cause.by == "turn_end"
+                    && chain.may_ask_again
+                    && matches!(
+                        &chain.reported,
+                        Some(Err(_))
+                            | Some(Ok(Reported {
+                                from: "message",
+                                ..
+                            }))
+                    );
                 let reported = match chain.reported.take() {
                     None => Err("use_outcome found no outcome: one is reported by the end of an agent's turn (on: turn_end) or by a command before it in the list".to_string()),
                     Some(r) => r,
@@ -928,6 +1025,23 @@ impl Engine {
                         Did::Move { to, word: r.word }
                     }
                     Err(why) => {
+                        let why = if by_agent {
+                            match self.flow_ask_again(at, chain, &why) {
+                                AskedAgain::Asked => return Did::Rest,
+                                AskedAgain::Before(0) => why,
+                                AskedAgain::Before(1) => format!(
+                                    "{why} (Workroom had asked the agent once more for its outcome)"
+                                ),
+                                AskedAgain::Before(n) => format!(
+                                    "{why} (Workroom had asked the agent {n} more times for its outcome)"
+                                ),
+                                AskedAgain::Failed(e) => format!(
+                                    "{why}; asking the agent once more for it did not start: {e}"
+                                ),
+                            }
+                        } else {
+                            why
+                        };
                         self.flow_log(at, chain, name, "no outcome", &why, json!({"why": why}));
                         Did::Flag(why)
                     }
