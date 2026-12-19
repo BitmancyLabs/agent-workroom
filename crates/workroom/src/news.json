@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-19-project-coordinator",
+    "date": "2026-12-19",
+    "title": "A coordinator for a project",
+    "body": "A project's settings now have Coordinator: an agent with its own conversation that reads where each task stands, starts tasks or proposes them, and messages their agents. News of the project wakes it, never a timer. It is listed as Coordinator at the top of its project.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-19-read-sessions",
     "date": "2026-12-19",
     "title": "Agents can read other tasks' sessions",

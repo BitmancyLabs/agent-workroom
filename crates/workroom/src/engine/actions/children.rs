@@ -187,6 +187,17 @@ impl Engine {
         }
         self.blocker_ended(task_id);
         self.request_ended(task_id);
+        if let Ok(t) = self.row("tasks", task_id) {
+            let how = match t["state"].as_str() {
+                Some("merged") => "ended: finished (merged)".to_string(),
+                Some("discarded") => "ended: discarded".to_string(),
+                _ => format!(
+                    "ended: in the final step {:?} of its workflow",
+                    t["step"].as_str().unwrap_or("")
+                ),
+            };
+            self.lead_news(task_id, "ended", &how);
+        }
     }
 
     /// When a task's `children_done` is due, carry it out in a thread of its own: whoever asks (the end of an

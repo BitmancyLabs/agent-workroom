@@ -111,6 +111,9 @@ The setting `messages.reach` (`WORKROOM_MESSAGES_REACH`, or `workroom config set
 | `family` | Only the item that made this one, the items this one made, and the items made beside it |
 | `off` | None. No agent is given the message tools |
 
+A project's coordinator ([coordinator.md](coordinator.md)) reaches the agent of each of its project's items,
+whatever the value but `off`, and each of those agents reaches it.
+
 Never an item of another project outside the item's goal, an item of another organization, a quick chat, or an item
 that has ended (merged, discarded, or in a final step). A quick chat's agent is not given the tools. `list_peers`
 says how each is reached: `in your project`, `in your goal, in another project`, or how it is of the family.

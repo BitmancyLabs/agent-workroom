@@ -327,6 +327,11 @@ pub const ACTIONS: &[Action] = &[
     a("proposal.accept", "started proposal #{proposal} as a task"),
     a("proposal.dismiss", "dismissed proposal #{proposal}: {title}"),
     a("project.instructions", "set the instructions of project {project}"),
+    // A project's coordinator (engine/leads.rs).
+    a("lead.set", "set the coordinator of project {name}"),
+    a("lead.wake", "gave the coordinator news of project {project}"),
+    a("lead.skip", "kept news from the coordinator: nothing changed"),
+    a("lead.capped", "kept news for the coordinator's next turn: {wakes} a day"),
     // Folders shared with a task or project, read-only (engine/shares.rs).
     a("share.ask", "asked to read a folder: {what}"),
     a("share.allow", "shared {folder} at {at}"),

@@ -460,6 +460,12 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.start_task_as(task_id, "person")
+    }
+
+    /// [`Engine::start_task`], by whoever starts it: the person, or a project's coordinator (`leads.rs`), whose
+    /// agent the record then names.
+    pub(super) fn start_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
         self.require_consent()?;
         let task = self.row("tasks", task_id)?;
         if task["state"] != TaskState::New {
@@ -477,9 +483,9 @@ impl Engine {
                 "this item came from outside and waits for you to let it in: read it, then press Let it in",
             ));
         }
-        let sid = self.worktree_and_session(task_id, "person")?;
+        let sid = self.worktree_and_session(task_id, by)?;
         let prompt = task["prompt"].as_str().unwrap_or("");
-        if let Err(e) = self.begin_turn_with(sid, prompt, "person", self.task_attached(task_id)) {
+        if let Err(e) = self.begin_turn_with(sid, prompt, by, self.task_attached(task_id)) {
             self.note(
                 task_id,
                 "workroom",

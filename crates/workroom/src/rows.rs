@@ -76,6 +76,7 @@ row_struct! {
         room: String,
         update_after: String,
         parent_id: i64,
+        lead_of: i64,
     }
 }
 
