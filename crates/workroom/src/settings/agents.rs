@@ -442,6 +442,8 @@ pub struct Agents {
     pub hooks_run: bool,
     /// `messages.reach`: `project`, `family` or `off`.
     pub messages_reach: &'static str,
+    /// `sessions.reach`: `goal`, `project`, `family` or `off`.
+    pub sessions_reach: &'static str,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
     /// `agent.warm_minutes`, in seconds: how long an agent's program is kept ready after its turn; 0 for not at all.
@@ -498,6 +500,7 @@ impl Agents {
             schedules_on: settings.schedules_on(),
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
+            sessions_reach: settings.sessions_reach(),
             quiet_secs: settings.quiet_secs(),
             warm_secs: settings.warm_secs(),
             backup_keep: settings.backup_keep(),

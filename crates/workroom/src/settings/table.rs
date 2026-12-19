@@ -236,7 +236,7 @@ pub const SECTIONS: [(&str, &str); 5] = [
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
 pub(super) type Labels = &'static [(&'static str, &'static str, &'static str)];
-pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
+pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
     (
         BASE_CHECK_REMOTE,
         &[
@@ -286,6 +286,27 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
         ],
     ),
     (
+        SESSIONS_REACH,
+        &[
+            (
+                "goal",
+                "Same project and goal",
+                "Every other item of the same project, and of the same goal in your other projects",
+            ),
+            (
+                "project",
+                "Same project",
+                "Every other item of the same project",
+            ),
+            (
+                "family",
+                "Same family",
+                "Only the item that made this one, the items it made, and the items made beside it",
+            ),
+            ("off", "Off", "No agent reads another item's session"),
+        ],
+    ),
+    (
         INTAKE_HOOKS_START,
         &[
             (
@@ -301,7 +322,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 28] = [
+pub const SETTINGS: [Setting; 29] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -690,6 +711,20 @@ pub const SETTINGS: [Setting; 28] = [
     )
     .widening()
     .empty_is_default(),
+    Setting::new(
+        SESSIONS_REACH,
+        "WORKROOM_SESSIONS_REACH",
+        Shape::Word(&["goal", "project", "family", "off"]),
+        "which other items' sessions (conversations and records) an agent may read, read-only: goal (every item of its project, and of its goal in the organization's other projects), project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default goal)",
+    )
+    .default("goal")
+    .page(
+        "agent",
+        "Reading other sessions",
+        "Which other items' conversations and records an agent at work may read, to look into what another task did. It only reads: it changes nothing and starts nothing. Widening it asks for your consent again.",
+    )
+    .widening()
+    .empty_is_default(),
 ];
 
 /// The setting of a key.
@@ -737,7 +772,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 18] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 19] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

@@ -677,7 +677,8 @@ A tool is an [MCP](https://modelcontextprotocol.io) server: a program, or a remo
 tools to call (a search of your documents, a tracker, a database). Workroom gives a task exactly the servers its named
 agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
 Besides these, every agent but a quick chat's is given Workroom's own server, `workroom`, for messages between
-agents ([messages.md](messages.md)), unless `messages.reach` is `off`. An ACP agent is given it only when it says it
+agents ([messages.md](messages.md)) and for reading other items' sessions
+([messages.md](messages.md#reading-other-sessions)), unless `messages.reach` and `sessions.reach` are both `off`. An ACP agent is given it only when it says it
 takes servers over HTTP, and its calls of these tools go by its rules like any tool's: ACP names a tool call by
 its kind, not by its server, so the rule that lets Claude Code's calls of them pass does not reach them yet.
 

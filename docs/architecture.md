@@ -38,7 +38,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the work copy; no hook, monitor or other program; none of the repository's own settings, so not its remotes or a
    sign-in written in one). The sandbox is shown the view and the object folder read-only at their own paths, and
    `GIT_DIR` names the view, so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
-   `commit` or `config` fails with "Read-only file system". The view is brought to the task's commit before each
+   `commit` or `config` fails with "Read-only file system". The view leaves out of `git status` the empty files the
+   agent program's command sandbox puts over `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like at the top
+   of the work copy while a command runs (only files git does not track). The view is brought to the task's commit before each
    turn, in place. A check gets the same view of the commit it checks, named by a `.git` file at the top of its work
    copy (written before anything runs there, and never taken back), so a test that makes a repository of its own is
    not sent to it. A quick chat gets none: its repository holds every other chat. The view shows the repository's
@@ -65,7 +67,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
    commit.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
-   the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
+   the list of the agent the task runs, which is also what the agent is told it can reach. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
    written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
@@ -90,8 +92,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
    build need not start from nothing each time; a task's first check starts from the build output of the check copy
    of the project's task you merged last (kept at that merge, given as second names of its files, never written
-   through: whatever made it is code you merged, which the new task starts from). What the check carries in from a
-   worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
+   through: whatever made it is code you merged, which the new task starts from). Build output that has grown past
+   what a sandbox is handed (4 GiB, or 200,000 files) is removed, with the project's, and the check runs once more on
+   the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.

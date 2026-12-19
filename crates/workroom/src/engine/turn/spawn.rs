@@ -150,7 +150,11 @@ impl Engine {
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
         // itself. Workroom hands the text over, with the project's AGENTS.md: the project's instructions are
         // followed, its settings are not.
-        let mut system = format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id));
+        let mut system = format!(
+            "{}{}",
+            with_network(AUTHOR_NOTE, &agent.reaches()),
+            self.chat_note(ctx.task_id)
+        );
         if ctx.read_only {
             system.push_str(READER_NOTE);
         }

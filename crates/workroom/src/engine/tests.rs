@@ -316,6 +316,35 @@ fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
 }
 
 #[test]
+fn the_agent_is_told_the_network_its_sandbox_reaches() {
+    // A note that said "closed except for your own model" while the list held GitHub made an agent tell the person
+    // it could not reach GitHub, without trying.
+    let places = vec![
+        "api.anthropic.com:443".to_string(),
+        "github.com:443".to_string(),
+    ];
+    for note in [AUTHOR_NOTE, AUTHOR_NOTE_ACP] {
+        assert!(
+            note.contains(NETWORK_MARK) && !note.contains("your own model"),
+            "{note}"
+        );
+        let told = with_network(note, &places);
+        assert!(
+            told.contains("except for these places, which you can reach: api.anthropic.com:443, github.com:443.")
+                && told.contains("try it before you say it cannot")
+                && !told.contains(NETWORK_MARK),
+            "{told}"
+        );
+        let none = with_network(note, &[]);
+        assert!(
+            none.contains("no place outside the sandbox can be reached")
+                && !none.contains(NETWORK_MARK),
+            "{none}"
+        );
+    }
+}
+
+#[test]
 fn drop_task_copies_keeps_copy_while_check_runs() {
     let dir = testdir::TestDir::new("wr", "drop-copy-busy");
     let home = dir.join("home");

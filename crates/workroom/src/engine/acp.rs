@@ -180,7 +180,8 @@ impl Engine {
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
         let note = format!(
-            "{AUTHOR_NOTE_ACP}{}{}",
+            "{}{}{}",
+            with_network(AUTHOR_NOTE_ACP, &agent.reaches()),
             if ctx.read_only { READER_NOTE } else { "" },
             self.chat_note(ctx.task_id)
         );

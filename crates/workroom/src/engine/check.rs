@@ -22,6 +22,17 @@ const MAX_CARRY_PATH: usize = 200;
 /// The most entries a new check copy is seeded with ([`Engine::seed_check_copy`]).
 const MAX_SEED_ENTRIES: u64 = 1_000_000;
 
+/// What the sandbox says of a copy over its limits (`fence::copy::Limits`).
+fn too_big_to_hand_in(why: &str) -> bool {
+    why.contains("more bytes than this copy may carry")
+        || why.contains("entries in the host folder")
+}
+
+/// The first line of a check that ran again without the build output kept from earlier checks.
+const TOO_BIG_NOTE: &str = "[Workroom] The build output kept from earlier checks had grown past what a sandbox is \
+handed, so it was removed (with the project's kept build output) and this check built from the commit alone. The next \
+checks keep what this one built.";
+
 /// The name of a project's seed among the check copies.
 fn seed_key(project: i64) -> String {
     format!("s{project}")
@@ -525,7 +536,7 @@ impl Engine {
         let prepare = project["check_prepare"].as_str().unwrap_or("");
         let command = project["check_command"].as_str().unwrap_or("");
         // The check runs on the commit, not on the worktree: see `check_copy`.
-        match self.check_copy(key, repo, head) {
+        let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
             Err(e) => CheckEnd {
                 state: "error",
                 exit_code: None,
@@ -547,7 +558,21 @@ impl Engine {
                 }
                 end
             }
+        };
+        let end = run(true);
+        if end.state != "error" || !too_big_to_hand_in(&end.why) {
+            return end;
         }
+        // The build output kept from earlier checks (this task's, and the seed of the project it started from) grows
+        // with each build until the copy is more than a sandbox is handed: every check after that would fail the same
+        // way. It goes, with the project's seed, and the check runs once more on the commit alone.
+        self.drop_check_copy(key);
+        if let Some(project_id) = project["id"].as_i64() {
+            self.drop_check_copy(&seed_key(project_id));
+        }
+        let mut end = run(false);
+        end.output = format!("{TOO_BIG_NOTE}\n{}", end.output);
+        end
     }
 
     fn check_in_sandbox(
@@ -863,6 +888,7 @@ impl Engine {
         key: &str,
         worktree: &Path,
         head: &str,
+        seeded: bool,
     ) -> Result<PathBuf, String> {
         if head.is_empty() {
             return Err("the worktree has no commit".into());
@@ -870,7 +896,7 @@ impl Engine {
         let (copy, index) = self.check_copy_paths(key);
         let fresh = std::fs::symlink_metadata(&copy).is_err();
         crate::fsutil::private_dir(&copy)?;
-        if fresh {
+        if fresh && seeded {
             self.seed_check_copy(key, worktree, &copy);
         }
         if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
@@ -1119,6 +1145,21 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_over_the_sandbox_limits_is_known_by_the_sandbox_words() {
+        // As a real check ended, its kept cargo output past 4 GiB (fence's `Limits`).
+        assert!(too_big_to_hand_in(
+            "the commit could not be handed to the sandbox: refused: cannot copy \"target/debug/incremental/w-1/dep-graph.bin\": more bytes than this copy may carry"
+        ));
+        assert!(too_big_to_hand_in(
+            "the commit could not be handed to the sandbox: refused: more than 200000 entries in the host folder"
+        ));
+        assert!(!too_big_to_hand_in(
+            "the sandbox could not be made: no bwrap"
+        ));
+        assert!(!too_big_to_hand_in("the check failed"));
+    }
 
     #[test]
     fn folders_to_carry_in_stay_below_the_top() {

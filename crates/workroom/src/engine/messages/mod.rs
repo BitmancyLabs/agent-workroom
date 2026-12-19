@@ -283,7 +283,7 @@ fn told(m: &Value, from_title: &str) -> String {
 }
 
 /// A word drawn for one telling, which whoever wrote the text told cannot know ahead.
-pub(super) fn fresh_mark(salt: &str) -> String {
+pub(in crate::engine) fn fresh_mark(salt: &str) -> String {
     match crate::password::random_hex::<6>() {
         // leak-gate: allow password module call, no secret
         Ok(mark) => mark,
@@ -297,7 +297,7 @@ pub(super) fn fresh_mark(salt: &str) -> String {
 
 /// `text` with every copy of `mark` taken out, again until none is left: copies that overlap (`markmarkwordword` for
 /// `markword`) would build the word back after one pass.
-pub(super) fn without_mark(text: &str, mark: &str) -> String {
+pub(in crate::engine) fn without_mark(text: &str, mark: &str) -> String {
     let mut text = text.to_string();
     if mark.is_empty() {
         return text;
@@ -310,7 +310,7 @@ pub(super) fn without_mark(text: &str, mark: &str) -> String {
 
 /// A name or title as it is put inside a header line of Workroom's: on one line, with no quote or bracket that would
 /// close the header early, and without the telling's word. Such a title can come from outside (a webhook's body).
-pub(super) fn in_header(text: &str, mark: &str) -> String {
+pub(in crate::engine) fn in_header(text: &str, mark: &str) -> String {
     let one_line: String = without_mark(text, mark)
         .chars()
         .map(|c| match c {
@@ -391,7 +391,7 @@ impl Engine {
     /// Is the agent at work on this task given Workroom's own server: its message tools, or `ask_user` (an agent
     /// with no question tool of its own, `asking.rs`)?
     pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
-        self.messaging_for(task_id) || self.asks_here(task_id)
+        self.messaging_for(task_id) || self.asks_here(task_id) || self.reading_for(task_id)
     }
 
     /// The word of a task's named agent for messages (`messages`), as the task keeps it; empty is `both`.
@@ -514,6 +514,9 @@ impl Engine {
                     json!([])
                 };
                 if let Some(l) = list.as_array_mut() {
+                    if self.reading_for(task_id) {
+                        l.extend(session_reading::tools());
+                    }
                     if self.asks_here(task_id) {
                         l.push(asking::ask_tool());
                     }
@@ -544,6 +547,26 @@ impl Engine {
                         }
                         said(text, false)
                     }
+                    Err(e) => said(e.text, true),
+                }
+            }
+            "tools/call"
+                if matches!(
+                    msg["params"]["name"].as_str(),
+                    Some("list_sessions" | "read_session" | "search_sessions")
+                ) =>
+            {
+                let task_id = self.task_of_session(sid);
+                let read = self.running_turn(sid).and_then(|turn_id| {
+                    self.reading_call(
+                        task_id,
+                        turn_id,
+                        msg["params"]["name"].as_str().unwrap_or(""),
+                        &msg["params"]["arguments"],
+                    )
+                });
+                match read {
+                    Ok(text) => said(text, false),
                     Err(e) => said(e.text, true),
                 }
             }
@@ -675,6 +698,9 @@ impl Engine {
         let mut out = Vec::new();
         if self.messaging_for(task_id) {
             out.push(INSTRUCTIONS);
+        }
+        if self.reading_for(task_id) {
+            out.push(session_reading::INSTRUCTIONS);
         }
         if self.asks_here(task_id) {
             out.push(ASK_INSTRUCTIONS);

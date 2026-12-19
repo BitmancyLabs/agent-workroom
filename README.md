@@ -255,6 +255,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `intake.schedules` | `WORKROOM_INTAKE_SCHEDULES` | Whether the schedules written in workflow files make items by themselves: on or off (default off) | |
 | `intake.hooks_start` | `WORKROOM_INTAKE_HOOKS_START` | An item a webhook made: wait (its first step's actions wait for you) or run (default wait) | |
 | `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
+| `sessions.reach` | `WORKROOM_SESSIONS_REACH` | Which other items' sessions (conversations and records) an agent may read, read-only: goal (every item of its project, and of its goal in the organization's other projects), project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default goal) | |
 
 <!-- end of settings -->
 

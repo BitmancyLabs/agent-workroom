@@ -79,6 +79,7 @@ mod restart;
 mod rooms;
 mod said;
 mod session;
+mod session_reading;
 mod settings_page;
 mod task_agent;
 use task_agent::*;
@@ -125,11 +126,34 @@ const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your w
 worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, branch or \
 push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
 diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and then runs the \
-project's own command for after Finish, if it has one; Finish runs no check of its own. The network is closed except for your own model. Work only inside \
+project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
 rule for edits applies to it, while shell commands follow their rule for commands.";
+/// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
+const NETWORK_MARK: &str = "{network}";
+
+/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::reaches`): a
+/// sentence that said "closed except for your model" while the list held GitHub made an agent tell the person it
+/// could not reach what it could.
+pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
+    if reaches.is_empty() {
+        "The network is closed: no place outside the sandbox can be reached.".to_string()
+    } else {
+        format!(
+            "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
+             a place on this list can be, so try it before you say it cannot.",
+            reaches.join(", ")
+        )
+    }
+}
+
+/// The note for an agent, with what its network reaches.
+pub(in crate::engine) fn with_network(note: &str, reaches: &[String]) -> String {
+    note.replace(NETWORK_MARK, &network_note(reaches))
+}
+
 /// Added to either note in a turn that may only read the work (a step with `access: read`).
 const READER_NOTE: &str = "\n\nThis turn only reads. Your working folder is read-only in it: you cannot change, add or \
 remove a file there, nothing you write anywhere is brought back, and nothing is committed. Requests to change files are \
@@ -140,7 +164,7 @@ const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Yo
 task's git worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, \
 branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
 person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
-then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. The network is closed except for your own model. Work \
+then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
 from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \

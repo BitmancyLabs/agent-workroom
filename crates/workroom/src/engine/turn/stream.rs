@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// The model name Claude Code gives a message it wrote itself, with no model behind it.
+const SYNTHETIC: &str = "<synthetic>";
+
+/// A result that cannot be the answer to `prompt`: a success with no model turn and no words, to a prompt that is not
+/// one of Claude Code's own commands (`/compact`, ...), which are answered without the model. Any prompt of words is
+/// answered by the model at least once, so such a result is of something Claude Code settled on its own before it.
+pub(in crate::engine) fn is_placeholder_result(v: &Value, prompt: &str) -> bool {
+    v["subtype"] == "success"
+        && !v["is_error"].as_bool().unwrap_or(false)
+        && v["num_turns"].as_i64() == Some(0)
+        && v["result"].as_str().unwrap_or("").trim().is_empty()
+        && !prompt.trim_start().starts_with('/')
+}
+
 impl Engine {
     pub(in crate::engine) fn on_line(
         &self,
@@ -81,8 +95,10 @@ impl Engine {
                         end.context = Some((used, model));
                     }
                 }
-                // Only the model's own messages say what the turn was made of: a subagent's are its own.
-                let own = v["parent_tool_use_id"].is_null();
+                // Only the model's own messages say what the turn was made of: a subagent's are its own, and one
+                // Claude Code wrote itself (`<synthetic>`: "No response requested.", an error's words) is no model's.
+                let synthetic = v["message"]["model"] == SYNTHETIC;
+                let own = v["parent_tool_use_id"].is_null() && !synthetic;
                 for block in v["message"]["content"].as_array().into_iter().flatten() {
                     if own {
                         match block["type"].as_str().unwrap_or("") {
@@ -96,6 +112,17 @@ impl Engine {
                         }
                     }
                     match block["type"].as_str().unwrap_or("") {
+                        "text" if synthetic => {
+                            let text = block["text"].as_str().unwrap_or("").trim();
+                            if !text.is_empty() {
+                                self.emit(
+                                    task_id,
+                                    sid,
+                                    "note",
+                                    json!({"text": format!("Claude Code wrote, not the model: {}", clip(text, 2000))}),
+                                );
+                            }
+                        }
                         "text" => {
                             let text = block["text"].as_str().unwrap_or("");
                             if !text.trim().is_empty() {
@@ -177,6 +204,18 @@ impl Engine {
                 if end.result.is_some() {
                     self.close_after_result(live, ctx);
                 }
+            }
+            "result" if is_placeholder_result(&v, &ctx.prompt) => {
+                // Not this turn's answer: Claude Code settled something of its own first, with no model behind it
+                // (on resuming a conversation whose last turn was stopped, it answers the notice of the helper
+                // agents that stopped with it). Taking this as the end would close the program while the model still
+                // works on the prompt, and the turn would end with no words. The answer comes in a later result.
+                self.emit(
+                    task_id,
+                    sid,
+                    "note",
+                    json!({"text": "Claude Code settled something of its own first, without the model; waiting for the answer to this turn's prompt."}),
+                );
             }
             "result" => {
                 // Claude Code has more of the person's messages to answer, each its own answer in this turn.

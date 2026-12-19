@@ -200,7 +200,7 @@ impl Engine {
         // The command runs on the commit, not on the worktree, as the project's check does: what an agent or a
         // tool left in the worktree and did not commit never reaches it.
         let key = command_copy(task_id);
-        let copy = match self.check_copy(&key, worktree, head) {
+        let copy = match self.check_copy(&key, worktree, head, true) {
             Ok(copy) => copy,
             Err(e) => {
                 return failed(format!(
