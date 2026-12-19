@@ -584,6 +584,14 @@ standing notes: with Workroom's own note, before its named agent's instructions 
 organization's name and notes as they were when it was made, in its own row, so a later change to `org.md` does not
 reach a task that is already made; the record's `task.create` entry holds them in full.
 
+**A project's instructions.** A project's settings on the page have Instructions: the person's words for every
+agent that works on the project, as a Claude project's instructions are (at most 8000 characters;
+`POST /api/projects/N/instructions` with `{"text": "..."}`, empty for none; `project.instructions` in the record, with
+the text's SHA-256). Unlike an organization's notes they are read at each turn, so a change reaches the next turn of
+every task of the project. The agent is told them after its organization's and goal's notes and before its named
+agent's instructions, the folders shared with it ([shares.md](shares.md)) and the project's own `CLAUDE.md` and
+`AGENTS.md`, which are still read.
+
 **In the record.** From now on every entry about a task or a project carries the id of its organization as
 `detail.org` (`default` for the built-in one), and so does every entry that makes, changes or removes an
 organization or one of its named agents. Entries written before are not touched, and an entry about the machine

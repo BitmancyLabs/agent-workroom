@@ -164,6 +164,9 @@ impl Engine {
         if let Some(text) = self.goal_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.instructions_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
