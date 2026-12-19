@@ -24,6 +24,7 @@ import { FolderPick } from "../components/app/folder-pick";
 import { useConfirm } from "@/components/workbench/confirm";
 import { Switch } from "@/components/ui/switch";
 import { intakeReplaceAsk } from "../lib/workflows";
+import { SharedFolders } from "../task/Shares";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -457,6 +458,10 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
+        <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
+          <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
+          <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
+        </section>
         {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
         <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />

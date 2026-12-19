@@ -81,6 +81,7 @@ mod said;
 mod session;
 mod session_reading;
 mod settings_page;
+mod shares;
 mod task_agent;
 use task_agent::*;
 mod tasks;

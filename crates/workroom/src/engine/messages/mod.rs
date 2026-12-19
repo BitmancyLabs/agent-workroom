@@ -394,7 +394,9 @@ impl Engine {
     }
 
     /// Is the agent at work on this task given Workroom's own server: its message tools, or `ask_user` (an agent
-    /// with no question tool of its own, `asking.rs`)?
+    /// with no question tool of its own, `asking.rs`)? With it come `propose_task` and `ask_for_folder` (`shares.rs`).
+    /// With messages off and no question tool, there is no server, and a sandbox with no place listed has no network
+    /// at all: the person shares folders from the task's details or the project's settings then.
     pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
         self.messaging_for(task_id) || self.asks_here(task_id) || self.reading_for(task_id)
     }
@@ -527,6 +529,7 @@ impl Engine {
                     }
                     if self.workroom_server_for(task_id) {
                         l.push(proposals::propose_tool());
+                        l.push(shares::share_tool());
                     }
                 }
                 json!({"tools": list})
@@ -571,6 +574,16 @@ impl Engine {
                     )
                 });
                 match read {
+                    Ok(text) => said(text, false),
+                    Err(e) => said(e.text, true),
+                }
+            }
+            "tools/call" if msg["params"]["name"] == "ask_for_folder" => {
+                let task_id = self.task_of_session(sid);
+                let asked = self.running_turn(sid).and_then(|turn_id| {
+                    self.ask_for_folder(task_id, turn_id, &msg["params"]["arguments"])
+                });
+                match asked {
                     Ok(text) => said(text, false),
                     Err(e) => said(e.text, true),
                 }
@@ -711,6 +724,7 @@ impl Engine {
             out.push(ASK_INSTRUCTIONS);
         }
         out.push(PROPOSE_INSTRUCTIONS);
+        out.push(shares::SHARE_INSTRUCTIONS);
         out.join(" ")
     }
 
