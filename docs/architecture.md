@@ -595,6 +595,12 @@ session with that server. What is promised:
   picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
   A proposal that names a goal is made a request to that goal ([requests.md](requests.md)) by the same Start, by the
   person, and no other way. Tests in `crates/workroom/tests/flow_acp_flow.py` and `flow_requests.py` hold it.
+- **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the
+  project's settings, and starts tasks without asking only when they chose "Starts tasks itself"; otherwise
+  `start_task` is a proposal. A task it starts is made in its own project alone, as the New task form makes one,
+  with that project's agent, rules, workflow and budgets, at most 3 a turn and 10 open (`engine/leads.rs`). It has
+  no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
+  day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` holds it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

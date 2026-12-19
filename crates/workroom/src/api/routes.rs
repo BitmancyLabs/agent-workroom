@@ -56,6 +56,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "instructions"]) => {
             engine.set_instructions(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "coordinator"]) => {
+            engine.set_coordinator(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "after-finish"]) => {
             engine.set_after_finish(id_of(id)?, &body)
         }

@@ -408,6 +408,20 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
+// A project's coordinator, at the top of its project: its conversation, named as what it is.
+function LeadLink({ t, openId }: { t: Task; openId: number | null }) {
+  const { setOpenMobile } = useSidebar();
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav lead-link pl-3", t.id === openId && "open")} data-task={t.id} data-lead={t.lead_of}
+        onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
+        <Bot className="size-3.5 flex-none text-muted-foreground" /><span className="t truncate">Coordinator</span>
+        {t.state === "working" ? <span className="dot ml-auto size-1.5 flex-none rounded-full bg-wb-bright wb-live" title="It is working"></span> : null}
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  );
+}
+
 // The organization this browser looks at, and the others to switch to.
 function OrgSwitcher() {
   const { org, orgs } = useOrg();
@@ -449,7 +463,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
   const tasks: Task[] = st?.tasks ?? [];
   // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
-  const chats = tasks.filter((t) => t.chat && !t.room).slice(0, 8);
+  // A project's coordinator talks in a quick chat of its own: that one is listed under its project, not here.
+  const chats = tasks.filter((t) => t.chat && !t.room && !t.lead_of).slice(0, 8);
   const close = () => setOpenMobile(false);
   return (
     <Sidebar id="side" aria-label="Workroom" className="border-r-0">
@@ -516,6 +531,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                       title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => { close(); newTask(p.id); }}><Plus className="size-3.5" /></button>
                   </div>
                   <SidebarMenu>
+                    {p.lead_on === 1 ? tasks.filter((t) => t.id === p.lead_task && t.lead_of === p.id).map((t) => <LeadLink key={t.id} t={t} openId={openId} />) : null}
                     {tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
                     {tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
                   </SidebarMenu>

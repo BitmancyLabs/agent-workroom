@@ -90,7 +90,10 @@ impl Engine {
 
     /// The chat note, after a blank line, for a chat's agent; nothing for a task's.
     pub(super) fn chat_note(&self, task_id: i64) -> String {
-        if self.is_chat(task_id) {
+        // A project's coordinator is told what it is instead (`leads.rs`).
+        if let Some(note) = self.lead_note(task_id) {
+            format!("\n\n{note}")
+        } else if self.is_chat(task_id) {
             format!("\n\n{CHAT_NOTE}")
         } else {
             String::new()

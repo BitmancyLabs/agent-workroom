@@ -300,7 +300,11 @@ impl Engine {
     /// that asked.
     pub(super) fn wakes(&self, m: &Value) -> bool {
         // The answer to a request its item waits for (`requests.rs`) is what it waited for, as an answer is.
-        if m["needs_reply"] == json!(1) || m["from_actor"] == "request:wait" {
+        // News for a project's coordinator starts it too, until the day's limit made it wait (`leads.rs`).
+        if m["needs_reply"] == json!(1)
+            || m["from_actor"] == "request:wait"
+            || m["from_actor"] == leads::NEWS
+        {
             return true;
         }
         let reply_to = m["reply_to"].as_i64().unwrap_or(0);

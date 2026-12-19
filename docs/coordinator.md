@@ -1,0 +1,72 @@
+# A project's coordinator
+
+A project can have a coordinator: an agent with a conversation of its own that keeps the project moving. It reads
+where each task stands, starts tasks, messages their agents and tells you what needs you, as a Claude project's
+coordinator starts and steers its threads. It is optional and off until you turn it on; Workroom ships none and adds
+no step to any workflow. Its tasks run as every task of the project runs: in their own sandbox and branch, through
+the project's workflow, under your rules and budgets.
+
+## Turning it on
+
+In the project's settings, **Coordinator**:
+
+| Setting | What it is |
+|---|---|
+| On | Turned on the first time, its conversation is made (a quick chat named "Coordinator of NAME") and asked where the project stands; it starts nothing in that first turn. Turned off, it has none of its tools and hears no news; its conversation stays as a quick chat, and turning it on again goes on in it |
+| Runs as | A named agent of the project's organization ([agents.md](agents.md#named-agents)), or the project's own agent. A change applies to a new conversation |
+| Work it finds | **Starts tasks itself** (the default), or **Proposes them to you**: each waits in Needs you for your Start, as `propose_task` does |
+| News a day | How often in a day news of the project may start it, 1 to 200 (24 by default) |
+
+**New conversation** starts it afresh; the old one stays as a quick chat. Its conversation is listed as
+**Coordinator** at the top of its project in the side column, not among the quick chats.
+
+## What it can do
+
+Beside the tools every agent on Workroom's server has ([messages.md](messages.md)):
+
+| Tool | What it does |
+|---|---|
+| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, who made it, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Never a whole conversation |
+| `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), at most 8 KB. Only a task of its project |
+| `start_task` | `title`, `prompt` and optionally `agent` (a named agent of the organization): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. When it may only propose, this proposes the task to you instead |
+
+It reaches the agent of each of the project's tasks with `list_peers` and `send_message`, whatever
+`messages.reach` says but `off`, and each of those agents can message it ("your project's coordinator"). A message is
+another agent's words: it approves nothing, and the limits on messages hold. To read the project's files it asks for
+the folder with `ask_for_folder`, and you allow it on a card ([shares.md](shares.md)).
+
+It cannot answer a permission request or a question of a task, merge, finish or discard a task, change a workflow, a
+rule or a setting, or reach another project: none of that is a tool, and nothing it says counts as yours.
+
+## When it runs
+
+When you write to it, and when news of the project starts it; never on a timer. News is:
+
+- a task it started or messaged ending a turn, failing, being cut by a restart, or waiting for you (a permission
+  request, a question, its workflow asking you);
+- any task of the project ending (finished, discarded, or in a final step of its workflow), and an item a schedule or
+  a hook made.
+
+A turn of a task it neither started nor messaged is not news. News that comes together is told together, as one
+message from Workroom, 20 seconds after the last of it. Before that message starts the coordinator, Workroom looks,
+with no model, whether the project has changed since the coordinator last looked (where each task stands: its state,
+step, waiting requests and last turn; `project_status` and each start by news count as a look). When it has not, as
+when a task asked you and you answered before the news was told, the news is dropped. Past the day's limit, news
+waits for its next turn. A message from a task's agent that asks for an answer starts it as any message does. Each
+start is a turn like any other: a budget that refuses it refuses it.
+
+## The API
+
+| Call | What it does |
+|---|---|
+| `POST /api/projects/N/coordinator` | `{"on": bool, "agent": ID, "may": "make" \| "propose", "wakes": N, "new": bool}`, each optional; answers the project, the coordinator's conversation (`task`) and whether a new one started (`started`: true, or why not) |
+
+`GET /api/state` has, for each project, `lead_on`, `lead_task`, `lead_agent`, `lead_may` and `lead_wakes`, and for
+the coordinator's conversation `lead_of`, its project.
+
+## The record
+
+`lead.set` by you (on or off, what it runs as, what it may do, news a day, a new conversation); `lead.wake` when news
+starts it (with the news' SHA-256; the news itself is a message, in the record as messages are), `lead.skip` when it
+was dropped because nothing changed, and `lead.capped` when it waits past the day's limit, by Workroom. A task it
+makes is `task.create` by the coordinator's agent, with its turn as the principal and `lead:N` as the task's source.

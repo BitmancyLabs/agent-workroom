@@ -122,6 +122,12 @@ impl Engine {
         let senders: Vec<String> = given
             .iter()
             .map(|m| {
+                if matches!(
+                    m["from_actor"].as_str(),
+                    Some(leads::NEWS | leads::NEWS_WAITS)
+                ) {
+                    return "Workroom, with news of the project".to_string();
+                }
                 format!(
                     "{} (item {})",
                     m["from_name"].as_str().unwrap_or(""),
@@ -378,8 +384,19 @@ impl Engine {
         if given.is_empty() {
             return None;
         }
+        let news = given.iter().all(|m| {
+            matches!(
+                m["from_actor"].as_str(),
+                Some(leads::NEWS | leads::NEWS_WAITS)
+            )
+        });
         let text = format!(
-            "Other agents sent you messages while you were not working:\n\n{}",
+            "{}\n\n{}",
+            if news {
+                "Workroom had news of the project you coordinate while you were not working:"
+            } else {
+                "Other agents sent you messages while you were not working:"
+            },
             self.told_all(&given)
         );
         Some((text, given.into_iter().cloned().collect()))
@@ -421,9 +438,18 @@ impl Engine {
             return;
         }
         let waiting = self.waiting_for(task_id);
-        if waiting.iter().any(|m| self.wakes(m)) {
+        // News for a project's coordinator goes through its own look first (`leads.rs`): the check that something
+        // changed since it last looked, and the day's limit. Any other message that wakes it takes the news along.
+        if waiting
+            .iter()
+            .any(|m| self.wakes(m) && m["from_actor"] != leads::NEWS)
+        {
             if let Err(why) = self.wake(task_id) {
                 eprintln!("workroom: messages for item {task_id} wait: {why}");
+            }
+        } else if waiting.iter().any(|m| m["from_actor"] == leads::NEWS) {
+            if let Some(p) = self.lead_project(task_id) {
+                self.lead_soon(p["id"].as_i64().unwrap_or(0));
             }
         }
     }

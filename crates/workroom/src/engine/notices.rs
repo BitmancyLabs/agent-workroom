@@ -37,6 +37,15 @@ impl Engine {
     /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
     /// record and on the item already.
     pub(super) fn notice(&self, n: Notice) {
+        // What a task of a project with a coordinator tells of is news for that coordinator too (`leads.rs`).
+        if n.task_id != 0 {
+            let what = if n.body.trim().is_empty() {
+                n.title.clone()
+            } else {
+                format!("{} ({})", n.title, clip(n.body.trim(), 300))
+            };
+            self.lead_news(n.task_id, n.kind, &what);
+        }
         let made = self.db(|c| {
             let id = db::insert(
                 c,

@@ -218,6 +218,12 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the person's standing instructions for every agent that works on the project, written on the page; empty is
         // none (`engine/instructions.rs`)
         ("projects", "instructions"),
+        // the project's coordinator (`engine/leads.rs`): the named agent it runs as (empty: the project's default
+        // agent), whether it starts tasks itself (`make`, the default when empty) or only proposes them (`propose`),
+        // and what the project looked like when it last looked, as a digest (empty: never)
+        ("projects", "lead_agent"),
+        ("projects", "lead_may"),
+        ("projects", "lead_seen"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all
@@ -307,6 +313,13 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("queued", "rest", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
+        // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the
+        // project), 0 before the first; and how often a day news of the project may start it
+        ("projects", "lead_on", "INTEGER NOT NULL DEFAULT 0"),
+        ("projects", "lead_task", "INTEGER NOT NULL DEFAULT 0"),
+        ("projects", "lead_wakes", "INTEGER NOT NULL DEFAULT 24"),
+        // of a quick chat that is a project's coordinator: that project; 0 for every other task
+        ("tasks", "lead_of", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made
         ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
         // 1 for a turn that only read the work (`access: read` on its step): nothing of it is brought back or

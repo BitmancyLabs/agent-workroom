@@ -26,6 +26,8 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { intakeReplaceAsk } from "../lib/workflows";
 import { SharedFolders } from "../task/Shares";
+import { useNamedAgents } from "./NewTask";
+import { go } from "../lib/route";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -442,6 +444,7 @@ export function ProjectSettingsDialog() {
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
         {project ? <ProjectInstructions key={project.id} p={project} /> : null}
+        {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
             {v.settings.filter((r: any) => r.section === k).map((r: any) => {
@@ -574,6 +577,62 @@ function ProjectInstructions({ p }: { p: any }) {
       <Textarea id="ps-instructions-text" className="min-h-32" rows={6} value={text} placeholder="e.g. This is the shop's website. Keep pages fast on phones. Ask before changing prices." spellCheck
         aria-label="Instructions for every agent on this project" onChange={(e) => { setText(e.target.value); setWhy(""); }} />
       <div className="row"><span className="dim small grow">{`${text.length} of 8000 characters`}</span><button id="ps-instructions-save" type="button" disabled={same} onClick={() => void save()}>Save the instructions</button></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
+  );
+}
+
+// The project's coordinator, as a Claude project has one: an agent with a conversation of its own that starts this
+// project's tasks and steers them. Off until the person turns it on; it wakes on news of the project, never on a timer.
+function ProjectCoordinator({ p, st }: { p: any; st: any }) {
+  const agents = useNamedAgents(String(p.id));
+  const [on, setOn] = useState(p.lead_on === 1);
+  const [agent, setAgent] = useState<string>(p.lead_agent ?? "");
+  const [may, setMay] = useState<string>(p.lead_may === "propose" ? "propose" : "make");
+  const [wakes, setWakes] = useState(String(p.lead_wakes ?? 24));
+  const [why, setWhy] = useState("");
+  const lead = (st?.tasks ?? []).find((t: any) => t.id === p.lead_task && t.lead_of === p.id);
+  const same = on === (p.lead_on === 1) && agent === (p.lead_agent ?? "") && may === (p.lead_may === "propose" ? "propose" : "make")
+    && wakes === String(p.lead_wakes ?? 24);
+  const send = async (body: any, done: string) => {
+    setWhy("");
+    try {
+      const r = await api("POST", `/api/projects/${p.id}/coordinator`, body);
+      toast(typeof r.started === "string" ? `Saved, but its conversation could not start: ${r.started}` : done);
+      await loadState().catch(() => {});
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  const save = () => void send({ on, agent, may, wakes: Number(wakes) },
+    !on ? "Saved: the coordinator is off. Its conversation stays as a quick chat." : p.lead_on === 1 ? "Saved: the coordinator uses this from its next turn."
+      : "Saved: the coordinator is on and looks at where the project stands.");
+  const agentOptions: Option[] = [["", "The project's own agent", "What a task of this project runs when nobody chooses"],
+    ...agents.map((a: any): Option => [a.id, a.name, a.about || "A named agent from the Agents page"])];
+  const mayOptions: Option[] = [["make", "Starts tasks itself", "It makes a task in this project and starts it, at most 3 a turn and 10 open"],
+    ["propose", "Proposes them to you", "Each task it would start waits in Needs you for your Start"]];
+  return (
+    <section className="settings-sec" data-section="coordinator" id="ps-coordinator"><h3 className="text-balance">Coordinator</h3>
+      <p className="dim small">An agent with a conversation of its own that keeps this project moving: it reads where each task stands (in short, not whole conversations), starts tasks, messages their agents, and tells you what needs you. Workroom wakes it when a task it started ends a turn, fails or waits for you, and when any task ends: never on a timer, and not when nothing changed. It cannot answer a permission request, merge, finish or discard a task, or change a workflow, a rule or a setting.</p>
+      <div className="setting" data-key="coordinator.on">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-lead-on">On</label><div className="setting-help">Turned on, its conversation starts and it looks at the project. Turned off, it stops and its conversation stays as a quick chat.</div></div>
+        <div className="setting-control"><Switch id="ps-lead-on" checked={on} onCheckedChange={(v) => { setOn(v); setWhy(""); }} aria-label="Turn the project's coordinator on" /></div>
+      </div>
+      <div className="setting" data-key="coordinator.agent">
+        <div className="setting-text"><div className="setting-label">Runs as</div><div className="setting-help">A named agent of this project's organization, or the project's own agent. A change applies to a new conversation.</div></div>
+        <div className="setting-control"><Choose id="ps-lead-agent" name="ps-lead-agent" label="Runs as" variant="field" value={agentOptions.some(([v]) => v === agent) ? agent : ""} onChange={(v) => { setAgent(v); setWhy(""); }} options={agentOptions} /></div>
+      </div>
+      <div className="setting" data-key="coordinator.may">
+        <div className="setting-text"><div className="setting-label">Work it finds</div><div className="setting-help">Whether it starts tasks itself, inside this project and its budgets, or only proposes them.</div></div>
+        <div className="setting-control"><Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={(v) => { setMay(v); setWhy(""); }} options={mayOptions} /></div>
+      </div>
+      <div className="setting" data-key="coordinator.wakes">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-lead-wakes">News a day</label><div className="setting-help">How often in a day news of the project may start it (1 to 200). Past that, news waits for its next turn.</div></div>
+        <div className="setting-control"><input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => { setWakes(e.target.value); setWhy(""); }} /></div>
+      </div>
+      <div className="row">
+        {lead ? <button id="ps-lead-open" type="button" onClick={() => { hide("project-settings"); go(`task-${lead.id}`); }}>Open its conversation</button> : null}
+        {lead && p.lead_on === 1 ? <button id="ps-lead-new" type="button" onClick={() => void send({ new: true }, "A new conversation started; the old one stays as a quick chat.")}>New conversation</button> : null}
+        <span className="grow" /><button id="ps-lead-save" type="button" disabled={same} onClick={save}>Save the coordinator</button>
+      </div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
   );

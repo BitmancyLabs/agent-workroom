@@ -59,6 +59,7 @@ mod goals;
 mod health;
 mod instructions;
 mod intake;
+mod leads;
 mod links;
 mod mcp;
 mod messages;
@@ -806,6 +807,8 @@ pub struct Engine {
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
+    /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
+    lead_settling: Mutex<HashSet<i64>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.
@@ -925,6 +928,7 @@ impl Engine {
             clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
+            lead_settling: Mutex::new(HashSet::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         engine.rec(
