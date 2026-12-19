@@ -142,6 +142,11 @@ prints it as it is. Another document that names an action names one of these.
 | `proposal.make` | proposed a task: {title} | Workroom |
 | `proposal.accept` | started proposal #{proposal} as a task | Workroom |
 | `proposal.dismiss` | dismissed proposal #{proposal}: {title} | Workroom |
+| `share.ask` | asked to read a folder: {what} | Workroom |
+| `share.allow` | shared {folder} at {at} | Workroom |
+| `share.decline` | said no to sharing: {what} | Workroom |
+| `share.add` | shared {folder} at {at} | Workroom |
+| `share.remove` | stopped sharing {folder} | Workroom |
 | `room.make` | made the team chat {name} | Workroom |
 | `room.say` | wrote to a team chat: {text} | Workroom |
 | `room.stop` | stopped the team chat | Workroom |

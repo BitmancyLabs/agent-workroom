@@ -69,6 +69,12 @@ pick another), and starts it; **Dismiss** drops it. Over the API: `POST /api/pro
 `{"project_id": N}` (optional; `"start": false` makes it without starting it) and `POST /api/proposals/ID/dismiss`.
 Each is decided once.
 
+### A folder to read: `ask_for_folder`
+
+An agent that needs to read a folder its sandbox does not show asks for it; you pick the folder and allow it on a card,
+for the task or the whole project, and it is shown read-only at `/opt/ref/NAME`. Every agent given the server has
+the tool. See [shares.md](shares.md).
+
 An agent reaches no other project this way. A project it names only says where you may want the task: the agent is
 told the same whether you have a project by that name or not, so it learns nothing of your other projects, and the
 task runs as that project's agent, with every check of a task of that project. A proposal from a quick chat names

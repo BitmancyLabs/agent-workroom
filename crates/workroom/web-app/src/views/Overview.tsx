@@ -28,6 +28,7 @@ import { NothingYet } from "@/components/app/nothing-yet";
 import { FolderGit2, ListTodo } from "lucide-react";
 import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
+import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
@@ -165,10 +166,10 @@ function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cl
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
-// the tasks agents proposed, each waiting for Start or Dismiss.
-const heldOf = (st: any): any[] => [...(st?.held_messages ?? []), ...proposalsOf(st)];
+// the tasks agents proposed, each waiting for Start or Dismiss, and the folders agents asked to read.
+const heldOf = (st: any): any[] => [...(st?.held_messages ?? []), ...proposalsOf(st), ...shareAsksOf(st)];
 function HeldCards({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
-  return <><ProposalCards st={st} />{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
+  return <><ShareAskCards st={st} /><ProposalCards st={st} />{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
 }
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 
@@ -377,7 +378,7 @@ export function NeedsView() {
   return (
     <>
       {confirmDialog}
-      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length && !held}>{String(needs.length + held)}</span></h1><p className="dim">Every agent that waits on you, every message between agents held for you, and every task an agent proposed, oldest first.</p></div></div>
+      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length && !held}>{String(needs.length + held)}</span></h1><p className="dim">Every agent that waits on you, every message between agents held for you, every task an agent proposed, and every folder an agent asked to read, oldest first.</p></div></div>
       <div id="needs-list" className="needs-cards column">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
       <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
       <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (

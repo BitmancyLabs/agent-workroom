@@ -163,6 +163,9 @@ impl Engine {
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.shares_note(ctx) {
+            system.push_str(&text);
+        }
         system.push_str(&self.project_notes(ctx));
         add(&["--append-system-prompt", &system]);
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a

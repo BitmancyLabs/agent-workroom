@@ -140,6 +140,11 @@ CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, from_task INTEGER 
   project_id INTEGER NOT NULL, project_named TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'open', task_made INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL,
   decided_ts INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS shares (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, task_id INTEGER NOT NULL DEFAULT 0,
+  scope TEXT NOT NULL DEFAULT 'task', folder TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '',
+  what TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '', guess TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
+  by TEXT NOT NULL, from_turn INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, decided_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS shares_project ON shares (project_id);
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The

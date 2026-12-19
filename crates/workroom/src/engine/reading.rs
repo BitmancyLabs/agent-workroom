@@ -302,6 +302,8 @@ impl Engine {
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
             "proposals": self.open_proposals(),
+            // Folders agents asked to read, waiting for the person to pick and allow, or say no (`shares.rs`).
+            "shares": self.open_shares(),
             // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
             "links": self.state_links(),
             // Requests between goals that are open, or were answered in the last day (`requests.rs`).
