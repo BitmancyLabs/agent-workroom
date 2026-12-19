@@ -4,6 +4,7 @@
     "date": "2026-12-19",
     "title": "Agents can read other tasks' sessions",
     "body": "An agent can look into what another task of its project or goal did: its conversation, record and summary, finished tasks too. It only reads, each read is in the record, and Settings > Agents > Reading other sessions sets how far it reaches.",
+    "open": "",
     "moved": []
   },
   {
