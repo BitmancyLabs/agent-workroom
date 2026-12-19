@@ -12,6 +12,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   bash COMMAND             ask to use Bash, and run it if allowed
   bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
+  cat PATH                 read a file with Read, without asking, as `read` does, and say its first line or why it
+                           could not be read (a folder shared with the task is read so, at /opt/ref/NAME)
   grep PATTERN             search the work copy with Grep, without asking
   quiet                    from here on, say nothing after each step (the real program mostly does not)
   ask QUESTION|A|B         ask the person a question with options A and B
@@ -368,6 +370,16 @@ while True:
                 result_of(tid, open(os.path.join(os.getcwd(), rest)).read()[:2000])
             except OSError as e:
                 result_of(tid, f"could not read: {e}", True)
+        elif verb == "cat":
+            path = os.path.join(os.getcwd(), rest)
+            tid, _, _ = tool("Read", {"file_path": path}, ask=False)
+            try:
+                text = open(path).read()[:2000]
+                result_of(tid, text); last = f"cat {rest}: {(text.splitlines() or [''])[0]}"
+            except OSError as e:
+                result_of(tid, f"could not read: {e}", True); last = f"cat {rest}: could not read: {e.strerror}"
+            if not quiet:
+                say(last)
         elif verb == "grep":
             tid, _, _ = tool("Grep", {"pattern": rest, "path": os.getcwd()}, ask=False)
             r = subprocess.run(["grep", "-rln", "--", rest, "."], capture_output=True, text=True)

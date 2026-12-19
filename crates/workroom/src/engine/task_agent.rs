@@ -151,7 +151,11 @@ impl Engine {
             .filter(|id| !id.is_empty())
             .map(str::to_string)
             .collect();
-        self.with_tools(agent, &tools)
+        let mut agent = self.with_tools(agent, &tools)?;
+        // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
+        let shared = self.shared_binds(task_id, &agent);
+        agent.extra_ro.extend(shared);
+        Ok(agent)
     }
 
     /// An agent as a task with these tools (MCP servers, by their ids) runs it: each tool as the settings file

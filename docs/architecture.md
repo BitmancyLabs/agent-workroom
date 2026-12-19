@@ -311,7 +311,10 @@ any kind's default sign-in or a folder of the home folder that holds keys (a fol
 `~/.cargo/registry`, may be shown), checked again before every turn. Such a bind lands in the sandbox's home folder
 (`/tmp/home`), never in an agent's own folder, which the sandbox lets it write; an agent whose `HOME` is its own folder
 is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`,
-`PLAYWRIGHT_BROWSERS_PATH`), and only for a tool a bind is there for. And Workroom moves work between accounts only
+`PLAYWRIGHT_BROWSERS_PATH`), and only for a tool a bind is there for. A folder the person shares with one task or
+project on the page ([shares.md](shares.md), often in answer to an agent's `ask_for_folder`) is such a bind too, at
+`/opt/ref/NAME`, under the same rules, kept by its real path and left out of a turn when it no longer passes; it is an
+answer of the person's on the record, not a setting, and does not change "Before you start". And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder

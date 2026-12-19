@@ -62,6 +62,7 @@ from flow_warm_turns import warm_turns
 from flow_links import links
 from flow_https import https
 from flow_requests import requests
+from flow_shares import shares
 
 
 def main():
@@ -108,7 +109,7 @@ def main():
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "health", "backups", "live_stream", "base_remote", "past_task",
-         "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns"]
+         "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "shares"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

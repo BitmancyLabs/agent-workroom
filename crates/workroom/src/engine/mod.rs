@@ -80,6 +80,7 @@ mod rooms;
 mod said;
 mod session;
 mod settings_page;
+mod shares;
 mod task_agent;
 use task_agent::*;
 mod tasks;

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
+import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
@@ -391,7 +392,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   const s = timeSpent(v, now).current;
   const who = agentName("author", task.speaker);
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
-  void st;
+
   return (
     <section id="pane-session" className="pane-chat" hidden={hidden}>
       <div id="stream" className="chat" aria-live="polite" ref={box}>
@@ -410,7 +411,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <span className="w-time mono">{spentWords(s)}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}</div>
+      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} /></div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>

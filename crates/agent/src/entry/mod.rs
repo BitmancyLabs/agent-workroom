@@ -411,6 +411,19 @@ impl AgentEntry {
         }
     }
 
+    /// May this folder be shown to the agent read-only, as an `agent.extra_ro` bind may? The same rules: not a
+    /// sign-in, not a private folder of the home folder, not this program's data folder. A folder the person shares
+    /// with one task or project (Workroom's shares) is asked this when it is shared and before each turn.
+    pub fn check_bind(&self, src: &str, data: &Path) -> Result<(), String> {
+        bind_place(
+            src,
+            self.user_home.as_deref(),
+            data,
+            self.login_file.as_deref(),
+            &self.kept,
+        )
+    }
+
     /// The rules on tool folders once more, before a turn: each folder is bound by its path every time the program
     /// starts, and may have gone or changed since this program was started. So may Hermes' install folders, which
     /// are looked through again for files that hold keys ([`crate::hermes::Install::problem_now`]).
