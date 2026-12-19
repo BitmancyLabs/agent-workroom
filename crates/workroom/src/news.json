@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-19-project-instructions",
+    "date": "2026-12-19",
+    "title": "Instructions for a whole project",
+    "body": "A project's settings now start with Instructions: what every agent on the project should know or always do. They reach each agent from its next turn, beside the project's own AGENTS.md or CLAUDE.md.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-19-shared-folders",
     "date": "2026-12-19",
     "title": "Let an agent read another folder",

@@ -57,6 +57,7 @@ mod gate;
 mod git_view;
 mod goals;
 mod health;
+mod instructions;
 mod intake;
 mod links;
 mod mcp;
