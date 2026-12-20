@@ -157,6 +157,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "archive"]) => engine.archive(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
+        ("POST", ["api", "tasks", id, "check-fix"]) => engine.send_check_to_agent(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),
         ("GET", ["api", "record"]) => {
             let task = req.query.get("task").and_then(|t| t.parse().ok());

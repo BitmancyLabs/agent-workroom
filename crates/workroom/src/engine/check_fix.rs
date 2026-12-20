@@ -1,0 +1,545 @@
+//! What follows a failed check: which tests failed, read from its output, and the failure sent back to the agent.
+//!
+//! The project's check (`check.rs`) runs after each turn that committed work. When it fails, the person should not be
+//! the one who carries the output back to the agent. So Workroom sends it itself: the command, how it ended, the
+//! tests it names as failed and the end of what it printed, as a turn of Workroom's own. The agent fixes the work and
+//! ends its turn, and the check runs again on the new commit. It goes on up to the project's number of rounds in a row
+//! (`check_fix`, 2 when it says nothing, 0 for never). A message of the person's starts the count again.
+//!
+//! The tests are found by the words test programs print for a failure: cargo's `test NAME ... FAILED`, pytest's
+//! `FAILED NAME`, Go's `--- FAIL: NAME`, Jest and Vitest's `✕`/`×` and `FAIL FILE`, TAP's `not ok`, RSpec's
+//! `rspec FILE`, and compiler errors (`error[E0425]: ...`, `error: ...`) when no test is named. A program that says
+//! it another way gets no names, and the end of its output still goes to the agent.
+//!
+//! What a check may use besides its files (`check_needs`), each only when the person turns it on: `nested`, sandboxes
+//! of its own (tests that start bubblewrap or a container), and `browsers`, the Playwright browsers of this machine,
+//! read-only. The check still has no network and no sign-in.
+
+use super::*;
+
+/// Rounds in a row Workroom sends a failed check back to the agent when the project says nothing.
+pub(super) const DEFAULT_FIX_ROUNDS: i64 = 2;
+/// The most rounds a project may ask for.
+pub(super) const MAX_FIX_ROUNDS: i64 = 5;
+/// What a project may let its check use, by the word kept in `check_needs`.
+pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
+/// Most tests and errors named.
+const MAX_NAMED: usize = 20;
+/// How much of the end of the check's output the agent is sent.
+const TOLD_OUTPUT: usize = 6000;
+/// The longest name kept of one test.
+const MAX_NAME: usize = 200;
+
+/// What a check's output says failed.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Failures {
+    /// The tests it names as failed, in the order it named them, each once.
+    pub tests: Vec<String>,
+    /// Errors it printed (a compiler's, a panic's message), when it named no test.
+    pub errors: Vec<String>,
+}
+
+fn keep(list: &mut Vec<String>, name: &str) {
+    let name = name.trim();
+    if name.is_empty() || list.len() >= MAX_NAMED || list.iter().any(|n| n == name) {
+        return;
+    }
+    let mut cut = name.len().min(MAX_NAME);
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    list.push(name[..cut].to_string());
+}
+
+/// The name of a failed test on one line of output, in the words of a known test program.
+fn failed_test(line: &str) -> Option<&str> {
+    let t = line.trim_end();
+    let lead = t.trim_start();
+    // cargo test (libtest): `test path::name ... FAILED`
+    if let Some(name) = t
+        .strip_prefix("test ")
+        .and_then(|r| r.strip_suffix(" ... FAILED"))
+    {
+        return Some(name);
+    }
+    // pytest's short summary, and any program that says `FAILED NAME`: `FAILED tests/x.py::test_y - AssertionError`
+    if let Some(rest) = lead.strip_prefix("FAILED ") {
+        return Some(rest.split(" - ").next().unwrap_or(rest));
+    }
+    // go test: `--- FAIL: TestName (0.00s)`
+    if let Some(rest) = lead.strip_prefix("--- FAIL: ") {
+        return Some(rest.split(" (").next().unwrap_or(rest));
+    }
+    // Jest and Vitest: `✕ name (5 ms)`, `× name`; their file lines: `FAIL src/x.test.ts`
+    if let Some(rest) = lead.strip_prefix("✕ ").or_else(|| lead.strip_prefix("× ")) {
+        let rest = match rest.rfind(" (") {
+            Some(i) if rest.ends_with("ms)") => &rest[..i],
+            _ => rest,
+        };
+        return Some(rest);
+    }
+    if let Some(rest) = lead.strip_prefix("FAIL ") {
+        return Some(rest);
+    }
+    // TAP (node --test, prove): `not ok 3 - name`
+    if let Some(rest) = lead.strip_prefix("not ok ") {
+        return rest.split_once(" - ").map(|(_, name)| name);
+    }
+    // RSpec: `rspec ./spec/x_spec.rb:12 # what it says`
+    if let Some(rest) = lead.strip_prefix("rspec ./") {
+        return Some(rest.split(" # ").next().unwrap_or(rest));
+    }
+    None
+}
+
+/// An error line worth naming: a compiler's (`error[E0425]: ...`, `error: ...`), but not the lines a runner adds to
+/// say that something above failed.
+fn error_line(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let is_error = t.starts_with("error: ")
+        || (t.starts_with("error[") && t.contains("]: "))
+        || t.starts_with("SyntaxError: ")
+        || t.starts_with("TypeError: ")
+        || t.starts_with("ModuleNotFoundError: ");
+    let noise = [
+        "error: test failed",
+        "error: could not compile",
+        "error: aborting",
+        "error: Recipe",
+        "error: process didn't exit successfully",
+        "error: 1 target failed",
+        "error: build failed",
+    ];
+    (is_error && !noise.iter().any(|n| t.starts_with(n))).then_some(t)
+}
+
+/// What failed, as the check's output says it.
+pub(super) fn failures(output: &str) -> Failures {
+    let mut found = Failures::default();
+    let mut panicked = false;
+    for line in output.lines() {
+        if let Some(name) = failed_test(line) {
+            keep(&mut found.tests, name);
+            continue;
+        }
+        // A Rust panic says where on its line, and what on the next one.
+        if panicked && !line.trim().is_empty() {
+            keep(&mut found.errors, line);
+            panicked = false;
+            continue;
+        }
+        if line.contains("' panicked at ") || line.contains(") panicked at ") {
+            panicked = true;
+            continue;
+        }
+        if let Some(e) = error_line(line) {
+            keep(&mut found.errors, e);
+        }
+    }
+    found
+}
+
+/// The failures in a few words, for the end of the check's line: `; 2 tests failed: a, b`.
+pub(super) fn failures_words(f: &Failures) -> String {
+    let list = |names: &[String]| {
+        let shown: Vec<&str> = names.iter().take(5).map(String::as_str).collect();
+        let more = names.len().saturating_sub(shown.len());
+        format!(
+            "{}{}",
+            shown.join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        )
+    };
+    match (f.tests.len(), f.errors.first()) {
+        (0, None) => String::new(),
+        (0, Some(first)) => format!("; it says: {}", clip(first, 300)),
+        (1, _) => format!("; 1 test failed: {}", list(&f.tests)),
+        (n, _) => format!("; {n} tests failed: {}", list(&f.tests)),
+    }
+}
+
+/// What the agent is sent for a failed check.
+pub(super) fn fix_prompt(
+    command: &str,
+    why: &str,
+    output: &str,
+    round: i64,
+    rounds: i64,
+) -> String {
+    let f = failures(output);
+    let mut out = format!(
+        "Workroom ran the project's check on your last commit, in a sandbox of its own as it does after each of your \
+         turns, and it failed: `{command}` {why}.\n"
+    );
+    if !f.tests.is_empty() {
+        out.push_str("\nThe tests it names as failed:\n");
+        for t in &f.tests {
+            out.push_str(&format!("- {t}\n"));
+        }
+    }
+    if !f.errors.is_empty() {
+        out.push_str("\nWhat it says went wrong:\n");
+        for e in f.errors.iter().take(5) {
+            out.push_str(&format!("- {e}\n"));
+        }
+    }
+    out.push_str(&format!(
+        "\nThe end of what it printed:\n```\n{}\n```\n\nFix what it shows in the work, then end your turn: Workroom \
+         runs the check again on your next commit and tells you how it went. Do not ask the person to run the check \
+         or the tests for you. If the failure is in something the check's sandbox cannot do (it has no network and \
+         no sign-in), say exactly what and why, and end your turn. (Workroom sends a failed check back by itself \
+         {rounds} times in a row; this is time {round}.)",
+        check::tail(output.trim_end(), TOLD_OUTPUT)
+    ));
+    out
+}
+
+/// A project's rounds: what its row says, [`DEFAULT_FIX_ROUNDS`] when it says nothing.
+pub(super) fn fix_rounds(project: &Value) -> i64 {
+    match project["check_fix"].as_str().map(str::trim) {
+        None | Some("") => DEFAULT_FIX_ROUNDS,
+        Some(n) => n
+            .parse::<i64>()
+            .unwrap_or(DEFAULT_FIX_ROUNDS)
+            .clamp(0, MAX_FIX_ROUNDS),
+    }
+}
+
+/// What a project lets its check use, of [`CHECK_NEEDS`].
+pub(super) fn check_needs(project: &Value) -> Vec<&'static str> {
+    let said = project["check_needs"].as_str().unwrap_or("");
+    CHECK_NEEDS
+        .iter()
+        .copied()
+        .filter(|n| said.split(',').any(|w| w.trim() == *n))
+        .collect()
+}
+
+/// The Playwright browsers of this machine: the folder `PLAYWRIGHT_BROWSERS_PATH` names for Workroom, else
+/// Playwright's own default, when it is a real folder (not a link).
+pub(super) fn playwright_browsers() -> Option<PathBuf> {
+    let named = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute());
+    let default = std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache/ms-playwright"));
+    [named, default]
+        .into_iter()
+        .flatten()
+        .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+}
+
+impl Engine {
+    /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).
+    /// Checked before anything is changed; `None` for what was not sent.
+    pub(super) fn check_extras(body: &Value) -> R<(Option<i64>, Option<String>)> {
+        let rounds = match &body["fix_rounds"] {
+            Value::Null => None,
+            v => match v.as_i64() {
+                Some(n) if (0..=MAX_FIX_ROUNDS).contains(&n) => Some(n),
+                _ => {
+                    return Err(no(
+                        400,
+                        format!("fix_rounds is a number from 0 (never) to {MAX_FIX_ROUNDS}"),
+                    ))
+                }
+            },
+        };
+        let needs = match &body["needs"] {
+            Value::Null => None,
+            Value::Array(list) => {
+                let mut words = Vec::new();
+                for w in list {
+                    match w.as_str() {
+                        Some(w) if CHECK_NEEDS.contains(&w) => {
+                            if !words.contains(&w) {
+                                words.push(w)
+                            }
+                        }
+                        _ => {
+                            return Err(no(
+                                400,
+                                format!("needs lists some of {}", CHECK_NEEDS.join(", ")),
+                            ))
+                        }
+                    }
+                }
+                // Kept in the order of CHECK_NEEDS, so the same choice is the same text.
+                Some(
+                    CHECK_NEEDS
+                        .iter()
+                        .filter(|n| words.contains(n))
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(","),
+                )
+            }
+            _ => return Err(no(400, "needs is a list")),
+        };
+        Ok((rounds, needs))
+    }
+
+    /// Save what [`Engine::check_extras`] read, each only when it changed, and record it.
+    pub(super) fn set_check_extras(
+        &self,
+        project: &Value,
+        (rounds, needs): (Option<i64>, Option<String>),
+    ) -> R<()> {
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        let rounds = rounds
+            .filter(|n| {
+                *n != fix_rounds(project) || project["check_fix"].as_str().unwrap_or("").is_empty()
+            })
+            .map(|n| n.to_string())
+            .filter(|n| project["check_fix"].as_str() != Some(n.as_str()));
+        let needs = needs.filter(|n| project["check_needs"].as_str().unwrap_or("") != n);
+        let recorded = |e: String| {
+            no(
+                500,
+                format!("the change could not be written to the record: {e}"),
+            )
+        };
+        if let Some(rounds) = rounds {
+            self.save_project_word(project_id, "check_fix", &rounds)?;
+            self.rec(
+                "person",
+                "project.check_fix",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "rounds": rounds}),
+            )
+            .map_err(recorded)?;
+        }
+        if let Some(needs) = needs {
+            self.save_project_word(project_id, "check_needs", &needs)?;
+            self.rec(
+                "person",
+                "project.check_needs",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "needs": if needs.is_empty() { "nothing more".to_string() } else { needs.clone() }}),
+            )
+            .map_err(recorded)?;
+        }
+        Ok(())
+    }
+
+    /// One of the project's check columns of this module, written.
+    fn save_project_word(&self, project_id: i64, column: &str, value: &str) -> R<()> {
+        let sql = match column {
+            "check_fix" => "UPDATE projects SET check_fix = ?1 WHERE id = ?2",
+            _ => "UPDATE projects SET check_needs = ?1 WHERE id = ?2",
+        };
+        self.db(|c| db::exec(c, sql, params![value, project_id]))?;
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        Ok(())
+    }
+
+    /// After a check Workroom ran by itself failed: send it to the agent, when the project's rounds allow one more.
+    pub(super) fn after_failed_check(
+        self: &Arc<Self>,
+        task_id: i64,
+        by: &str,
+        (state, why): (&str, &str),
+        command: &str,
+        output: &str,
+    ) {
+        // A check that could not run says nothing of the work, and the person's own ask is theirs to act on.
+        if state != "failed" || by != "workroom" {
+            return;
+        }
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if TaskState::is_closed(&task) {
+            return;
+        }
+        let Ok(project) = self.row("projects", task["project_id"].as_i64().unwrap_or(0)) else {
+            return;
+        };
+        let rounds = fix_rounds(&project);
+        if rounds == 0 {
+            return;
+        }
+        // The person wrote meanwhile, and the agent works on that now: their message goes first.
+        if self.running_session(task_id).ok().flatten().is_some() {
+            return;
+        }
+        let used = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM events WHERE task_id = ?1 AND kind = 'note' \
+                     AND json_valid(data) AND json_extract(data, '$.check_fix') IS NOT NULL \
+                     AND id > COALESCE((SELECT MAX(id) FROM events WHERE task_id = ?1 AND kind = 'prompt' \
+                       AND json_valid(data) AND json_extract(data, '$.by') = 'person'), 0)",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .flatten()
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0);
+        if used >= rounds {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("The check failed again. Workroom sent it back to the agent {} in a row, and stops there: tell the agent what to do next, or press Send it to the agent.", if rounds == 1 { "1 time".to_string() } else { format!("{rounds} times") }),
+                    "check_fix_done": rounds}),
+            );
+            return;
+        }
+        let round = used + 1;
+        let Ok(session) = self.author_session(task_id) else {
+            return;
+        };
+        let prompt = fix_prompt(command, why, output, round, rounds);
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Workroom sent the failed check to the agent to fix ({round} of {rounds} in a row; the project's settings say how many)."),
+                "check_fix": round, "of": rounds, "project": project["id"]}),
+        );
+        if let Err(e) = self.begin_turn(session["id"].as_i64().unwrap_or(0), &prompt, "workroom") {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("The failed check could not be sent to the agent: {}", e.text), "error": true}),
+            );
+        }
+    }
+
+    /// The person asks for the task's last failed check to go to the agent: the same message as Workroom's own, as
+    /// a turn of the person's.
+    pub fn send_check_to_agent(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        let last = self.last_check(task_id);
+        if last["state"].as_str() != Some("failed") {
+            return Err(no(409, "the task's last check did not fail"));
+        }
+        let output = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT output FROM checks WHERE id = ?1",
+                    params![last["id"].as_i64().unwrap_or(0)],
+                )
+            })?
+            .and_then(|r| r["output"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let prompt = fix_prompt(
+            last["command"].as_str().unwrap_or(""),
+            last["why"].as_str().unwrap_or("did not end with 0"),
+            &output,
+            1,
+            1,
+        );
+        let prompt = prompt
+            .rsplit_once(" (Workroom sends a failed check back")
+            .map(|(p, _)| p.to_string())
+            .unwrap_or(prompt);
+        self.prompt_or_queue(task_id, &json!({"text": prompt}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_failed_tests_are_named_as_each_test_program_says_them() {
+        let cargo = "running 3 tests\ntest a::b ... ok\ntest record_actions::tests::the_documents ... FAILED\n\
+                     thread 'x' (1151) panicked at crates/w/src/r.rs:865:9:\ndocs/record.md does not print the list\n\
+                     test result: FAILED. 1 passed; 1 failed\nerror: test failed, to rerun pass `-p workroom`";
+        let f = failures(cargo);
+        assert_eq!(f.tests, ["record_actions::tests::the_documents"]);
+        assert_eq!(f.errors, ["docs/record.md does not print the list"]);
+        assert_eq!(
+            failures_words(&f),
+            "; 1 test failed: record_actions::tests::the_documents"
+        );
+        let pytest = "FAILED tests/test_x.py::test_y - AssertionError: 1 != 2\nFAILED tests/test_x.py::test_z\n";
+        assert_eq!(
+            failures(pytest).tests,
+            ["tests/test_x.py::test_y", "tests/test_x.py::test_z"]
+        );
+        assert_eq!(
+            failures("--- FAIL: TestAdd (0.00s)\nFAIL\n").tests,
+            ["TestAdd"]
+        );
+        assert_eq!(
+            failures("  ✕ adds numbers (5 ms)\n  × works\n FAIL  src/a.test.ts > a\n").tests,
+            ["adds numbers", "works", "src/a.test.ts > a"]
+        );
+        assert_eq!(
+            failures("not ok 3 - it opens\nok 4 - fine\n").tests,
+            ["it opens"]
+        );
+        assert_eq!(
+            failures("rspec ./spec/a_spec.rb:12 # A does B\n").tests,
+            ["spec/a_spec.rb:12"]
+        );
+        // No test named: a compiler's errors, without the runner's own lines.
+        let built =
+            "error[E0425]: cannot find value `x` in this scope\nerror: could not compile `w`\n";
+        let f = failures(built);
+        assert!(f.tests.is_empty());
+        assert_eq!(
+            f.errors,
+            ["error[E0425]: cannot find value `x` in this scope"]
+        );
+        assert_eq!(
+            failures_words(&f),
+            "; it says: error[E0425]: cannot find value `x` in this scope"
+        );
+        assert_eq!(failures("make: *** [test] Error 2\n"), Failures::default());
+        assert_eq!(failures_words(&Failures::default()), "");
+        // Each once, and no more than are kept.
+        let many: String = (0..30)
+            .map(|i| format!("FAILED t{i}\nFAILED t{i}\n"))
+            .collect();
+        let f = failures(&many);
+        assert_eq!(f.tests.len(), MAX_NAMED);
+        assert!(failures_words(&f).starts_with("; 20 tests failed: t0, t1, t2, t3, t4 and 15 more"));
+    }
+
+    #[test]
+    fn the_agent_is_sent_what_failed_and_told_to_fix_it_not_to_ask() {
+        let p = fix_prompt(
+            "make test",
+            "it ended with 2",
+            "FAILED tests/a.py::b - boom\nlast line\n",
+            1,
+            2,
+        );
+        assert!(p.contains("`make test` it ended with 2"));
+        assert!(p.contains("- tests/a.py::b\n"));
+        assert!(p.contains("last line"));
+        assert!(p.contains("Do not ask the person to run the check"));
+        assert!(p.contains("this is time 1"));
+    }
+
+    #[test]
+    fn rounds_and_needs_are_read_with_their_defaults() {
+        assert_eq!(fix_rounds(&json!({})), DEFAULT_FIX_ROUNDS);
+        assert_eq!(fix_rounds(&json!({"check_fix": "0"})), 0);
+        assert_eq!(fix_rounds(&json!({"check_fix": "9"})), MAX_FIX_ROUNDS);
+        assert_eq!(
+            check_needs(&json!({"check_needs": "browsers,nested"})),
+            ["nested", "browsers"]
+        );
+        assert!(check_needs(&json!({"check_needs": "docker"})).is_empty());
+        assert!(Engine::check_extras(&json!({"fix_rounds": 6})).is_err());
+        assert!(Engine::check_extras(&json!({"needs": ["docker"]})).is_err());
+        assert_eq!(
+            Engine::check_extras(
+                &json!({"fix_rounds": 0, "needs": ["browsers", "nested", "nested"]})
+            )
+            .unwrap(),
+            (Some(0), Some("nested,browsers".to_string()))
+        );
+    }
+}

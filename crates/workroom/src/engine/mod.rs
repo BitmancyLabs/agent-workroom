@@ -51,6 +51,7 @@ mod base_remote;
 mod budgets;
 mod chats;
 mod check;
+mod check_fix;
 mod composer;
 mod copilot_login;
 mod examples;

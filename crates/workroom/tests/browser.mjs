@@ -39,9 +39,26 @@ const SETTLED = (ms) => `new Promise((done) => {
   frame();
 })`;
 
-// The Chromium or Chrome on the PATH, as a whole path, or undefined. Every check that drives a browser looks in this order.
-export const browser = () => ["chromium-browser", "chromium", "google-chrome"]
-  .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f))).find(Boolean);
+// The Chromium or Chrome on the PATH, as a whole path, else a Chromium that Playwright installed (in
+// PLAYWRIGHT_BROWSERS_PATH, or its default folder), or undefined. Every check that drives a browser looks in this order.
+// A browser in a sandbox, such as Workroom's check with "It uses a browser", is Playwright's: a snap's cannot start there.
+// PLAYWRIGHT_BROWSERS_PATH set says which: Playwright's is looked for first then.
+export const browser = () => (process.env.PLAYWRIGHT_BROWSERS_PATH ? playwrightChromium() : undefined)
+  ?? ["chromium-browser", "chromium", "google-chrome"]
+    .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f) && !fs.realpathSync(f).endsWith("/snap"))).find(Boolean)
+  ?? playwrightChromium();
+
+function playwrightChromium() {
+  const top = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(process.env.HOME ?? "/nonexistent", ".cache/ms-playwright");
+  let names = [];
+  try { names = fs.readdirSync(top).filter((n) => /^chromium-\d+$/.test(n)).sort().reverse(); } catch { return undefined; }
+  for (const n of names) {
+    let inner = [];
+    try { inner = fs.readdirSync(path.join(top, n)).filter((d) => d.startsWith("chrome-linux")); } catch { continue; }
+    for (const d of inner) { const f = path.join(top, n, d, "chrome"); if (fs.existsSync(f)) return f; }
+  }
+  return undefined;
+}
 
 // A browser that has not started in 20 s is started once more, with a new profile: on a busy machine (checks run side by
 // side) the first start now and then never gets as far as listening. `args` are more of the browser's own switches (a

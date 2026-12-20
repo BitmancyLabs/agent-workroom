@@ -254,6 +254,8 @@ impl Engine {
                 ))
             }
         };
+        // How often a failed check goes back to the agent, and what the check may use, when they are sent.
+        let extras = Self::check_extras(body)?;
         // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
         let when = match &body["when"] {
             Value::Null => None,
@@ -340,6 +342,7 @@ impl Engine {
             })?;
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
+        self.set_check_extras(&project, extras)?;
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
         }
@@ -453,7 +456,7 @@ impl Engine {
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
-    fn check_once(&self, task_id: i64, by: &str) {
+    fn check_once(self: &Arc<Self>, task_id: i64, by: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -511,13 +514,16 @@ impl Engine {
             json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
+        let failed = check_fix::failures(&output);
         self.emit(
             task_id,
             0,
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000)}),
+                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by,
+                   "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
+        self.after_failed_check(task_id, by, (end.state, &end.why), &command, &output);
     }
 
     /// Run the project's check on `head` of the task whose worktree is `repo`: lay the commit out
@@ -535,6 +541,7 @@ impl Engine {
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
         let prepare = project["check_prepare"].as_str().unwrap_or("");
         let command = project["check_command"].as_str().unwrap_or("");
+        let needs = check_fix::check_needs(project);
         // The check runs on the commit, not on the worktree: see `check_copy`.
         let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
             Err(e) => CheckEnd {
@@ -551,7 +558,7 @@ impl Engine {
                     &agent,
                     &copy,
                     (repo, head),
-                    (prepare, command),
+                    (prepare, command, &needs),
                 );
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
@@ -582,7 +589,7 @@ impl Engine {
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
-        (prepare, command): (&str, &str),
+        (prepare, command, needs): (&str, &str, &[&str]),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
@@ -618,13 +625,30 @@ impl Engine {
         if let Some(path) = agent.fenced_path() {
             start.env.insert("PATH".into(), path);
         }
+        // What the person let the check use besides its files (`check_fix.rs`): sandboxes of its own, and the
+        // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
+        start.nested = needs.contains(&"nested");
+        if needs.contains(&"browsers") {
+            if let Some(browsers) = check_fix::playwright_browsers() {
+                let b = browsers.to_string_lossy().into_owned();
+                start.ro_binds.push((b.clone(), b.clone()));
+                start.env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b);
+            }
+            if std::fs::symlink_metadata("/etc/fonts").is_ok_and(|m| m.is_dir()) {
+                start
+                    .ro_binds
+                    .push(("/etc/fonts".into(), "/etc/fonts".into()));
+            }
+        }
+        // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
+        let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
-                tasks_max: 512,
+                memory_max: if heavy { "8G" } else { "4G" }.to_string(),
+                tasks_max: if heavy { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
         }
@@ -759,7 +783,8 @@ impl Engine {
             Outcome::Program(code) => CheckEnd {
                 state: "failed",
                 why: format!(
-                    "it ended with {code}{}",
+                    "it ended with {code}{}{}",
+                    check_fix::failures_words(&check_fix::failures(&output)),
                     offline_hint(&output).unwrap_or_default()
                 ),
                 exit_code: Some(code),
