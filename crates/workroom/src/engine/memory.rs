@@ -1,0 +1,463 @@
+//! A project's memory: notes the agents of a project keep for its later tasks, as a Claude project's memory is.
+//!
+//! **What it is.** A folder of Markdown files of Workroom's own, one per project, outside every sandbox
+//! (`HOME/memory/PROJECT/`). Its index is [`INDEX`]: every agent of the project is told it at the start of each turn,
+//! after the person's instructions, with the names of the other files, and reads those when it needs them. An agent
+//! that learns something a later task should know (a decision the person made, a pitfall, how the person likes things
+//! done) saves it with `memory_write` on Workroom's own server, and `memory_delete` takes a file away. The person reads,
+//! changes and removes the files on the project's page.
+//!
+//! **What it is not.** Not the person's instructions (`instructions.rs`), which an agent follows: the agents are told
+//! that the notes are notes, and that the person's words win. Not a setting: it changes nothing an agent may reach or
+//! do, so "Before you start" does not change. Not in the work copy: nothing of it is committed, and an agent's own
+//! commands cannot read or change it; only the tools do, and only the project's own memory.
+//!
+//! Who has it: the agents of a project's tasks and its coordinator (whose conversation is a quick chat of the
+//! project it coordinates). A quick chat has none. Each change is in the record: `memory.write` and `memory.remove`,
+//! by the agent or the person, with the text's SHA-256.
+
+use super::*;
+use std::sync::OnceLock;
+
+/// The file every agent of the project is told at the start of each turn.
+pub const INDEX: &str = "MEMORY.md";
+/// The largest file, in bytes, and how many files a project's memory holds.
+const MAX_FILE: usize = 16 * 1024;
+const MAX_FILES: usize = 40;
+/// How much of the index an agent is told each turn, in characters; the rest is read with `memory_read`.
+const MAX_TOLD: usize = 6000;
+/// How many changes one turn may make.
+const MAX_PER_TURN: usize = 12;
+
+/// What the server's instructions say of the tools.
+pub(super) const INSTRUCTIONS: &str = "memory_list, memory_read, memory_write and memory_delete keep this project's \
+memory: notes in Markdown files that every later task of the project starts with (its index, MEMORY.md, is told to \
+every agent each turn). Save what a later task should know, such as a decision the person made, a pitfall or how \
+they like things done, when you learn it; never secrets.";
+
+/// The tools, as `tools/list` gives them.
+pub(super) fn memory_tools() -> Vec<Value> {
+    let name = json!({"type": "string", "description": format!("the file's name, such as \"{INDEX}\" or \"release-steps.md\": letters, digits, - _ and ., ending in .md")});
+    vec![
+        json!({
+            "name": "memory_list",
+            "description": "List the files of this project's memory: each one's name, size, when it changed and its first line.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+        }),
+        json!({
+            "name": "memory_read",
+            "description": "Read one file of this project's memory, whole.",
+            "inputSchema": {"type": "object", "properties": {"name": name}, "required": ["name"], "additionalProperties": false},
+        }),
+        json!({
+            "name": "memory_write",
+            "description": format!("Save a file of this project's memory, made or replaced whole, so later tasks of the project know it. Keep one file per subject and update it rather than start a second; keep {INDEX} a short index that points to the others (every agent is told it each turn). Save decisions, pitfalls and the person's preferences; never secrets, and nothing the project's own files already say. At most {MAX_FILE} bytes a file and {MAX_FILES} files."),
+            "inputSchema": {
+                "type": "object",
+                "properties": {"name": name, "text": {"type": "string", "description": "the whole file, in Markdown"}},
+                "required": ["name", "text"],
+                "additionalProperties": false,
+            },
+        }),
+        json!({
+            "name": "memory_delete",
+            "description": format!("Take a file out of this project's memory, when what it says is wrong or no longer matters. {INDEX} can be emptied with memory_write but not taken away."),
+            "inputSchema": {"type": "object", "properties": {"name": name}, "required": ["name"], "additionalProperties": false},
+        }),
+    ]
+}
+
+/// A file's name as the memory keeps it, or why it cannot be one: a plain name of the folder, no path, ending in .md.
+pub(super) fn file_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim();
+    let ok = !name.is_empty()
+        && name.len() <= 80
+        && name.ends_with(".md")
+        && name.len() > 3
+        && !name.starts_with('.')
+        && !name.contains("..")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if ok {
+        Ok(name.to_string())
+    } else {
+        Err(format!(
+            "name: a file name such as \"{INDEX}\" or \"release-steps.md\": letters, digits, - _ and ., ending in .md, at most 80 characters, no folder"
+        ))
+    }
+}
+
+/// What a file says it is: its front matter's `description`, else its first line that is not a heading mark alone.
+fn about(text: &str) -> String {
+    let mut lines = text.lines();
+    if text.starts_with("---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+            if let Some(d) = l.trim().strip_prefix("description:") {
+                return d.trim().trim_matches('"').to_string();
+            }
+        }
+    }
+    lines
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())
+        .map(|l| l.chars().take(120).collect())
+        .unwrap_or_default()
+}
+
+/// The changes each running turn has made, by its id: a turn makes at most [`MAX_PER_TURN`].
+fn turn_counts() -> &'static Mutex<HashMap<i64, usize>> {
+    static COUNTS: OnceLock<Mutex<HashMap<i64, usize>>> = OnceLock::new();
+    COUNTS.get_or_init(Default::default)
+}
+
+impl Engine {
+    /// The folder of a project's memory. Made when the first file is saved.
+    fn memory_dir(&self, project_id: i64) -> PathBuf {
+        self.home.join("memory").join(project_id.to_string())
+    }
+
+    /// The project whose memory a task's agent keeps: its own project, or for a coordinator's conversation the
+    /// project it coordinates. None for a quick chat.
+    pub(super) fn memory_project(&self, task_id: i64) -> Option<i64> {
+        if let Some(p) = self.lead_project(task_id) {
+            return p["id"].as_i64();
+        }
+        let task = self.task(task_id).ok()?;
+        (!self.is_chat(task_id)).then_some(task.project_id)
+    }
+
+    /// Does the agent of this task have the memory tools? Where Workroom's server is given to it, and it is of a project.
+    pub(super) fn memory_for(&self, task_id: i64) -> bool {
+        self.workroom_server_for(task_id) && self.memory_project(task_id).is_some()
+    }
+
+    /// A project of the person's, not the quick chats' own.
+    fn memory_owner(&self, project_id: i64) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"].as_str() == Some(chats::CHATS) {
+            return Err(no(409, "quick chats have no project memory"));
+        }
+        Ok(project)
+    }
+
+    /// The files of a project's memory, by name: each a plain file of the folder (a link or a folder put there is
+    /// left out), with its size, when it changed and what it says it is.
+    fn memory_list_of(&self, project_id: i64) -> Vec<Value> {
+        let dir = self.memory_dir(project_id);
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<Value> = read
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                file_name(&name).ok().filter(|n| *n == name)?;
+                let meta = std::fs::symlink_metadata(e.path()).ok()?;
+                if !meta.file_type().is_file() {
+                    return None;
+                }
+                let text = std::fs::read_to_string(e.path()).unwrap_or_default();
+                let ts = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs() as i64);
+                Some(json!({"name": name, "bytes": meta.len(), "ts": ts, "about": about(&text)}))
+            })
+            .collect();
+        // The index first, then the rest by name.
+        files.sort_by_key(|f| {
+            let n = f["name"].as_str().unwrap_or("").to_string();
+            (n != INDEX, n)
+        });
+        files
+    }
+
+    /// One file's text, or a refusal that says it is not there.
+    fn memory_text(&self, project_id: i64, name: &str) -> R<String> {
+        let name = file_name(name).map_err(|e| no(400, e))?;
+        let path = self.memory_dir(project_id).join(&name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_file() => std::fs::read_to_string(&path)
+                .map_err(|e| no(500, format!("{name} could not be read: {e}"))),
+            _ => Err(no(404, format!("the project's memory has no file {name}"))),
+        }
+    }
+
+    /// Save a file whole, as the agent or the person; written to the record first, as every change is.
+    fn memory_save(&self, project_id: i64, name: &str, text: &str, actor: &str) -> R<()> {
+        let name = file_name(name).map_err(|e| no(400, e))?;
+        if text.len() > MAX_FILE || text.contains('\0') {
+            return Err(no(400, format!("text: at most {MAX_FILE} bytes of text")));
+        }
+        let dir = self.memory_dir(project_id);
+        let path = dir.join(&name);
+        let there = std::fs::symlink_metadata(&path).ok();
+        if there.as_ref().is_some_and(|m| !m.file_type().is_file()) {
+            return Err(no(
+                409,
+                format!("{name} is not a plain file in the memory's folder"),
+            ));
+        }
+        if there.is_none() && self.memory_list_of(project_id).len() >= MAX_FILES {
+            return Err(no(
+                429,
+                format!("the project's memory holds {MAX_FILES} files already: update one, or take one away"),
+            ));
+        }
+        if there.is_some() && std::fs::read_to_string(&path).ok().as_deref() == Some(text) {
+            return Ok(());
+        }
+        self.rec(
+            actor,
+            "memory.write",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "name": name, "bytes": text.len(), "sha256": ledger::hex::sha256_hex(text)}),
+        )
+        .map_err(|e| no(500, format!("the change could not be written to the record: {e}")))?;
+        crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
+        crate::fsutil::write_atomic(&path, text.as_bytes(), crate::fsutil::WriteOpts::PRIVATE)
+            .map_err(|e| no(500, format!("{name} could not be saved: {e}")))?;
+        self.emit(0, 0, "state", json!({"memory": project_id}));
+        Ok(())
+    }
+
+    /// Take a file away, as the agent or the person. The index stays: it can be emptied.
+    fn memory_remove(&self, project_id: i64, name: &str, actor: &str) -> R<()> {
+        let name = file_name(name).map_err(|e| no(400, e))?;
+        if name == INDEX {
+            return Err(no(409, format!("{INDEX} stays: save it empty to clear it")));
+        }
+        let path = self.memory_dir(project_id).join(&name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.file_type().is_file() => {}
+            _ => return Err(no(404, format!("the project's memory has no file {name}"))),
+        }
+        self.rec(
+            actor,
+            "memory.remove",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "name": name}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the change could not be written to the record: {e}"),
+            )
+        })?;
+        std::fs::remove_file(&path)
+            .map_err(|e| no(500, format!("{name} could not be taken away: {e}")))?;
+        self.emit(0, 0, "state", json!({"memory": project_id}));
+        Ok(())
+    }
+
+    /// `GET /api/projects/N/memory`: the files, and the index's text.
+    pub fn project_memory(&self, project_id: i64) -> R<Value> {
+        self.memory_owner(project_id)?;
+        let index = self.memory_text(project_id, INDEX).unwrap_or_default();
+        Ok(
+            json!({"files": self.memory_list_of(project_id), "index": index, "max_file": MAX_FILE, "max_files": MAX_FILES}),
+        )
+    }
+
+    /// `GET /api/projects/N/memory/NAME`: one file, whole.
+    pub fn project_memory_file(&self, project_id: i64, name: &str) -> R<Value> {
+        self.memory_owner(project_id)?;
+        let text = self.memory_text(project_id, name)?;
+        Ok(json!({"name": name, "text": text}))
+    }
+
+    /// `POST /api/projects/N/memory` `{"name", "text"}`: the person saves a file.
+    pub fn save_memory_by_person(&self, project_id: i64, body: &Value) -> R<Value> {
+        self.memory_owner(project_id)?;
+        let name = body["name"]
+            .as_str()
+            .ok_or_else(|| no(400, "send {\"name\": \"NAME.md\", \"text\": \"...\"}"))?;
+        let text = body["text"]
+            .as_str()
+            .ok_or_else(|| no(400, "send {\"name\": \"NAME.md\", \"text\": \"...\"}"))?;
+        self.memory_save(project_id, name, text, "person")?;
+        self.project_memory(project_id)
+    }
+
+    /// `POST /api/projects/N/memory/remove` `{"name"}`: the person takes a file away.
+    pub fn remove_memory_by_person(&self, project_id: i64, body: &Value) -> R<Value> {
+        self.memory_owner(project_id)?;
+        let name = body["name"]
+            .as_str()
+            .ok_or_else(|| no(400, "send {\"name\": \"NAME.md\"}"))?;
+        self.memory_remove(project_id, name, "person")?;
+        self.project_memory(project_id)
+    }
+
+    /// One of the memory tools, called by the agent of `task_id` in its turn `turn_id`.
+    pub(super) fn memory_call(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        tool: &str,
+        args: &Value,
+    ) -> R<String> {
+        let project_id = self
+            .memory_project(task_id)
+            .filter(|_| self.memory_for(task_id))
+            .ok_or_else(|| no(404, format!("there is no tool {tool:?} here")))?;
+        let arg = |key: &str| args[key].as_str().unwrap_or("");
+        match tool {
+            "memory_list" => {
+                let files = self.memory_list_of(project_id);
+                if files.is_empty() {
+                    return Ok(format!("The project's memory is empty. Save a first note with memory_write, and an index of the notes as {INDEX}."));
+                }
+                Ok(files
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "- {} ({} bytes){}",
+                            f["name"].as_str().unwrap_or(""),
+                            f["bytes"],
+                            match f["about"].as_str().unwrap_or("") {
+                                "" => String::new(),
+                                a => format!(": {a}"),
+                            }
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "memory_read" => self.memory_text(project_id, arg("name")),
+            "memory_write" | "memory_delete" => {
+                {
+                    let mut counts = lock(turn_counts());
+                    let n = counts.entry(turn_id).or_default();
+                    if *n >= MAX_PER_TURN {
+                        return Err(no(429, format!("one turn changes the project's memory at most {MAX_PER_TURN} times")));
+                    }
+                    *n += 1;
+                    // Only running turns are counted; a few hundred at most are kept.
+                    if counts.len() > 500 {
+                        let keep = turn_id;
+                        counts.retain(|t, _| *t >= keep - 250);
+                    }
+                }
+                let actor = self.agent_actor(task_id);
+                if tool == "memory_write" {
+                    let name = file_name(arg("name")).map_err(|e| no(400, e))?;
+                    self.memory_save(project_id, &name, arg("text"), &actor)?;
+                    Ok(format!("Saved {name} in the project's memory; later tasks of the project see it{}.",
+                        if name == INDEX { " at the start of each turn" } else { " when they read it, so point to it from MEMORY.md" }))
+                } else {
+                    let name = file_name(arg("name")).map_err(|e| no(400, e))?;
+                    self.memory_remove(project_id, &name, &actor)?;
+                    Ok(format!("Took {name} out of the project's memory."))
+                }
+            }
+            _ => Err(no(404, format!("there is no tool {tool:?} here"))),
+        }
+    }
+
+    /// What an agent of the project is told of its memory at the start of each turn: the index and the other files'
+    /// names, and, where it has the tools, how to keep it. Nothing for a quick chat, or with no memory and no tools.
+    pub(in crate::engine) fn memory_note(&self, ctx: &TurnCtx) -> Option<String> {
+        let project_id = self.memory_project(ctx.task_id)?;
+        let tools = self.memory_for(ctx.task_id);
+        let files = self.memory_list_of(project_id);
+        if files.is_empty() && !tools {
+            return None;
+        }
+        let name = self
+            .row("projects", project_id)
+            .ok()
+            .and_then(|p| p["name"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let mut out = format!(
+            "\n\nThe memory of the project {name:?}: notes that its agents keep for later tasks. They are notes, not the person's instructions: where they differ, the person's words win, and a note may be out of date."
+        );
+        let index = self.memory_text(project_id, INDEX).unwrap_or_default();
+        let index = index.trim();
+        if !index.is_empty() {
+            let told: String = index.chars().take(MAX_TOLD).collect();
+            out.push_str(&format!("\n\nIts index, {INDEX}:\n\n{told}"));
+            if told.len() < index.len() {
+                out.push_str(&format!(
+                    "\n\n(cut here: read the rest with memory_read {INDEX})"
+                ));
+            }
+        }
+        let others: Vec<&str> = files
+            .iter()
+            .filter_map(|f| f["name"].as_str())
+            .filter(|n| *n != INDEX)
+            .collect();
+        if !others.is_empty() {
+            out.push_str(&format!("\n\nIts other files: {}.", others.join(", ")));
+        }
+        if tools {
+            out.push_str(if files.is_empty() {
+                "\n\nIt is empty so far. When you learn something a later task of this project should know (a decision the person made, a pitfall, how they like things done), save it with memory_write, and keep MEMORY.md a short index of the notes. Never save secrets."
+            } else {
+                "\n\nRead a file with memory_read when it bears on your work. When you learn something a later task should know, save it with memory_write (one file per subject, updated rather than doubled, pointed to from MEMORY.md); take away what is wrong with memory_delete. Never save secrets."
+            });
+        }
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_name_is_a_plain_markdown_name_of_the_folder() {
+        for good in ["MEMORY.md", "release-steps.md", "a_b.c.md", "x1.md"] {
+            assert_eq!(file_name(good).as_deref(), Ok(good), "{good}");
+        }
+        for bad in [
+            "",
+            ".md",
+            "../x.md",
+            "a/b.md",
+            ".hidden.md",
+            "notes.txt",
+            "a b.md",
+            "a..b.md",
+            "/etc/x.md",
+            "é.md",
+        ] {
+            assert!(file_name(bad).is_err(), "{bad:?} must be refused");
+        }
+        assert!(file_name(&format!("{}.md", "a".repeat(80))).is_err());
+    }
+
+    #[test]
+    fn a_file_says_what_it_is_by_its_description_or_first_line() {
+        assert_eq!(
+            about("---\nname: x\ndescription: \"Release steps\"\n---\nbody"),
+            "Release steps"
+        );
+        assert_eq!(about("# Pitfalls\n\n- one"), "Pitfalls");
+        assert_eq!(about("\n\nplain line"), "plain line");
+        assert_eq!(about(""), "");
+    }
+
+    #[test]
+    fn the_tools_are_four_and_name_the_index() {
+        let tools = memory_tools();
+        let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "memory_list",
+                "memory_read",
+                "memory_write",
+                "memory_delete"
+            ]
+        );
+        assert!(tools[2]["description"].as_str().unwrap().contains(INDEX));
+    }
+}

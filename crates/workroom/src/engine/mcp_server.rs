@@ -12,6 +12,7 @@
 //! - `proposals`: `propose_task`
 //! - `shares`: `ask_for_folder`
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
+//! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 
 use super::*;
 use proxy::{LocalAnswer, LocalRequest};
@@ -50,7 +51,13 @@ fn answer_json(status: u16, v: &Value) -> LocalAnswer {
 }
 
 /// The server's `initialize` instructions, assembled from the tool groups this task's agent has.
-fn instructions_for(messaging: bool, reading: bool, asks: bool, lead: bool) -> String {
+fn instructions_for(
+    messaging: bool,
+    reading: bool,
+    asks: bool,
+    lead: bool,
+    memory: bool,
+) -> String {
     let mut out = Vec::new();
     if messaging {
         out.push(messages::INSTRUCTIONS);
@@ -63,6 +70,9 @@ fn instructions_for(messaging: bool, reading: bool, asks: bool, lead: bool) -> S
     }
     if lead {
         out.push(leads::INSTRUCTIONS);
+    }
+    if memory {
+        out.push(memory::INSTRUCTIONS);
     }
     out.push(PROPOSE_INSTRUCTIONS);
     out.push(shares::SHARE_INSTRUCTIONS);
@@ -172,6 +182,9 @@ impl Engine {
             if let Some(p) = self.lead_project(task_id) {
                 l.extend(leads::lead_tools(p["lead_may"] != "propose"));
             }
+            if self.memory_for(task_id) {
+                l.extend(memory::memory_tools());
+            }
         }
         json!({"tools": list})
     }
@@ -216,6 +229,15 @@ impl Engine {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.lead_call(task_id, turn_id, name, args));
+                match done {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "memory_list" | "memory_read" | "memory_write" | "memory_delete" => {
+                let done = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.memory_call(task_id, turn_id, name, args));
                 match done {
                     Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
@@ -281,6 +303,7 @@ impl Engine {
             self.reading_for(task_id),
             self.asks_here(task_id),
             self.lead_project(task_id).is_some(),
+            self.memory_for(task_id),
         )
     }
 }
@@ -291,15 +314,17 @@ mod tests {
 
     #[test]
     fn instructions_include_only_enabled_tool_groups_including_coordinator() {
-        let plain = instructions_for(true, false, false, false);
+        let plain = instructions_for(true, false, false, false, false);
         assert!(plain.contains("list_peers"));
         assert!(!plain.contains("read_session"));
         assert!(!plain.contains("ask_user"));
         assert!(!plain.contains("project_status"));
         assert!(plain.contains("propose_task"));
         assert!(plain.contains("ask_for_folder"));
+        assert!(!plain.contains("memory_write"));
+        assert!(instructions_for(true, false, false, false, true).contains("memory_write"));
 
-        let lead = instructions_for(true, false, true, true);
+        let lead = instructions_for(true, false, true, true, false);
         assert!(lead.contains("project_status"));
         assert!(lead.contains("task_summary"));
         assert!(lead.contains("start_task"));

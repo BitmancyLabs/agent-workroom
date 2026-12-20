@@ -20,6 +20,16 @@ In the project's settings, **Coordinator**:
 **New conversation** starts it afresh; the old one stays as a quick chat. Its conversation is listed as
 **Coordinator** at the top of its project in the side column, not among the quick chats.
 
+## The project's page
+
+A project's name in the side column (or in the jump box) opens its page. Its box starts a task of the project with
+what the project's settings run; with the coordinator on, what you write there goes to the coordinator instead and
+its conversation opens. Under the box are the project's tasks, grouped by where they stand: **Waiting on you**
+(asks you, waits for your next message, or its last turn failed), **Ready to finish**, **Working**, **Not started**,
+**Idle** and **Finished**. Beside them: the coordinator, the instructions, the shared folders and the check, each with
+the way to the part of the project's settings that changes it. A coordinator's conversation lists its project's open
+tasks in its details, as the page does.
+
 ## What it can do
 
 Beside the tools every agent on Workroom's server has ([messages.md](messages.md)):

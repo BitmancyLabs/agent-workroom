@@ -64,6 +64,7 @@ mod leads;
 mod links;
 mod mcp;
 mod mcp_server;
+mod memory;
 mod messages;
 mod news;
 mod notices;

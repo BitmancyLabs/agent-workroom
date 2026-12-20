@@ -312,7 +312,10 @@ type Item = { task?: Task; cmd?: Cmd };
 function jumpResults(st: any, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
   const tasks = matchTasks(st, raw, projectName, true).slice(0, q ? 8 : 6);
-  const cmds = commands(st).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)));
+  // Typed words find a project too, by its name: its own page opens.
+  const projects: Cmd[] = !q ? [] : (st?.projects ?? []).filter((p: any) => p.id !== st?.chats_project && p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const cmds = [...projects, ...commands(st).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))];
   return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
 }
 function Jump({ st, projectName }: { st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -499,6 +502,9 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   // A project's coordinator talks in a quick chat of its own: that one is listed under its project, not here.
   const chats = tasks.filter((t) => t.chat && !t.room && !t.lead_of).slice(0, 8);
   const close = () => setOpenMobile(false);
+  // The project whose own page is open, to mark it in the list.
+  const route = useRoute();
+  const projectOpen = view === "project" ? Number(route.path[0] ?? 0) : 0;
   return (
     <Sidebar id="side" aria-label="Workroom" className="border-r-0">
       <div className="kit flex h-full min-h-0 flex-col">
@@ -558,8 +564,13 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             <div id="projects" className="flex flex-col gap-2">
               {!st ? null : projects.length ? projects.map((p) => (
                 <div className="project" data-project={p.id} key={p.id}>
-                  <div className="pname group/p flex items-center gap-2 px-2 py-1 text-[13px] font-semibold" title={p.path}>
-                    <FolderGit2 className="size-4 text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
+                  <div className={cn("pname group/p flex items-center gap-1 rounded-md pr-1 text-[13px] font-semibold", projectOpen === p.id && "bg-sidebar-accent text-sidebar-accent-foreground")}>
+                    {/* The project's name opens its own page: its tasks by where they stand, its box, what every task starts with. */}
+                    <button type="button" className="project-open wb-press flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      title={`${p.name}: its page (${p.path})`} aria-current={projectOpen === p.id ? "page" : undefined} data-project={p.id}
+                      onClick={() => { logAction("nav.project", { id: p.id }); close(); go(place("project", [String(p.id)])); }}>
+                      <FolderGit2 className="size-4 flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
+                    </button>
                     <button className="add grid size-6 place-items-center rounded-md text-muted-foreground opacity-60 transition-opacity duration-(--wb-dur-micro) hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" type="button"
                       title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => { close(); newTask(p.id); }}><Plus className="size-3.5" /></button>
                   </div>
