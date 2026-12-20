@@ -26,9 +26,15 @@ def ran_as(view):
     return found
 
 
+# Seconds each minute of agent.warm_minutes lasts in this part's Workroom: long enough that a program is still kept
+# between two turns sent one after the other under load.
+MINUTE = 15
+
+
 def warm_turns(base, others):
     """agent.warm_minutes: an agent's program kept ready between turns, held still, for the next turn in the same task;
-    ended when what it was started with changes, when the task is finished, and after the minutes set."""
+    ended when what it was started with changes, when the task is finished, and after the minutes set. Each of the
+    minutes is MINUTE seconds here (WORKROOM_TEST_MINUTE_SECS, debug builds only)."""
     def part(fn):
         try:
             fn()
@@ -36,7 +42,7 @@ def warm_turns(base, others):
             check(False, f"a part of the warm-turn checks could not run to its end: {fn.__doc__}", f"{type(e).__name__}: {str(e)[:300]}")
 
     home, repo, cfg = base / "h-warm", new_repo(base / "repo-warm"), base / "warm-settings" / "config.toml"
-    h = Workroom(home, {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+    h = Workroom(home, {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MINUTE_SECS": str(MINUTE)}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
     def mine():
@@ -110,7 +116,7 @@ def warm_turns(base, others):
         t = h.new_task(project, "pid", title="Left", start=True)
         h.wait(t, idle)
         check(len(mine()) == 1, "kept after its turn", str(mine()))
-        gone = until(lambda: not mine(), "the unused program to be ended", 100, every=1)
+        gone = until(lambda: not mine(), "the unused program to be ended", MINUTE * 3, every=1)
         check(gone, "after the minutes set unused, it is ended")
         h.prompt(t, "pid")
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)

@@ -186,10 +186,12 @@ try {
   ok(sent[1]?.by === "person" && sent[1]?.text === "About the request I said no to (echo first): hold on, I am updating the project",
     "the words with the no went to the agent as the person's next message, naming the request", JSON.stringify(sent[1]));
   await b.until("[...document.querySelectorAll('.event')].some((e) => /stopped after you said no/.test(e.textContent))", "the line that says the agent stopped on the no", 10000);
-  const conv = await b.evaluate("document.querySelector('#pane-conversation, .conversation, main')?.textContent ?? document.body.textContent");
-  ok(!/The turn failed/.test(conv) && (await b.evaluate("document.querySelectorAll('.step[data-state=stopped]').length")) === 2
-    && (await b.evaluate("document.querySelectorAll('.step[data-state=failed]').length")) === 0,
-    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", conv.slice(0, 800));
+  // The task's own conversation only (#stream): the page's other views stay in the page, hidden, and the Overview's
+  // text names the failed turns of this file's earlier tasks, which once made this check fail by chance.
+  const stoppedRight = "!/The turn failed/.test(document.querySelector('#stream')?.textContent ?? 'The turn failed') && document.querySelectorAll('#stream .step[data-state=stopped]').length === 2 && document.querySelectorAll('#stream .step[data-state=failed]').length === 0";
+  await b.until(stoppedRight, "the stopped turn's two dropped calls to read not run", 10000).catch(() => {});
+  ok(await b.evaluate(stoppedRight),
+    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800));
 
   // ---------------------------------------------------------------------------------------------- a proposed task
   // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
