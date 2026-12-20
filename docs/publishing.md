@@ -88,5 +88,9 @@ These cannot be set from a file, so a maintainer sets them once:
   offered to a repository owned by an organization: each pull request is tested together with the ones queued ahead
   of it (CI runs on `merge_group`), so branches need not be brought up to date by hand. A copy owned by a personal
   account drops the `merge_queue` rule and sets `strict_required_status_checks_policy` back to true.
+- Turn on "Allow auto-merge" under Settings, General. Contributors turn it on for a ready pull request, and the
+  queue merges it once it passes (AGENTS.md, Merging). No workflow adds pull requests to the queue: an entry added
+  with a workflow's own token starts no CI run, because GitHub does not start workflows for what that token does,
+  so the entry would wait for the queue's timeout.
 - Turn on private vulnerability reporting, secret scanning and push protection under Settings, Advanced Security.
 - Optionally add the Actions secret `PRIVATE_NAMES`, one name per line.
