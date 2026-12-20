@@ -81,6 +81,8 @@ try {
   await b.until(`document.querySelectorAll('#room-lines [data-line=agent]').length === 2 && /Settled/.test(document.querySelector('#room-lines').innerText)`, "the answers on the page", 15000).catch(() => {});
   ok(await b.evaluate(`[...document.querySelectorAll('#room-lines [data-line=agent] strong')].map((e) => e.innerText).join() === 'my,my'`),
     "the answers show in the room, as Markdown", await b.text("#room-lines"));
+  // The status line follows the room's lines by its own refresh: wait for it as for them.
+  await b.until(`/Nobody is answering/.test(document.querySelector('#room-status').innerText)`, "the room's status after the round", 15000).catch(() => {});
   ok(/Settled: nobody else was asked/.test(await b.text("#room-lines")) && /Nobody is answering/.test(await b.text("#room-status")),
     "the room says when the round has settled", await b.text("#room-status"));
   ok(await b.evaluate(`document.querySelector('#room-text').value === ''`), "the message box is emptied after sending");
