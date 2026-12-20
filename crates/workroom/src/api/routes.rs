@@ -57,6 +57,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_instructions(id_of(id)?, &body)
         }
         ("POST", ["api", "projects", id, "about"]) => engine.describe_project(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "new-tasks"]) => engine.set_new_tasks(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "pause"]) => engine.pause_project(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "archive"]) => engine.archive_project(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "coordinator"]) => {
             engine.set_coordinator(id_of(id)?, &body)
         }

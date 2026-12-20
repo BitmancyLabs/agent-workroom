@@ -37,7 +37,7 @@ export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (tas
 // The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
 export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
-function effortsOf(report: any, model: string) {
+export function effortsOf(report: any, model: string) {
   if (report?.efforts) return report.efforts.map((e: any) => [e.value, e.name ?? e.value]);
   const m = (report?.models ?? []).find((x: any) => x.value === (model || "default")) ?? (report?.models ?? [])[0];
   return (m?.efforts ?? []).map((e: string) => [e, capital(e)]);

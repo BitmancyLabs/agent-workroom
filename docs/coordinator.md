@@ -30,6 +30,26 @@ its conversation opens. Under the box are the project's tasks, grouped by where 
 the way to the part of the project's settings that changes it. A coordinator's conversation lists its project's open
 tasks in its details, as the page does.
 
+## New tasks, pause and archive
+
+As a Claude project's settings have them, three things are set for the whole project, each from its settings or its
+page:
+
+- **New tasks**: the agent, model and thinking level a task of the project runs with when it chooses none: one
+  started from the page's box, by the coordinator, a schedule or a hook. A task that chooses in New task keeps its
+  choice, and a named agent brings its own model. The project's agent is listed first among the agents its tasks
+  can run. An agent that is not offered now refuses the task, and says why (`POST /api/projects/N/new-tasks`).
+- **Pause**: every turn running in the project stops, its coordinator's too, and then no turn starts and no task is
+  made in it, by you, the coordinator, a schedule, a hook or another item, until you resume it. Messages wait in their
+  task's box. Resuming starts nothing by itself: write to a task to go on (`POST /api/projects/N/pause`,
+  `{"paused": false}` to resume).
+- **Archive**: the project leaves the side column, every task of it is archived, and it is held as a paused one is.
+  Its folder, branches and conversations stay. Unarchive (on its page, found from the Tasks list or the jump box)
+  brings the project back, not its tasks: open the one to go on with (`POST /api/projects/N/archive`).
+
+Each change is one entry in the record: `project.new_tasks`, `project.pause`, `project.resume`, `project.archive`
+and `project.unarchive`, the last four by the person, with the turns they stopped and the tasks they archived.
+
 ## What it can do
 
 Beside the tools every agent on Workroom's server has ([messages.md](messages.md)):

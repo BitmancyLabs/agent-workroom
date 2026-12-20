@@ -188,7 +188,23 @@ impl Engine {
                     .collect(),
             );
             // `word` is what a task names: a kind's word, or an account's id.
-            project["kinds"] = json!(kinds_offered(&agents, &dir));
+            // The project's own choice for new tasks, when it is offered, is the one a task runs when nobody chooses:
+            // it goes first, as the default (`project_controls`).
+            let mut kinds = kinds_offered(&agents, &dir);
+            let chosen = project["task_kind"].as_str().unwrap_or("").to_string();
+            if let Some(i) = kinds
+                .iter()
+                .position(|k| !chosen.is_empty() && k["word"] == chosen)
+            {
+                for k in kinds.iter_mut() {
+                    k["default"] = json!(false);
+                }
+                let mut first = kinds.remove(i);
+                first["default"] = json!(true);
+                first["project"] = json!(true);
+                kinds.insert(0, first);
+            }
+            project["kinds"] = json!(kinds);
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),

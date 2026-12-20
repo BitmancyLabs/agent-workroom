@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowUp, Pencil, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  AlertTriangle, ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,6 +27,7 @@ import { openProjectSettings } from "../views/Settings";
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MemoryCard } from "./ProjectMemory";
+import { heldOf, setProjectHeld } from "./ProjectControls";
 
 type Task = any;
 // The groups a project's tasks are shown in, in the order they are read: what waits on the person first, what is
@@ -157,6 +158,33 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
   );
 }
 
+// In place of the box while the project is paused or archived, as a Claude project's banner is: nothing starts in it
+// until the person brings it back here.
+function HeldBanner({ p, held }: { p: any; held: "paused" | "archived" }) {
+  const back = held === "archived" ? "archive" : "pause";
+  return (
+    <section id="pp-held" data-held={held} role="status" className="flex flex-wrap items-center gap-3 rounded-2xl border bg-card p-4">
+      <span className="grid size-9 flex-none place-items-center rounded-xl bg-muted text-muted-foreground">{held === "archived" ? <Archive className="size-5" /> : <Pause className="size-5" />}</span>
+      <span className="min-w-0 flex-1 text-sm">
+        <span className="block font-semibold">{held === "archived" ? "This project is archived" : "This project is paused"}</span>
+        <span className="block text-muted-foreground">{held === "archived" ? "It is out of the side column with its tasks, and nothing runs or starts in it. Its folder, branches and conversations are kept."
+          : "Nothing runs or starts in it: no task, coordinator, schedule or hook. Messages wait in their task's box."}</span>
+      </span>
+      <Button id={held === "archived" ? "pp-unarchive" : "pp-resume"} className="wb-press rounded-full" onClick={() => void setProjectHeld(p, back, false)}>
+        <Play />{held === "archived" ? "Unarchive" : "Resume"}
+      </Button>
+    </section>
+  );
+}
+
+// What the project's new tasks run as, in words: its agent, model and thinking level, or Workroom's default.
+function newTasksWords(st: any, p: any): string {
+  const kinds: any[] = p.kinds ?? [];
+  const agent = p.task_kind ? (kinds.find((k) => k.word === p.task_kind)?.name ?? p.task_kind) : "";
+  const parts = [agent, p.task_model, p.task_effort ? `thinking ${p.task_effort}` : ""].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "";
+}
+
 // The project's name and the one line that says what it is for, changed in a small form: what the page and every
 // agent call it, and its goal, which every agent of the project is told. Its folder does not change.
 function DescribeDialog({ p, open, onOpenChange }: { p: any; open: boolean; onOpenChange: (o: boolean) => void }) {
@@ -234,6 +262,8 @@ export default function ProjectPage() {
     );
   }
   const waiting = tasks.filter((t) => groupOf(t) === "you" && !isArchived(t)).length;
+  const held = heldOf(p);
+  const runs = newTasksWords(st, p);
   const leadOn = p.lead_on === 1;
   return (
     <div id="project-page" data-project={p.id} className="contents">
@@ -252,11 +282,11 @@ export default function ProjectPage() {
         </span>}
         actions={<>
           <Button id="pp-settings" variant="outline" className="wb-press rounded-full" onClick={() => void openProjectSettings(p.id)}><Settings2 />Settings</Button>
-          <Button id="pp-new" className="wb-glow wb-press rounded-full" onClick={() => newTask(p.id)}><Plus />New task</Button>
+          {!held ? <Button id="pp-new" className="wb-glow wb-press rounded-full" onClick={() => newTask(p.id)}><Plus />New task</Button> : null}
         </>}>
         <div className="grid min-w-0 gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_19rem]">
           <div className="flex min-w-0 flex-col gap-5">
-            <SayBox key={`${p.id}:${leadOn}`} p={p} st={st} lead={lead} />
+            {held ? <HeldBanner p={p} held={held} /> : <SayBox key={`${p.id}:${leadOn}`} p={p} st={st} lead={lead} />}
             <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />
           </div>
           <aside className="flex min-w-0 flex-col gap-4" aria-label="What every task of this project starts with">
@@ -272,6 +302,10 @@ export default function ProjectPage() {
             <Side id="pp-instructions" icon={FileText} title="Instructions" edit={() => void openProjectSettings(p.id, "instructions")} editWords={p.instructions ? "Edit" : "Write"}>
               {p.instructions ? <p id="pp-instructions-text" className="line-clamp-6 whitespace-pre-wrap text-pretty text-xs">{p.instructions}</p>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}
+            </Side>
+            <Side id="pp-new-tasks" icon={Cpu} title="New tasks" edit={() => void openProjectSettings(p.id, "new-tasks")} editWords={runs ? "Change" : "Choose"}>
+              {runs ? <p id="pp-new-tasks-runs" className="truncate text-xs" title={runs}>{runs}</p>
+                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project, as a Claude project's Threads setting does.</p>}
             </Side>
             <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
