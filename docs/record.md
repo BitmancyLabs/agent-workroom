@@ -43,6 +43,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_fix` | set how many times in a row a failed check goes back to the agent to {rounds} | Workroom |
 | `project.check_needs` | let the check use {needs} | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
+| `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
 | `project.intake` | set the intake word a project carries to {intake} | Workroom |
