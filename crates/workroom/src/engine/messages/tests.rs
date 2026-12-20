@@ -418,7 +418,7 @@ fn the_three_tools_take_only_what_they_say() {
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect()
     };
-    let list = tools(true, MAX_WAIT);
+    let list = message_tools(true, MAX_WAIT);
     assert_eq!(
         names(&list),
         ["list_peers", "send_message", "read_messages"]
@@ -431,10 +431,10 @@ fn the_three_tools_take_only_what_they_say() {
     // The wait is offered up to the most this program may wait, and not at all when it may not.
     let send = &list[1]["inputSchema"]["properties"];
     assert_eq!(send["wait_seconds"]["maximum"], json!(MAX_WAIT));
-    assert!(tools(true, 0)[1]["inputSchema"]["properties"]["wait_seconds"].is_null());
+    assert!(message_tools(true, 0)[1]["inputSchema"]["properties"]["wait_seconds"].is_null());
     // An agent that may not send is not offered the tool.
     assert_eq!(
-        names(&tools(false, MAX_WAIT)),
+        names(&message_tools(false, MAX_WAIT)),
         ["list_peers", "read_messages"]
     );
 }

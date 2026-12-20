@@ -761,7 +761,7 @@ impl Engine {
                 Some(_) => None,
                 None => agent.server.as_ref().and_then(|s| s.joined()),
             };
-            let local = messages.then(|| self.messages_local(sid));
+            let local = messages.then(|| self.workroom_local(sid));
             let started = Proxy::start_local(&sock, agent.egress.clone(), server, keyed, local);
             Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {

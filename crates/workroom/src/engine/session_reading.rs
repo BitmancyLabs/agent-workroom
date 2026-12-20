@@ -26,7 +26,7 @@
 //! close the block early and go on in words that read as the person's or Workroom's. Each read is in the record
 //! (`session.read`, by the reading agent, with the item, the part and the range).
 
-use super::messages::{fresh_mark, without_mark};
+use super::messages::{fresh_mark, kin, without_mark};
 use super::*;
 
 /// The most bytes one call gives.
@@ -81,21 +81,6 @@ pub(super) fn tools() -> Vec<Value> {
             }, "required": ["query"], "additionalProperties": false},
         }),
     ]
-}
-
-/// How item `other` (made by `its_parent`) is of the family of item `me` (made by `my_parent`), as messages say it.
-fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static str> {
-    if other == me {
-        Some("your own item")
-    } else if its_parent == me {
-        Some("made by your item")
-    } else if my_parent != 0 && my_parent == other {
-        Some("made your item")
-    } else if my_parent != 0 && my_parent == its_parent {
-        Some("made beside your item")
-    } else {
-        None
-    }
 }
 
 /// A whole number argument, within its bounds, or its default.
