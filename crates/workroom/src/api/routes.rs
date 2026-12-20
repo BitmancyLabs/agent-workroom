@@ -71,6 +71,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "memory"]) => {
             engine.save_memory_by_person(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "files"]) => engine.add_file_by_person(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "files", "remove"]) => {
+            engine.remove_file_by_person(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "memory", "remove"]) => {
             engine.remove_memory_by_person(id_of(id)?, &body)
         }
@@ -88,6 +92,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
+        // A project's files (`engine::project_files`): what the person added and its tasks delivered.
+        ("GET", ["api", "projects", id, "files"]) => engine.project_files(id_of(id)?),
+        // A file's name may hold spaces, sent as %20.
+        ("GET", ["api", "projects", id, "files", name]) => {
+            engine.project_file(id_of(id)?, &http::percent_decode(name))
+        }
         ("GET", ["api", "projects", id, "memory", name]) => {
             engine.project_memory_file(id_of(id)?, name)
         }

@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-20-project-files",
+    "date": "2026-12-20",
+    "title": "Files for a project",
+    "body": "A project's page has a Files tab beside Tasks: add files every task of the project can read, and find what its tasks deliver, such as a report. Agents read and save them with Workroom's own tools.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-20-project-pause-archive",
     "date": "2026-12-20",
     "title": "Pause or archive a whole project",

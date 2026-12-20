@@ -600,7 +600,8 @@ agent of the project is told the goal, just before the instructions.
 **A project's memory.** Beside the instructions, which the person writes and agents follow, a project has a memory:
 notes its agents keep for later tasks, as a Claude project's memory is ([memory.md](memory.md)). Every agent of the
 project is told its index, `MEMORY.md`, after the instructions, and keeps it with `memory_write` and the other memory
-tools of Workroom's own server.
+tools of Workroom's own server. Its files, the Files tab of its page, are read and delivered the same way, with
+`project_file_read` and `project_file_save` ([files.md](files.md)).
 
 **In the record.** From now on every entry about a task or a project carries the id of its organization as
 `detail.org` (`default` for the built-in one), and so does every entry that makes, changes or removes an

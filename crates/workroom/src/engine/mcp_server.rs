@@ -13,6 +13,7 @@
 //! - `shares`: `ask_for_folder`
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
+//! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
 
 use super::*;
 use proxy::{LocalAnswer, LocalRequest};
@@ -71,8 +72,10 @@ fn instructions_for(
     if lead {
         out.push(leads::INSTRUCTIONS);
     }
+    // The project's memory and its files come together: an agent of a project, on Workroom's server.
     if memory {
         out.push(memory::INSTRUCTIONS);
+        out.push(project_files::INSTRUCTIONS);
     }
     out.push(PROPOSE_INSTRUCTIONS);
     out.push(shares::SHARE_INSTRUCTIONS);
@@ -185,6 +188,9 @@ impl Engine {
             if self.memory_for(task_id) {
                 l.extend(memory::memory_tools());
             }
+            if self.files_for(task_id) {
+                l.extend(project_files::file_tools());
+            }
         }
         json!({"tools": list})
     }
@@ -238,6 +244,15 @@ impl Engine {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.memory_call(task_id, turn_id, name, args));
+                match done {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "project_files" | "project_file_read" | "project_file_save" => {
+                let done = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.files_call(task_id, turn_id, name, args));
                 match done {
                     Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
@@ -322,7 +337,9 @@ mod tests {
         assert!(plain.contains("propose_task"));
         assert!(plain.contains("ask_for_folder"));
         assert!(!plain.contains("memory_write"));
+        assert!(!plain.contains("project_file_save"));
         assert!(instructions_for(true, false, false, false, true).contains("memory_write"));
+        assert!(instructions_for(true, false, false, false, true).contains("project_file_save"));
 
         let lead = instructions_for(true, false, true, true, false);
         assert!(lead.contains("project_status"));
