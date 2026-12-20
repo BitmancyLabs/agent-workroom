@@ -10,9 +10,14 @@ This repository is public from the first push, and it is being filled piece by p
 ## Commands
 
 - `make setup` once in a clone: it turns the git hooks on.
-- `make ci` before every push. CI runs the same targets, in four jobs at once. Each part of the flow check is a file
-  of its own, `crates/workroom/tests/flow_PART.py` (the first walk is `flow_walk.py`), beside what they share in
-  `flowlib.py`. To run one part: `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
+- Before a push, run the quick checks (`make hooks public design test-checks rust`) and the long checks your change
+  touches: the flow parts and page test files of what you changed, and `make test-web` after a change to the page.
+  CI runs every target of `make ci` on the pull request anyway, in jobs side by side (flow and page in two shares
+  each), so running the whole of `make ci` locally first (about ten minutes) only repeats it; do it when a change
+  reaches across many parts. Each part of the flow check is a file of its own, `crates/workroom/tests/flow_PART.py`
+  (the first walk is `flow_walk.py`), beside what they share in `flowlib.py`. To run one part:
+  `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`; one page file:
+  `node crates/workroom/tests/pages-NAME.mjs target/debug/workroom`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date).
   The changelog merges by union (new notes go in `docs/changes/`, which never conflicts), and the page's built files

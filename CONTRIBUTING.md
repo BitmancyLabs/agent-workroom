@@ -6,7 +6,8 @@
    The sandbox and its tests need Linux with `bubblewrap`, `socat` and a systemd user session. On Ubuntu 24.04, programs
    may not make user namespaces by default, which bubblewrap needs; `scripts/ci_install_sandbox.sh` shows the setting.
 2. Work on a branch, one logical change per commit.
-3. Run `make ci`. CI runs the same targets, split in four jobs that run at once (`.github/workflows/ci.yml`).
+3. Run the checks your change touches (see "Commands" in AGENTS.md), or all of them with `make ci`. CI runs every
+   target of `make ci` on each pull request, split in jobs that run at once (`.github/workflows/ci.yml`).
 4. Open a pull request against `main`.
 
 The hooks refuse text that should not be public, such as a path in your home folder, a private network address, or the
