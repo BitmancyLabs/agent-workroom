@@ -7,6 +7,7 @@ pub mod guards;
 pub mod hermes;
 pub mod kinds;
 pub mod mcp;
+pub mod pi;
 pub mod reading;
 pub mod rules;
 pub mod server;

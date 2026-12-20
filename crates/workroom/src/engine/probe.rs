@@ -78,7 +78,9 @@ pub(super) fn probe(
             "--strict-mcp-config",
         ]);
     }
-    let mut path: Vec<PathBuf> = agent.tools.iter().map(|t| t.join("bin")).collect();
+    // Pi's runtime first, as in a turn: its launcher names it with `#!/usr/bin/env`.
+    let mut path: Vec<PathBuf> = agent.pi.iter().map(|p| p.runtime_dir()).collect();
+    path.extend(agent.tools.iter().map(|t| t.join("bin")));
     path.extend(agent.tools.iter().cloned());
     path.extend(["/usr/local/bin", "/usr/bin", "/bin"].map(PathBuf::from));
     let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
@@ -94,6 +96,10 @@ pub(super) fn probe(
         .process_group(0);
     if !acp {
         cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"));
+    }
+    if let Some(install) = &agent.pi {
+        // As in a turn: the launcher the adapter would start. Only `initialize` is asked, which starts no launcher.
+        cmd.envs(install.env());
     }
     if agent.hermes.is_some() {
         // As in a turn: its own folder, and a folder for its install's state, so it repairs and builds nothing.

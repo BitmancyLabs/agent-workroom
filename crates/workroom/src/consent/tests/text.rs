@@ -142,6 +142,7 @@ fn the_program_is_named_as_found_and_the_sign_in_only_when_it_is_there() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let before = Facts::of(&agent, &dir);
     assert_eq!(before.program, "/usr/local/bin/claude");
@@ -245,6 +246,7 @@ fn a_project_with_settings_of_its_own_is_named_with_them_and_none_reads_as_befor
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let own = || {
         BTreeMap::from([(
@@ -315,6 +317,7 @@ fn words_given_to_start_an_acp_agent_are_accepted_with_it() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let usual: Vec<&str> = AgentKind::Antigravity.acp_args().to_vec();
     let mut changed = usual.clone();
@@ -383,6 +386,7 @@ fn another_agent_offered_for_a_task_is_named_with_its_reach_and_asks_again() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let choices = BTreeMap::from([
         (("".to_string(), "copilot".to_string()), copilot.clone()),
@@ -489,6 +493,7 @@ fn a_hermes_install_shown_from_other_folders_asks_again() {
         server: None,
         mcp: vec![],
         hermes: Some(install(env)),
+        pi: None,
     };
     let with = |env: &str| {
         facts().with_choices(&BTreeMap::from([(
@@ -536,6 +541,7 @@ fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there(
             server,
             mcp: vec![],
             hermes: None,
+            pi: None,
         };
     let server = |key: Option<&str>| agent::server::ModelServer {
         scheme: if key.is_some() {
@@ -698,6 +704,7 @@ fn new_work_on_another_account_is_said_first_with_its_place_and_asks_nothing_aga
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     local = local
         .with_server(agent::server::ModelServer::parse("http://127.0.0.1:8010", "qwen").unwrap());

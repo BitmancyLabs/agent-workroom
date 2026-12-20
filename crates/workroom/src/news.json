@@ -8,6 +8,14 @@
     "moved": []
   },
   {
+    "id": "2026-12-20-pi-agent",
+    "date": "2026-12-20",
+    "title": "Pi as an agent for your local models",
+    "body": "Accounts now offer Pi, the open-source coding agent, or a launcher of your own built on it, on a model server of your own such as llama.cpp or vLLM. Workroom gives it the account's model and context size and runs it in the same sandbox as every agent.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-20-project-pause-archive",
     "date": "2026-12-20",
     "title": "Pause or archive a whole project",

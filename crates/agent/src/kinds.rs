@@ -32,16 +32,20 @@ pub enum AgentKind {
     /// server of the person's own (a local-model account), and starts its install's own Python as Hermes' documented
     /// sandbox launch does (`hermes.rs`).
     Hermes,
+    /// Pi, the minimal open-source coding agent, or a launcher of the person's built on it, through the pi-acp
+    /// adapter, which speaks ACP for it (`pi.rs`). Like Hermes Agent, it runs on a model server of the person's own.
+    Pi,
     /// Any other program that speaks ACP itself. Its program and arguments are given in the settings.
     Acp,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 5] = [
+    pub const ALL: [AgentKind; 6] = [
         AgentKind::Claude,
         AgentKind::Antigravity,
         AgentKind::Copilot,
         AgentKind::Hermes,
+        AgentKind::Pi,
         AgentKind::Acp,
     ];
 
@@ -62,6 +66,7 @@ impl AgentKind {
             AgentKind::Antigravity => "antigravity",
             AgentKind::Copilot => "copilot",
             AgentKind::Hermes => "hermes",
+            AgentKind::Pi => "pi",
             AgentKind::Acp => "acp",
         }
     }
@@ -88,6 +93,7 @@ impl AgentKind {
             AgentKind::Antigravity => "Antigravity CLI",
             AgentKind::Copilot => "GitHub Copilot CLI",
             AgentKind::Hermes => "Hermes Agent",
+            AgentKind::Pi => "Pi",
             AgentKind::Acp => "an ACP agent",
         }
     }
@@ -106,15 +112,17 @@ impl AgentKind {
             AgentKind::Antigravity => Some("agy"),
             AgentKind::Copilot => Some("copilot"),
             AgentKind::Hermes => Some("hermes"),
+            AgentKind::Pi => Some("pi"),
             AgentKind::Acp => None,
         }
     }
 
     /// Does the program run only as an account with a model server of the person's own (`base_url` and `model`)?
     /// Hermes Agent does: the sign-ins and keys it keeps for its providers (in `~/.hermes`) are never shown to it in
-    /// the sandbox, so without a server of the person's own it would have no model.
+    /// the sandbox, so without a server of the person's own it would have no model. So does Pi, whose sign-ins and
+    /// keys (`~/.pi`) are never shown either.
     pub fn needs_model_server(self) -> bool {
-        self == AgentKind::Hermes
+        matches!(self, AgentKind::Hermes | AgentKind::Pi)
     }
 
     /// How an account of this kind reaches its model, in the words the API and the page use: `signin`, a login the
@@ -124,7 +132,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => &["signin", "key", "server"],
             AgentKind::Antigravity | AgentKind::Copilot | AgentKind::Acp => &["signin"],
-            AgentKind::Hermes => &["server"],
+            AgentKind::Hermes | AgentKind::Pi => &["server"],
         }
     }
 
@@ -150,6 +158,9 @@ impl AgentKind {
             // What the person would type. Workroom does not run the launcher in the sandbox: it starts the install's
             // Python with Hermes' own start-up and these words after it (`hermes::Install::args`).
             AgentKind::Hermes => &["acp"],
+            // None: Workroom starts the pi-acp adapter on the launcher's runtime (`pi::Install::args`), and the
+            // adapter starts the launcher.
+            AgentKind::Pi => &[],
         }
     }
 
@@ -173,7 +184,7 @@ impl AgentKind {
                 ("api.individual.githubcopilot.com", 443),
             ],
             // None: its model is the account's own server, which is the whole of its network.
-            AgentKind::Hermes => &[],
+            AgentKind::Hermes | AgentKind::Pi => &[],
             AgentKind::Acp => &[],
         }
     }
@@ -191,7 +202,8 @@ impl AgentKind {
             // the program writes; the link to the read-only file is put back before every turn.
             AgentKind::Copilot => Some(".copilot/config.json"),
             // Its provider sign-ins and keys (`~/.hermes/auth.json`, `~/.hermes/.env`) are never shown to it.
-            AgentKind::Hermes | AgentKind::Acp => None,
+            // Pi's (`~/.pi/agent/auth.json`) are never shown either.
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -203,7 +215,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
             AgentKind::Copilot => Some("COPILOT_HOME"),
-            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -214,7 +226,7 @@ impl AgentKind {
             AgentKind::Claude => Some((".claude", ".credentials.json")),
             // The token is in this file only when the machine has no keyring for it.
             AgentKind::Copilot => Some((".copilot", "config.json")),
-            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -234,6 +246,9 @@ impl AgentKind {
             // Its own folder there (`HERMES_HOME`). What Workroom sets for it (model, approvals) is in its managed
             // settings, which the sandbox cannot write and which win over these (`hermes.rs`).
             AgentKind::Hermes => &[".hermes/config.yaml", ".hermes/.env", ".hermes/auth.json"],
+            // Its model list and settings are written by Workroom before each turn (`pi.rs`), in place of any it
+            // wrote; a sign-in file of its own there would be one the agent wrote.
+            AgentKind::Pi => &[".pi/agent/auth.json"],
             AgentKind::Acp => &[],
         }
     }
@@ -247,6 +262,8 @@ impl AgentKind {
             AgentKind::Copilot => &[".github/copilot/", ".claude/settings"],
             // Instructions it reads from the nearest of these up to the repository's root.
             AgentKind::Hermes => &[".hermes.md", "HERMES.md", ".hermes/"],
+            // Its project settings, extensions, prompts and skills.
+            AgentKind::Pi => &[".pi/"],
             AgentKind::Acp => &[],
         }
     }
@@ -270,6 +287,13 @@ impl AgentKind {
             ],
             // Its install is read-only in the sandbox: no compiled files are written beside its code.
             AgentKind::Hermes => &[("PYTHONDONTWRITEBYTECODE", "1")],
+            // No model catalogue or version check from the network (Pi's own words, which the adapter reads too),
+            // and no container of a sandbox extension a launcher may load: Workroom's sandbox is around it.
+            AgentKind::Pi => &[
+                ("PI_OFFLINE", "1"),
+                ("PI_SKIP_VERSION_CHECK", "1"),
+                ("PI_SANDBOX", "off"),
+            ],
             AgentKind::Acp => &[],
         }
     }
@@ -304,6 +328,9 @@ impl AgentKind {
             AgentKind::Hermes => {
                 "the model server its account names; Hermes Agent itself is open source (MIT)"
             }
+            AgentKind::Pi => {
+                "the model server its account names; Pi and pi-acp are open source (MIT)"
+            }
             AgentKind::Acp => "the account it is signed in to, under its provider's terms",
         }
     }
@@ -323,6 +350,10 @@ impl AgentKind {
             AgentKind::Hermes => {
                 &["curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash"]
             }
+            AgentKind::Pi => &[
+                "npm install -g @earendil-works/pi-coding-agent pi-acp",
+                "or another Pi launcher, named as the account's program, and: npm install -g pi-acp",
+            ],
             AgentKind::Acp => {
                 &["Install the program, then set agent.program and agent.args in Settings."]
             }
@@ -339,7 +370,7 @@ impl AgentKind {
             // On a machine with no display it uses GitHub's device code: a link and a code to type there.
             AgentKind::Copilot => Some("copilot login"),
             // Nothing to sign in to: it runs on the account's own model server.
-            AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -354,7 +385,7 @@ impl AgentKind {
             // GitHub's device code: a link and a code to type there. With no keyring it asks before keeping the
             // token in its own config file, a question answered on the page (1.0.128).
             AgentKind::Copilot => Some(&["login", "--device-code"]),
-            AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -368,7 +399,7 @@ impl AgentKind {
             AgentKind::Antigravity => Some(&["update"]),
             // Downloads the newest stable release to its own cache; it runs from the next start (1.0.128).
             AgentKind::Copilot => Some(&["update"]),
-            AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -381,7 +412,7 @@ impl AgentKind {
             AgentKind::Hermes => {
                 Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash")
             }
-            AgentKind::Antigravity | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
@@ -395,15 +426,16 @@ impl AgentKind {
             AgentKind::Claude => Some(&["auth", "status"]),
             // "exits 0 if you're signed in, 1 otherwise" (the maker's install page).
             AgentKind::Antigravity => Some(&["login", "--status"]),
-            AgentKind::Copilot | AgentKind::Hermes | AgentKind::Acp => None,
+            AgentKind::Copilot | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
         }
     }
 
     /// Does Workroom open a conversation with the program when it asks, at its start, what the program offers
     /// (`probe.rs`)? Not with Hermes Agent: that starts its own background service and looks for models on the
-    /// network, outside any sandbox, so only its `initialize` is asked.
+    /// network, outside any sandbox, so only its `initialize` is asked. Nor with Pi: a conversation of the adapter
+    /// starts the launcher, which may look for its model on the network.
     pub fn probe_opens_session(self) -> bool {
-        self != AgentKind::Hermes
+        !matches!(self, AgentKind::Hermes | AgentKind::Pi)
     }
 
     /// The maker's page about the program, for a person who wants more.
@@ -415,6 +447,7 @@ impl AgentKind {
                 "https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli",
             ),
             AgentKind::Hermes => Some("https://hermes-agent.nousresearch.com/docs"),
+            AgentKind::Pi => Some("https://github.com/earendil-works/pi"),
             AgentKind::Acp => Some("https://agentclientprotocol.com"),
         }
     }
@@ -433,7 +466,7 @@ mod tests {
         }
         let said = AgentKind::parse(Some("gemini")).unwrap_err();
         assert!(
-            said.contains("claude, antigravity, copilot, hermes, acp"),
+            said.contains("claude, antigravity, copilot, hermes, pi, acp"),
             "{said}"
         );
     }
@@ -461,6 +494,7 @@ mod tests {
             AgentKind::Claude,
             AgentKind::Antigravity,
             AgentKind::Hermes,
+            AgentKind::Pi,
             AgentKind::Acp,
         ] {
             assert!(!kind.reply_is_error(quota, false), "{kind:?}");

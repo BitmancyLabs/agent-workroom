@@ -671,6 +671,20 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   manual` and the local terminal. The test checks they cannot be written from the sandbox. What Hermes does without
   asking (ordinary commands) still stays in the sandbox and on the task's network.
 
+Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adapter, and adds to it:
+
+- **Only its install is shown.** The folder of the launcher's package, the adapter's, and the runtime the launcher
+  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; `~/.pi`, where
+  Pi keeps sign-ins and keys, is a private folder for every agent. A folder that is or holds the home folder, meets a
+  private folder, a login folder or Workroom's data folder, or holds a `.env` or an `auth.json` (looked for as for
+  Hermes) is refused, when the settings are read and again before every turn. A test in
+  `crates/workroom/tests/flow_pi_flow.py` holds it with a stand-in install.
+- **Its model list is Workroom's.** Pi's model list and settings files, in `.pi/agent/` of the session's own
+  folder, are written anew by Workroom before each turn, without following a link the agent left on the way or in
+  their place, so what the agent wrote in them in one turn is gone in the next; a program kept ready between turns
+  that may have read what it wrote ends, and the turn starts it afresh. They name the server as the sandbox reaches
+  it and nothing else; the program can reach no other place, whatever they say.
+
 An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
 from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).
 The unmodified program runs in the same sandbox, and its requests leave through the proxy, which is where the key
