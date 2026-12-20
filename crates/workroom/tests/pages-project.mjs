@@ -135,6 +135,21 @@ try {
   await b.until(`location.hash === "#project/${pid}"`, "the details to open the project's page", 10000);
   ok(true, "the coordinator's details open its project's page");
 
+  // The pencil beside the name renames the project and gives it a one-line goal; the side column shows the new name.
+  ok(await b.evaluate("!!document.querySelector('#pp-about-add')"), "with no goal, the head offers to say what the project is for");
+  await b.click("#pp-rename");
+  await b.wait("#pp-describe #pp-describe-name", 10000);
+  await b.type("#pp-describe-name", "The shop");
+  await b.type("#pp-describe-about", "Keep the shop's site fast and its prices right.");
+  await b.click("#pp-describe-save");
+  await b.until("document.querySelector('#pp-name')?.textContent === 'The shop'", "the new name on the page", 10000);
+  ok(/Keep the shop's site fast/.test(await b.text("#pp-about")), "the goal shows under the name");
+  ok(/The shop/.test(await b.text(`#projects .project-open[data-project="${pid}"]`)), "the side column shows the new name");
+  const renamed = await project();
+  ok(renamed.name === "The shop" && renamed.about === "Keep the shop's site fast and its prices right." && renamed.path === w.project.path,
+    "the project is renamed and has its goal; its folder stays", JSON.stringify(renamed));
+  await w.shot("project-renamed.png");
+
   // On a phone the page fits its width.
   await b.viewport(390, 844);
   await b.settle();

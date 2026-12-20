@@ -218,6 +218,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the person's standing instructions for every agent that works on the project, written on the page; empty is
         // none (`engine/instructions.rs`)
         ("projects", "instructions"),
+        // what the project is for, in one line of the person's (its goal, as a Claude project's is); empty is none
+        ("projects", "about"),
         // the project's coordinator (`engine/leads.rs`): the named agent it runs as (empty: the project's default
         // agent), whether it starts tasks itself (`make`, the default when empty) or only proposes them (`propose`),
         // and what the project looked like when it last looked, as a digest (empty: never)

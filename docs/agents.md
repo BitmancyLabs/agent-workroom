@@ -592,6 +592,11 @@ every task of the project. The agent is told them after its organization's and g
 agent's instructions, the folders shared with it ([shares.md](shares.md)) and the project's own `CLAUDE.md` and
 `AGENTS.md`, which are still read.
 
+**A project's name and goal.** The pencil beside a project's name on its page renames it and sets one line on what
+it is for, as a Claude project's goal is (`POST /api/projects/N/about` with `{"name", "about"}`, each left as it is
+when not sent; at most 80 and 300 characters; `project.describe` in the record). The folder does not change. Every
+agent of the project is told the goal, just before the instructions.
+
 **A project's memory.** Beside the instructions, which the person writes and agents follow, a project has a memory:
 notes its agents keep for later tasks, as a Claude project's memory is ([memory.md](memory.md)). Every agent of the
 project is told its index, `MEMORY.md`, after the instructions, and keeps it with `memory_write` and the other memory
