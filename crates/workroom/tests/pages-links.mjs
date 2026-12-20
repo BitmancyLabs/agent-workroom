@@ -17,7 +17,10 @@ try {
   // The task's Details: its goal, and no links yet.
   await b.goto(`${w.url}#task-${page.id}`);
   await b.wait("#d-links #link-as", 20000);
-  ok(/No links/.test(await b.text("#d-links")) && (await b.text("#d-goal")) === "Ship it", "a task's Details says its goal, and that it has no links yet", await b.text("#details"));
+  // The goal and the links are read after the Details first show: wait for both, not for the first box alone.
+  const goalAndNoLinks = "/No links/.test(document.querySelector('#d-links')?.textContent ?? '') && document.querySelector('#d-goal')?.textContent === 'Ship it'";
+  await b.until(goalAndNoLinks, "the Details to show the goal and no links", 10000).catch(() => {});
+  ok(await b.evaluate(goalAndNoLinks), "a task's Details says its goal, and that it has no links yet", await b.text("#details"));
 
   // Waits on: from this task's side, the other task picked by its title.
   ok(await b.evaluate("document.querySelector('#link-as').dataset.value === 'blocked_by'"), "a new link starts as Waits on");

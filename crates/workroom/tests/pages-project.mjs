@@ -203,6 +203,42 @@ try {
   await b.wait(`#projects .project-open[data-project="${pid}"]`, 10000);
   ok((await project()).archived_ts === 0, "Unarchive on the banner brings the project back to the side column");
 
+  // Files, as a Claude project's Context tab: the tab beside Tasks; a file chosen with Add files and one dropped on
+  // the list are kept for every task of the project; one is downloaded and one taken away.
+  await b.click("#pp-tab-files");
+  await b.until(`location.hash === "#project/${pid}/files"`, "the Files tab to open", 10000);
+  await b.wait("#pp-files", 10000);
+  ok(/No file yet/.test(await b.text("#pp-files")), "with no file, the Files tab says what it is for", await b.text("#pp-files"));
+  await b.evaluate(`(() => {
+    const dt = new DataTransfer(); dt.items.add(new File(['# Brief\\n\\nShip it by Friday.\\n'], 'brief.md', { type: 'text/markdown' }));
+    const input = document.querySelector('#pp-files-input'); input.files = dt.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  })()`);
+  await b.wait('#pp-files [data-file="brief.md"]', 10000);
+  await b.evaluate(`(() => {
+    const dt = new DataTransfer(); dt.items.add(new File(['name,kind\\nfern,plant\\n'], 'plants.csv', { type: 'text/csv' }));
+    const at = document.querySelector('#pp-files');
+    at.dispatchEvent(new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    at.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await b.wait('#pp-files [data-file="plants.csv"]', 10000);
+  const kept = await get(`/api/projects/${pid}/files`);
+  ok(kept.files.map((f) => f.name).join(",") === "brief.md,plants.csv" && kept.files.every((f) => f.by === "person" && f.text),
+    "a file chosen with Add files and one dropped on the list are the project's files, added by the person", JSON.stringify(kept.files));
+  ok(/added by you/.test(await b.text('#pp-files [data-file="brief.md"]')), "each row says who added it");
+  await w.shot("project-files.png");
+  // Download builds the file from what the server sends; the link it clicks names the file.
+  await b.evaluate(`window.__downloaded = null; document.addEventListener('click', (e) => { const a = e.target.closest && e.target.closest('a[download]'); if (a) { window.__downloaded = a.download; e.preventDefault(); } }, true)`);
+  await b.click('#pp-files [data-file="brief.md"] .pp-file-download');
+  await b.until("window.__downloaded === 'brief.md'", "the download of brief.md", 10000);
+  ok(true, "Download hands the file over by its name");
+  await b.click('#pp-files [data-file="plants.csv"] .pp-file-remove');
+  await w.answer("Take it away");
+  await b.until(`!document.querySelector('#pp-files [data-file="plants.csv"]')`, "the file to go", 10000);
+  ok((await get(`/api/projects/${pid}/files`)).files.map((f) => f.name).join(",") === "brief.md", "a file taken away is gone from the project's files");
+  await b.click("#pp-tab-tasks");
+  await b.wait("#pp-threads", 10000);
+
   // On a phone the page fits its width.
   await b.viewport(390, 844);
   await b.settle();

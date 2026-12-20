@@ -231,7 +231,7 @@ pub(super) fn keep(
     let _ = std::thread::Builder::new()
         .name("agent-kept".into())
         .spawn(move || {
-            std::thread::sleep(Duration::from_secs(for_secs));
+            std::thread::sleep(Duration::from_secs(super::minutes_waited(for_secs)));
             let mut slot = lock(&live.warm);
             if slot.as_ref().is_some_and(|k| k.id == id) {
                 let kept = slot.take();

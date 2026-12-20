@@ -342,6 +342,9 @@ pub const ACTIONS: &[Action] = &[
     a("project.resume", "resumed project {name}"),
     a("project.archive", "archived project {name}"),
     a("project.unarchive", "brought back project {name}"),
+    // A project's files (engine/project_files.rs).
+    a("file.add", "added {name} to the files of project {project}"),
+    a("file.remove", "took {name} out of the files of project {project}"),
     // A project's coordinator (engine/leads.rs).
     a("lead.set", "set the coordinator of project {name}"),
     a("lead.wake", "gave the coordinator news of project {project}"),

@@ -174,7 +174,8 @@ impl Engine {
             return;
         }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
-        if self.resting(&self.agent_id(task_id)).is_some() && self.fallback_to(task_id).is_none() {
+        let account = self.agent_id(task_id);
+        if self.resting(&account).is_some() && self.fallback_to(task_id).is_none() {
             return;
         }
         let Ok(Some(next)) = self.db(|c| {
@@ -196,6 +197,13 @@ impl Engine {
         // One that waited for the account's reset goes after it, also when the cut turn that was to go first was
         // not started again, failed or was stopped: the person was told it goes by itself.
         let after_rest = next["rest"].as_i64() == Some(1);
+        // One that waited for the reset goes only once the margin after it has passed, as `resume_tick` sends it.
+        // Asked with the clock of this moment: a tick that began the second before the reset, and so did not count
+        // the account as just reset, must not find it free here and send the message at the reset itself. A message
+        // that did not wait for the rest is not held by it.
+        if after_rest && self.just_reset(&account, crate::engine::now()) {
+            return;
+        }
         if !now && !after_rest && last_state != "done" {
             return;
         }
