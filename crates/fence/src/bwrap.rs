@@ -324,7 +324,7 @@ pub fn describe(bwrap: &Path, writable: &[&Path]) -> Result<Vec<String>, Error> 
         LABEL.to_string(),
         format!("program: {} ({})", bwrap.display(), version(bwrap)),
         "the fenced program sees its work copy (writable), /usr and the loader's cache /etc/ld.so.cache \
-         (read-only), an empty home and an empty /tmp (also at /var/tmp); of the rest of this machine it sees only what its session adds and \
+         (read-only), an empty home, and an empty /tmp and /var/tmp; of the rest of this machine it sees only what its session adds and \
          names (a login folder, read-only binds, a node program); it has no network except the relay socket \
          when one is given"
             .to_string(),
@@ -988,12 +988,13 @@ pub fn build_argv(
             "--chmod",
             "0700",
             SANDBOX_HOME,
-            // /var/tmp is the same empty /tmp: tools and test suites that keep their scratch files there (because a
-            // unix socket's path under it is short, or because /tmp is cleaned) find it, and nothing more of /var.
+            // An empty /var/tmp of its own, as /tmp: tools and test suites that keep their scratch files there (a unix
+            // socket's path under it is short) find it, and nothing more of /var. A real folder, not a link to /tmp: a
+            // folder of the host's below /var/tmp that a session binds (a data folder there) keeps its own path.
             "--dir",
-            "/var",
-            "--symlink",
-            "../tmp",
+            "/var/tmp",
+            "--chmod",
+            "1777",
             "/var/tmp",
             "--ro-bind",
             "/usr",
@@ -1369,15 +1370,26 @@ mod tests {
     }
 
     #[test]
-    fn var_tmp_is_the_sandboxs_own_empty_tmp_and_nothing_more_of_var() {
+    fn var_tmp_is_an_empty_folder_of_the_sandboxs_own_and_nothing_more_of_var() {
         let work = scratch("var-tmp");
         let argv = list(&spec(&work), &["/bin/true"], &fds(), &Caps::default()).expect("a list");
         let at = argv
             .iter()
             .position(|a| a == "/var/tmp")
             .expect("a /var/tmp");
-        assert_eq!(&argv[at - 2..at], ["--symlink", "../tmp"], "{argv:?}");
-        assert_eq!(&argv[at - 4..at - 2], ["--dir", "/var"], "{argv:?}");
+        assert_eq!(argv[at - 1], "--dir", "{argv:?}");
+        assert_eq!(
+            &argv[at + 1..at + 4],
+            ["--chmod", "1777", "/var/tmp"],
+            "{argv:?}"
+        );
+        // A folder, never a link: a bind below /var/tmp must keep its path.
+        assert!(
+            !argv
+                .windows(3)
+                .any(|w| w[0] == "--symlink" && w[2] == "/var/tmp"),
+            "{argv:?}"
+        );
         // Nothing of the machine's /var is shown.
         assert!(
             !argv

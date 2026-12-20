@@ -102,7 +102,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
    has the agent's network. What it wrote is brought back into the work copy before the agent's program starts; one
-   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp`, also at `/var/tmp`.
+   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own.
    By default the agent program ends with its turn, so nothing of the agent runs between turns. With
    `agent.warm_minutes` set ([agents.md](agents.md#keeping-agents-ready-between-turns)), a program whose turn went
    well is kept for the next turn of the same session instead, held still: before the work copy is read back, every
