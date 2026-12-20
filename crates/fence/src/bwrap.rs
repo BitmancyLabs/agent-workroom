@@ -324,7 +324,7 @@ pub fn describe(bwrap: &Path, writable: &[&Path]) -> Result<Vec<String>, Error> 
         LABEL.to_string(),
         format!("program: {} ({})", bwrap.display(), version(bwrap)),
         "the fenced program sees its work copy (writable), /usr and the loader's cache /etc/ld.so.cache \
-         (read-only) and an empty home; of the rest of this machine it sees only what its session adds and \
+         (read-only), an empty home and an empty /tmp (also at /var/tmp); of the rest of this machine it sees only what its session adds and \
          names (a login folder, read-only binds, a node program); it has no network except the relay socket \
          when one is given"
             .to_string(),
@@ -988,6 +988,13 @@ pub fn build_argv(
             "--chmod",
             "0700",
             SANDBOX_HOME,
+            // /var/tmp is the same empty /tmp: tools and test suites that keep their scratch files there (because a
+            // unix socket's path under it is short, or because /tmp is cleaned) find it, and nothing more of /var.
+            "--dir",
+            "/var",
+            "--symlink",
+            "../tmp",
+            "/var/tmp",
             "--ro-bind",
             "/usr",
             "/usr",
@@ -1359,6 +1366,25 @@ mod tests {
         assert!(asked
             .to_options()
             .contains(&std::ffi::OsString::from("--work-read-only")));
+    }
+
+    #[test]
+    fn var_tmp_is_the_sandboxs_own_empty_tmp_and_nothing_more_of_var() {
+        let work = scratch("var-tmp");
+        let argv = list(&spec(&work), &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        let at = argv
+            .iter()
+            .position(|a| a == "/var/tmp")
+            .expect("a /var/tmp");
+        assert_eq!(&argv[at - 2..at], ["--symlink", "../tmp"], "{argv:?}");
+        assert_eq!(&argv[at - 4..at - 2], ["--dir", "/var"], "{argv:?}");
+        // Nothing of the machine's /var is shown.
+        assert!(
+            !argv
+                .windows(2)
+                .any(|w| w[0].ends_with("bind") && w[1].starts_with("/var")),
+            "{argv:?}"
+        );
     }
 
     #[test]

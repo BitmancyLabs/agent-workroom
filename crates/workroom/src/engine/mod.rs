@@ -131,8 +131,8 @@ const MAX_VIEW_EVENTS: usize = 3000;
 
 /// What the agent is told about where it runs, added to its own system prompt.
 const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the task's git \
-worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, branch or \
-push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
+worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), so run a \
+command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
 diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and then runs the \
 project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
@@ -169,7 +169,8 @@ refused, and so is every command that does more than read. Read what you need, a
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
-task's git worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, \
+task's git worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), \
+so run a command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, \
 branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
 person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
 then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work \
