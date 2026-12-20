@@ -62,3 +62,10 @@ ff55c612e18f5e777a66d2765a7f8a79ef3825bf5aacacc6ad7cb0e0c37f4441 crates/workroom
 0b5432856f97bcae25f73a92bb75ce2945a32ee0508e14a161ae21f7015776d5 crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
 1364bf283062e0cd2c02da0f81ae6659f93332d57f771f32fbea3ca77009f790 crates/workroom/tests/pages-accounts.mjs [credential] a test sign-in file with a made-up stand-in token, no secret
 8859543a8b1f7f1a2ecb400638d96df9fa939d680b8edeebc851217658423e37 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+d74b440627316bf1e2767244f88f9fc6cd53dd91c4f649b91814e0b89681cb0a crates/agent/src/pi.rs [credential] a placeholder constant in a model server's settings, no secret
+0a1c0dd65ce0cf8478a23196154e16ccc418f9b821a5946b4b9747a27937374e crates/workroom/src/api/gate.rs [credential] a doc comment naming the password module, no secret
+42a73f2c2406ecf7c878d3b960118d4ddf1e965ee21dc724d4266a3406e2dbdf crates/workroom/src/api/tests.rs [credential] a test's local name, no secret
+1974e71b836736d39b431460c89db971e162f5cbc38ebd971a89095f58c2ba3b crates/workroom/src/engine/session_reading.rs [credential] a made-up token a test plants to see it redacted, no secret
+48d3b2221d31fd00b67e11430f2f86d1d622434e9c9edf01607aa58aa619d45f crates/workroom/tests/flow_pi_flow.py [credential] a test fixture or name, no secret
+5131660380ada04b990cee27942fe53a6bd748607de26f14dbf06d29c7e17ca6 crates/workroom/tests/flow_session_reading.py [credential] a made-up token a test plants to see it redacted, no secret
+9fef2aa1017608a43c43b8af415310b9f3237af6c0205a71cdaa930d337df58c crates/workroom/tests/pages-accounts.mjs [credential] a made-up token a page test plants, no secret
