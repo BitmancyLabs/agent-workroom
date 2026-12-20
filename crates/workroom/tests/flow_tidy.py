@@ -1,6 +1,6 @@
 """The flow check's `tidy` part, in a Workroom of its own: `flow.py WORKROOM --only tidy` runs it alone.
 What the parts share is in flowlib.py."""
-import pathlib, signal, sqlite3, time
+import json, pathlib, signal, sqlite3, time
 from flowlib import check, git, idle, new_repo, record_of, until, Workroom
 
 
@@ -93,7 +93,21 @@ def tidy(base, others):
         con.execute("INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?, 1, 1, 'in', 'new line')", (int(time.time()),))
         con.execute("UPDATE tasks SET head_sha = '' WHERE id = ?", (b,))
         before = con.execute("SELECT COUNT(*) FROM frames").fetchone()[0]
+        views_of = lambda states: {f"s{r[0]}" for r in con.execute(
+            f"SELECT s.id FROM sessions s JOIN tasks t ON t.id = s.task_id WHERE t.state IN ({','.join('?' * len(states))})", states)}
+        (home / "git-views").mkdir(exist_ok=True)
+        open_views = {d.name for d in (home / "git-views").iterdir()} & views_of(("idle", "working", "new"))
         con.commit(); con.close()
+        # Folders of runs of a command for after Finish: one said 31 days ago, one said now, one not said yet. And the
+        # read-only view of a session Workroom has no record of.
+        runs = home / "after-finish"
+        for name, started, told in (("t1-old", old_ts, True), ("t1-new", int(time.time()), True), ("t1-unsaid", int(time.time()), False)):
+            (runs / name).mkdir(parents=True)
+            (runs / name / "about.json").write_text(json.dumps({"task": 1, "command": "true", "started": started}))
+            (runs / name / "log").write_text("printed\n")
+            if told:
+                (runs / name / "told").write_text("")
+        (home / "git-views" / "s9999").mkdir(parents=True)
         h2 = Workroom(home).start(); others.append(h2)
         h.proc, h.url = h2.proc, h2.url
         swept = until(lambda: [e["detail"] for e in h.entries("workroom.tidy")], "the tidy after a start", 60, 0.5)
@@ -109,6 +123,15 @@ def tidy(base, others):
         con.close()
         check(swept and swept[0]["frames_removed"] >= 1 and "old line" not in bodies and "new line" in bodies and len(bodies) >= before - swept[0]["frames_removed"],
               "and it forgets the lines of agents' programs older than 30 days, keeping the newer ones", f"{swept} {len(bodies)} of {before}")
+        left = sorted(p.name for p in runs.iterdir())
+        check(swept and swept[0]["after_finish_removed"] == 1 and not (runs / "t1-old").exists() and (runs / "t1-new").is_dir() and (runs / "t1-unsaid").is_dir(),
+              "and it takes away the folder of an after-Finish run said more than 30 days ago, keeping a newer one and one not said yet", f"{swept} {left}")
+        con = sqlite3.connect(home / "workroom.db")
+        gone_views = views_of(("merged", "discarded"))
+        con.close()
+        views = {d.name for d in (home / "git-views").iterdir()}
+        check(swept and swept[0]["git_views_removed"] >= 1 and "s9999" not in views and not (views & gone_views) and open_views <= views,
+              "and the repository views of sessions of merged or discarded tasks, or of none, go; an open task's stay", f"{swept} {sorted(views)} {sorted(open_views)}")
         h.kill(signal.SIGTERM)
 
         # The files of a removed worktree (gigabytes of build output, say) are deleted after it is taken out of the

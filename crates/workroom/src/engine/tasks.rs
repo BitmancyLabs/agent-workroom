@@ -1151,6 +1151,9 @@ impl Engine {
                 let _ = fence::remove::empty_dir(&top);
             }
         }
+        // The session's read-only view of the repository is made again before its next turn (`git_view_to`), so with
+        // its sandbox gone it is of no use, and kept it was one folder more for every session there ever was.
+        let _ = std::fs::remove_dir_all(self.home.join("git-views").join(format!("s{sid}")));
     }
 
     /// End the sandboxes of every session of a task. A work copy whose last way out failed is kept.

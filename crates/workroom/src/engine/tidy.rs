@@ -19,7 +19,11 @@
 //!
 //! The same daily look forgets the lines that went to and came from an agent's program (`frames`) once they are
 //! older than `FRAMES_KEEP_SECS`. Nothing in Workroom reads them back: they are kept to look into a turn by hand.
-//! What a turn said is in its events, which stay.
+//! What a turn said is in its events, which stay. For the same time it keeps the folder of each run of a project's
+//! command for after Finish (`after-finish/tN-TIME/`, with all that the command printed) once its end was said; the
+//! end of what it printed is in the record and the task's conversation. And it takes away the read-only views of
+//! the repository (`git-views/sN`) of sessions whose task was merged or discarded: a session makes its view again
+//! before its next turn.
 
 use std::collections::BTreeSet;
 
@@ -249,6 +253,8 @@ impl Engine {
             *last = now;
         }
         let frames = self.forget_old_frames(now);
+        let runs = self.forget_old_after_finish(now);
+        let views = self.forget_left_git_views();
         let rows = self
             .db(|c| {
                 db::rows(
@@ -298,14 +304,83 @@ impl Engine {
             worktree::prune_under(repo, &ours);
         }
         self.delete_left_aside();
-        if !done.is_empty() || frames > 0 {
+        if !done.is_empty() || frames > 0 || runs > 0 || views > 0 {
             let _ = self.rec(
                 "workroom",
                 "workroom.tidy",
                 "workroom",
-                json!({"tasks": done, "frames_removed": frames}),
+                json!({"tasks": done, "frames_removed": frames, "after_finish_removed": runs, "git_views_removed": views}),
             );
         }
+    }
+
+    /// Take away the folders of runs of a command for after Finish whose end was said (`told`) and that started more
+    /// than `FRAMES_KEEP_SECS` ago. A run not said yet is still watched, and stays. Says how many went.
+    fn forget_old_after_finish(&self, now: i64) -> usize {
+        let Ok(list) = std::fs::read_dir(self.home.join("after-finish")) else {
+            return 0;
+        };
+        let mut gone = 0;
+        for run in list.flatten().map(|e| e.path()) {
+            let started = std::fs::read_to_string(run.join("about.json"))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                .and_then(|a| a["started"].as_i64());
+            let old = started.is_some_and(|s| now - s > FRAMES_KEEP_SECS);
+            if run.is_dir()
+                && run.join("told").is_file()
+                && old
+                && std::fs::remove_dir_all(&run).is_ok()
+            {
+                gone += 1;
+            }
+        }
+        gone
+    }
+
+    /// Take away the views of the repository (`git-views/sN`) of sessions that have no sandbox now and whose task was
+    /// merged or discarded, or that Workroom has no session for. A check's view (`cN`) goes when its check ends. Says
+    /// how many went.
+    fn forget_left_git_views(&self) -> usize {
+        let Ok(list) = std::fs::read_dir(self.home.join("git-views")) else {
+            return 0;
+        };
+        let mut gone = 0;
+        for dir in list.flatten().map(|e| e.path()) {
+            let Some(sid) = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix('s'))
+                .and_then(|n| n.parse::<i64>().ok())
+            else {
+                continue;
+            };
+            // Under the lock a task's start holds: a message may reopen a discarded task, and its new sandbox would
+            // be handed this folder.
+            let _one_at_a_time = lock(&self.starting);
+            if !dir.is_dir() || lock(&self.live).contains_key(&sid) {
+                continue;
+            }
+            let state = self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT t.state FROM sessions s JOIN tasks t ON t.id = s.task_id WHERE s.id = ?1",
+                        params![sid],
+                    )
+                })
+                .ok()
+                .flatten()
+                .map(|r| r["state"].as_str().unwrap_or("").to_string());
+            let left = match state.as_deref() {
+                None => true,
+                Some(s) => s == TaskState::Merged || s == TaskState::Discarded,
+            };
+            if left && std::fs::remove_dir_all(&dir).is_ok() {
+                gone += 1;
+            }
+        }
+        gone
     }
 
     /// Forget the lines of agents' programs older than `FRAMES_KEEP_SECS`, oldest first, a batch at a time; they
