@@ -344,7 +344,11 @@ impl Engine {
         live.plan_approved.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
-        if self.drop_agent_settings(&login, &agent, task_id, sid) {
+        let replaced = self
+            .write_pi_files(&login, &agent, task_id, sid)
+            .map_err(|e| no(500, format!("Pi's settings could not be written: {e}")))
+            .map_err(give_back)?;
+        if self.drop_agent_settings(&login, &agent, task_id, sid) | replaced {
             // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
             // and this turn starts the program afresh without it.
             super::warm::end_kept(&live);

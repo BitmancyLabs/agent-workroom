@@ -49,7 +49,7 @@ const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// program of this machine's `/usr/local/bin` is not found in the fence by that path.
 const UNSHOWN_SYSTEM_DIR: &str = "/usr/local/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
-const PRIVATE_FOLDERS: [&str; 20] = [
+const PRIVATE_FOLDERS: [&str; 21] = [
     ".aws",
     ".azure",
     ".cargo",
@@ -68,6 +68,7 @@ const PRIVATE_FOLDERS: [&str; 20] = [
     ".m2",
     ".mozilla",
     ".password-store",
+    ".pi",
     ".ssh",
     ".terraform.d",
 ];
@@ -233,6 +234,9 @@ pub struct AgentEntry {
     /// Hermes Agent's install, for an entry of that kind (`hermes.rs`): the Python that is started in place of the
     /// launcher found on PATH, and the folders shown for it.
     pub hermes: Option<crate::hermes::Install>,
+    /// Pi's install, for an entry of that kind (`pi.rs`): the runtime that is started with the pi-acp adapter in
+    /// place of the launcher found on PATH, and the folders shown for them.
+    pub pi: Option<crate::pi::Install>,
 }
 
 impl AgentEntry {
@@ -431,6 +435,9 @@ impl AgentEntry {
         if let Some(why) = self.hermes.as_ref().and_then(|h| h.problem_now()) {
             return Err(why);
         }
+        if let Some(why) = self.pi.as_ref().and_then(|p| p.problem_now()) {
+            return Err(why);
+        }
         for (src, _) in &self.extra_ro {
             bind_place(
                 src,
@@ -471,8 +478,12 @@ impl AgentEntry {
         Ok(())
     }
 
-    /// The program this machine starts for the agent: Hermes' Python for Hermes Agent, else the program itself.
+    /// The program this machine starts for the agent: Hermes' Python for Hermes Agent, the runtime of Pi's launcher
+    /// for Pi, else the program itself.
     pub fn run_program(&self) -> &Path {
+        if let Some(p) = &self.pi {
+            return &p.runtime;
+        }
         match &self.hermes {
             Some(h) => &h.python,
             None => &self.program,
@@ -482,6 +493,9 @@ impl AgentEntry {
     /// The read-only binds that show the program in the fence (source, destination): the program file at
     /// [`AgentEntry::fenced_program`], or Hermes' install folders at their own paths.
     pub fn program_binds(&self) -> Vec<(String, String)> {
+        if let Some(p) = &self.pi {
+            return p.binds();
+        }
         match &self.hermes {
             Some(h) => h.binds(),
             None => vec![(
@@ -496,6 +510,10 @@ impl AgentEntry {
         if let Some(h) = &self.hermes {
             // A Python environment works only from where it was made, so it is shown at its own path.
             return h.python.to_string_lossy().into_owned();
+        }
+        if let Some(p) = &self.pi {
+            // The runtime is shown at its own path, where the launcher's `#!/usr/bin/env` finds it on PATH.
+            return p.runtime.to_string_lossy().into_owned();
         }
         let name = self
             .program
@@ -529,8 +547,8 @@ impl AgentEntry {
     /// show (an npm install's `#!/usr/bin/env node` launcher, with node in a home folder). The fence shows the program
     /// file alone, the system's /usr and the tool folders.
     pub fn program_problem(&self) -> Option<String> {
-        if self.hermes.is_some() {
-            // Its Python and the folders it needs are shown with it (`hermes.rs`).
+        if self.hermes.is_some() || self.pi.is_some() {
+            // Its Python, or its runtime, and the folders it needs are shown with it (`hermes.rs`, `pi.rs`).
             return None;
         }
         let runner = unseen_runner(&self.program, &self.tools)?;
@@ -549,10 +567,15 @@ impl AgentEntry {
     /// PATH inside the fence: each tool folder's `bin` (or the folder itself when it has none), then the system's.
     /// None when there are no tool folders.
     pub fn fenced_path(&self) -> Option<String> {
+        // Pi's runtime comes first: the launcher names it with `#!/usr/bin/env`.
+        let runtime = self
+            .pi
+            .as_ref()
+            .map(|p| format!("{}:", p.runtime_dir().to_string_lossy()));
         if self.tools.is_empty() {
-            return None;
+            return runtime.map(|r| r + FENCED_PATH);
         }
-        let mut path = String::new();
+        let mut path = runtime.unwrap_or_default();
         for (src, dst) in self.tool_binds() {
             path.push_str(&dst);
             if programs_of(Path::new(&src)) != Path::new(&src) {
@@ -658,6 +681,10 @@ pub fn agent_from_lookup(
             Some(s) if kind == AgentKind::Hermes && !s.trim().is_empty() => return Err(
                 "agent.args is not for Hermes Agent: Workroom starts it in its ACP mode by Hermes' own start-up".into(),
             ),
+            Some(s) if kind == AgentKind::Pi && !s.trim().is_empty() => return Err(
+                "agent.args is not for Pi: Workroom starts it through the pi-acp adapter, which starts the launcher"
+                    .into(),
+            ),
             Some(s) => s.split_whitespace().map(str::to_string).collect(),
             None => kind.acp_args().iter().map(|s| s.to_string()).collect(),
         };
@@ -717,9 +744,32 @@ pub fn agent_from_lookup(
     } else {
         None
     };
-    let args = match &hermes {
-        Some(h) => h.args(),
-        None => args,
+    let pi = if kind == AgentKind::Pi {
+        if var(MODEL_SERVER_VAR).is_none() {
+            return Err(format!(
+                "{} runs in Workroom on a model server of your own: add an account with kind = \"pi\", \
+                 base_url and model, and name that account in agent.kinds",
+                kind.name()
+            ));
+        }
+        let home = home_dir.ok_or("HOME is not set, so Pi's install cannot be checked")?;
+        let home = settled(home);
+        let mut private: Vec<PathBuf> = PRIVATE_FOLDERS.iter().map(|n| home.join(n)).collect();
+        private.push(data.to_path_buf());
+        private.extend(login_file.iter().cloned());
+        private.extend(kept.iter().cloned());
+        let adapter = find_program(crate::pi::ADAPTER);
+        Some(
+            crate::pi::find(&program, adapter.as_deref(), &home, &private, &find_program)
+                .map_err(|why| format!("{PI_INSTALL_PROBLEM}{why}"))?,
+        )
+    } else {
+        None
+    };
+    let args = match (&hermes, &pi) {
+        (Some(h), _) => h.args(),
+        (_, Some(p)) => p.args(),
+        _ => args,
     };
     let mut tools = Vec::new();
     for item in var("WORKROOM_AGENT_TOOLS")
@@ -751,12 +801,16 @@ pub fn agent_from_lookup(
         server: None,
         mcp: vec![],
         hermes,
+        pi,
     })
 }
 
 /// How [`agent_from_lookup`]'s refusal begins when it is Hermes Agent's install that cannot be used (`hermes::find`):
 /// an install on this machine, not the settings, so the settings leave that agent out with the words and go on.
 pub const HERMES_INSTALL_PROBLEM: &str = "Hermes Agent's install cannot be used: ";
+
+/// The same for Pi's install (`pi::find`): the launcher, the pi-acp adapter or the runtime that runs them.
+pub const PI_INSTALL_PROBLEM: &str = "Pi's install cannot be used: ";
 
 /// Set, by the settings, for an agent that runs as a local-model account: Hermes Agent runs only as one
 /// ([`AgentKind::needs_model_server`]). Never read from the environment of the program itself.

@@ -238,6 +238,10 @@ pub const ACTIONS: &[Action] = &[
         "removed a settings file the agent wrote: {file}",
     ),
     a(
+        "session.settings_replaced",
+        "put back a settings file of Workroom's the agent changed: {file}",
+    ),
+    a(
         "session.network_opened",
         "opened {places} for the agent's remote tools",
     ),

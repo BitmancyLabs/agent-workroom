@@ -1,6 +1,6 @@
 # Agent programs
 
-Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows five
+Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows six
 kinds. Four are chosen with `agent.kind` for every project or for one:
 
 | `agent.kind` | Program | How Workroom speaks to it | Started as |
@@ -10,14 +10,15 @@ kinds. Four are chosen with `agent.kind` for every project or for one:
 | `copilot` | GitHub Copilot CLI | Agent Client Protocol version 1 | `copilot --acp --stdio --no-auto-update` |
 | `acp` | Any other program that speaks the Agent Client Protocol itself | Agent Client Protocol version 1 | `agent.program` with `agent.args` |
 | `hermes` | Hermes Agent (Nous Research, open source), on a model server of your own | Agent Client Protocol version 1 | `hermes acp`, on its own Python ([below](#hermes-agent)) |
+| `pi` | Pi (open source), or a launcher of your own built on it, on a model server of your own | Agent Client Protocol version 1, through the pi-acp adapter | `pi-acp`, which starts `LAUNCHER --mode rpc` ([below](#pi)) |
 
 ```
 workroom config set agent.kind copilot                       # every project
 workroom config project /srv/work/site set agent.kind antigravity   # one project
 ```
 
-Hermes Agent is the fifth: it runs only as an [account](#accounts) on a model server of your own, so it is named by
-that account in `agent.kinds`, not by `agent.kind`.
+Hermes Agent and Pi are the other two: they run only as an [account](#accounts) on a model server of your own, so
+each is named by that account in `agent.kinds`, not by `agent.kind`.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
 its network list, unless the project sets its own program, words or network list (`agent.program`, `agent.args`,
@@ -95,8 +96,8 @@ each task which one it runs as.
 
 Each kind's own default login is an account without being written anywhere, named by the kind's word: `claude` is
 Claude Code signed in at `~/.claude`, as before there were accounts. Settings and tasks from before keep working
-unchanged. So no account has the id of such a kind (`claude`, `antigravity`, `copilot`, `acp`); `hermes` has no
-default login (Hermes Agent runs only as an account), so an account may be named `hermes`. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
+unchanged. So no account has the id of such a kind (`claude`, `antigravity`, `copilot`, `acp`); `hermes` and `pi`
+have no default login (they run only as accounts), so an account may be named `hermes` or `pi`. A second login is a table in the settings file, named by a short id (lower-case letters, digits and dashes):
 
 ```
 [accounts.work]
@@ -107,14 +108,14 @@ login_dir = "~/.claude-work"
 
 | Key | What it is |
 |---|---|
-| `kind` | `claude`, `copilot`, `antigravity`, `acp` or `hermes` |
+| `kind` | `claude`, `copilot`, `antigravity`, `acp`, `hermes` or `pi` |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only (`claude`, `copilot`) |
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it: such an account is a named profile of a program Workroom does not know (below) |
 | `args` | For an `acp` account: the words after its program that start its ACP mode, split at spaces. Without it, none |
 | `egress` | For an `acp` account: the places it may reach, `host:port,...`, as `agent.egress`. Without it, no network at all |
 | `login_file` | For an `acp` account: the one file its program keeps its sign-in in, absolute or from your home folder (`~/NAME`), inside your home folder and outside Workroom's data folder and every project. Shown read-only as `agent.login_file` is, never opened by Workroom, and kept from every other agent's tool folders and binds. Without it, no sign-in is shown |
-| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code and Hermes Agent (which needs it) only (`claude`, `hermes`), and never with `login_dir` |
+| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code, Hermes Agent and Pi (which need it) only (`claude`, `hermes`, `pi`), and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
@@ -917,6 +918,55 @@ it runs in a sandbox launcher: it then runs on the Python it was given and repai
 dangerous (`execute`, such as a recursive delete); an ordinary command runs without asking, in the sandbox, with no
 network but your server. Your rules answer what it asks, as for any ACP agent.
 
+## Pi
+
+[Pi][pi] (MIT licence) is a minimal coding agent with a loop of its own: four tools (read, write, edit, bash) and
+extensions for the rest. It is also a base other agents are built on, as a launcher that starts Pi with extensions of
+its own (a local-model provider, a loop guard, a different edit tool). Pi does not speak the Agent Client Protocol
+itself; the [pi-acp][pi-acp] adapter (MIT) does, and starts `LAUNCHER --mode rpc` for each conversation. Workroom runs
+it on a model server of your own, as an account:
+
+```
+[accounts.pi-qwen]
+kind = "pi"
+label = "Pi on Qwen"
+base_url = "http://127.0.0.1:8010"
+model = "qwen4-35b-a3b"
+context_tokens = 131072
+```
+
+and `agent.kinds = "pi-qwen"` offers it for a task. As with Hermes Agent, an account of it without `base_url` and
+`model` is refused, and so is the bare word `pi` in `agent.kinds`. The server speaks the OpenAI chat API under `/v1`.
+
+**Install** Pi and the adapter (`npm install -g @earendil-works/pi-coding-agent pi-acp`). The account's `program` is
+the launcher, `pi` on `PATH` when it names none; a launcher of your own built on Pi is named there instead. Workroom
+reads three things from them: the launcher, the adapter (`pi-acp` on `PATH`), and the runtime the launcher's first
+line names (`#!/usr/bin/env node` or `bun`), which runs the adapter too. Each script is shown read-only with the
+folder of its package (the folder above its `bin` or `dist`, or the `node_modules` folder it was installed in beside
+its dependencies), at its own path, and the runtime by itself, its folder first on `PATH`. Nothing else of your home
+folder is shown. `~/.pi`, where Pi keeps its sign-ins and keys (`auth.json`), is one of the private folders no agent
+is shown. A folder that is your home folder, that meets a private folder, a login folder or Workroom's data folder, or
+that holds a `.env` or an `auth.json` (looked for as for Hermes) is refused, and the account is left out with why;
+the install is checked so again before every turn.
+
+**Its settings for the task come from Workroom.** Before each turn Workroom writes, in the agent's own folder of the
+session, in place of whatever is there:
+
+| File | What it says |
+|---|---|
+| `~/.pi/agent/models.json` | One provider, `workroom`: the sandbox's own address for your server (or the HTTPS address itself) with `/v1`, the OpenAI chat API, the placeholder key `workroom-local-model-no-key`, and the account's model, with `contextWindow` when the account sets `context_tokens` |
+| `~/.pi/agent/settings.json` | That model as the default, and `quietStartup`, so the adapter does not send Pi's start-up summary as the first words of a reply |
+
+A launcher that brings a local-model provider of its own reads the same server from `PI_LOCAL_BASE_URL` (with `/v1`),
+`PI_LOCAL_MODEL`, `PI_LOCAL_API_KEY` (the placeholder) and, when the account sets `context_tokens`, `PI_LOCAL_CTX`.
+`PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1` keep Pi and the adapter from looking for a newer model catalogue or
+version on the network, and `PI_SANDBOX=off` turns off the container of a sandbox extension a launcher may load:
+Workroom's sandbox is around it. On Bun, `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` keeps it from writing compiled files.
+
+**What it asks.** Pi itself asks nothing; a launcher's extension may ask before a call (a write outside the work
+folder, a dangerous command), and the adapter sends that to Workroom as a permission request, which your rules answer
+as for any ACP agent. Pi takes no MCP servers, so a task on it has no tools beyond its own.
+
 ## How a turn goes
 
 Each turn is one run of the program behind the session's fence, as with Claude Code:
@@ -1131,6 +1181,7 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   person is there (`_meta["github.com/copilot"].interactive`), since every turn is started by one.
 - **Hermes Agent** is open source under the MIT licence, and runs on your own model server; no maker's service or
   account is involved.
+- **Pi** and the **pi-acp** adapter are open source under the MIT licence, and run on your own model server.
 - **Gemini CLI** is not offered. Its [terms][gemini-cli-tos] warn that using it from third-party software may be grounds
   for suspending the account, and Google replaced it with Antigravity CLI for most accounts on 2026-06-18. Gemini models
   are reached through Antigravity.
@@ -1189,3 +1240,5 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
 [copilot-cli]: https://docs.github.com/en/copilot/concepts/agents/about-copilot-cli
 [gemini-cli-tos]: https://geminicli.com/docs/resources/tos-privacy/
 [hermes]: https://hermes-agent.nousresearch.com/docs
+[pi]: https://github.com/earendil-works/pi
+[pi-acp]: https://github.com/svkozak/pi-acp

@@ -1,0 +1,561 @@
+//! Pi (github.com/earendil-works/pi, MIT), the minimal open-source coding agent, and launchers built on it: how an
+//! install is found, and how it is started in the sandbox.
+//!
+//! Pi does not speak the Agent Client Protocol itself. pi-acp (github.com/svkozak/pi-acp, MIT), the adapter editors
+//! use for it, does: it speaks ACP on its standard input and output and starts `LAUNCHER --mode rpc` for each
+//! conversation, the launcher named by `PI_ACP_PI_COMMAND`. Workroom starts that adapter, unmodified, with the
+//! account's launcher: Pi's own `pi`, or a launcher of the person's that starts Pi with extensions of its own.
+//!
+//! An install is three things: the launcher, the adapter, and the JavaScript runtime that runs them (Node.js or
+//! Bun, the one the launcher's first line names; it runs the adapter too). Each script is shown read-only with the
+//! folder of the package it belongs to, at its own path, and the runtime by itself; nothing else of the home folder
+//! is. No folder that holds a file Pi or a provider keeps keys in (`.env`, `auth.json`) is shown, and Pi's own
+//! folder (`~/.pi`, where its sign-ins are) is a private folder for every agent (`entry/`).
+//!
+//! Pi runs on the account's model server. Workroom writes Pi's model list for the session (`models.json`, one
+//! provider named [`PROVIDER`] with the account's model) and makes it the default (`settings.json`), and sets the
+//! `PI_LOCAL_*` variables a launcher's local-model extension reads ([`server_env`]).
+
+use std::path::{Path, PathBuf};
+
+/// The adapter's program, looked for on PATH.
+pub const ADAPTER: &str = "pi-acp";
+
+/// The name of the provider in the model list Workroom writes for Pi.
+pub const PROVIDER: &str = "workroom";
+
+/// The runtimes a launcher may name on its first line. Bun runs a Node.js script too, so the adapter runs on the
+/// launcher's runtime.
+const RUNTIMES: [&str; 2] = ["node", "bun"];
+
+/// The longest first line of a script that is read.
+const MAX_HEAD: usize = 512;
+
+/// A Pi install, as found from its launcher and the adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Install {
+    /// The launcher, by its real path: what the adapter starts with `--mode rpc`.
+    pub launcher: PathBuf,
+    /// The adapter's script, by its real path.
+    pub adapter: PathBuf,
+    /// The runtime that runs both, by its real path. It is shown by itself, at its own path, and its folder is put
+    /// first on PATH in the sandbox, where the launcher's `#!/usr/bin/env` finds it.
+    pub runtime: PathBuf,
+    /// The folders shown read-only, each at its own path: the launcher's package and the adapter's.
+    pub folders: Vec<PathBuf>,
+    /// The home folder and the places kept out that it was found with, to check its folders again with
+    /// ([`Install::problem_now`]).
+    pub home: PathBuf,
+    pub private: Vec<PathBuf>,
+}
+
+impl Install {
+    /// The words after [`Install::runtime`] that start the adapter.
+    pub fn args(&self) -> Vec<String> {
+        vec![self.adapter.to_string_lossy().into_owned()]
+    }
+
+    /// Is the runtime Bun?
+    pub fn on_bun(&self) -> bool {
+        self.runtime.file_name().is_some_and(|n| n == "bun")
+    }
+
+    /// The runtime's folder, first on PATH in the sandbox.
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.runtime
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    /// The variables that start the adapter with this launcher, and keep a Bun runtime from writing compiled files
+    /// beside what it runs.
+    pub fn env(&self) -> Vec<(&'static str, String)> {
+        let mut out = vec![(
+            "PI_ACP_PI_COMMAND",
+            self.launcher.to_string_lossy().into_owned(),
+        )];
+        if self.on_bun() {
+            out.push(("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0".into()));
+        }
+        out
+    }
+
+    /// The read-only binds that show the install (source, destination: the same): its folders, and the runtime.
+    pub fn binds(&self) -> Vec<(String, String)> {
+        self.folders
+            .iter()
+            .chain(std::iter::once(&self.runtime))
+            .map(|f| {
+                let s = f.to_string_lossy().into_owned();
+                (s.clone(), s)
+            })
+            .collect()
+    }
+
+    /// Why the install may not be shown now, or `None`: asked before every turn, since the install is found once,
+    /// when the settings are read, and its folders are bound by their paths each time.
+    pub fn problem_now(&self) -> Option<String> {
+        let unusable = |why: String| {
+            format!(
+                "Pi's install cannot be shown to the agent now: {why}. Put it right, or start the item on another account"
+            )
+        };
+        for file in [&self.launcher, &self.adapter, &self.runtime] {
+            if !file.is_file() {
+                return Some(unusable(format!(
+                    "{} is not there any more",
+                    file.display()
+                )));
+            }
+        }
+        for f in &self.folders {
+            if !f.is_dir() {
+                return Some(unusable(format!("{} is not a folder", f.display())));
+            }
+            if let Some(why) = folder_problem(f, &self.home, &self.private) {
+                return Some(unusable(why));
+            }
+        }
+        if let Some(why) = file_problem(&self.runtime, &self.home, &self.private) {
+            return Some(unusable(why));
+        }
+        None
+    }
+}
+
+/// The runtime a script's first line names (`#!/usr/bin/env node`, `#!/usr/bin/env bun`, or a path to either), or
+/// why it is not one Workroom takes.
+pub fn runtime_of(script: &Path) -> Result<String, String> {
+    let mut head = [0u8; MAX_HEAD];
+    let n = std::fs::File::open(script)
+        .and_then(|mut f| std::io::Read::read(&mut f, &mut head))
+        .map_err(|e| format!("{} cannot be read: {e}", script.display()))?;
+    let line = std::str::from_utf8(&head[..n])
+        .ok()
+        .and_then(|t| t.strip_prefix("#!"))
+        .and_then(|t| t.lines().next())
+        .ok_or_else(|| {
+            format!(
+                "{} is not a script that names its runtime on its first line",
+                script.display()
+            )
+        })?;
+    let mut words = line.split_whitespace();
+    let first = words.next().unwrap_or("");
+    let runner = if first.ends_with("/env") {
+        words.find(|w| !w.starts_with('-')).unwrap_or("")
+    } else {
+        first
+    };
+    let name = Path::new(runner)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if !RUNTIMES.contains(&name.as_str()) {
+        return Err(format!(
+            "{} is run by `{runner}`; a Pi launcher is run by node or bun",
+            script.display()
+        ));
+    }
+    Ok(runner.to_string())
+}
+
+/// The folder of the package a script belongs to: the folder above its `bin` or `dist`, else its own folder. When
+/// the package keeps no `node_modules` of its own and lies in one (a package installed beside its dependencies),
+/// that `node_modules` folder, where the dependencies are.
+pub fn package_of(script: &Path) -> Option<PathBuf> {
+    let dir = script.parent()?;
+    let package = if dir.file_name().is_some_and(|n| n == "bin" || n == "dist") {
+        dir.parent()?.to_path_buf()
+    } else {
+        dir.to_path_buf()
+    };
+    if package.join("node_modules").is_dir() {
+        return Some(package);
+    }
+    let up = package.parent()?;
+    let modules = if up.file_name().is_some_and(|n| n == "node_modules") {
+        Some(up)
+    } else if up
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().starts_with('@'))
+    {
+        up.parent()
+            .filter(|m| m.file_name().is_some_and(|n| n == "node_modules"))
+    } else {
+        None
+    };
+    Some(modules.map(Path::to_path_buf).unwrap_or(package))
+}
+
+/// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
+/// (`entry/`): the well-known private folders of the home folder, Workroom's data folder, and every sign-in. The home
+/// folder itself, or a folder that holds it, is refused, and so is a folder that holds a `.env` or an `auth.json` at
+/// any depth ([`crate::hermes::private_file_in`]).
+pub fn folder_problem(folder: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
+    let real = crate::entry::settled(folder);
+    let home_real = crate::entry::settled(home);
+    for f in [folder, real.as_path()] {
+        if [home, home_real.as_path()].iter().any(|h| h.starts_with(f)) {
+            return Some(format!("{} holds your whole home folder", folder.display()));
+        }
+        if let Some(why) = meets_private(f, folder, private) {
+            return Some(why);
+        }
+    }
+    match crate::hermes::private_file_in(folder) {
+        Ok(None) => None,
+        Ok(Some(file)) => Some(format!(
+            "{} holds a file named {}, which can hold keys ({})",
+            folder.display(),
+            file.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            file.display()
+        )),
+        Err(why) => Some(why),
+    }
+}
+
+/// Why the file `file` may not be shown by itself, or `None`: it may not lie in a private place.
+fn file_problem(file: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
+    if file == home {
+        return Some(format!("{} is your home folder", file.display()));
+    }
+    meets_private(file, file, private)
+}
+
+fn meets_private(f: &Path, named: &Path, private: &[PathBuf]) -> Option<String> {
+    for p in private {
+        let p_real = crate::entry::settled(p);
+        if [p, &p_real]
+            .iter()
+            .any(|p| p.starts_with(f) || f.starts_with(p))
+        {
+            return Some(format!(
+                "{} meets {}, which an agent is shown nothing of",
+                named.display(),
+                p.display()
+            ));
+        }
+    }
+    None
+}
+
+/// The install the launcher at `launcher` (a real path) starts, with the adapter at `adapter` (a real path), each
+/// found on PATH by the caller. `find_program` finds a runtime named by a script's first line, as on PATH. `home` is
+/// the person's home folder; `private` the places [`folder_problem`] keeps out.
+pub fn find(
+    launcher: &Path,
+    adapter: Option<&Path>,
+    home: &Path,
+    private: &[PathBuf],
+    find_program: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<Install, String> {
+    let launcher = std::fs::canonicalize(launcher)
+        .map_err(|e| format!("Pi's launcher {} cannot be found: {e}", launcher.display()))?;
+    let adapter = adapter.ok_or_else(|| {
+        format!(
+            "no `{ADAPTER}` program was found on PATH: Workroom speaks to Pi through it. Install it with \
+             `npm install -g {ADAPTER}`"
+        )
+    })?;
+    let adapter = std::fs::canonicalize(adapter)
+        .map_err(|e| format!("{ADAPTER} {} cannot be found: {e}", adapter.display()))?;
+    let runner = runtime_of(&launcher)?;
+    // The adapter must be a script a Pi launcher's runtime can run too.
+    runtime_of(&adapter).map_err(|why| format!("{why} (the {ADAPTER} adapter)"))?;
+    let runtime = find_program(&runner)
+        .and_then(|p| std::fs::canonicalize(p).ok())
+        .ok_or_else(|| {
+            format!(
+                "`{runner}`, which runs Pi's launcher {}, was not found on PATH",
+                launcher.display()
+            )
+        })?;
+    if !runtime.is_file() {
+        return Err(format!("{} is not a program", runtime.display()));
+    }
+    let mut folders = Vec::new();
+    for script in [&launcher, &adapter] {
+        let package = package_of(script)
+            .ok_or_else(|| format!("{} lies in no folder Workroom can show", script.display()))?;
+        if !folders.iter().any(|f: &PathBuf| package.starts_with(f)) {
+            folders.retain(|f: &PathBuf| !f.starts_with(&package));
+            folders.push(package);
+        }
+    }
+    for f in &folders {
+        if let Some(why) = folder_problem(f, home, private) {
+            return Err(format!(
+                "Pi's install cannot be shown to the agent: {why}. Install it apart from your keys and settings"
+            ));
+        }
+    }
+    if let Some(why) = file_problem(&runtime, home, private) {
+        return Err(format!("Pi's install cannot be shown to the agent: {why}"));
+    }
+    Ok(Install {
+        launcher,
+        adapter,
+        runtime,
+        folders,
+        home: home.to_path_buf(),
+        private: private.to_vec(),
+    })
+}
+
+/// The variables a launcher's local-model extension reads for the account's server, as the sandbox reaches it
+/// (`base_url`, with `/v1`): the address, the model, a placeholder for a key, and the model's size when the account
+/// says it. Pi itself reads the model list Workroom writes ([`models_json`]); these are for a launcher that brings a
+/// provider extension of its own in place of that list.
+pub fn server_env(
+    server: &crate::server::ModelServer,
+    base_url: &str,
+) -> Vec<(&'static str, String)> {
+    let mut out = vec![
+        ("PI_LOCAL_BASE_URL", format!("{base_url}/v1")),
+        ("PI_LOCAL_MODEL", server.model.clone()),
+        (
+            "PI_LOCAL_API_KEY",
+            crate::server::PLACEHOLDER_TOKEN.to_string(),
+        ),
+    ];
+    if let Some(tokens) = server.context_tokens {
+        out.push(("PI_LOCAL_CTX", tokens.to_string()));
+    }
+    out
+}
+
+/// Pi's model list for the session (`~/.pi/agent/models.json`): one provider, [`PROVIDER`], at the account's server
+/// as the sandbox reaches it, with the account's model and its size when the account says it, over the OpenAI chat
+/// API that llama.cpp, vLLM, Ollama and LM Studio serve. The key is a placeholder, which makes the model one Pi can
+/// use; the server ignores it.
+pub fn models_json(server: &crate::server::ModelServer, base_url: &str) -> String {
+    let mut model = serde_json::json!({"id": server.model});
+    if let Some(tokens) = server.context_tokens {
+        model["contextWindow"] = serde_json::json!(tokens.get());
+    }
+    let list = serde_json::json!({"providers": {PROVIDER: {
+        "baseUrl": format!("{base_url}/v1"),
+        "api": "openai-completions",
+        "apiKey": crate::server::PLACEHOLDER_TOKEN,
+        "models": [model],
+    }}});
+    serde_json::to_string_pretty(&list).unwrap_or_default() + "\n"
+}
+
+/// Pi's settings for the session (`~/.pi/agent/settings.json`): the account's model as the default, and no start-up
+/// summary, which the adapter would otherwise send as the first words of the agent's reply.
+pub fn settings_json(server: &crate::server::ModelServer) -> String {
+    let settings = serde_json::json!({
+        "defaultProvider": PROVIDER,
+        "defaultModel": server.model,
+        "quietStartup": true,
+    });
+    serde_json::to_string_pretty(&settings).unwrap_or_default() + "\n"
+}
+
+/// Where Workroom writes Pi's files in the agent's own (home) folder, relative to it.
+pub const MODELS_FILE: &str = ".pi/agent/models.json";
+pub const SETTINGS_FILE: &str = ".pi/agent/settings.json";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn server(context: Option<u32>) -> crate::server::ModelServer {
+        let mut s = crate::server::ModelServer::parse("http://192.0.2.7:8080", "qwen-4").unwrap();
+        s.context_tokens = context.and_then(std::num::NonZeroU32::new);
+        s
+    }
+
+    #[test]
+    fn a_launcher_names_its_runtime_on_its_first_line() {
+        let dir = testdir::TestDir::new("pi", "runtime");
+        let p = dir.path().join("pi");
+        for (head, want) in [
+            ("#!/usr/bin/env node\n", Ok("node")),
+            ("#!/usr/bin/env -S bun --smol\n", Ok("bun")),
+            ("#!/opt/node22/bin/node\n", Ok("/opt/node22/bin/node")),
+        ] {
+            write(&p, head);
+            assert_eq!(runtime_of(&p).as_deref(), want.map(|s: &str| s), "{head}");
+        }
+        for head in [
+            "#!/bin/sh\n",
+            "#!/usr/bin/env python3\n",
+            "no first line of a script",
+        ] {
+            write(&p, head);
+            assert!(runtime_of(&p).is_err(), "{head}");
+        }
+    }
+
+    #[test]
+    fn a_scripts_package_is_the_folder_above_its_bin_or_dist() {
+        let dir = testdir::TestDir::new("pi", "package");
+        let base = dir.path();
+        // A checkout with its own packages, and a package that keeps its dependencies (an npm install -g).
+        write(&base.join("launcher/bin/pi-launch"), "#!/usr/bin/env bun\n");
+        std::fs::create_dir_all(base.join("launcher/node_modules")).unwrap();
+        assert_eq!(
+            package_of(&base.join("launcher/bin/pi-launch")),
+            Some(base.join("launcher"))
+        );
+        write(
+            &base.join("lib/node_modules/pi-acp/dist/index.js"),
+            "#!/usr/bin/env node\n",
+        );
+        std::fs::create_dir_all(base.join("lib/node_modules/pi-acp/node_modules")).unwrap();
+        assert_eq!(
+            package_of(&base.join("lib/node_modules/pi-acp/dist/index.js")),
+            Some(base.join("lib/node_modules/pi-acp"))
+        );
+        // A package installed beside its dependencies: the node_modules folder that holds them, scoped or not.
+        write(
+            &base.join("local/node_modules/pi-acp/dist/index.js"),
+            "#!/usr/bin/env node\n",
+        );
+        assert_eq!(
+            package_of(&base.join("local/node_modules/pi-acp/dist/index.js")),
+            Some(base.join("local/node_modules"))
+        );
+        write(
+            &base.join("local/node_modules/@s/pi/dist/cli.js"),
+            "#!/usr/bin/env node\n",
+        );
+        assert_eq!(
+            package_of(&base.join("local/node_modules/@s/pi/dist/cli.js")),
+            Some(base.join("local/node_modules"))
+        );
+    }
+
+    /// A launcher on Bun in a checkout of its own, the adapter from npm, and Bun in a folder of the home folder.
+    fn laid_out(base: &Path) -> (PathBuf, PathBuf, PathBuf) {
+        let launcher = base.join("home/src/launcher/bin/pi-launch");
+        write(&launcher, "#!/usr/bin/env bun\nconsole.log('pi');\n");
+        std::fs::create_dir_all(base.join("home/src/launcher/node_modules")).unwrap();
+        let adapter = base.join("home/npm/lib/node_modules/pi-acp/dist/index.js");
+        write(&adapter, "#!/usr/bin/env node\n");
+        std::fs::create_dir_all(base.join("home/npm/lib/node_modules/pi-acp/node_modules"))
+            .unwrap();
+        let bun = base.join("home/.bun/bin/bun");
+        write(&bun, "\x7fELF");
+        (launcher, adapter, bun)
+    }
+
+    #[test]
+    fn an_install_shows_its_two_packages_and_its_runtime() {
+        let dir = testdir::TestDir::new("pi", "find");
+        let base = dir.path().to_path_buf();
+        let (launcher, adapter, bun) = laid_out(&base);
+        let home = base.join("home");
+        let private = vec![home.join(".ssh"), home.join(".pi")];
+        let found = find(&launcher, Some(&adapter), &home, &private, &|n| {
+            (n == "bun").then(|| bun.clone())
+        })
+        .unwrap();
+        assert_eq!(found.runtime, bun);
+        assert!(found.on_bun());
+        assert_eq!(
+            found.folders,
+            vec![
+                home.join("src/launcher"),
+                home.join("npm/lib/node_modules/pi-acp")
+            ]
+        );
+        assert_eq!(found.args(), vec![adapter.to_string_lossy().into_owned()]);
+        let env = found.env();
+        assert!(env.contains(&("PI_ACP_PI_COMMAND", launcher.to_string_lossy().into_owned())));
+        assert!(env.contains(&("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0".into())));
+        assert_eq!(found.binds().len(), 3);
+        assert_eq!(found.runtime_dir(), home.join(".bun/bin"));
+        assert_eq!(found.problem_now(), None);
+        // A key file put in a shown folder since is found before the next turn.
+        write(&home.join("src/launcher/node_modules/x/.env"), "KEY=x\n");
+        let now = found.problem_now().unwrap();
+        assert!(
+            now.contains(".env") && now.contains("cannot be shown"),
+            "{now}"
+        );
+    }
+
+    #[test]
+    fn an_install_that_would_show_keys_or_private_folders_is_refused() {
+        let dir = testdir::TestDir::new("pi", "refuse");
+        let base = dir.path().to_path_buf();
+        let (launcher, adapter, bun) = laid_out(&base);
+        let home = base.join("home");
+        let bun_of = |n: &str| (n == "bun").then(|| bun.clone());
+        // No adapter: what to install is said.
+        let said = find(&launcher, None, &home, &[], &bun_of).unwrap_err();
+        assert!(said.contains("npm install -g pi-acp"), "{said}");
+        // No runtime on PATH.
+        let said = find(&launcher, Some(&adapter), &home, &[], &|_| None).unwrap_err();
+        assert!(
+            said.contains("`bun`") && said.contains("not found"),
+            "{said}"
+        );
+        // An auth.json in the launcher's checkout.
+        write(&home.join("src/launcher/auth.json"), "{}\n");
+        let said = find(&launcher, Some(&adapter), &home, &[], &bun_of).unwrap_err();
+        assert!(said.contains("auth.json"), "{said}");
+        std::fs::remove_file(home.join("src/launcher/auth.json")).unwrap();
+        // A launcher kept in a private folder (Pi's own ~/.pi, say).
+        let said = find(
+            &launcher,
+            Some(&adapter),
+            &home,
+            &[home.join("src")],
+            &bun_of,
+        )
+        .unwrap_err();
+        assert!(said.contains("shown nothing of"), "{said}");
+        // A launcher straight in the home folder would show all of it.
+        let loose = home.join("bin/pi");
+        write(&loose, "#!/usr/bin/env node\n");
+        let said = find(&loose, Some(&adapter), &home, &[], &|n| {
+            (n == "node").then(|| bun.clone())
+        })
+        .unwrap_err();
+        assert!(said.contains("whole home folder"), "{said}");
+        // A launcher that is no node or bun script.
+        write(&launcher, "#!/bin/sh\nexec pi \"$@\"\n");
+        let said = find(&launcher, Some(&adapter), &home, &[], &bun_of).unwrap_err();
+        assert!(said.contains("run by node or bun"), "{said}");
+    }
+
+    #[test]
+    fn pi_is_told_the_accounts_server_and_model_as_the_sandbox_reaches_it() {
+        let s = server(Some(65536));
+        let list: serde_json::Value =
+            serde_json::from_str(&models_json(&s, "http://127.0.0.1:8080")).unwrap();
+        let p = &list["providers"][PROVIDER];
+        assert_eq!(p["baseUrl"], "http://127.0.0.1:8080/v1");
+        assert_eq!(p["api"], "openai-completions");
+        assert_eq!(p["apiKey"], crate::server::PLACEHOLDER_TOKEN);
+        assert_eq!(p["models"][0]["id"], "qwen-4");
+        assert_eq!(p["models"][0]["contextWindow"], 65536);
+        let settings: serde_json::Value = serde_json::from_str(&settings_json(&s)).unwrap();
+        assert_eq!(settings["defaultProvider"], PROVIDER);
+        assert_eq!(settings["defaultModel"], "qwen-4");
+        assert_eq!(settings["quietStartup"], true);
+        let env = server_env(&s, "http://127.0.0.1:8080");
+        assert!(env.contains(&("PI_LOCAL_BASE_URL", "http://127.0.0.1:8080/v1".into())));
+        assert!(env.contains(&("PI_LOCAL_MODEL", "qwen-4".into())));
+        assert!(env.contains(&("PI_LOCAL_CTX", "65536".into())));
+        // Without a size the program finds its own: none is made up.
+        let s = server(None);
+        assert!(!models_json(&s, "http://127.0.0.1:8080").contains("contextWindow"));
+        assert!(!server_env(&s, "http://127.0.0.1:8080")
+            .iter()
+            .any(|(n, _)| *n == "PI_LOCAL_CTX"));
+    }
+}

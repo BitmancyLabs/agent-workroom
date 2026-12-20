@@ -491,6 +491,7 @@ mod tests {
             server: None,
             mcp: vec![],
             hermes: None,
+            pi: None,
         };
         let mut login = offer.clone();
         pin_models(&mut login, &entry);
@@ -541,6 +542,7 @@ mod tests {
                 server: None,
                 mcp: vec![],
                 hermes: None,
+                pi: None,
             }
             .with_server(s)
         };

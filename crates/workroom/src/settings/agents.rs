@@ -52,7 +52,7 @@ pub fn accounts_of(
         let text = settings.account_text(&id).unwrap_or_default();
         if text.kind.is_empty() {
             return Err(at(
-                "an account needs its kind: claude, copilot, antigravity, hermes or acp".into(),
+                "an account needs its kind: claude, copilot, antigravity, hermes, pi or acp".into(),
             ));
         }
         let kind = AgentKind::parse(Some(&text.kind))
@@ -839,9 +839,15 @@ pub(super) fn agents_to_choose(
             // be shown) is left out with why, as a program that is not found is: it is not the settings' fault, and
             // it does not stop every other agent.
             if let Err(why) = &found {
-                if let Some(problem) = why.strip_prefix(agent::entry::HERMES_INSTALL_PROBLEM) {
+                let install = [
+                    (agent::entry::HERMES_INSTALL_PROBLEM, "Hermes Agent's"),
+                    (agent::entry::PI_INSTALL_PROBLEM, "Pi's"),
+                ]
+                .into_iter()
+                .find_map(|(lead, whose)| why.strip_prefix(lead).map(|p| (whose, p)));
+                if let Some((whose, problem)) = install {
                     let why = format!(
-                        "agent.kinds names {id}, but Hermes Agent's install cannot be used: {problem}. Tasks are not \
+                        "agent.kinds names {id}, but {whose} install cannot be used: {problem}. Tasks are not \
                          offered {name} until it is put right and Workroom starts again or its settings change"
                     );
                     if !left_out.contains(&why) {

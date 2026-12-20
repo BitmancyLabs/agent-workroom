@@ -633,6 +633,18 @@ impl Engine {
             login_folder(&login, ".hermes-install-state", true)
                 .map_err(|e| no(500, format!("cannot make {}: {e}", hermes_state.display())))?;
         }
+        // Pi: told the account's server as the sandbox reaches it. Its model list and settings say the same, written
+        // in its own folder before each turn ([`Engine::write_pi_files`]).
+        let pi_base_url = match (&agent.pi, &agent.server) {
+            (None, _) => None,
+            (Some(_), Some(server)) => Some(pi_base_url(server)),
+            (Some(_), None) => {
+                return Err(no(
+                    409,
+                    "Pi runs only as an account with a model server of your own",
+                ))
+            }
+        };
         let mut env = BTreeMap::new();
         // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
         // the session, so a conversation can be resumed in the next turn.
@@ -705,12 +717,22 @@ impl Engine {
                 env.insert(name.to_string(), value);
             }
         }
-        // Hermes is told its server in its managed settings; for one behind the bridge it speaks to the bridge itself,
-        // never through a proxy, which refuses a request that names a place.
+        if let (Some(install), Some(base_url), Some(server)) =
+            (&agent.pi, &pi_base_url, &agent.server)
+        {
+            for (name, value) in install.env() {
+                env.insert(name.to_string(), value);
+            }
+            for (name, value) in agent::pi::server_env(server, base_url) {
+                env.insert(name.to_string(), value);
+            }
+        }
+        // Hermes is told its server in its managed settings, and Pi in its model list; for one behind the bridge it
+        // speaks to the bridge itself, never through a proxy, which refuses a request that names a place.
         if let Some(server) = agent
             .server
             .as_ref()
-            .filter(|s| agent.hermes.is_some() && s.bridged())
+            .filter(|s| (agent.hermes.is_some() || agent.pi.is_some()) && s.bridged())
         {
             for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
                 if name.contains("PROXY") || name.contains("proxy") {
@@ -1009,6 +1031,69 @@ impl Engine {
         }
         held
     }
+
+    /// Pi's model list and settings for the session ([`agent::pi`]), written in its own folder before each turn in
+    /// place of any the agent wrote there, without following a link it left on the way or in their place. They name
+    /// the account's model at the address the sandbox reaches its server by.
+    ///
+    /// Says whether a file the agent had changed was put back: a program kept ready since the last turn (`warm.rs`)
+    /// may have read it, so it is not kept on.
+    pub(super) fn write_pi_files(
+        &self,
+        login: &Path,
+        agent: &AgentEntry,
+        task_id: i64,
+        sid: i64,
+    ) -> Result<bool, String> {
+        let (Some(_), Some(server)) = (&agent.pi, &agent.server) else {
+            return Ok(false);
+        };
+        let base_url = pi_base_url(server);
+        // Pi's folder was there before this turn: a file missing from it now, or a link on the way, was the agent's.
+        let had = std::fs::symlink_metadata(login.join(".pi")).is_ok();
+        let mut changed = false;
+        for (rel, text) in [
+            (
+                agent::pi::MODELS_FILE,
+                agent::pi::models_json(server, &base_url),
+            ),
+            (agent::pi::SETTINGS_FILE, agent::pi::settings_json(server)),
+        ] {
+            let was = match login_place(login, rel, false) {
+                Ok(Some((dir, last))) => match fence::sys::meta_at(&dir, &last) {
+                    Ok(Some(meta)) => Some(read_plain(&dir, &last, &meta, text.len() as u64)),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if was
+                .as_ref()
+                .is_some_and(|held| held.as_deref() == Some(text.as_bytes()))
+            {
+                continue;
+            }
+            write_login_file(login, rel, &text)?;
+            if was.is_some() || had {
+                changed = true;
+                self.note(
+                    task_id,
+                    "workroom",
+                    "session.settings_replaced",
+                    json!({"session": sid, "file": rel}),
+                );
+            }
+        }
+        Ok(changed)
+    }
+}
+
+/// The address Pi is given for the account's server: the sandbox's own when the server is reached through it.
+fn pi_base_url(server: &agent::server::ModelServer) -> String {
+    if server.bridged() {
+        fence::bwrap::SANDBOX_PROXY_URL.to_string()
+    } else {
+        server.base_url()
+    }
 }
 
 /// The most of a settings file read to see whether it holds anything but white space. One larger holds something.
@@ -1022,26 +1107,32 @@ fn holds_nothing(
     name: &std::ffi::OsStr,
     meta: &fence::sys::Meta,
 ) -> bool {
+    read_plain(dir, name, meta, BLANK_READ)
+        .is_some_and(|held| held.iter().all(u8::is_ascii_whitespace))
+}
+
+/// What the entry `name` of `dir`, which `meta` describes, holds: read through a handle that follows no link
+/// ([`fence::sys::pin_at`]), and only if it is a plain file of at most `most` bytes that the handle names as `meta` does.
+fn read_plain(
+    dir: &std::os::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    meta: &fence::sys::Meta,
+    most: u64,
+) -> Option<Vec<u8>> {
     use std::io::Read;
-    if meta.kind != fence::sys::Kind::File || meta.size > BLANK_READ {
-        return false;
+    if meta.kind != fence::sys::Kind::File || meta.size > most {
+        return None;
     }
-    let Ok(pin) = fence::sys::pin_at(dir, name) else {
-        return false;
-    };
+    let pin = fence::sys::pin_at(dir, name).ok()?;
     let same = fence::sys::meta_of(&pin)
         .is_ok_and(|m| m.kind == fence::sys::Kind::File && (m.dev, m.ino) == (meta.dev, meta.ino));
     if !same {
-        return false;
+        return None;
     }
-    let Ok(file) = fence::sys::open_pinned_file(&pin) else {
-        return false;
-    };
+    let file = fence::sys::open_pinned_file(&pin).ok()?;
     let mut held = Vec::new();
-    if file.take(BLANK_READ + 1).read_to_end(&mut held).is_err() {
-        return false;
-    }
-    held.len() as u64 <= BLANK_READ && held.iter().all(u8::is_ascii_whitespace)
+    file.take(most + 1).read_to_end(&mut held).ok()?;
+    (held.len() as u64 <= most).then_some(held)
 }
 
 /// What the Sandbox tab and the record say about the wall of an agent other than Claude Code.
@@ -1154,6 +1245,26 @@ pub(crate) fn login_folder(
         }
     }
     Ok(Some(dir))
+}
+
+/// Write the file `rel` in a session's login folder, in place of whatever is there, without following a link the
+/// agent may have left on the way or in the file's place ([`login_place`]): the file is removed and made anew, for
+/// this user alone.
+pub(crate) fn write_login_file(login: &Path, rel: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let shown = |e: std::io::Error| format!("cannot write {}: {e}", login.join(rel).display());
+    let (dir, last) = login_place(login, rel, true)
+        .map_err(shown)?
+        .ok_or_else(|| format!("cannot write {}", login.join(rel).display()))?;
+    match fence::sys::meta_at(&dir, &last).map_err(shown)? {
+        Some(m) if m.kind == fence::sys::Kind::Dir => {
+            return Err(format!("{} is a folder", login.join(rel).display()))
+        }
+        Some(_) => fence::sys::unlink_at(&dir, &last).map_err(shown)?,
+        None => {}
+    }
+    let mut file = fence::sys::create_at(&dir, &last, 0o600).map_err(shown)?;
+    file.write_all(text.as_bytes()).map_err(shown)
 }
 
 /// The folder that holds the file `rel` inside a session's login folder ([`login_folder`]), with the file's own name.
@@ -1275,6 +1386,7 @@ mod tests {
             server: None,
             mcp: vec![],
             hermes: None,
+            pi: None,
         };
         let mut ruled = a.clone();
         ruled.rules.edits = Answer::Allow;

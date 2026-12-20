@@ -104,8 +104,9 @@ def accounts(base, others):
               and progs["claude"]["sign_in"]["why"] == hid["claude"]["sign_in_unknown_why"],
               "with agent.login_file none the default login is said to give agents no sign-in, on Accounts and Agents in the same words", json.dumps(hid["claude"])[:400] + json.dumps(progs["claude"].get("sign_in"))[:200])
         facts = {k["kind"]: k for k in h.ok("GET", "/api/agent-programs")["kinds"]}
-        check(h.ok("GET", "/api/accounts")["kinds"] == h.ok("GET", "/api/agent-programs")["kinds"] and list(facts) == ["claude", "antigravity", "copilot", "hermes", "acp"]
+        check(h.ok("GET", "/api/accounts")["kinds"] == h.ok("GET", "/api/agent-programs")["kinds"] and list(facts) == ["claude", "antigravity", "copilot", "hermes", "pi", "acp"]
               and facts["claude"]["ways"] == ["signin", "key", "server"] and facts["hermes"]["ways"] == ["server"] and facts["hermes"]["needs_model_server"] is True
+              and facts["pi"]["ways"] == ["server"] and facts["pi"]["needs_model_server"] is True and facts["pi"]["program"] == "pi"
               and [k for k, f in facts.items() if f["movable_login"]] == ["claude", "copilot"] and facts["copilot"]["login_dir"] == "~/.copilot"
               and facts["acp"]["program"] is None and facts["antigravity"]["program"] == "agy",
               "Agents and Accounts give the same facts of every kind, which the page reads instead of lists of its own", json.dumps(facts)[:600])
