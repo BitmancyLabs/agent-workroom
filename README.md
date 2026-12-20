@@ -252,6 +252,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When an agent asks to run a command: allow, ask or deny (default ask) | yes |
 | `rules.read_commands` | `WORKROOM_RULES_READ_COMMANDS` | A command that only lists, reads or searches files (ls, cat, grep and the like): allow, or ask as rules.commands says (default allow) | yes |
 | `rules.other_tools` | `WORKROOM_RULES_OTHER_TOOLS` | When an agent asks to use another tool: allow, ask or deny (default ask) | yes |
+| `rules.project_allow_days` | `WORKROOM_RULES_PROJECT_ALLOW_DAYS` | How many days an "always allow" given for a project holds; then it lapses, the record says so, and the agent's next such request asks again (default 0: until taken back) | |
 | `intake.schedules` | `WORKROOM_INTAKE_SCHEDULES` | Whether the schedules written in workflow files make items by themselves: on or off (default off) | |
 | `intake.hooks_start` | `WORKROOM_INTAKE_HOOKS_START` | An item a webhook made: wait (its first step's actions wait for you) or run (default wait) | |
 | `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
@@ -278,7 +279,9 @@ test`, but not `sudo bash`). Such words that an earlier version took are taken o
 entry in the record and a note in the task it was given in. A program allowed by its name alone (`make`, offered for
 `make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), and one
 that reads with some options and writes with others (`find`, `sort`, `sed`) covers only the uses that read. A rule that refuses a kind of request wins over "always
-allow" given in a task. One thing is not a rule
+allow" given in a task. One given for a whole project holds until you take it back, or, with
+`rules.project_allow_days`, for that many days: then it lapses (`project.rule_lapsed` in the record) and the next
+such request asks you again. The days count from when you gave it, and one given before the setting keeps no end. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and

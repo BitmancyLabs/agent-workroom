@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
-import { ago } from "../lib/time";
+import { ago, dateTime } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
 import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
@@ -677,7 +677,9 @@ function ProjectAllowed({ id, list, reload }: { id: number; list: any[]; reload:
     <section className="settings-sec" data-section="allowed" id="ps-allowed"><h3 className="text-balance">Always allowed in this project</h3>
       <p className="dim small">{list.length ? "Your \"always allow\" answers for every task of this project. The rules above still win: a rule that refuses wins over these." : "Nothing yet. Answer a request with \"Always allow … in this project\" and it shows here."}</p>
       {list.map((r) => (
-        <div className="row allowed-row" data-rule={r.id} key={r.id}><span className="mono grow">{r.words}</span><span className="dim small">{ago(r.created_ts)}</span>
+        <div className="row allowed-row" data-rule={r.id} key={r.id}><span className="mono grow">{r.words}</span>
+          <span className="dim small allowed-when" title={r.until_ts ? `Given ${dateTime(r.created_ts)}; it lapses ${dateTime(r.until_ts)} and then asks again` : `Given ${dateTime(r.created_ts)}; it holds until you take it back`}>
+            {r.until_ts ? `until ${new Date(r.until_ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : ago(r.created_ts)}</span>
           <button className="allowed-remove" type="button" onClick={async () => {
             const ok = await act(() => api("POST", `/api/projects/${id}/rules/${r.id}/remove`, {}), "Taken back: those requests ask again.");
             if (ok) await reload();

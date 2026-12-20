@@ -450,6 +450,8 @@ pub struct Agents {
     pub warm_secs: u64,
     /// `backup.keep`: how many daily backups are kept; 0 makes none.
     pub backup_keep: usize,
+    /// `rules.project_allow_days`, in seconds: how long an "always allow" for a project holds; 0 for until taken back.
+    pub project_allow_secs: i64,
     /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
     pub fallback: Vec<String>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
@@ -504,6 +506,7 @@ impl Agents {
             quiet_secs: settings.quiet_secs(),
             warm_secs: settings.warm_secs(),
             backup_keep: settings.backup_keep(),
+            project_allow_secs: settings.project_allow_secs(),
             fallback: settings.fallback(),
             orgs,
             every,

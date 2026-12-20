@@ -60,6 +60,7 @@ mod goals;
 mod health;
 mod instructions;
 mod intake;
+mod lapses;
 mod leads;
 mod links;
 mod mcp;
@@ -329,7 +330,8 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
                 prefix: r["prefix"].as_str().unwrap_or("").into(),
                 project: true,
             };
-            json!({"id": r["id"], "tool": g.tool, "prefix": g.prefix, "words": g.words(), "created_ts": r["created_ts"]})
+            json!({"id": r["id"], "tool": g.tool, "prefix": g.prefix, "words": g.words(), "created_ts": r["created_ts"],
+                "until_ts": r["until_ts"]})
         })
         .collect()
 }

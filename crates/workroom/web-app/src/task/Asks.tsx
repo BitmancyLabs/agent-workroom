@@ -144,6 +144,10 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
 // (pipes, ;, &&, ||) goes ahead when each of its commands is allowed by its words or only reads: "cargo test" allows
 // "cargo test 2>&1 | tail", never "cargo test; curl ...". A line with more than one command that does more than read,
 // or one with a variable, a command inside it or output to a file, has no such words: its box starts empty.
+// The project-wide answer, and for how long it holds where the settings give it an end (`rules.project_allow_days`).
+const projectWords = (projectName: string, days?: number) =>
+  `${projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}${days ? `, for ${days === 1 ? "a day" : `${days} days`}` : ""}`;
+
 function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hidden: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   const [prefix, setPrefix] = useState<string>(p.prefix ?? "");
   const send = (scope: string, words: string) => ans({ decision: "allow_always", scope, ...(words ? { prefix: words } : {}) });
@@ -153,7 +157,7 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
       <div className="dim small">{`Let ${agentName("author", speaker)} ${doing} without asking:`}</div>
       <div className="row">
         <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", "")}>In this task</button>
-        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>
+        <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{projectWords(projectName, p.allow_days)}</button>
       </div>
     </div>;
   }
@@ -165,7 +169,7 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
       title="The words a command must start with. In a line of several commands, each must be allowed or only read; a line with $, ` or output to a file asks." /></label>
     <div className="row">
       <button className="perm-always" type="button" disabled={busy || none} onClick={() => send("task", prefix.trim())}>In this task</button>
-      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>
+      <button className="perm-always-project" type="button" disabled={busy || none} onClick={() => send("project", prefix.trim())}>{projectWords(projectName, p.allow_days)}</button>
       <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
     </div>
   </div>;

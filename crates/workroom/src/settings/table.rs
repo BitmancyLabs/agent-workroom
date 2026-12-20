@@ -322,7 +322,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 29] = [
+pub const SETTINGS: [Setting; 30] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -668,6 +668,24 @@ pub const SETTINGS: [Setting; 29] = [
     .widening()
     .project()
     .empty_is_default(),
+    // Until taken back by default, as before there was an end; a year of days at most. It only ever narrows.
+    Setting::new(
+        PROJECT_ALLOW_DAYS,
+        "WORKROOM_RULES_PROJECT_ALLOW_DAYS",
+        Shape::Count {
+            most: 366,
+            unit: "days",
+            zero: "until taken back",
+        },
+        "how many days an \"always allow\" given for a project holds; then it lapses, the record says so, and the agent's next such request asks again (default 0: until taken back)",
+    )
+    .default("0")
+    .page(
+        "rules",
+        "Always allow for a project lasts",
+        "Days an \"always allow\" you give for a whole project holds. Then it lapses and the next such request asks you again. 0: until you take it back.",
+    )
+    .empty_is_default(),
     // The two of `intake` let work start with nobody at the page, so they widen.
     Setting::new(
         INTAKE_SCHEDULES,
@@ -772,7 +790,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 19] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 20] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

@@ -40,6 +40,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
 | `project.check_when` | set when the check runs to {when} | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
+| `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
 | `project.intake` | set the intake word a project carries to {intake} | Workroom |
