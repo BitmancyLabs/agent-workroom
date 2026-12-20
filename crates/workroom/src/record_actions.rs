@@ -193,6 +193,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
     a("task.discard", "discarded"),
+    a("task.archive", "archived (it left the sidebar's list)"),
+    a("task.unarchive", "brought back from the archive"),
     a("task.update", "updated from the base"),
     a("task.update_waits", "asked for an update from the base when the turn ends"),
     a(

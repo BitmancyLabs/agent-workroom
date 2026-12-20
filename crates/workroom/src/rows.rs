@@ -77,6 +77,7 @@ row_struct! {
         update_after: String,
         parent_id: i64,
         lead_of: i64,
+        archived_ts: i64,
     }
 }
 

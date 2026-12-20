@@ -44,6 +44,7 @@ mod actions;
 mod adding;
 mod after_finish;
 mod agents_page;
+mod archive;
 mod asking;
 mod backups;
 mod base_remote;

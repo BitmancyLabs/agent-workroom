@@ -89,7 +89,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
-        ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_or_queue(id_of(id)?, &body),
+        ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_from_person(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("GET", ["api", "tasks", id, "files"]) => {
             engine.task_files(id_of(id)?, req.query.get("q").map_or("", |q| q.as_str()))
@@ -129,6 +129,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
+        ("POST", ["api", "tasks", id, "archive"]) => engine.archive(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),
         ("GET", ["api", "record"]) => {

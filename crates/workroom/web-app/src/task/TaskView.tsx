@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { act, api } from "../lib/api";
+import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
@@ -171,7 +172,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
     update: !chat && !!task.worktree && (ready || running), discard: !running && !["merged", "discarded"].includes(task.state),
     carry: chat && task.state !== "new",
+    // Archive only takes the task out of the side column's list: offered whatever it is doing, a turn running too.
+    archive: !chat && task.state !== "discarded",
   };
+  const archived = isArchived(task);
   const words = {
     merge: finishLabel(project.base_branch),
     update: !running ? `Update from ${project.base_branch}`
@@ -204,6 +208,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry("overview"); go("overview"); }
     },
     carry: () => carryChat(id),
+    archive: () => setArchived(id, !archived),
   };
   const button = (key: keyof typeof show, cls: string, label: string, title?: string) =>
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
@@ -306,6 +311,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
         {button("update", "", words.update, running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, the agent is asked to resolve it.`)}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
+        {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list in the side column. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
         {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
       </Details>
     </>
