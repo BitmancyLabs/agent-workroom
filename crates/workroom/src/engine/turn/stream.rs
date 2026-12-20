@@ -60,7 +60,8 @@ impl Engine {
                 } else {
                     "its conversation resumed"
                 };
-                // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it.
+                // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it said apart
+                // from the name: "Qwen 4 on this machine (Claude Code …)" read as Qwen running on Claude.
                 let who = self.account_name(&self.agent_id(task_id));
                 let program = format!(
                     "{} {}",
@@ -68,10 +69,13 @@ impl Engine {
                     v["claude_code_version"].as_str().unwrap_or("")
                 );
                 let program = program.trim_end();
-                let who = if who == AgentKind::Claude.name() {
-                    program.to_string()
+                let model = v["model"].as_str().unwrap_or("?");
+                let text = if who == AgentKind::Claude.name() {
+                    format!("Agent started: {program}, model {model}, {how}.")
                 } else {
-                    format!("{who} ({program})")
+                    format!(
+                        "Agent started: {who}, model {model}, run by the program {program}, {how}."
+                    )
                 };
                 self.emit(
                     task_id,
@@ -79,7 +83,7 @@ impl Engine {
                     "note",
                     // The program has started and asks its model next: until a word of the model's comes, the turn
                     // waits for the model (on a server of the person's own, that server), which is all Workroom knows.
-                    json!({"text": format!("Agent started: {who}, model {}, {how}.", v["model"].as_str().unwrap_or("?")),
+                    json!({"text": text,
                         "waiting": if self.agent_of_task(task_id).is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none())) { "server" } else { "model" }}),
                 );
             }

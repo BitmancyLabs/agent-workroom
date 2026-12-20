@@ -139,7 +139,8 @@ def local_models(base, others):
         prompts = [e["data"] for e in vl["events"] if e["kind"] == "prompt"]
         started = [e["data"] for e in vl["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started")]
         check(vl["task"]["speaker"] == "Local Qwen" and vl["task"]["runs_as_name"] == "Local Qwen" and prompts and prompts[0].get("agent") == "Local Qwen"
-              and started and started[0]["text"].startswith("Agent started: Local Qwen (Claude Code") and started[0].get("waiting") == "server"
+              and started and started[0]["text"].startswith("Agent started: Local Qwen, model ")
+              and ", run by the program Claude Code" in started[0]["text"] and "Local Qwen (Claude Code" not in started[0]["text"] and started[0].get("waiting") == "server"
               and vd["task"]["speaker"] == "Claude Code" and [e["data"].get("waiting") for e in vd["events"] if e["kind"] == "note" and e["data"].get("waiting")] == ["model"],
               "a turn on a named account speaks as its label, and its start says it waits for that account's server",
               json.dumps([vl["task"].get("speaker"), prompts[:1], started[:1], vd["task"].get("speaker")])[:700])
