@@ -939,6 +939,7 @@ impl Engine {
             warm: Mutex::new(None),
             may_park: AtomicI64::new(0),
             park: AtomicI64::new(0),
+            refused: Mutex::new(Vec::new()),
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)

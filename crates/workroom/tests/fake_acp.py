@@ -9,6 +9,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            Workroom keeps it ready between turns, `agent.warm_minutes`)
   think TEXT               a thought
   write PATH TEXT          ask to edit, and write the file if allowed
+  agyedit PATH TEXT        ask to edit PATH as Antigravity CLI asks (`args` with `Path`, `Target` and `Replacement`, the
+                           title `File PATH`, its `locations` and a diff), TEXT being the text to replace, and append a
+                           line to the file if allowed
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
   bash COMMAND             ask to execute, and run it if allowed
   read PATH                ask to read, and say the first line if allowed
@@ -31,7 +34,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   stoponno                 the turn's `read`, `bash` and `write` lines are asked for one after another, saying nothing;
                            once one is refused, the ones after it are dropped (each a call that failed with nothing in
-                           it) and the turn ends without a word, as Antigravity CLI 1.6 does after a "no"
+                           it) and the turn ends without a word, as Antigravity CLI 1.6 does after a "no", whoever
+                           said it (a person or a rule of Workroom's)
+  stubborn                 with stoponno: every later prompt of the conversation runs this prompt's stoponno lines
+                           again, so the agent stops on the same refusal after it was told why
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
   wr TOOL JSON             call Workroom's own tool TOOL with the input JSON on the `workroom` server its conversation
@@ -102,8 +108,8 @@ def say(sid, text):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}})
 
 
-def ask(sid, kind, title, raw):
-    """Show a tool call, then ask about it. Returns (tool call id, allowed)."""
+def ask(sid, kind, title, raw, extra=None):
+    """Show a tool call, then ask about it (with `extra` fields in the call). Returns (tool call id, allowed)."""
     global next_id
     tid = "call_" + uuid.uuid4().hex[:10]
     update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind, "status": "pending", "rawInput": raw})
@@ -113,7 +119,7 @@ def ask(sid, kind, title, raw):
                {"optionId": "ok-always", "name": "Always allow", "kind": "allow_always"},
                {"optionId": "no-once", "name": "Reject", "kind": "reject_once"}]
     out({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
-         "params": {"sessionId": sid, "toolCall": {"toolCallId": tid, "title": title, "kind": kind, "rawInput": raw}, "options": options}})
+         "params": {"sessionId": sid, "toolCall": {"toolCallId": tid, "title": title, "kind": kind, "rawInput": raw, **(extra or {})}, "options": options}})
     while True:
         msg = read()
         if msg is None:
@@ -210,6 +216,16 @@ def stop_on_no(sid, prompt):
             done(sid, tid, f"wrote {name}")
 
 
+def agy_edit(sid, rest):
+    """Ask to edit as Antigravity CLI does; returns (tool call id, allowed, path)."""
+    name, _, text = rest.partition(" ")
+    path = os.path.join(os.getcwd(), name)
+    args = {"Path": path, "Target": text, "Replacement": text + " (changed)"}
+    tid, ok = ask(sid, "edit", f"File {name}", args, extra={"name": "edit_file", "args": args, "locations": [{"path": path}],
+                  "content": [{"type": "diff", "path": path, "oldText": text, "newText": args["Replacement"]}]})
+    return tid, ok, path
+
+
 def run_prompt(msg):
     sid = msg["params"]["sessionId"]
     blocks = msg["params"]["prompt"]
@@ -221,7 +237,12 @@ def run_prompt(msg):
     if any(l.strip() == "silent" for l in prompt.split("\n")):
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
+    if conversation.get("stubborn"):
+        prompt = conversation["stubborn"]
     if any(l.strip() == "stoponno" for l in prompt.split("\n")):
+        if any(l.strip() == "stubborn" for l in prompt.split("\n")):
+            conversation["stubborn"] = prompt
+            save()
         stop_on_no(sid, prompt)
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
@@ -258,6 +279,14 @@ def run_prompt(msg):
                     done(sid, tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
             else:
                 done(sid, tid, "refused", True); last = f"not allowed to write {name}"
+            say(sid, last)
+        elif verb == "agyedit":
+            tid, ok, path = agy_edit(sid, rest)
+            if ok:
+                open(path, "a").write(rest.partition(" ")[2] + "\n")
+                done(sid, tid, f"edited {path}"); last = f"edited {rest.partition(' ')[0]}"
+            else:
+                done(sid, tid, "refused", True); last = f"not allowed to edit {rest.partition(' ')[0]}"
             say(sid, last)
         elif verb == "bash":
             tid, ok = ask(sid, "execute", rest, {"command": rest})
