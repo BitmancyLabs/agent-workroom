@@ -69,6 +69,7 @@ from flow_shares import shares
 from flow_instructions import instructions
 from flow_leads import leads
 from flow_memory import memory
+from flow_project_controls import project_controls
 
 
 def main():
@@ -116,7 +117,7 @@ LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading",
-         "shares", "instructions", "leads", "memory"]
+         "shares", "instructions", "leads", "memory", "project_controls"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

@@ -220,6 +220,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "instructions"),
         // what the project is for, in one line of the person's (its goal, as a Claude project's is); empty is none
         ("projects", "about"),
+        // what a task of the project runs as when it chooses nothing (`engine/project_controls.rs`): the agent, by its
+        // word or account id, the model and the thinking level; each empty for none
+        ("projects", "task_kind"),
+        ("projects", "task_model"),
+        ("projects", "task_effort"),
         // the project's coordinator (`engine/leads.rs`): the named agent it runs as (empty: the project's default
         // agent), whether it starts tasks itself (`make`, the default when empty) or only proposes them (`propose`),
         // and what the project looked like when it last looked, as a digest (empty: never)
@@ -320,6 +325,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "lead_on", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "lead_task", "INTEGER NOT NULL DEFAULT 0"),
         ("projects", "lead_wakes", "INTEGER NOT NULL DEFAULT 24"),
+        // when the person paused the project, and when they archived it (`engine/project_controls.rs`); 0 when not
+        ("projects", "paused_ts", "INTEGER NOT NULL DEFAULT 0"),
+        ("projects", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
         // of a quick chat that is a project's coordinator: that project; 0 for every other task
         ("tasks", "lead_of", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made

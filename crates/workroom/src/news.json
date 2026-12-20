@@ -8,6 +8,22 @@
     "moved": []
   },
   {
+    "id": "2026-12-20-project-pause-archive",
+    "date": "2026-12-20",
+    "title": "Pause or archive a whole project",
+    "body": "A project's settings can pause it (its turns stop, nothing starts until you resume) or archive it (it leaves the side column with its tasks). Its page then shows Resume or Unarchive.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-20-project-new-tasks",
+    "date": "2026-12-20",
+    "title": "Choose the model for a project's new tasks",
+    "body": "A project's page has a New tasks card: the agent, model and thinking level that its new tasks run with when nobody chooses. Choosing in New task still wins for that task.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-20-project-name-goal",
     "date": "2026-12-20",
     "title": "Rename a project, and say what it is for",

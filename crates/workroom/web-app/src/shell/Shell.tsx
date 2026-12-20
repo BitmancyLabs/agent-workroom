@@ -496,7 +496,8 @@ function OrgSwitcher() {
 function Side({ st, view, openId }: { st: any; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, isMobile } = useSidebar();
   const needs = needsOf(st);
-  const projects: any[] = st?.projects ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
+  // An archived project leaves the column with its tasks; the search and the Tasks list still find it.
+  const projects: any[] = (st?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
   const tasks: Task[] = st?.tasks ?? [];
   // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
   // A project's coordinator talks in a quick chat of its own: that one is listed under its project, not here.
@@ -570,6 +571,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                       title={`${p.name}: its page (${p.path})`} aria-current={projectOpen === p.id ? "page" : undefined} data-project={p.id}
                       onClick={() => { logAction("nav.project", { id: p.id }); close(); go(place("project", [String(p.id)])); }}>
                       <FolderGit2 className="size-4 flex-none text-muted-foreground" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
+                      {p.paused_ts > 0 ? <span className="project-paused flex-none font-mono text-[10px] font-normal text-muted-foreground">paused</span> : null}
                     </button>
                     <button className="add grid size-6 place-items-center rounded-md text-muted-foreground opacity-60 transition-opacity duration-(--wb-dur-micro) hover:bg-muted hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" type="button"
                       title={`New task in ${p.name}`} aria-label={`New task in ${p.name}`} onClick={() => { close(); newTask(p.id); }}><Plus className="size-3.5" /></button>
