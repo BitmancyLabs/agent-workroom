@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Picker, type PickOption } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
-import { CATEGORY_DOT, CATEGORY_WORDS, saidLine, type Said } from "../../lib/workflows";
+import { CATEGORY_DOT, CATEGORY_WORDS, nextMoveWords, saidLine, type Said } from "../../lib/workflows";
 import { CATEGORIES, FOLLOWS, final, has, idleSteps, plain, STARTS, type Step } from "../../lib/workflowText";
 import { StepPrompt } from "./PromptDialog";
 
@@ -99,6 +99,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
       <Field label="Name" htmlFor="wf-step-name">
         <Commit id="wf-step-name" label="Step name" value={step.name} onCommit={onName} disabled={readOnly} />
       </Field>
+      <StepAbout value={step.about ?? ""} readOnly={readOnly} onCommit={(v) => onKey("about", v)} />
       <Field label="Kind of step" hint="It decides where the column stands on the board. Done and stopped are final.">
         <Picker name="wf-category" label="Kind of step" value={step.category}
           options={CATEGORIES.map((c) => ({ value: c, label: CATEGORY_WORDS[c], description: c }))}
@@ -143,6 +144,12 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
         <Switch id="wf-manual" checked={step.manual !== false} disabled={readOnly}
           onCheckedChange={(c: boolean) => onKey("manual", c ? undefined : false)} />
       </div>
+      {step.next_move && (
+        <p id="wf-next-move" data-next-move={step.next_move} className="text-sm">
+          <span className="text-muted-foreground">Next move: </span>{nextMoveWords(step.next_move, agentName)}
+          <span className="block text-xs text-muted-foreground">Worked out from what the step does when an item comes in.</span>
+        </p>
+      )}
       {step.id === start
         ? <p className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"><Flag className="size-4 text-primary" />New items start here.</p>
         : !readOnly && <Button variant="outline" className="wb-press h-9 w-fit rounded-full" onClick={onStart}><Flag />Start new items here</Button>}
@@ -187,6 +194,19 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
         <Button variant="destructive" className="wb-press h-9 w-fit rounded-full" onClick={onRemove}><Trash2 />Remove step</Button>
       )}
     </div>
+  );
+}
+
+// What the step is for, in one line: its definition, shown beside its name in the graph and on the board.
+function StepAbout({ value, readOnly, onCommit }: { value: string; readOnly: boolean; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return (
+    <Field label="What it is for" htmlFor="wf-step-about" hint="One line, shown beside the step's name. Optional.">
+      <Textarea id="wf-step-about" value={v} disabled={readOnly} rows={2} maxLength={300} placeholder="An agent drafts the work from the brief"
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => { const t = v.trim().replace(/\s+/g, " "); if (t !== value) onCommit(t); }} />
+    </Field>
   );
 }
 

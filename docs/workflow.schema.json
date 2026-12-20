@@ -44,6 +44,7 @@
       "properties": {
         "id": { "$ref": "#/$defs/word", "description": "Fixed: items and the record name the step by it." },
         "name": { "type": "string", "minLength": 1, "maxLength": 60, "description": "Free text, one line: the column's title." },
+        "about": { "type": "string", "maxLength": 300, "description": "One line that says what the step is for: its definition, shown beside its name on the page." },
         "category": {
           "enum": ["backlog", "active", "waiting", "done", "stopped"],
           "description": "What kind of step this is. done and stopped are final."

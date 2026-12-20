@@ -225,6 +225,7 @@ A step's keys:
 |---|---|---|
 | `id` | needed | fixed: tasks, the record and the arrows name a step by it, so a step can be renamed freely |
 | `name` | needed | free text, one line: the column's title |
+| `about` | | one line that says what the step is for, at most 300 characters: its definition. The page shows it beside the step's name, in the graph and on the board |
 | `category` | needed | one of `backlog`, `active`, `waiting`, `done`, `stopped`. It decides where the column stands on the board and what the step means: `done` and `stopped` are final |
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
@@ -236,6 +237,17 @@ A step's keys:
 | `manual` | | `false`: a person may not move an item into this step by hand. `true` when not said |
 | `on` | | actions, by what sets them off |
 | `outcomes` | | words, each with the step it leads to |
+
+<a id="who-has-the-next-move"></a>**Who has the next move** on an item in a step is worked out from the file, never
+written in it, so it cannot disagree with what the step does. The page shows it on each step and board column, and
+`GET /api/orgs/ORG/workflows/ID` gives it as each step's `next_move`:
+
+| `next_move` | When |
+|---|---|
+| `nobody` | the step is final (`done` or `stopped`) |
+| `agent` | the first thing its `enter` list does is `start_agent`: the step's agent, or the item's own |
+| `workroom` | the first thing its `enter` list does is `run_command`, `move_to` or `create_items` |
+| `person` | the first thing its `enter` list does is `wait_for_person`, or `enter` does none of these: the item stays until someone moves it, writes to it or chooses an outcome |
 
 What sets actions off (`on`): `enter` (an item comes into the step), `turn_end` (its agent's turn ended), `comment`
 (a person wrote to it), `children_done` (the items it made are all finished) and `unblocked` (every task that

@@ -1130,7 +1130,7 @@ impl Engine {
             .into_iter()
             .map(|s| {
                 json!({"id": s["id"], "name": s["name"], "category": s["category"], "final": s["final"],
-                    "manual": s["manual"], "agent": s["agent"], "tasks": []})
+                    "manual": s["manual"], "agent": s["agent"], "about": s["about"], "next_move": s["next_move"], "tasks": []})
             })
             .collect();
         let mut strays = Vec::new();
