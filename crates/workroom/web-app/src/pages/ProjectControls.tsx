@@ -51,8 +51,8 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
     } catch (e) { setWhy((e as Error).message); }
   };
   return (
-    <section className="settings-sec" data-section="new-tasks" id="ps-new-tasks"><h3 className="text-balance">New tasks</h3>
-      <p className="dim small">What a task of this project runs as when it chooses nothing: one you start from the project's page, one its coordinator, a schedule or a hook makes. Choosing in New task still wins for that task, and a named agent brings its own model.</p>
+    <section className="settings-sec" data-section="new-tasks" id="ps-new-tasks"><h3 className="text-balance">Defaults for new tasks</h3>
+      <p className="dim small">Which agent, model, and thinking level new tasks of this project start with when nobody chooses (from the project page, coordinator, schedules, or webhooks). Picking one in New task overrides this for that task. Rules, network, and sandbox overrides live under Permissions &amp; access.</p>
       <div className="setting" data-key="new-tasks.kind">
         <div className="setting-text"><div className="setting-label">Agent</div><div className="setting-help">The agent program, or one of your accounts, that new tasks run.</div></div>
         <div className="setting-control"><Choose id="ps-new-kind" name="ps-new-kind" label="Agent" variant="field" value={kindNow} options={agents} onChange={(v) => { setKind(v); setModel(""); setEffort(""); setWhy(""); }} /></div>

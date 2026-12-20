@@ -22,7 +22,7 @@ import { MIC_ROUND, MicButton } from "../chat/MicButton";
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
   : rule === "deny" ? [["ask", "Refused by your rules", "Your rules refuse every change to a file"]]
-  : [["ask", "Ask me each time", "Every edit waits for you in Needs you"], ["accept-edits", "Allow in the sandbox", "Edits its copy freely; you still review before anything is finished"]]);
+  : [["ask", "Ask first", "Every edit waits for you in Needs you"], ["accept-edits", "Edit freely (in sandbox)", "Edits its copy freely; you still review before anything is finished"]]);
 // The model a task's agent uses. The empty value leaves it to the agent program. These are Claude Code's usual ones, for
 // before it has said which it offers.
 const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];

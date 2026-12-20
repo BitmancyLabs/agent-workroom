@@ -174,6 +174,8 @@ try {
 
   // Pause, from the project's settings: the box gives way to a banner, Resume brings it back.
   await b.click("#pp-settings");
+  await b.wait('#ps-nav [data-section="pause"]', 10000);
+  await b.click('#ps-nav [data-section="pause"]');
   await b.wait("#ps-pause #ps-pause-toggle", 10000);
   await b.click("#ps-pause-toggle");
   await w.answer("Pause");
@@ -190,6 +192,8 @@ try {
 
   // Archive: the project leaves the side column; its page offers Unarchive, which brings it back.
   await b.click("#pp-settings");
+  await b.wait('#ps-nav [data-section="pause"]', 10000);
+  await b.click('#ps-nav [data-section="pause"]');
   await b.wait("#ps-pause #ps-archive-toggle", 10000);
   await b.click("#ps-archive-toggle");
   await w.answer("Archive");

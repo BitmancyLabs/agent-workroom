@@ -273,13 +273,13 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
         <div className="grid gap-1">
           <p className="font-semibold">Schedules are off on this machine, so none makes an item, at its time or by Run now.</p>
           <p className="text-muted-foreground">
-            Turn them on with the setting <span className="font-mono text-foreground">{s.setting}</span> in Settings, under General.
+            Turn them on with the setting <span className="font-mono text-foreground">{s.setting}</span> in Settings, under Automation.
             “Before you start” then asks you again, since work can start with nobody at the page.
           </p>
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 pl-7">
-        <Button id="schedules-settings" variant="outline" className="wb-press h-10 rounded-full px-4" onClick={() => void openSettings("general")}>
+        <Button id="schedules-settings" variant="outline" className="wb-press h-10 rounded-full px-4" onClick={() => void openSettings("automation")}>
           <SettingsIcon className="size-4" /> Open Settings
         </Button>
         <span className="text-xs text-muted-foreground">or in a terminal:</span>
@@ -392,7 +392,7 @@ function HookRules({ h }: { h: Hooks }) {
               ? "Its text was written by someone else, and an agent may follow what it says; your eyes come first."
               : "Everything its workflow then does names the hook as who started it."}
           </span>{" "}
-          <button type="button" className="font-medium text-primary underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void openSettings("general")}>
+          <button type="button" className="font-medium text-primary underline-offset-2 hover:underline focus-visible:rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void openSettings("automation")}>
             Change in Settings
           </button>
         </span>

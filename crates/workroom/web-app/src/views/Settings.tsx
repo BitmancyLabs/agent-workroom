@@ -28,7 +28,9 @@ import { intakeReplaceAsk } from "../lib/workflows";
 import { SharedFolders } from "../task/Shares";
 import { useNamedAgents } from "./NewTask";
 import { ProjectNewTasks, ProjectPauseArchive } from "../pages/ProjectControls";
-import { go } from "../lib/route";
+import { go, place } from "../lib/route";
+import { useOrgs } from "../lib/org";
+import { useWorkflows } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -44,7 +46,7 @@ const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reac
 //   own       the value set here (the file's for every project, the project's for one), null when not set
 //   inherited the value in force when nothing is set here
 //   save(v)   v null takes the value out
-type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; resetWords: string; unsetWords: string; means?: string; note?: string | null; save: (v: string | null) => void };
+type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; overridden?: boolean; from: string; resetWords: string; unsetWords: string; means?: string; note?: string | null; save: (v: string | null) => void };
 type Marks = { busy: string | null; saved: Record<string, number>; errors: Record<string, string | null> };
 
 // What a dialog's rows share: which one is saving, which saved a moment ago, and what was refused where.
@@ -190,8 +192,9 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
       <div className="setting-text">
         <div className="setting-label">{label}{saved ? <span className="saved">{`✓ Saved${savedWhen(r)}`}</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start of Workroom">after restart</span> : null}</div>
         <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
-        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}{scope.from}
-          {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
+        <div className={`setting-key${own !== null && !scope.readonly ? " has-reset" : ""}${scope.overridden ? " has-override" : ""}`}>
+          <span className="setting-key-raw"><span className="mono">{r.key}</span>{" · "}{scope.from}</span>
+          {own !== null && !scope.readonly ? <><span className="setting-key-sep">{" · "}</span><button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
         {scope.note ? <div className="setting-note">{scope.note}</div> : null}
         {error ? <div className="setting-error" role="alert">{error}</div> : null}
       </div>
@@ -301,7 +304,7 @@ function BrowserRows() {
   return (
     <>
       <h3 className="settings-sub text-balance">This browser</h3>
-      {seg("browser.theme", "Look", "Light or dark, or as this device is set.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
+      {seg("browser.theme", "Theme", "Light or dark, or match your system setting.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
         (v) => { setTheme(v as Theme); setThemeNow(v as Theme); })}
       {typeof Notification !== "undefined" ? seg("browser.notify", "Notifications", "A browser notification when an agent waits on you and this page is not in view.", [["off", "Off"], ["on", "On"]], notify ? "on" : "off",
         (v) => { (v === "on" ? turnNotifyOn() : Promise.resolve(turnNotifyOff())).catch((e) => toast(e.message, true)).finally(() => setNotify(notifyOn())); },
@@ -328,9 +331,16 @@ export async function openSettings(section?: string) {
   } catch (e) { toast((e as Error).message, true); }
 }
 
+// Settings keys shown inside the collapsible Advanced group in the Agent section:
+// accounts/defaults are primarily managed on the Accounts page, and the rest are low-level overrides or timing tuning.
+const AGENT_ADVANCED_KEYS = new Set(["agent.kinds", "agent.default", "agent.program", "agent.args", "agent.login_file", "agent.quiet_minutes", "agent.warm_minutes"]);
+const PROJECT_ADVANCED_KEYS = new Set(["agent.kind", "agent.program", "agent.args"]);
+
 export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [v, setV] = useState<any>(queueSettings);
   const [section, setSection] = useState(queueSection);
+  const [showKeys, setShowKeys] = useState(false);
+  const [agentAdvOpen, setAgentAdvOpen] = useState(false);
   const [n, setN] = useState(settingsN);
   const { marks, save } = useSaver();
   const st = useAppState();
@@ -343,14 +353,15 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   // New work runs as another account than the default login (agent.default): the default login's row says so, so the
   // two rows do not read as two answers to one question.
   const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);
+  const defaultKind = (st?.kinds ?? []).find((k: any) => k.default);
   const kindNote = newWork ? `New work runs as ${newWork.name} (New work runs as, below). A task runs this login only when it is chosen for it.` : null;
-  const rows = (k: string) => v.settings.filter((r: any) => r.section === k).map((r: any) => {
+  const renderRow = (r: any) => {
     const def = defaultOf(r);
     const wins = ["environment", "flag"].includes(r.by);
     const rule = RULE_WORDS[r.key]?.[1];
     const shown = r.file_value ?? (wins ? r.value : r.choices ? def : r.value ?? def);
     const scope: Scope = {
-      id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
+      id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change, overridden: wins,
       from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
       note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
@@ -359,22 +370,29 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     // agent.kinds is shown as switches, with what is installed: the server lists what it can name.
     const row = r.key === "agent.kinds" && !wins ? { ...r, options: v.agent_choices, own_kind: v.settings.find((x: any) => x.key === "agent.kind")?.value || "claude" } : r;
     return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
-  });
-  const advanced = v.settings.filter((r: any) => r.by === "environment");
+  };
+  const rows = (k: string) => v.settings.filter((r: any) => r.section === k).map(renderRow);
+  const agentPrimary = v.settings.filter((r: any) => r.section === "agent" && !AGENT_ADVANCED_KEYS.has(r.key)).map(renderRow);
+  const agentAdvRows = v.settings.filter((r: any) => r.section === "agent" && AGENT_ADVANCED_KEYS.has(r.key));
+  const agentAdvNeedsOpen = agentAdvRows.some((r: any) => !!marks.errors[`all:${r.key}`] || ["environment", "flag"].includes(r.by));
+  const overridden = v.settings.filter((r: any) => ["environment", "flag"].includes(r.by));
+  const envCount = v.settings.filter((r: any) => r.by === "environment").length;
   const waiting = v.settings.filter((r: any) => r.restart);
+  const sectionTitle = (id: string) => v.sections.find(([k]: [string, string]) => k === id)?.[1] ?? id;
   return (
-    <div className="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
+    <div className={`panel settings${showKeys ? " show-config-keys" : ""}`} role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
       <div className="settings-head"><h2 className="text-balance" id="settings-title">Settings</h2><span className="grow"></span>
+        <button id="settings-details-toggle" className="link setting-config-toggle" type="button" aria-pressed={showKeys} onClick={() => setShowKeys((x) => !x)}>{showKeys ? "Hide config keys" : "Show config keys"}</button>
         <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
       <RestartBar id="settings-restart" waiting={waiting.length} />
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
-      <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
+      <p className="dim small settings-scope">These defaults apply to every project. Each project can override rules, network, and folders in its own settings: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
           {v.sections.map(([k, words]: [string, string]) => {
-            const count = k === "advanced" ? advanced.length : 0;
+            const count = k === "advanced" ? envCount : 0;
             return <button key={k} type="button" data-section={k} aria-current={String(section === k) as "true" | "false"} className={section === k ? "on" : undefined} onClick={() => setSection(k)}>
               {words}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
               {count ? <span className="count" title="settings decided by the environment">{String(count)}</span> : null}</button>;
@@ -383,7 +401,37 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <div id="settings-body" className="settings-body">
           {v.sections.map(([k, words]: [string, string]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
-              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
+              <h3 className="text-balance">{words}</h3>
+              {k === "agent" ? (
+                <>
+                  <div className="setting-callout" id="settings-accounts-callout">
+                    <div>
+                      <div className="setting-label">Accounts &amp; default agent</div>
+                      <div className="setting-help">
+                        {defaultKind ? <>New work runs as <strong>{defaultKind.name}</strong>. </> : null}
+                        Add logins, API keys, or local model servers — and pick which agents are offered or default — on the Accounts page.
+                      </div>
+                    </div>
+                    <button type="button" id="settings-open-accounts" onClick={() => { hide("settings"); go("accounts"); }}>Open Accounts</button>
+                  </div>
+                  {agentPrimary}
+                  <details id="settings-agent-advanced" className="setting-details" open={agentAdvOpen || agentAdvNeedsOpen} onToggle={(e) => setAgentAdvOpen(e.currentTarget.open)}>
+                    <summary>Advanced: offered agents, program overrides &amp; turn timing</summary>
+                    {agentAdvRows.map(renderRow)}
+                  </details>
+                </>
+              ) : k === "rules" ? (
+                <>
+                  <div className="setting-callout" id="settings-rules-guide">
+                    <div>
+                      <div className="setting-label">How Rules, Mode, and Always allowed work together</div>
+                      <div className="setting-help"><strong>Deny</strong> always wins. When file edits are set to <strong>Ask</strong>, a task’s mode can let edits go freely inside the sandbox. Commands that only read follow their own rule below. Any <strong>Always allowed</strong> grant you approve fills in on top of Ask rules.</div>
+                    </div>
+                  </div>
+                  {rows(k)}
+                </>
+              ) : rows(k)}
+              {k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
               {k === "advanced" ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>
@@ -391,7 +439,21 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
                 <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
-                <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
+                <div className="setting-label spaced">Decided by the environment</div>
+                {overridden.length ? (
+                  <ul className="setting-env-list" id="settings-env-list">
+                    {overridden.map((r: any) => (
+                      <li key={r.key} data-env-key={r.key}>
+                        <span className="grow"><strong>{r.label ?? r.key}</strong>{" "}
+                          <span className="mono small dim">{r.by === "flag" ? `--${r.key}` : r.variable}</span>
+                          {r.value !== null && r.value !== undefined && r.value !== "" ? <>{" = "}<span className="mono small">{r.value}</span></> : null}
+                        </span>
+                        <button type="button" className="link" onClick={() => setSection(r.section)}>{`See in ${sectionTitle(r.section)}`}</button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : <p className="dim small">None: every setting comes from the settings file or its default.</p>}
+              </div> : null}
             </section>
           ))}
         </div>
@@ -402,79 +464,226 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 
 // ------------------------------------------------------------------ a project's own settings
 
+type ProjectSection = "basics" | "new-tasks" | "context" | "coordinator" | "checks" | "permissions" | "pause";
+const PROJECT_SECTIONS: [ProjectSection, string][] = [
+  ["basics", "Basics"],
+  ["new-tasks", "Defaults for new tasks"],
+  ["context", "Agent context"],
+  ["coordinator", "Coordinator"],
+  ["checks", "Checks & Finish"],
+  ["permissions", "Permissions & access"],
+  ["pause", "Pause or archive"],
+];
+const SECTION_TARGET: Record<string, [ProjectSection, string]> = {
+  basics: ["basics", "ps-basics"],
+  "new-tasks": ["new-tasks", "ps-new-tasks"],
+  context: ["context", "ps-instructions"],
+  instructions: ["context", "ps-instructions"],
+  coordinator: ["coordinator", "ps-coordinator"],
+  checks: ["checks", "ps-check"],
+  check: ["checks", "ps-check"],
+  permissions: ["permissions", "ps-shares"],
+  shares: ["permissions", "ps-shares"],
+  pause: ["pause", "ps-pause"],
+};
+
 // Each setting a project can have, with its own value, or the one every project has and a way back to it.
 let projectQueued: any = null;
+let projectSectionQueued: ProjectSection = "basics";
+let projectOpenN = 0;
 const projectFns = new Set<() => void>();
-// `section`: the part to bring into view and focus (its first box), else the dialog's Done.
-export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause") {
+// `section`: the part to bring into view and focus (its first box), else the dialog's Basics section.
+export async function openProjectSettings(id: number, section?: "basics" | "check" | "checks" | "instructions" | "context" | "coordinator" | "shares" | "permissions" | "new-tasks" | "pause") {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
+    const mapped = section ? SECTION_TARGET[section] : undefined;
+    projectSectionQueued = mapped ? mapped[0] : "basics";
+    projectOpenN++;
     for (const fn of projectFns) fn();
     show("project-settings");
     // The dialog draws on the next render, which the first opening may not have had yet: wait a few frames for it.
     let tries = 0;
-    const place = () => {
-      const part = section ? byId(`ps-${section}`) : byId("ps-close");
-      if (!part && tries++ < 30) { requestAnimationFrame(place); return; }
-      if (section && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
+    const focusId = mapped?.[1];
+    const placeFocus = () => {
+      const part = focusId ? byId(focusId) : byId("ps-close");
+      if (!part && tries++ < 30) { requestAnimationFrame(placeFocus); return; }
+      if (focusId && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
       else part?.focus();
     };
-    setTimeout(place);
+    setTimeout(placeFocus);
   } catch (e) { toast((e as Error).message, true); }
 }
 const words = (x: string | null | undefined) => (x === null || x === undefined ? "the default" : x === "" ? "none" : CHOICE_WORDS[x] ?? x);
 
+// Basic identity and routing of a project: name, one-line goal, organization, and default workflow.
+function ProjectBasics({ p, v, onSaved }: { p: any; v: any; onSaved: (nv: any) => void }) {
+  const [name, setName] = useState(p.name ?? "");
+  const [about, setAbout] = useState(p.about ?? "");
+  const [why, setWhy] = useState("");
+  const [metaWhy, setMetaWhy] = useState("");
+  const orgs = (useOrgs().data?.orgs ?? []).filter((o) => o.ok);
+  const currentOrg = v.org || p.org || "default";
+  const flows = useWorkflows(currentOrg).data?.workflows ?? [];
+  useEffect(() => { setName(p.name ?? ""); setAbout(p.about ?? ""); }, [p.name, p.about]);
+  const same = name.trim() === (p.name ?? "") && about.trim() === (p.about ?? "");
+  const saveAbout = async () => {
+    setWhy("");
+    if (!name.trim()) { setWhy("A project needs a name."); return; }
+    try {
+      await api("POST", `/api/projects/${p.id}/about`, { name: name.trim(), about: about.trim() });
+      toast("Saved project name and goal.");
+      await loadState().catch(() => {});
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  const setMeta = async (key: "org" | "workflow", value: string) => {
+    setMetaWhy("");
+    try {
+      const nv = await api("POST", `/api/projects/${p.id}/settings`, value ? { key, value } : { key, unset: true });
+      onSaved(nv);
+      afterSave();
+      void queryClient.invalidateQueries({ queryKey: ["orgs"] });
+      void queryClient.invalidateQueries({ queryKey: ["workflows"] });
+      toast(key === "org" ? "Updated organization for new tasks." : "Updated default workflow for new tasks.");
+    } catch (e) { setMetaWhy((e as Error).message); }
+  };
+  const orgOptions: Option[] = orgs.length
+    ? orgs.map((o) => [o.id, o.name || o.id, o.about || ""])
+    : [[currentOrg, currentOrg, ""]];
+  const usualFlow = flows.find((w) => w.default);
+  const flowOptions: Option[] = [
+    ["", `Organization default${usualFlow ? ` (${usualFlow.name ?? usualFlow.id})` : ""}`, "Uses whichever workflow is default in this organization"],
+    ...flows.filter((w) => w.ok && !w.default).map((w): Option => [w.id, w.name ?? w.id, w.about || `${w.steps ?? 0} steps`]),
+  ];
+  return (
+    <section className="settings-sec" data-section="basics" id="ps-basics"><h3 className="text-balance">Basics</h3>
+      <p className="dim small">How this project is named, what it is for, and which organization and workflow its new tasks use. Its folder on disk stays where it is.</p>
+      <div className="setting" data-key="project.name">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-name">Name</label><div className="setting-help">Shown in the side column and to agents working on this project.</div></div>
+        <div className="setting-control"><input id="ps-name" type="text" value={name} maxLength={80} autoComplete="off" onChange={(e) => { setName(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void saveAbout(); }} /></div>
+      </div>
+      <div className="setting" data-key="project.about">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-about">One-line goal</label><div className="setting-help">Short summary of what this project is for. Told to every agent working on it.</div></div>
+        <div className="setting-control"><input id="ps-about" type="text" value={about} maxLength={300} placeholder="e.g. Keep the shop site fast and prices right" autoComplete="off" onChange={(e) => { setAbout(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void saveAbout(); }} /></div>
+      </div>
+      <div className="row"><span className="grow" /><button id="ps-about-save" type="button" disabled={same} onClick={() => void saveAbout()}>Save name &amp; goal</button></div>
+      {why ? <p className="del small" role="alert">{why}</p> : null}
+      <div className="setting" data-key="project.org" id="ps-org">
+        <div className="setting-text"><div className="setting-label">Organization</div><div className="setting-help">Determines which standing notes, named agents, goals, and workflows new tasks can use. Existing tasks keep theirs.</div></div>
+        <div className="setting-control"><Choose id="ps-org-pick" name="ps-org-pick" label="Organization" variant="field" className="w-64" value={orgOptions.some(([x]) => x === currentOrg) ? currentOrg : orgOptions[0][0]} options={orgOptions} onChange={(x) => { if (x !== currentOrg) void setMeta("org", x); }} /></div>
+      </div>
+      <div className="setting" data-key="project.workflow" id="ps-workflow">
+        <div className="setting-text"><div className="setting-label">Default workflow</div><div className="setting-help">The steps new tasks of this project start on. Existing tasks keep the workflow version they started with.</div></div>
+        <div className="setting-control"><Choose id="ps-workflow-pick" name="ps-workflow-pick" label="Default workflow" variant="field" className="w-64" value={v.workflow ?? ""} options={flowOptions} onChange={(x) => void setMeta("workflow", x)} /></div>
+      </div>
+      {metaWhy ? <p className="del small" role="alert">{metaWhy}</p> : null}
+    </section>
+  );
+}
+
 export function ProjectSettingsDialog() {
   const st = useAppState();
   const [v, setV] = useState<any>(projectQueued);
+  const [section, setSection] = useState<ProjectSection>(projectSectionQueued);
+  const [showKeys, setShowKeys] = useState(false);
+  const [advOpen, setAdvOpen] = useState(false);
+  const [n, setN] = useState(projectOpenN);
   const { marks, save } = useSaver();
   useEffect(() => {
-    const fn = () => setV(projectQueued);
+    const fn = () => { setV(projectQueued); setSection(projectSectionQueued); setN(projectOpenN); };
     projectFns.add(fn);
     return () => { projectFns.delete(fn); };
   }, []);
   if (!v) return null;
   const project = st?.projects?.find((p: any) => p.id === v.project);
   const name = project?.name ?? v.path;
-  const groups: [string, string][] = v.sections.filter(([k]: [string, string]) => v.settings.some((r: any) => r.section === k));
+  const renderProjectRow = (r: any) => {
+    const every = r.every_project ?? defaultOf(r);
+    const rule = RULE_WORDS[r.key]?.[1];
+    const shown = r.value ?? every;
+    const scope: Scope = {
+      id: `p${v.project}`, own: r.value, inherited: every,
+      from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
+      resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
+      means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
+      save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
+    };
+    return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
+  };
+  const groups: [string, string][] = v.sections.filter(([k]: [string, string]) => v.settings.some((r: any) => r.section === k && !PROJECT_ADVANCED_KEYS.has(r.key)));
+  const advRows = v.settings.filter((r: any) => PROJECT_ADVANCED_KEYS.has(r.key));
+  const advNeedsOpen = advRows.some((r: any) => r.value !== null || !!marks.errors[`p${v.project}:${r.key}`]);
   return (
-    <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
-      <div className="settings-head"><h2 className="text-balance" id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
-      <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
+    <div className={`panel settings narrow-settings${showKeys ? " show-config-keys" : ""}`} role="dialog" aria-modal="true" aria-labelledby="ps-title" key={n}>
+      <div className="settings-head"><h2 className="text-balance" id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span>
+        <button id="ps-details-toggle" className="link setting-config-toggle" type="button" aria-pressed={showKeys} onClick={() => setShowKeys((x) => !x)}>{showKeys ? "Hide config keys" : "Show config keys"}</button>
+        <button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
       <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
-      <div id="ps-body" className="settings-body" key={v.project}>
-        {project ? <ProjectInstructions key={project.id} p={project} /> : null}
-        {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
-        {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
-        {groups.map(([k, title]) => (
-          <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
-            {v.settings.filter((r: any) => r.section === k).map((r: any) => {
-              const every = r.every_project ?? defaultOf(r);
-              const rule = RULE_WORDS[r.key]?.[1];
-              const shown = r.value ?? every;
-              const scope: Scope = {
-                id: `p${v.project}`, own: r.value, inherited: every,
-                from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
-                resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
-                means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-                save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
-              };
-              return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
-            })}
-          </section>
-        ))}
-        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
-        <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
-          <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
-          <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
-        </section>
-        {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
-        <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
-        {project ? <ProjectPauseArchive key={`pa${project.id}`} p={project} /> : null}
-        <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
+      <p className="dim small settings-scope">Anything not set here inherits from global Settings. Rules apply immediately; everything else starts on the next turn.</p>
+      <div className="settings-grid">
+        <nav id="ps-nav" className="settings-nav" aria-label="Sections of this project's settings">
+          {PROJECT_SECTIONS.map(([k, label]) => (
+            <button key={k} type="button" data-section={k} aria-current={String(section === k) as "true" | "false"} className={section === k ? "on" : undefined} onClick={() => setSection(k)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <div id="ps-body" className="settings-body" key={v.project}>
+          <div hidden={section !== "basics"}>
+            {project ? <ProjectBasics key={`${project.id}\n${project.name}\n${project.about ?? ""}`} p={project} v={v} onSaved={setV} /> : null}
+            <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
+          </div>
+          <div hidden={section !== "new-tasks"}>
+            {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
+          </div>
+          <div hidden={section !== "context"}>
+            {project ? <ProjectInstructions key={project.id} p={project} /> : null}
+            <div className="setting-callout" id="ps-context-order">
+              <div>
+                <div className="setting-label">What agents read (in order)</div>
+                <ol className="setting-stack">
+                  <li><strong>Organization notes</strong> — shared across every project in the organization</li>
+                  <li><strong>Goal notes</strong> — when a task belongs to a goal</li>
+                  <li><strong>Named agent instructions</strong> — when a task starts as a named agent</li>
+                  <li><strong>Project goal &amp; instructions</strong> — set in Basics and above</li>
+                  <li><strong>Project MEMORY.md</strong> — notes saved by agents or you (<button type="button" className="link" onClick={() => { hide("project-settings"); go(place("project", [String(v.project)])); }}>open project page</button>)</li>
+                  <li><strong>Repo AGENTS.md / CLAUDE.md</strong> — committed files in the repository itself</li>
+                </ol>
+              </div>
+            </div>
+          </div>
+          <div hidden={section !== "coordinator"}>
+            {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
+          </div>
+          <div hidden={section !== "checks"}>
+            {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
+            {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
+          </div>
+          <div hidden={section !== "permissions"}>
+            {groups.map(([k, title]) => (
+              <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
+                {v.settings.filter((r: any) => r.section === k && !PROJECT_ADVANCED_KEYS.has(r.key)).map(renderProjectRow)}
+              </section>
+            ))}
+            <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
+              <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
+              <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
+            </section>
+            <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
+            {advRows.length ? (
+              <details id="ps-agent-advanced" className="setting-details" open={advOpen || advNeedsOpen} onToggle={(e) => setAdvOpen(e.currentTarget.open)}>
+                <summary>Advanced: agent program &amp; ACP overrides</summary>
+                <p className="dim small">These replace the underlying program, binary path, or ACP startup flags for this project (changing which login and network list it inherits). To simply pick the default agent, model, or thinking level for new tasks, use <strong>Defaults for new tasks</strong> instead.</p>
+                {advRows.map(renderProjectRow)}
+              </details>
+            ) : null}
+          </div>
+          <div hidden={section !== "pause"}>
+            {project ? <ProjectPauseArchive key={`pa${project.id}`} p={project} /> : null}
+          </div>
+        </div>
       </div>
-      <dl id="ps-file" className="facts small">
+      <dl id="ps-file" className="facts small ps-facts" hidden={!showKeys}>
         <dt>The project</dt><dd className="mono">{v.path}</dd>
         <dt>Its own settings</dt><dd>{v.file ? <>in the settings file, <span className="mono">{v.file}</span>, under <span className="mono">{`[projects."${v.path}"]`}</span></> : "nowhere yet"}</dd>
         <dt>Its tasks' copies</dt><dd>{v.worktrees ? <>in Workroom's data folder, <span className="mono">{v.worktrees}</span>, one folder per task</> : ""}</dd>
@@ -520,7 +729,7 @@ function ProjectCheck({ p }: { p: any }) {
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
       <div className="setting" data-key="check.when">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Only when asked</label><div className="setting-help">Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.</div></div>
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Run manually only</label><div className="setting-help">Off: runs automatically after each turn that commits work. On: runs only when you press Run the check on a task (handy for slow checks).</div></div>
         <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
       </div>
       <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
@@ -545,6 +754,7 @@ function ProjectAfterFinish({ p }: { p: any }) {
   };
   return (
     <section className="settings-sec" data-section="after-finish" id="ps-after"><h3 className="text-balance">After Finish</h3>
+      <div className="setting-warn-box" role="note"><strong>Runs outside the sandbox.</strong> This command runs directly on this machine with your own permissions and environment after you press Finish.</div>
       <p className="dim small">Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</p>
       <div className="setting" data-key="after_finish">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-after-command">Command after Finish</label><div className="setting-help">One shell command. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs.</div></div>
@@ -628,7 +838,7 @@ function ProjectCoordinator({ p, st }: { p: any; st: any }) {
         <div className="setting-control"><Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={(v) => { setMay(v); setWhy(""); }} options={mayOptions} /></div>
       </div>
       <div className="setting" data-key="coordinator.wakes">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-lead-wakes">News a day</label><div className="setting-help">How often in a day news of the project may start it (1 to 200). Past that, news waits for its next turn.</div></div>
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-lead-wakes">Max wake-ups per day</label><div className="setting-help">Limit on how many times project updates may wake the coordinator per day (1 to 200). Extra updates wait for its next turn.</div></div>
         <div className="setting-control"><input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => { setWakes(e.target.value); setWhy(""); }} /></div>
       </div>
       <div className="row">
@@ -657,10 +867,10 @@ function ProjectIntake({ id, name, word, onSaved }: { id: number; name: string; 
   };
   const same = text.trim() === word;
   return (
-    <section className="settings-sec" data-section="intake" id="ps-intake"><h3 className="text-balance">Schedules</h3>
-      <p className="dim small">{word ? <>A schedule that names the word <span className="mono">{word}</span> makes its items in this project.</> : "No schedule makes items in this project. A workflow's schedule names a project by a word: give this project the word one names."}</p>
+    <section className="settings-sec" data-section="intake" id="ps-intake"><h3 className="text-balance">Schedule tag</h3>
+      <p className="dim small">{word ? <>Workflow schedules naming <span className="mono">{word}</span> create items in this project.</> : "No schedule targets this project yet. Workflow files do not store machine folder paths, so add a short tag here that a schedule can name."}</p>
       <div className="row">
-        <input id="ps-intake-word" className="mono grow" aria-label="The word schedules name this project by" placeholder="nightly" value={text} spellCheck={false} autoComplete="off" onChange={(e) => { setText(e.target.value); setWhy(""); }} />
+        <input id="ps-intake-word" className="mono grow" aria-label="Schedule tag for this project" placeholder="nightly" value={text} spellCheck={false} autoComplete="off" onChange={(e) => { setText(e.target.value); setWhy(""); }} />
         <button id="ps-intake-save" type="button" disabled={same || !text.trim()} onClick={() => void saveWord(text.trim())}>Save</button>
         {word && <button id="ps-intake-clear" type="button" onClick={() => void saveWord(null)}>Take it away</button>}
       </div>

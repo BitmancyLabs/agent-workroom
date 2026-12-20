@@ -1,5 +1,26 @@
 [
   {
+    "id": "2026-12-20-settings-clarity",
+    "date": "2026-12-20",
+    "title": "Clearer global and project settings",
+    "body": "Settings now has an Automation section, groups server/HTTPS settings in Server and files, links to Accounts, hides raw config keys behind a toggle, and lists environment overrides. Project settings now has section nav, Basics, prompt order, and an After Finish warning.",
+    "open": "",
+    "moved": [
+      {
+        "was": "Settings > General > Schedules and webhooks",
+        "now": "Settings > Automation"
+      },
+      {
+        "was": "Settings > General > Port and HTTPS",
+        "now": "Settings > Server and files"
+      },
+      {
+        "was": "Settings > Files and projects > Look at the base's remote",
+        "now": "Settings > General > Remote branch checks"
+      }
+    ]
+  },
+  {
     "id": "2026-12-20-pi-agent",
     "date": "2026-12-20",
     "title": "Pi as an agent for your local models",

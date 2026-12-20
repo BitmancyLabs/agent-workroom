@@ -55,7 +55,7 @@ try {
   ok(!/carries the word/.test(await b.text(`#schedule-list li[data-schedule="${SCHED}"]`)), "and the schedule no longer says no project carries it");
   // Turned on in Settings, from the page's own button: the page reads it again when the setting is saved.
   await b.click("#schedules-settings");
-  await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
+  await b.until("!!document.querySelector('.settings-sec[data-section=automation]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
   // The setting's menu: opened, and "On" picked from it as a person picks it.
   await pick('[data-key="intake.schedules"]', "On");

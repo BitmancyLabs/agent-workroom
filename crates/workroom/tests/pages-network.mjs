@@ -17,6 +17,8 @@ try {
   fs.mkdirSync(`${shared}/papers`, { recursive: true });
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait('#ps-nav [data-section="permissions"]', 10000);
+  await b.click('#ps-nav [data-section="permissions"]');
   await b.wait(`${EG} input`, 10000);
 
   await b.type(`${EG} input`, "example.org");

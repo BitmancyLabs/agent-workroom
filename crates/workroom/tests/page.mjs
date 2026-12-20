@@ -61,13 +61,16 @@ try {
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
   ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 29 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
-  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
+  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Automation,Server and files"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
   ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
     && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");
   ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
+  await b.click('#settings-nav [data-section="advanced"]');
+  ok(/WORKROOM_AGENT_EGRESS/.test(await b.text("#settings-env-list")), "Server and files lists the settings decided by the environment", await b.text("#settings-env-list"));
   await b.click('#settings-nav [data-section="agent"]');
+  ok(await b.evaluate("!!document.querySelector('#settings-open-accounts')"), "Agent links to Accounts for managing logins and the default agent");
   await b.type('[data-key="agent.tools"] input', `${base}/tools`); await b.click('[data-key="agent.tools"] .setting-list button[data-fid$=":addbtn"]');
   await b.until("!document.querySelector('#settings-consent').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");
   ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /used from the next turn/.test(await b.text('[data-key="agent.tools"] .setting-label'))
@@ -83,8 +86,9 @@ try {
   }
   ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b" && !(await b.evaluate(`!!document.querySelector('[data-key="agent.fallback"] .setting-error')`)),
     "two accounts added one at a time are saved as agent.fallback = claude,b, with nothing refused", `${await fallbackItems()} ${await b.text('[data-key="agent.fallback"]')}`);
-  // Keeping agents ready between turns: off by default, a number of minutes typed in, used from the next turn, with
+  // Keeping agents ready between turns: off by default, inside Advanced, a number of minutes typed in, used from the next turn, with
   // nothing asked again (a kept program is held still; it can do nothing it could not do in a turn).
+  await b.click("#settings-agent-advanced > summary");
   await b.type('[data-key="agent.warm_minutes"] input', "5"); await b.evaluate(`document.querySelector('[data-key="agent.warm_minutes"] input').blur()`);
   await b.until(`/Saved/.test(document.querySelector('[data-key="agent.warm_minutes"] .setting-label').textContent)`, "the minutes to be saved");
   ok(/warm_minutes = "5"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && /used from the next turn/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label'))
@@ -98,7 +102,7 @@ try {
     "a rule is one click of Allow, Ask or Deny, saved to the file and used at once", await b.text('[data-key="rules.commands"]'));
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.agent.rules.commands === 'deny')", "the running program to use the rule");
   ok(true, "the running program uses the saved rule, with no restart");
-  await b.click('#settings-nav [data-section="general"]');
+  await b.click('#settings-nav [data-section="advanced"]');
   await b.type('[data-key="port"] input', "not a port"); await b.evaluate(`document.querySelector('[data-key="port"] input').blur()`);
   await b.wait('[data-key="port"] .setting-error', 5000);
   ok(/not a port number/.test(await b.text('[data-key="port"] .setting-error')) && await b.evaluate("document.querySelector('#toast').hidden"), "a refused value is said on its own row, not in a toast", await b.text('[data-key="port"]'));
@@ -236,8 +240,8 @@ try {
   // The task's lists are the page's one menu: a line of help under each choice, a check by the chosen one, and no
   // browser's own select anywhere in the form.
   const models = await menuOf("#task-model"), edits = await menuOf("#task-mode");
-  ok(models.length === 4 && models.every(([, help]) => !!help) && edits[0][0] === "Ask me each time" && edits.every(([, help]) => !!help)
-    && /Ask me each time/.test(await b.text("#task-mode button")) && !(await b.evaluate("!!document.querySelector('#task-dialog select')"))
+  ok(models.length === 4 && models.every(([, help]) => !!help) && edits[0][0] === "Ask first" && edits.every(([, help]) => !!help)
+    && /Ask first/.test(await b.text("#task-mode button")) && !(await b.evaluate("!!document.querySelector('#task-dialog select')"))
     && !/\(null\)|null/.test(JSON.stringify([...models, ...edits])),
     "the lists to choose from explain each choice and show no raw value", JSON.stringify([models, edits]));
   // The agent is named even with no other to choose, and the model menu names the agent's default as the agent said it.
@@ -245,12 +249,12 @@ try {
     && /Settings/.test(await b.evaluate("document.querySelector('#task-kind').title"))
     && models[0][0] === "Default (recommended)",
     "the New task form names its agent, says where more come from, and names the agent's default model", JSON.stringify(models));
-  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-create");
+  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await pick("#task-mode", "Edit freely (in sandbox)"); await b.click("#task-create");
   await b.until("/Goes ahead\\s*file edits/.test(document.querySelector('#d-facts').textContent)", "the task to open");
   ok(/^One$|One/.test(await b.text("#t-title")) && !/branch|allowed/.test(await b.text("#t-meta")), "a task's header names its project, not its branch or rules", await b.text("#t-meta"));
   await b.click("#task-new");
   ok(await mode() === "ask", "letting an agent edit without asking is not carried over to the next task");
-  await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-cancel"); await b.click("#task-new");
+  await pick("#task-mode", "Edit freely (in sandbox)"); await b.click("#task-cancel"); await b.click("#task-new");
   ok(await mode() === "ask", "and not after Cancel either");
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>"); await b.click("#task-create");
@@ -504,7 +508,7 @@ try {
   await b.until("/You set the model to Opus/.test(document.querySelector('#stream').textContent)", "the change in the conversation");
   ok(true, "a model picked in the menu is the task's from the next turn, and the conversation says so");
   await b.tap("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
-  ok(/Asks before edits/.test(await b.text("#cm-menu")) && /Edits go ahead/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
+  ok(/Ask first/.test(await b.text("#cm-menu")) && /Edit freely \(in sandbox\)/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
     "the mode is a menu: asks before edits, edits go ahead, plan first", await b.text("#cm-menu"));
   await b.tap("#cm-mode"); await b.gone("#cm-menu", 5000);
   await b.write(ED, "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);

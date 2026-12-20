@@ -226,12 +226,13 @@ impl Setting {
 }
 
 /// The sections of the page's Settings, in order: each one's name in [`Setting::section`] and its title.
-pub const SECTIONS: [(&str, &str); 5] = [
+pub const SECTIONS: [(&str, &str); 6] = [
     ("general", "General"),
     ("agent", "Agent"),
     ("network", "Network"),
     ("rules", "Rules"),
-    ("advanced", "Files and projects"),
+    ("automation", "Automation"),
+    ("advanced", "Server and files"),
 ];
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
@@ -345,9 +346,9 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .default("127.0.0.1")
     .page(
-        "general",
+        "advanced",
         "Page address",
-        "Where the page listens. Any address other than this computer's own asks other browsers for the page password.",
+        "Where the page listens (set from the terminal). Any address other than this computer's own asks other browsers for the page password.",
     )
     .empty_is_default()
     .at_start()
@@ -359,7 +360,7 @@ pub const SETTINGS: [Setting; 29] = [
         "the port of the page (default 7480)",
     )
     .default("7480")
-    .page("general", "Port", "The port of the page.")
+    .page("advanced", "Port", "The port the page is served on.")
     .empty_is_default()
     .at_start(),
     Setting::new(
@@ -370,9 +371,9 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .default("auto")
     .page(
-        "general",
+        "advanced",
         "HTTPS",
-        "Browsers give the microphone and the clipboard only to a secure page: an HTTPS one, or one at this computer's own address. Auto serves HTTPS when the page listens beyond this computer.",
+        "Browsers give the microphone and clipboard only to a secure page (HTTPS or localhost). Auto serves HTTPS when listening beyond this computer.",
     )
     .empty_is_default()
     .at_start()
@@ -384,7 +385,7 @@ pub const SETTINGS: [Setting; 29] = [
         "a certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority",
     )
     .page(
-        "general",
+        "advanced",
         "HTTPS certificate",
         "A certificate of your own, such as one your company's authority signed, as a PEM file with its chain. Empty: Workroom signs one with a local authority of its own, which each device trusts once (open /https on it).",
     )
@@ -396,7 +397,7 @@ pub const SETTINGS: [Setting; 29] = [
         Shape::Text,
         "the private key of https.cert, a PEM file",
     )
-    .page("general", "HTTPS certificate's key", "The private key of the certificate above, as a PEM file.")
+    .page("advanced", "HTTPS certificate's key", "The private key of the certificate above, as a PEM file.")
     .at_start()
     .terminal_only(),
     Setting::new(
@@ -406,7 +407,7 @@ pub const SETTINGS: [Setting; 29] = [
         "more names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses)",
     )
     .page(
-        "general",
+        "advanced",
         "More names for HTTPS",
         "Names other devices reach this computer by, besides its addresses and host name: a name your router or DNS gives it. Split at commas.",
     )
@@ -436,7 +437,7 @@ pub const SETTINGS: [Setting; 29] = [
     .page(
         "agent",
         "More agents to choose for a task",
-        "Each one a person may pick in a new task instead, with its own sign-in and network list. Its program must be installed.",
+        "Extra programs or accounts offered when creating a task, each with its own sign-in and network list. Managed more easily on the Accounts page.",
     )
     .widening(),
     Setting::new(
@@ -448,7 +449,7 @@ pub const SETTINGS: [Setting; 29] = [
     .page(
         "agent",
         "New work runs as",
-        "What a task, quick chat, webhook or schedule item runs as when nobody chooses: the default login above, or one of the more agents, by its word or account id. Empty: the default login above. Accounts has a button for it.",
+        "Which account or program runs new tasks, chats, schedules, and webhooks when nobody picks one. Empty uses the default login above. You can also set this from the Accounts page.",
     )
     .empty_is_default(),
     Setting::new(
@@ -457,7 +458,11 @@ pub const SETTINGS: [Setting; 29] = [
         Shape::Text,
         "the agent program (default: the kind's program found on PATH: claude, agy or copilot)",
     )
-    .page("agent", "Agent program", "The program each agent runs.")
+    .page(
+        "agent",
+        "Program path override",
+        "Custom binary path for the agent program. Leave empty to use the one found on PATH.",
+    )
     .widening()
     .project()
     .follows_kind()
@@ -470,8 +475,8 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .page(
         "agent",
-        "Words that start its ACP mode",
-        "For an agent that speaks ACP. Split at spaces.",
+        "Startup arguments (ACP)",
+        "For custom agents speaking ACP (Agent Client Protocol): arguments passed to start it in protocol mode, separated by spaces.",
     )
     .widening()
     .project()
@@ -511,8 +516,8 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .page(
         "agent",
-        "Tool folders",
-        "Folders of tools every agent may use, read-only.",
+        "Tool folders (read-only)",
+        "Global folders of command-line tools and SDKs every agent may run, mounted read-only.",
     )
     .widening()
     .project(),
@@ -524,8 +529,8 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .page(
         "agent",
-        "More read-only folders",
-        "Other folders an agent sees, read-only. Add a folder by looking, and the agent sees it at the same path; or type SOURCE=WHERE IT SEES IT.",
+        "Reference folders (read-only)",
+        "Extra folders agents can read (not modify). Use Add a folder… to mount at the same path, or type SOURCE=TARGET to map it. For one-off project access, use Shared folders instead.",
     )
     .widening()
     .project(),
@@ -603,9 +608,9 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .default("on")
     .page(
-        "advanced",
-        "Look at the base's remote",
-        "When a task starts, Workroom fetches the remote branch its project's base follows (origin's main, say). Tell me: the task says if the base is behind it, with a button to bring it up to date. Bring it up to date: done by itself before the task starts, only where nothing of yours is lost (a fast-forward, as git pull --ff-only). Off: nothing is fetched.",
+        "general",
+        "Remote branch checks",
+        "When a task starts, Workroom fetches the remote branch its project's base follows (origin's main, say). Tell me: warns if behind, with an update button. Bring it up to date: fast-forwards automatically when nothing local would be lost. Off: never fetches.",
     )
     .empty_is_default(),
     Setting::new(
@@ -677,9 +682,9 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .default("off")
     .page(
-        "general",
+        "automation",
         "Schedules",
-        "Whether the schedules written in workflow files make items by themselves on this machine.",
+        "Whether schedules written in workflow files create items automatically on this machine.",
     )
     .widening()
     .empty_is_default(),
@@ -691,9 +696,9 @@ pub const SETTINGS: [Setting; 29] = [
     )
     .default("wait")
     .page(
-        "general",
+        "automation",
         "Items from webhooks",
-        "Whether an item a webhook made waits for you to let it go, or runs its first step by itself.",
+        "Whether an item created by a webhook waits for your approval first, or runs its first step immediately.",
     )
     .widening()
     .empty_is_default(),

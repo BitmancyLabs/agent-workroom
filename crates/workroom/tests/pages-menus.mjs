@@ -47,6 +47,7 @@ try {
   // program is installed. A program here is on no PATH, so each says it is not installed; one switched on is saved.
   const KINDS = '[data-key="agent.kinds"]';
   await b.click(`#settings-nav [data-section="${await b.evaluate(`document.querySelector('${KINDS}').closest('[data-section]').dataset.section`)}"]`);
+  await b.click("#settings-agent-advanced > summary");
   await b.wait(`${KINDS} li[data-kind=antigravity]`, 5000);
   const agyRow = await b.text(`${KINDS} li[data-kind=antigravity]`);
   ok(/Antigravity CLI/.test(agyRow) && /Not installed: agy was not found/.test(agyRow) && (await b.evaluate(`document.querySelector('${KINDS} li[data-kind=antigravity]').dataset.found`)) === "false",

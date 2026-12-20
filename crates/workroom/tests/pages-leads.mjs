@@ -15,6 +15,8 @@ try {
   // The project's settings, as a person opens them.
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait('#ps-nav [data-section="coordinator"]', 15000);
+  await b.click('#ps-nav [data-section="coordinator"]');
   await b.wait("#ps-coordinator #ps-lead-on", 15000);
   ok(await b.evaluate("document.querySelector('#ps-lead-save').disabled"), "Save the coordinator waits for a change");
   ok(/never on a timer/.test(await b.text("#ps-coordinator")) && /cannot answer a permission request/.test(await b.text("#ps-coordinator")),

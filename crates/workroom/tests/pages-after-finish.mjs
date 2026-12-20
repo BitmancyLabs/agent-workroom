@@ -13,6 +13,8 @@ const COMMAND = 'echo "$WORKROOM_MERGE_COMMIT $WORKROOM_BASE $WORKROOM_TASK" > a
 try {
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait('#ps-nav [data-section="checks"]', 10000);
+  await b.click('#ps-nav [data-section="checks"]');
   await b.wait("#ps-after-command", 10000);
   ok(/outside the sandbox/.test(await b.text("#ps-after")) && await b.evaluate("document.querySelector('#ps-after-save').disabled"),
     "a project's settings have After Finish, empty, saying where it runs", await b.text("#ps-after"));
@@ -74,6 +76,8 @@ try {
   // Emptied, nothing runs and the confirm says nothing of it.
   await b.goto(`${w.url}#tasks`);
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait('#ps-nav [data-section="checks"]', 10000);
+  await b.click('#ps-nav [data-section="checks"]');
   await b.wait("#ps-after-command", 10000);
   await b.type("#ps-after-command", "");
   await b.click("#ps-after-save");
