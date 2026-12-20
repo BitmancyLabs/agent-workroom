@@ -361,11 +361,21 @@ impl Engine {
         } else {
             format!("{text}\nWhat it printed last:\n{said}")
         };
+        // A push or pull request GitHub refused for want of access: say so in plain words, and how to fix it.
+        let hint = if result == "failed" {
+            push_refused::explain(&said, "press Run it again")
+        } else {
+            None
+        };
+        let text = match &hint {
+            Some(h) => format!("{text}\n{h}"),
+            None => text,
+        };
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": text, "warn": warn, "after_finish": result}),
+            json!({"text": text, "warn": warn, "after_finish": result, "hint": hint}),
         );
     }
 }

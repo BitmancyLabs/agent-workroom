@@ -259,7 +259,17 @@ impl Engine {
                 "Pushed {} and opened a draft pull request into {}.",
                 p.branch, p.base
             ),
-            (false, _) => format!("Not done: {why}. What it said:\n{said}"),
+            (false, _) => {
+                let again = if action == "push" {
+                    "press Push branch again"
+                } else {
+                    "press Open draft PR again"
+                };
+                match push_refused::explain(&said, again) {
+                    Some(h) => format!("Not done: {why}. What it said:\n{said}\n{h}"),
+                    None => format!("Not done: {why}. What it said:\n{said}"),
+                }
+            }
         };
         self.emit(task_id, 0, "note", json!({"text": text, "warn": !ok}));
     }
