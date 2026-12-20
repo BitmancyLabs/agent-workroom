@@ -41,6 +41,9 @@ import { Page } from "./Page";
 
 type Agent = NamedAgent;
 type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
+// An agent's decision rights, written in its own instructions under these three headings (docs/agents.md).
+const RIGHTS = "## Decides alone\n- \n\n## Asks you about\n- \n\n## Never\n- \n";
+const RIGHTS_HEAD = /^#{2,3}\s*(Decides alone|Asks you about|Never)\s*$/im;
 const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
   effort: a.effort ?? "", mode: a.mode ?? "", tools: a.tools ?? [], instructions: a.instructions ?? "", messages: a.messages === "both" ? "" : a.messages ?? "" });
@@ -367,6 +370,15 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
         <Row label="Standing instructions" htmlFor="ag-instructions" help="Given to it with every task it starts, after its organization’s notes and before the project’s own.">
           <Textarea id="ag-instructions" rows={6} value={d.instructions} onChange={(e) => set("instructions", e.target.value)}
             placeholder="In your own words, e.g. Look for what a change breaks before what it adds." />
+          {/* What it settles by itself, what it asks you about first, and what it never does: three headings in its own
+              instructions, which it is told as they are. Offered once, while the instructions have none of them. */}
+          {!RIGHTS_HEAD.test(d.instructions) ? (
+            <Button id="ag-rights" type="button" variant="outline" size="sm" className="mt-2 h-8 rounded-full"
+              title="Adds three headings to its instructions: Decides alone, Asks you about, Never. Fill in a line under each."
+              onClick={() => set("instructions", `${d.instructions.trimEnd()}${d.instructions.trim() ? "\n\n" : ""}${RIGHTS}`)}>
+              Add what it decides, asks you about and never does
+            </Button>
+          ) : null}
         </Row>
         <Row label="Limits" help="Budgets are yours, in this machine’s settings; Workroom checks them before each turn and never picks a cheaper model for you.">
           {budgetsQ.isError ? <p className="pt-2 text-sm text-muted-foreground">Budgets didn’t load: {(budgetsQ.error as Error).message}</p>
