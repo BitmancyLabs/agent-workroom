@@ -104,10 +104,10 @@ def workflow_examples(base, others):
         # Bug review: one agent that only reads, whose list waits for the person. It takes no check command.
         listed = {x["id"]: x for x in h.ok("GET", "/api/workflow-examples")["examples"]}
         bug = listed.get("bug-review", {})
-        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Build and review", "Bug review"]
+        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Plan, build and review", "Build and review", "Bug review", "Draft and approve", "Research and decide"]
               and bug.get("takes_check") is False and bug.get("prompts") == ["prompts/bug-review.md"]
               and bug.get("agents") == [{"id": "bug-reviewer", "name": "Bug reviewer"}],
-              "the examples are Build and review and Bug review, the second with its one prompt and its one agent", json.dumps(listed)[:600])
+              "the templates are listed in order, Bug review with its one prompt and its one agent", json.dumps(listed)[:600])
         s_check, said_check = h.call("POST", "/api/orgs/default/workflow-examples/bug-review", {"check": "make test"})
         made = h.ok("POST", "/api/orgs/default/workflow-examples/bug-review", {})
         got = h.ok("GET", "/api/orgs/default/workflows/bug-review")
@@ -125,6 +125,32 @@ def workflow_examples(base, others):
         v = h.wait(t, lambda v: v["task"]["step"] == "findings" and rested(v), secs=120)
         check(len(v["turns"]) == 1 and v["turns"][0]["commit_sha"] == "" and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on Bug review the reviewer reads, changes nothing, and its list waits for the person", json.dumps(v["turns"])[:600])
+
+        # Plan, build and review: a plan that waits for the person, the work, the check command, then another agent
+        # checks it against the plan, shown the plan's note, and the item waits for the person's OK.
+        made = h.ok("POST", "/api/orgs/default/workflow-examples/plan-build-review", {"check": "test -f work.txt && echo tests-passed"})
+        got = h.ok("GET", "/api/orgs/default/workflows/plan-build-review")
+        steps = {x["id"]: x for x in got["workflow"]["steps"]}
+        check(got.get("warnings", []) == [] and made["agents"] == [{"id": "planner", "made": True}, {"id": "builder", "made": False}, {"id": "reviewer", "made": False}]
+              and steps["review"]["independent_of"] == ["build"] and steps["check"]["outcomes"] == {"ok": "review", "failed": "build"}
+              and steps["plan-ok"]["next_move"] == "person" and steps["plan"]["next_move"] == "agent" and all(x.get("about") for x in got["workflow"]["steps"] if x["category"] != "done" and x["category"] != "stopped"),
+              "Plan, build and review is written with its planner, uses the builder and reviewer there are, checks between the build and the review, and says what each step is for",
+              json.dumps({"made": made, "steps": list(steps)})[:900])
+        (root / "prompts" / "outline.md").write_text("md Done when: 1. work.txt exists.\noutcome ready\n")
+        (root / "prompts" / "do-the-work.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
+        (root / "prompts" / "check-the-work.md").write_text("say line 1 holds\noutcome approve\n")
+        t = h.new_task(pa, "Add the file.", title="Planned work", workflow="plan-build-review")
+        h.ok("POST", f"/api/tasks/{t}/move", {"step": "plan"})
+        h.wait(t, lambda v: v["task"]["step"] == "plan-ok" and rested(v), secs=120)
+        h.ok("POST", f"/api/tasks/{t}/outcome", {"word": "approve"})
+        v = h.wait(t, lambda v: v["task"]["step"] == "approval" and rested(v), secs=180)
+        prompts = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        moves = [(e["detail"]["from"], e["detail"]["to"]) for e in h.entries("task.move", task=t)]
+        check(moves == [("todo", "plan"), ("plan", "plan-ok"), ("plan-ok", "build"), ("build", "check"), ("check", "review"), ("review", "approval")]
+              and len(prompts) == 3 and "Done when: 1. work.txt exists." in prompts[1] and "Done when: 1. work.txt exists." in prompts[2]
+              and "I built work.txt." in prompts[2] and "tests-passed" in prompts[2],
+              "on Plan, build and review the plan waits for the person, the builder and the checker are each shown the plan, and the checker the builder's note and the check's output",
+              json.dumps({"moves": moves, "check": prompts[-1][-900:] if prompts else ""})[:1500])
         check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
 
         # The login the example's agents run as is one a task of this organization may choose: a project of

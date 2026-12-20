@@ -107,6 +107,9 @@ try {
 
   // The reply box: a file picked from + is a chip too.
   await b.wait("#followup [contenteditable=true]", 20000);
+  // The page learns the first turn ended a moment after the API says so; until then the item is still new to it and
+  // + is off, and a tap on it opens nothing.
+  await b.wait("#cm-plus:not([disabled])", 20000);
   await b.send("Page.setInterceptFileChooserDialog", { enabled: true });
   await b.tap("#cm-plus"); await b.wait("#cm-menu[data-menu=plus]", 5000);
   const chooser2 = b.next("Page.fileChooserOpened");

@@ -73,7 +73,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 14] = [
+pub const STEP_KEYS: [&str; 17] = [
     "id",
     "name",
     "about",
@@ -82,8 +82,11 @@ pub const STEP_KEYS: [&str; 14] = [
     "prompt",
     "access",
     "show",
+    "independent_of",
     "max_visits",
     "on_cap",
+    "stall_after",
+    "on_stall",
     "ask_again",
     "manual",
     "on",
@@ -95,7 +98,7 @@ pub const ACCESS: [&str; 2] = ["write", "read"];
 pub const ACCESS_READ: &str = "read";
 /// What a step can have added to what its agent is told: the change on the item's branch against its base, the
 /// last message of the agent that worked on the item before, and the end of the last command's output.
-pub const SHOWS: [&str; 3] = ["diff", "last_message", "command_output"];
+pub const SHOWS: [&str; 4] = ["diff", "last_message", "command_output", "notes"];
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
@@ -143,7 +146,7 @@ const MAX_FILES: usize = 200;
 pub const BUILTIN_TEXT: &str = "\
 schema: 1
 id: simple
-name: Simple
+name: Basic board
 about: To do, doing, done. Its steps follow what you do with the task.
 start: todo
 
@@ -270,9 +273,19 @@ pub struct Step {
     pub access: String,
     /// Words of `SHOWS`, in the file's order: what is added to what the step's agent is told.
     pub show: Vec<String>,
+    /// Steps whose agent may not take a turn here: an agent that is started in this step must be another named
+    /// agent than the one whose turn last ended in each of them, on another model where both models are known
+    /// (`engine/actions/agents.rs`, `put_step_agent`). Empty: any agent may.
+    pub independent_of: Vec<String>,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
+    /// The longest an item may stay in this step with nothing running (no turn, no action): `stall_after` as the file
+    /// writes it (`45m`, `2h`, `3d`), and in seconds. Empty and 0: no limit.
+    pub stall_after: String,
+    pub stall_secs: i64,
+    /// Where an item goes when it has stayed here longer than `stall_after`. Set exactly when `stall_after` is.
+    pub on_stall: String,
     /// How often, in one visit, the agent is asked once more for its outcome when its turn reported none that the
     /// step can follow (`DEFAULT_ASK_AGAIN` when not said; 0: never).
     pub ask_again: i64,
@@ -374,7 +387,7 @@ pub struct Workflow {
 }
 
 /// One arrow of the graph: from a step to a step. `kind` says what makes it: `outcome` (with its word),
-/// `move_to` (an action that moves on by itself) or `on_cap`.
+/// `move_to` (an action that moves on by itself), `on_cap` or `on_stall`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     pub from: String,
@@ -405,6 +418,8 @@ impl Workflow {
                     ("agent", &s.agent),
                     ("prompt", &s.prompt),
                     ("on_cap", &s.on_cap),
+                    ("stall_after", &s.stall_after),
+                    ("on_stall", &s.on_stall),
                 ] {
                     if !text.is_empty() {
                         v[key] = json!(text);
@@ -414,6 +429,12 @@ impl Workflow {
                     s.on.iter()
                         .map(|(t, acts)| (t.clone(), acts.iter().map(Action::json).collect()))
                         .collect();
+                if !s.independent_of.is_empty() {
+                    v["independent_of"] = json!(s.independent_of);
+                }
+                if s.stall_secs > 0 {
+                    v["stall_secs"] = json!(s.stall_secs);
+                }
                 v["on"] = Value::Object(on);
                 v["outcomes"] = Value::Object(
                     s.outcomes
@@ -463,6 +484,14 @@ impl Workflow {
                     to: s.on_cap.clone(),
                     word: String::new(),
                     kind: "on_cap",
+                });
+            }
+            if !s.on_stall.is_empty() {
+                out.push(Edge {
+                    from: s.id.clone(),
+                    to: s.on_stall.clone(),
+                    word: String::new(),
+                    kind: "on_stall",
                 });
             }
         }

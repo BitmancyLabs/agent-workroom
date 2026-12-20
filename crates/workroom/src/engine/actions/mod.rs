@@ -49,6 +49,7 @@ mod blocked;
 mod children;
 mod command;
 mod outcomes;
+mod stall;
 pub(super) mod status;
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
@@ -59,6 +60,9 @@ const MAX_SHOWN_PATCH: usize = 60_000;
 /// How much of an agent's last message is kept as the item's note, and given to the agent of a step that says
 /// `show: [last_message]`.
 const MAX_NOTE: usize = 16 * 1024;
+/// How much of the notes kept from each step an agent is given in all when its step says `show: [notes]`: the
+/// newest are kept whole, the oldest left out first.
+const MAX_SHOWN_NOTES: usize = 48 * 1024;
 /// The most characters of the reason a person gives with an outcome they choose by hand.
 const MAX_CHOICE_MESSAGE: usize = 4000;
 
@@ -660,6 +664,27 @@ impl Engine {
         });
     }
 
+    /// Every kept value of a task whose kind begins with `prefix` (`note:` for each step's last note), in the order
+    /// they were kept.
+    pub(super) fn flow_kept_all(&self, task_id: i64, prefix: &str) -> Vec<Value> {
+        let like = format!("{}%", prefix.replace('%', "").replace('_', "\\_"));
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT data FROM workflow_kept WHERE task_id = ?1 AND kind LIKE ?2 ESCAPE '\\' ORDER BY ts, kind",
+                params![task_id, like],
+            )
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            row["data"]
+                .as_str()
+                .and_then(|t| serde_json::from_str(t).ok())
+        })
+        .collect()
+    }
+
     pub(super) fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
         self.db(|c| {
             db::one(
@@ -1172,7 +1197,7 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
                 params![to, visits.to_string(), flow.text(), at.task_id],
             )
         })

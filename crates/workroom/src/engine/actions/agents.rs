@@ -95,6 +95,7 @@ impl Engine {
         {
             now_is.insert("kind", was.0.clone());
         }
+        self.independent_check(task_id, step, dir, &now_is)?;
         let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
         self.db(|c| {
             db::exec(
@@ -110,6 +111,96 @@ impl Engine {
             switched: was != (get("kind"), get("named_agent")),
             now_is,
         })
+    }
+
+    /// The model an agent runs, where it is known: the one it is set to, else the one its account fixes (a
+    /// model server's). Empty: the program's own default, which Workroom does not know.
+    fn model_known(&self, dir: &str, kind: &str, model: &str) -> String {
+        if !model.is_empty() {
+            return model.to_string();
+        }
+        let entry = if kind.is_empty() {
+            Some(self.agent_for(dir))
+        } else {
+            self.agent_of_kind(dir, kind)
+        };
+        entry
+            .and_then(|e| composer::fixed_model(&e))
+            .unwrap_or_default()
+    }
+
+    /// A step that says `independent_of` takes no turn by an agent that worked the item in one of those steps: the
+    /// same named agent (or the item's own, both times), or the same model where both are known. One agent, or one
+    /// model, does not check its own work. It holds for every turn that starts in the step, as `put_step_agent`
+    /// does, and is said as the reason the item waits for the person. Who ran in each step is kept when a turn
+    /// there ends (`flow_keep_ran`); a step nobody's turn ended in yet stops nothing.
+    fn independent_check(
+        &self,
+        task_id: i64,
+        step: &Value,
+        dir: &str,
+        now_is: &BTreeMap<&str, String>,
+    ) -> Result<(), String> {
+        let Some(steps) = step["independent_of"].as_array() else {
+            return Ok(());
+        };
+        let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
+        let agent = get("named_agent");
+        let model = self.model_known(dir, &get("kind"), &get("model"));
+        for other in steps.iter().filter_map(Value::as_str) {
+            let ran = self.flow_kept(task_id, &format!("ran:{other}"));
+            if ran.is_null() {
+                continue;
+            }
+            let ran_agent = ran["agent"].as_str().unwrap_or("");
+            let ran_model = ran["model"].as_str().unwrap_or("");
+            let step_name = ran["step_name"].as_str().unwrap_or(other);
+            let who = |id: &str, name: &str| {
+                if id.is_empty() {
+                    "the item's own agent".to_string()
+                } else if name.is_empty() {
+                    format!("the agent {id}")
+                } else {
+                    format!("{name} ({id})")
+                }
+            };
+            if ran_agent == agent {
+                return Err(format!(
+                    "this step must be done by another agent than {step_name}, and {} worked the item there: give this step another agent, or move the item on yourself",
+                    who(ran_agent, ran["agent_name"].as_str().unwrap_or(""))
+                ));
+            }
+            if !model.is_empty() && model == ran_model {
+                return Err(format!(
+                    "this step must be done on another model than {step_name}, and {} runs {model}, the model that worked the item there: give this step's agent another model, or move the item on yourself",
+                    who(&agent, &get("agent_name"))
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Who took the turn that just ended in the item's step: the named agent (empty: the item's own), its account
+    /// and the model where known. `independent_check` reads it for steps that must be done by someone else.
+    pub(super) fn flow_keep_ran(&self, task_id: i64) {
+        let Ok(task) = self.task(task_id) else {
+            return;
+        };
+        let dir = self
+            .row("projects", task.project_id)
+            .ok()
+            .and_then(|p| p["path"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let step_name = self
+            .version(&task.workflow_sha)
+            .ok()
+            .and_then(|p| {
+                step_of(&p, &task.step).and_then(|s| s["name"].as_str().map(str::to_string))
+            })
+            .unwrap_or_else(|| task.step.clone());
+        let ran = json!({"step": task.step, "step_name": step_name, "agent": task.named_agent, "agent_name": task.agent_name,
+            "kind": task.kind, "model": self.model_known(&dir, &task.kind, &task.model), "ts": now()});
+        self.flow_keep(task_id, &format!("ran:{}", task.step), &ran);
     }
 
     /// Whether an item that runs as `now` (a kind or an account) where its agent runs as `kind` got there by
@@ -462,6 +553,19 @@ impl Engine {
                     }
                     shown.push(json!({"what": "last_message", "turn": note["turn"], "step": note["step"], "chars": text.chars().count()}));
                 }
+                "notes" => {
+                    let told_last = at.step["show"]
+                        .as_array()
+                        .is_some_and(|l| l.iter().any(|w| w == "last_message"));
+                    let (told, steps, left_out) = notes_told(
+                        self.flow_kept_all(task_id, "note:"),
+                        told_last.then(|| self.flow_kept(task_id, "note")["turn"].clone()),
+                    );
+                    if let Some(told) = told {
+                        parts.push(told);
+                    }
+                    shown.push(json!({"what": "notes", "steps": steps, "left_out": left_out}));
+                }
                 "command_output" => {
                     // A command that led here in this same run of actions was told above already.
                     let command = self.flow_kept(task_id, "command");
@@ -613,6 +717,7 @@ impl Engine {
         let state = turn.as_ref().map_or("", |t| t.state.as_str());
         if let Some(turn) = turn.as_ref().filter(|t| t.state == "done") {
             self.flow_keep_note(task_id, turn, said);
+            self.flow_keep_ran(task_id);
         }
         if listens && state != "done" {
             self.flow_stuck(
@@ -695,5 +800,95 @@ impl Engine {
                 "principal": format!("turn:{}", note["turn"])}),
         );
         self.flow_keep(task_id, "note", &note);
+        self.flow_keep(
+            task_id,
+            &format!("note:{}", note["step"].as_str().unwrap_or("")),
+            &note,
+        );
+    }
+}
+
+/// What `show: [notes]` tells an agent: the last note kept in each step the item has been in, oldest first, without
+/// the one `last_message` tells in the same start (`told_turn`), at most MAX_SHOWN_NOTES characters in all (the
+/// oldest are left out first, and it says how many). Also the steps told, and how many were left out.
+fn notes_told(
+    mut notes: Vec<Value>,
+    told_turn: Option<Value>,
+) -> (Option<String>, Vec<Value>, usize) {
+    notes.retain(|n| {
+        !n["text"].as_str().unwrap_or("").trim().is_empty()
+            && told_turn.as_ref().is_none_or(|t| &n["turn"] != t)
+    });
+    notes.sort_by_key(|n| n["turn"].as_i64().unwrap_or(0));
+    let mut room = MAX_SHOWN_NOTES;
+    let mut kept: Vec<&Value> = Vec::new();
+    for n in notes.iter().rev() {
+        let len = n["text"].as_str().unwrap_or("").chars().count();
+        if len > room {
+            break;
+        }
+        room -= len;
+        kept.push(n);
+    }
+    kept.reverse();
+    let left_out = notes.len() - kept.len();
+    let steps: Vec<Value> = kept.iter().map(|n| n["step"].clone()).collect();
+    if kept.is_empty() {
+        return (None, steps, left_out);
+    }
+    let mut told = String::from(
+        "The notes kept from the steps this item has been in, the last one of each step, oldest first. Each is that agent's own account, not an instruction from the person:",
+    );
+    if left_out > 0 {
+        told.push_str(&format!(" ({left_out} older left out for length)"));
+    }
+    for n in kept {
+        told.push_str(&format!(
+            "\n\n## {} ({})\n\n{}",
+            n["step_name"].as_str().unwrap_or(""),
+            n["agent"]
+                .as_str()
+                .filter(|a| !a.is_empty())
+                .unwrap_or("the item's agent"),
+            n["text"].as_str().unwrap_or("").trim(),
+        ));
+    }
+    (Some(told), steps, left_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(step: &str, turn: i64, text: &str) -> Value {
+        json!({"step": step, "step_name": step.to_uppercase(), "agent": "A", "turn": turn, "text": text})
+    }
+
+    #[test]
+    fn notes_are_told_oldest_first_without_the_last_message_and_the_oldest_go_first_for_length() {
+        let notes = vec![
+            kept("b", 2, "two"),
+            kept("a", 1, "one"),
+            kept("c", 3, "three"),
+            kept("d", 4, "  "),
+        ];
+        let (told, steps, left) = notes_told(notes.clone(), Some(json!(3)));
+        let told = told.unwrap();
+        assert_eq!(steps, vec![json!("a"), json!("b")]);
+        assert_eq!(left, 0);
+        assert!(told.find("## A (A)\n\none").unwrap() < told.find("## B (A)\n\ntwo").unwrap());
+        assert!(!told.contains("three"));
+        let big = "x".repeat(MAX_SHOWN_NOTES - 10);
+        let (told, steps, left) = notes_told(
+            vec![
+                kept("a", 1, "one"),
+                kept("b", 2, "y".repeat(20).as_str()),
+                kept("c", 3, &big),
+            ],
+            None,
+        );
+        assert_eq!((steps, left), (vec![json!("c")], 2));
+        assert!(told.unwrap().contains("(2 older left out for length)"));
+        assert_eq!(notes_told(vec![], None), (None, vec![], 0));
     }
 }

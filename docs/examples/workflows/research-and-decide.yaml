@@ -1,0 +1,78 @@
+# An agent looks into a question and recommends an answer, a second agent looks for what it missed, then you
+# decide. Nothing in the work changes: the findings are the agents' replies, kept with the item. The second agent
+# must be another agent than the researcher (independent_of), so one agent does not check its own findings.
+# Nothing of this is built in. Copy it into an organization's folder and change it:
+#
+#   workflows/research-and-decide.yaml   this file
+#   prompts/research.md                  what the researcher is told
+#   prompts/challenge.md                 what the challenger is told
+#   agents/researcher.md                 the named agent that researches
+#   agents/challenger.md                 the named agent that looks for gaps
+#
+# See docs/workflows.md for the format.
+schema: 1
+id: research-and-decide
+name: Research and decide
+about: An agent researches and recommends, another looks for what it missed, then I decide
+start: todo
+
+steps:
+  - id: todo
+    name: Question
+    about: A question waiting to be looked into
+    category: backlog
+
+  - id: research
+    name: Researching
+    about: An agent compares the options and recommends one, with its sources
+    category: active
+    agent: researcher
+    prompt: prompts/research.md
+    access: read                   # it reads and searches; the findings are its reply
+    show: [last_message]           # when you ask it to dig further: what the challenger found
+    max_visits: 3
+    on_cap: decide
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]
+    outcomes:
+      done:    challenge
+      blocked: decide
+
+  - id: challenge
+    name: Second look
+    about: Another agent looks for what the research missed or got wrong
+    category: active
+    manual: false                  # only finished research leads here
+    agent: challenger
+    prompt: prompts/challenge.md
+    access: read
+    independent_of: [research]
+    show: [last_message]
+    max_visits: 3
+    on_cap: decide
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: decide
+
+  - id: decide
+    name: Waiting for my decision
+    about: You read the recommendation and the second look, and decide
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      decided: decided
+      dig:     research
+      drop:    dropped
+
+  - id: decided
+    name: Decided
+    category: done
+
+  - id: dropped
+    name: Dropped
+    category: stopped

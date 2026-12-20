@@ -941,7 +941,13 @@ try {
     "New quick chat opens the dialog with no project chosen", await b.text("#task-dialog"));
   await b.type("#task-prompt", "writenow notes.md hi\nsay Here is the answer."); await shot("quick-chat-new.png"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key')?.textContent === 'Quick chat' && !document.querySelector('#task').hidden", "the chat to open");
-  await b.until("document.querySelector('#t-state').textContent === 'answered'", "the chat to answer", 40000);
+  // When it does not answer, say where it stopped: the page's state and what the task's own view holds.
+  await b.until("document.querySelector('#t-state').textContent === 'answered'", "the chat to answer", 40000).catch(async (e) => {
+    const seen = await b.evaluate(`fetch('/api/tasks/' + document.querySelector('#t-key').dataset.id).then((r) => r.json()).then((v) => JSON.stringify({
+      shown: document.querySelector('#t-state').textContent, state: v.task.state, note: v.task.note, permissions: v.permissions,
+      turns: v.turns, queued: v.queued, events: v.events.slice(-12).map((x) => [x.kind, JSON.stringify(x.data).slice(0, 300)]) }))`).catch((x) => String(x));
+    throw new Error(`${e.message}: ${String(seen).slice(0, 3000)}`);
+  });
   const chatId = await b.evaluate("document.querySelector('#t-key').dataset.id");
   ok(/Here is the answer/.test(await b.text("#stream")) && await b.evaluate("['act-merge', 'act-update', 'act-check'].every((id) => document.getElementById(id).hidden)")
     && /Files/.test(await b.text("#tabs")) && !!(await b.evaluate(`!!document.querySelector('#chats [data-task="${chatId}"]')`)),

@@ -453,12 +453,38 @@ impl Reader {
                         }
                     }
                 }
+                "independent_of" => {
+                    let Some(words) = self.list(v, "independent_of") else {
+                        continue;
+                    };
+                    if words.len() > MAX_LIST {
+                        self.no(v.line, format!("independent_of names at most {MAX_LIST} steps"));
+                    }
+                    for w in words {
+                        match self.word(w, "a step of independent_of") {
+                            Some(t) if step.independent_of.contains(&t) => {
+                                self.no(w.line, format!("independent_of names {t:?} twice"))
+                            }
+                            Some(t) => step.independent_of.push(t),
+                            None => {}
+                        }
+                    }
+                }
                 "max_visits" => {
                     step.max_visits = self
                         .whole(v, "max_visits", 1, MAX_VISITS)
                         .unwrap_or(DEFAULT_MAX_VISITS)
                 }
                 "on_cap" => step.on_cap = self.word(v, "on_cap").unwrap_or_default(),
+                "stall_after" => {
+                    if let Some(text) = self.text(v, "stall_after") {
+                        match stall_secs(&text) {
+                            Some(secs) => (step.stall_after, step.stall_secs) = (text, secs),
+                            None => self.no(v.line, format!("stall_after {text:?} must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d")),
+                        }
+                    }
+                }
+                "on_stall" => step.on_stall = self.word(v, "on_stall").unwrap_or_default(),
                 "ask_again" => {
                     step.ask_again = self
                         .whole(v, "ask_again", 0, MAX_ASK_AGAIN)
@@ -522,6 +548,13 @@ impl Reader {
             && !self.wrong.iter().any(|w| w.text.starts_with("name"))
         {
             self.no(item.line, "a step's name is empty");
+        }
+        let has = |k: &str| entries.iter().any(|e| e.key == k);
+        if has("stall_after") != has("on_stall") {
+            self.no(
+                item.line,
+                "stall_after and on_stall go together: how long an item may stay here with nothing running, and the step it then goes to",
+            );
         }
         if entries.iter().all(|e| e.key != "category") {
             self.no(
@@ -733,6 +766,10 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
             }
         };
         missing("on_cap".into(), &s.on_cap);
+        missing("on_stall".into(), &s.on_stall);
+        for to in &s.independent_of {
+            missing("independent_of".into(), to);
+        }
         for (word, to) in &s.outcomes {
             missing(format!("the outcome {word}"), to);
         }
@@ -744,6 +781,32 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
             }
         }
     }
+    for s in &w.steps {
+        let why = if s.on_stall.is_empty() {
+            None
+        } else if s.is_final() {
+            Some("a final step has no time limit: an item that has ended stays where it is")
+        } else if s.on_stall == s.id {
+            Some("on_stall names the step itself: name the step an item goes to when it has stayed here too long")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            r.wrong.push(Said {
+                line: s.line,
+                step: s.id.clone(),
+                text: why.into(),
+            });
+        }
+    }
+    for s in w.steps.iter().filter(|s| s.independent_of.contains(&s.id)) {
+        r.wrong.push(Said {
+            line: s.line,
+            step: s.id.clone(),
+            text: "independent_of names the step itself: name the steps whose agent may not take a turn here"
+                .into(),
+        });
+    }
     if !r.wrong.is_empty() {
         r.wrong.sort_by_key(|s| s.line);
         return Err(r.wrong);
@@ -753,4 +816,25 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
         workflow: w,
         warnings,
     })
+}
+
+/// The longest `stall_after` may be, in seconds: 30 days.
+pub const MAX_STALL_SECS: i64 = 30 * 24 * 3600;
+
+/// `45m`, `2h` or `3d` in seconds, from one minute to `MAX_STALL_SECS`; nothing for any other text.
+pub fn stall_secs(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let unit = text.chars().last()?;
+    let per = match unit {
+        'm' => 60,
+        'h' => 3600,
+        'd' => 24 * 3600,
+        _ => return None,
+    };
+    let n = &text[..text.len() - 1];
+    if n.is_empty() || !n.chars().all(|c| c.is_ascii_digit()) || n.len() > 6 {
+        return None;
+    }
+    let secs = n.parse::<i64>().ok()? * per;
+    (60..=MAX_STALL_SECS).contains(&secs).then_some(secs)
 }

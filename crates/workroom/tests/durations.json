@@ -13,7 +13,7 @@
   "acp_flow": 34,
   "account_fallback": 33,
   "quiet_turns": 33,
-  "step_options": 25,
+  "step_options": 25, "stall": 20,
   "restart_sweeps": 24,
   "warm_turns": 21,
   "base_remote": 18,

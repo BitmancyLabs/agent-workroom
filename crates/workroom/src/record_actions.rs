@@ -394,6 +394,10 @@ pub const ACTIONS: &[Action] = &[
         "a restart cut short what the workflow ran in step {step}",
     ),
     a("workflow.note", "the agent left a note in step {step}"),
+    a(
+        "workflow.stalled",
+        "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
+    ),
     a("workflow.prompt", "told the agent the prompt {path}"),
     a("workflow.stop", "stopped the workflow's command"),
     a("prompt.write", "wrote the prompt {path}"),

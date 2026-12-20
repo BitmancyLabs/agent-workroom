@@ -1,0 +1,116 @@
+# Plan first, then build, then a second agent checks the work against the plan, then you decide. The plan says
+# what "done" means before any work starts, so the check is against that list and not against the builder's own
+# account of what it did. The checker must be another agent than the builder (independent_of), so no agent
+# approves its own work. A change sent back is redone once by the workflow itself; after that the item comes to you.
+# Nothing of this is built in. Copy it into an organization's folder and change it:
+#
+#   workflows/plan-build-review.yaml   this file
+#   prompts/outline.md                 what the planner is told
+#   prompts/do-the-work.md             what the builder is told
+#   prompts/check-the-work.md          what the checker is told
+#   agents/planner.md                  the named agent that plans
+#   agents/builder.md                  the named agent that builds
+#   agents/reviewer.md                 the named agent that checks
+#
+# See docs/workflows.md for the format.
+schema: 1
+id: plan-build-review
+name: Plan, build and review
+about: An agent plans with a done-when list, I approve it, an agent builds, another checks it against the plan, then I decide
+start: todo
+
+steps:
+  - id: todo
+    name: Proposed
+    about: Waiting for someone to pick it up
+    category: backlog
+
+  - id: plan
+    name: Planning
+    about: An agent writes the plan and the list that says when it is done, before any work starts
+    category: active
+    agent: planner
+    prompt: prompts/outline.md
+    access: read                   # the planner reads the work and changes nothing: its plan is its reply
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]
+    outcomes:
+      ready:   plan-ok
+      blocked: needs-me
+
+  - id: plan-ok
+    name: Plan ready
+    about: You read the plan and its done-when list, and approve it or send it back
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      approve: build
+      changes: plan
+
+  - id: build
+    name: Doing the work
+    about: An agent does what the plan says, until each line of the done-when list holds
+    category: active
+    agent: builder
+    prompt: prompts/do-the-work.md
+    show: [notes, command_output]  # the plan, and the checker's findings when the work comes back
+    max_visits: 2                  # one redo by the workflow's own moves
+    on_cap: needs-me               # after that the item comes to you
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]
+    outcomes:
+      done:    review
+      blocked: needs-me
+
+  - id: review
+    name: In review
+    about: Another agent checks the work against the done-when list, line by line
+    category: active
+    manual: false                  # only finished work leads here
+    agent: reviewer
+    prompt: prompts/check-the-work.md
+    access: read                   # the checker reads the work and cannot change it
+    independent_of: [build]        # another agent, on another model where both are known, than the one that built
+    show: [notes, diff, command_output]
+    max_visits: 2
+    on_cap: needs-me
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      approve: approval
+      changes: build
+
+  - id: approval
+    name: Waiting for my OK
+    about: The work passed the check; you decide whether it is done
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      approve: finished
+      changes: build
+
+  - id: needs-me
+    name: Needs a decision
+    about: An agent is stuck, or the work came back more than once; you choose what happens next
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      retry:  build
+      replan: plan
+      stop:   dropped
+
+  - id: finished
+    name: Done
+    category: done
+
+  - id: dropped
+    name: Canceled
+    category: stopped
