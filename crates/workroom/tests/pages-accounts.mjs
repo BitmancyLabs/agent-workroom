@@ -92,6 +92,41 @@ try {
     "Use for new work on the default login takes the setting out again");
   ok(/Default login, offered always/.test(await claudeRow()) && /New work runs as it/.test(await claudeRow()), "the default login's row then says new work runs as it", await claudeRow());
 
+  // An account an item runs as, switched to another program: the dialog says what uses it in plain words and offers a
+  // new account beside it, or the switch anyway, whose items start new conversations.
+  const editServer = async () => {
+    await b.evaluate("document.querySelector('#account-list li[data-account=llama-on-this-machine]').scrollIntoView({ block: 'center' })"); await b.settle();
+    await b.tap("#account-list li[data-account=llama-on-this-machine] button[aria-label^='More for']");
+    await b.click("#account-edit-llama-on-this-machine");
+    await b.wait("#account-form [data-name=server-kind][data-value=pi]");
+    await b.click("#account-form [data-name=server-kind][data-value=pi]");
+    await b.click("#account-form-save");
+    await b.wait("#account-in-use", 10000);
+  };
+  const user = await post("/api/tasks", { project_id: w.project.id, title: "Uses the server", prompt: "say hi", kind: "llama-on-this-machine" });
+  await editServer();
+  ok(/is in use: item \d+ \("Uses the server"\) runs as it/.test(await b.text("#account-in-use")) && /Switch to Pi anyway/.test(await b.text("#account-in-use"))
+    && /Add a new account for Pi/.test(await b.text("#account-in-use")),
+    "switching a used account's program says in plain words what uses it and offers two ways on", await b.text("#account-in-use"));
+  ok(!(await b.evaluate("[...document.querySelectorAll('[data-sonner-toast], #toast')].some((t) => /is in use/.test(t.innerText))")),
+    "the question is in the dialog, not also in a note at the bottom");
+  await b.click("#account-add-instead");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the new account to be added");
+  await press("Done"); await noDialog();
+  let accs = (await get("/api/accounts")).accounts;
+  ok(accs.find((a) => a.id === "llama-on-this-machine")?.kind === "claude" && accs.some((a) => a.kind === "pi" && a.label === "Llama on this machine (Pi)" && a.base_url === "http://127.0.0.1:8011"),
+    "Add a new account keeps the used one as it was and adds the new program beside it with the same server", JSON.stringify(accs.map((a) => [a.id, a.kind, a.label])));
+  // The copy is taken out again: two accounts of one program on one server are the same login, which is refused.
+  for (const a of accs.filter((x) => x.kind === "pi")) await post(`/api/accounts/${a.id}/remove`);
+  await editServer();
+  await b.click("#account-switch-anyway");
+  await b.until("/Account saved/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the switch to be saved");
+  await press("Done"); await noDialog();
+  ok((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.kind === "pi"
+    && (await get(`/api/tasks/${user.id}`)).events.some((e) => e.kind === "note" && /now runs Pi/.test(e.data.text ?? "")),
+    "Switch anyway changes the program and tells the item its next turn starts a new conversation");
+  await post("/api/accounts/llama-on-this-machine", { kind: "claude", fresh: true });
+
   // A sign-in: the page shows the command and asks for no password.
   await b.click("#account-add"); await b.wait("#account-form");
   ok(await b.evaluate("!document.querySelector('#account-form input[type=password]')"), "a sign-in asks for no password");

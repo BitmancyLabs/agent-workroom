@@ -498,7 +498,7 @@ impl Engine {
                     "the id {id} is still used by {}, from an account of that id that was removed: a new account \
                      under it could resume the old program's conversations. Give the new account another id, or \
                      merge or discard those items and take the id out of those named agents first",
-                    users.join(", ")
+                    in_words(&users.into_iter().map(|u| u.words).collect::<Vec<_>>())
                 ),
             ));
         }
@@ -573,22 +573,56 @@ impl Engine {
             let (account, text) = self.account_in(&before, id)?;
             return Ok(json!({"ok": true, "same": true, "account": static_json(&account, &text)}));
         }
-        // Another program under the same id: a conversation of the old one would be resumed by the new one, and a
-        // named agent of the old kind would run the new one. Refused while anything uses the id.
+        // Another program under the same id: a conversation of the old one cannot be picked up by the new one, and a
+        // named agent of the account runs the new one. While anything uses the id the person is asked first; with
+        // `"fresh": true` the change is made, and each item's next turn starts a new conversation.
         let program_changed =
             was.program != text.program && (was.kind == "acp" || text.kind == "acp");
+        let mut fresh_items = vec![];
         if was.kind != text.kind || program_changed {
             let users = self.account_users(id)?;
             if !users.is_empty() {
-                return Err(no(
-                    409,
-                    format!(
-                        "the account {id} is used by {}: its {} is not changed while a conversation of the old \
-                         program could be resumed by the new one. Add a new account for the other program instead",
-                        users.join(", "),
-                        if was.kind != text.kind { "kind" } else { "program" }
-                    ),
-                ));
+                let words = in_words(&users.iter().map(|u| u.words.clone()).collect::<Vec<_>>());
+                let name = if was.label.is_empty() {
+                    id.to_string()
+                } else {
+                    format!("{} ({id})", was.label)
+                };
+                let (old, new) = (program_name(&was), program_name(&text));
+                if body["fresh"].as_bool() != Some(true) {
+                    let mut refusal = no(
+                        409,
+                        format!(
+                            "{name} is in use: {words} {} as it. {new} cannot pick up a conversation {old} started, so \
+                             switching it to {new} starts a new conversation in each of those items from its next \
+                             turn (what was said stays on its page). Switch anyway, or add a new account for {new} \
+                             and keep this one as it is.",
+                            if users.len() == 1 { "runs" } else { "run" }
+                        ),
+                    );
+                    refusal.api = Some(
+                        json!({"switch": {"fresh": true, "users": users.iter().map(|u| &u.words).collect::<Vec<_>>(),
+                        "from": old, "to": new}}),
+                    );
+                    return Err(refusal);
+                }
+                let working: Vec<String> = users
+                    .iter()
+                    .filter(|u| u.working)
+                    .map(|u| u.words.clone())
+                    .collect();
+                if !working.is_empty() {
+                    return Err(no(
+                        409,
+                        format!(
+                            "{} {} working now: switch {name} to {new} once {} turn ends, or stop it first",
+                            in_words(&working),
+                            if working.len() == 1 { "is" } else { "are" },
+                            if working.len() == 1 { "its" } else { "their" }
+                        ),
+                    ));
+                }
+                fresh_items = users.iter().filter_map(|u| u.item).collect();
             }
         }
         let mut after = before.clone();
@@ -608,6 +642,33 @@ impl Engine {
         )?;
         drop(one);
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        if !fresh_items.is_empty() {
+            self.start_conversations_afresh(
+                id,
+                &fresh_items,
+                &program_name(&was),
+                &program_name(&text),
+            );
+            said.push(format!(
+                "{} {} a new conversation from {} next turn.",
+                in_words(
+                    &fresh_items
+                        .iter()
+                        .map(|t| format!("item {t}"))
+                        .collect::<Vec<_>>()
+                ),
+                if fresh_items.len() == 1 {
+                    "starts"
+                } else {
+                    "start"
+                },
+                if fresh_items.len() == 1 {
+                    "its"
+                } else {
+                    "their"
+                }
+            ));
+        }
         let mut checked = None;
         if was.base_url != text.base_url
             || was.model != text.model
@@ -848,23 +909,35 @@ impl Engine {
     }
 
     /// An account's table as written, or why `id` names none that can be changed.
-    /// What uses the account `id`, in words: each item not merged or discarded that runs as it or has a
-    /// conversation of it that could be resumed, and each named agent whose file names it.
+    /// What uses the account `id`: each item not merged or discarded that runs as it or has a conversation of it that
+    /// could be resumed, and each named agent whose file names it.
     /// An error when the database cannot be read: the rules that ask this refuse then, rather than pass.
-    fn account_users(&self, id: &str) -> R<Vec<String>> {
-        let mut out: Vec<String> = self
+    fn account_users(&self, id: &str) -> R<Vec<User>> {
+        let mut out: Vec<User> = self
             .db(|c| items_using(c, id))?
             .into_iter()
-            .map(|t| format!("item {t}"))
+            .map(|(t, title, working)| User {
+                words: if title.is_empty() {
+                    format!("item {t}")
+                } else {
+                    format!("item {t} ({title:?})")
+                },
+                item: Some(t),
+                working,
+            })
             .collect();
         if let Some(root) = crate::orgs::root() {
             for org in crate::orgs::list(&root) {
                 for listed in org.agents {
                     if let Some(a) = listed.agent.ok().filter(|a| a.account == id) {
-                        out.push(if org.id == crate::orgs::DEFAULT {
-                            format!("the named agent {}", a.id)
-                        } else {
-                            format!("the named agent {}/{}", org.id, a.id)
+                        out.push(User {
+                            words: if org.id == crate::orgs::DEFAULT {
+                                format!("the named agent {}", a.id)
+                            } else {
+                                format!("the named agent {}/{}", org.id, a.id)
+                            },
+                            item: None,
+                            working: false,
                         });
                     }
                 }
@@ -873,6 +946,32 @@ impl Engine {
         Ok(out)
     }
 
+    /// The account `id` became another program: each of `items` forgets the conversation its sessions of the account
+    /// had, so its next turn starts a new one, and is told why. Its sandbox and a program kept ready are made
+    /// anew at that turn, as for any change of the agent's settings (`live_for`, `warm.rs`).
+    fn start_conversations_afresh(&self, id: &str, items: &[i64], old: &str, new: &str) {
+        for &t in items {
+            let cleared = self
+                .db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE sessions SET agent_session = '' WHERE task_id = ?1 AND agent = ?2 AND agent_session != ''",
+                        params![t, id],
+                    )
+                })
+                .unwrap_or(0);
+            self.emit(t, 0, "note", json!({"text": format!(
+                "The account {id} now runs {new}. {new} cannot pick up the conversation {old} had here, so the next \
+                 turn starts a new one: what was said stays on this page, but the agent is not told it."
+            )}));
+            self.note(
+                t,
+                "person",
+                "session.started_afresh",
+                json!({"account": id, "from": old, "to": new, "sessions": cleared}),
+            );
+        }
+    }
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
         if let Some(kind) = AgentKind::of_default_login(id) {
             return Err(no(
@@ -895,17 +994,49 @@ fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-/// The items not merged or discarded that run as the account `id` or have a conversation of it that could be resumed.
-fn items_using(c: &Connection, id: &str) -> Result<Vec<i64>, String> {
+/// The items not merged or discarded that run as the account `id` or have a conversation of it that could be resumed:
+/// each one's id, title, and whether it is working now.
+fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, String> {
     Ok(db::rows(
         c,
-        "SELECT id FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
+        "SELECT id, title, state FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
          (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
         params![id],
     )?
     .iter()
-    .filter_map(|r| r["id"].as_i64())
+    .filter_map(|r| {
+        Some((
+            r["id"].as_i64()?,
+            r["title"].as_str().unwrap_or("").to_string(),
+            r["state"].as_str() == Some("working"),
+        ))
+    })
     .collect())
+}
+
+/// One thing that uses an account, in words, with the item it is when it is one.
+struct User {
+    words: String,
+    item: Option<i64>,
+    working: bool,
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn in_words(list: &[String]) -> String {
+    match list {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// The program an account's settings run, by its name.
+fn program_name(text: &AccountText) -> String {
+    match AgentKind::parse(Some(&text.kind)) {
+        Ok(AgentKind::Acp) if !text.program.is_empty() => format!("the program {}", text.program),
+        Ok(kind) => kind.name().to_string(),
+        Err(_) => text.kind.clone(),
+    }
 }
 
 /// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.
@@ -1169,7 +1300,19 @@ mod tests {
         c.execute_batch(crate::db::SCHEMA).unwrap();
         crate::db::migrate(&c).unwrap();
         assert_eq!(project_paths(&c).unwrap(), Vec::<PathBuf>::new());
-        assert_eq!(items_using(&c, "b").unwrap(), Vec::<i64>::new());
+        assert!(items_using(&c, "b").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_list_is_said_as_people_say_one() {
+        let w = |l: &[&str]| in_words(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(w(&[]), "");
+        assert_eq!(w(&["item 3"]), "item 3");
+        assert_eq!(
+            w(&["item 3", "the named agent a"]),
+            "item 3 and the named agent a"
+        );
+        assert_eq!(w(&["a", "b", "c"]), "a, b and c");
     }
 
     #[test]

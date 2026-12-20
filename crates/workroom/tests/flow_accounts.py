@@ -1,7 +1,7 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, shutil, signal, subprocess, threading, time
-from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom, WORKROOM
+from flowlib import answer_all, check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom, WORKROOM
 
 
 def accounts(base, others):
@@ -180,8 +180,38 @@ def accounts(base, others):
         # Another program under the same id would resume the old one's conversations: refused while items use it.
         kept = cfg.read_text()
         status, said = h.call("POST", "/api/accounts/b", {"kind": "copilot"})
-        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and "kind" in said.get("error", "") and cfg.read_text() == kept,
+        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and cfg.read_text() == kept,
               "an account's kind is not changed while an item runs as it, and the file is left as it was", str(said))
+        check("is in use" in said.get("error", "") and "Switch anyway" in said.get("error", "") and "On b" in said.get("error", "")
+              and said.get("api", {}).get("switch", {}).get("fresh") is True and said["api"]["switch"]["to"] == "GitHub Copilot CLI",
+              "the refusal says in plain words what uses the account, by the item's title, and offers to switch anyway", str(said))
+        # Switched anyway: the item's next turn starts a new conversation of the new program, and it is told why.
+        h.ok("POST", "/api/accounts", {"id": "z", "kind": "claude", "login_dir": "~/logins/z"})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "b,z"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        tz = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On z", "prompt": "say first words", "kind": "z"})
+        h.ok("POST", f"/api/tasks/{tz['id']}/start")
+        vz = answer_all(h, tz["id"])
+        old_session = vz["sessions"][0]["agent_session"]
+        status, said = h.call("POST", "/api/accounts/z", {"kind": "acp", "program": FAKE_ACP, "login_dir": ""})
+        check(status == 409 and said.get("api", {}).get("switch", {}).get("users") == [f'item {tz["id"]} ("On z")'],
+              "a switch of a used account is asked about first", str(said))
+        moved = h.ok("POST", "/api/accounts/z", {"kind": "acp", "program": FAKE_ACP, "login_dir": "", "fresh": True})
+        vz = h.task(tz["id"])
+        check(old_session and vz["sessions"][0]["agent_session"] == "" and f"item {tz['id']} starts a new conversation" in moved["said"]
+              and any("now runs" in (e["data"].get("text") or "") for e in vz["events"] if e["kind"] == "note")
+              and record_of(h, tz["id"], "session.started_afresh"),
+              "switched anyway, the item forgets the old program's conversation, is told why, and the record has it", moved["said"])
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        h.prompt(tz["id"], "say after the switch")
+        vz = answer_all(h, tz["id"])
+        notes = " ".join(e["data"].get("text") or "" for e in vz["events"] if e["kind"] == "note")
+        check("heard: say after the switch" in " ".join(says(vz)) or "after the switch" in " ".join(says(vz)),
+              "the item's next turn runs on the new program", str(says(vz))[-300:])
+        check("could not find its earlier conversation" not in notes and "cannot resume" not in notes and vz["sessions"][0]["agent_session"] not in ("", old_session),
+              "and starts a new conversation, not the old program's", notes[-400:])
+        h.ok("POST", f"/api/tasks/{tz['id']}/discard")
+        h.ok("POST", "/api/accounts/z/remove")
 
         # What an account's program offers (its models and modes) is asked again when the account becomes another
         # program, and forgotten when it is removed: never the old program's menus under the new one.
