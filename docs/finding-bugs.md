@@ -12,15 +12,25 @@ A review, a bug hunt or a dogfood session starts by saying which commit it reads
 
 Workroom says in a task when its project's base is behind the remote it follows; take that note seriously.
 
-## 2. Findings go in one list, and a person files them
+## 2. Check before filing, and file only what is new
 
-- An agent never opens issues itself (no `gh issue create` or the API that does it). It writes one sorted list in its
-  reply: one group per cause, duplicates marked, and a ranked top 5. The **Bug review** example workflow does this.
-- Each finding says where it is, what goes wrong, how to see it, how sure the agent is, and **the commit it was checked
-  on**.
-- Before a finding becomes an issue, a person (or a session acting for one) checks it again on the newest `main`,
-  searches open and closed issues for the same bug, and files only what is new. An issue found by an agent says so in
-  its first line, with the agent and the commit.
+That session's trouble was not that an agent filed issues: it filed them without the checks a careful contributor makes
+first. So an agent may open an issue itself (`gh issue create`, or a GitHub tool it is given), when it has made those
+checks:
+
+1. **Still there.** The bug is seen again on the newest `main`, not only on the copy the review read.
+2. **Not already filed.** Open *and* closed issues are searched for the same bug, by its message, the file and what goes
+   wrong. When one has it, the agent adds what it found there as a comment instead of opening another.
+3. **Sure of it.** The agent saw it happen, or the code leaves no doubt. A finding it is unsure of is not filed.
+
+An issue an agent opens says so in its first line, with the agent and the commit it was checked on; it says where the
+bug is, what goes wrong, how to see it and how sure the agent is; and it has the label `found-by-agent`, so a person can
+look through such issues together.
+
+One session opens **at most five** new issues. Everything else, and everything it did not file, goes in one sorted list
+in its reply: one group per cause, duplicates marked, each with the commit it was checked on, and a ranked top 5. A
+person (or a session acting for one) files from that list after the same checks. The **Bug review** example workflow
+writes such a list and files nothing; an agent with no way to reach GitHub writes the list too.
 
 ## 3. Tests do what a person does
 
