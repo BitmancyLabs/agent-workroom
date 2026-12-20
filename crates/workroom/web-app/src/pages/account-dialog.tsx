@@ -1,7 +1,7 @@
 // The form that adds or changes an account, and the one that sets its key: Accounts uses both, and setup's account
 // step uses the first. A sign-in is the person's own, in their own terminal: the form shows the command and never asks
 // for a password. A key goes to /key and is never shown back.
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { CircleAlert, KeyRound, LogIn, Server } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
@@ -12,7 +12,9 @@ import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
-import { send } from "@/lib/api";
+import { api, ApiError, send } from "@/lib/api";
+import { queryClient } from "@/lib/query";
+import { Button } from "@/components/ui/button";
 
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
@@ -82,6 +84,9 @@ function missingIn(f: Form, kinds: KindFacts[]): Partial<Record<keyof Form, stri
   return out;
 }
 
+/** What a saved account's answer says. */
+type Saved = { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: { model: string; listed: boolean; offers: string[] } | null };
+
 // An ACP agent of any other program, in the server's words for it, as Settings offers it.
 const acpKind = (): PickOption => {
   const [label, help] = choiceLabel(settingWords("agent.kind"), "acp");
@@ -104,7 +109,10 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean; modelNote: string | null } | null>(null);
+  // The account is in use and would become another program: what uses it, and the program it would become, until the
+  // person switches anyway or adds a new account in its place.
+  const [inUse, setInUse] = useState<{ words: string; to: string } | null>(null);
+  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean; modelNote: string | null; added?: boolean } | null>(null);
   // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
   const [offer, setOffer] = useState(true);
   // New work runs as it when what it runs as now cannot run a turn: no account yet, or one that is not ready, as setup
@@ -118,18 +126,59 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
+  // An account changed in place. A change to another program while items or named agents use it is asked about in
+  // the dialog (switch anyway, or add a new account), not refused with a note.
+  const inUseNow = useRef(false);
+  const change = async (changed: Record<string, unknown>): Promise<{ r: Saved | null; error: string | null }> => {
+    inUseNow.current = false;
+    try {
+      const r = await api<Saved>("POST", `/api/accounts/${encodeURIComponent(account!.id)}`, changed);
+      for (const k of KEYS) void queryClient.invalidateQueries({ queryKey: k });
+      return { r, error: null };
+    } catch (e) {
+      const err = e as ApiError;
+      const sw = err.api?.switch as { to?: string } | undefined;
+      if (err.status === 409 && sw) { inUseNow.current = true; setInUse({ words: err.message, to: sw.to ?? "the new program" }); }
+      return { r: null, error: err.message };
+    }
+  };
+  const switchAnyway = async () => {
+    if (!account) return;
+    setBusy(true); setRefused(null);
+    const before = bodyOf(start, kinds);
+    const changed = Object.fromEntries(Object.entries(bodyOf(f, kinds)).filter(([k, v]) => v !== before[k]));
+    const { r, error } = await change({ ...changed, fresh: true });
+    setBusy(false);
+    if (!r) { setInUse(null); setRefused(error); return; }
+    setInUse(null);
+    setDone({ id: account.id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, offered: true, modelNote: null });
+  };
+  // The new program as an account of its own beside this one, which stays as it is: the same values, a name that says
+  // which program, offered for new tasks.
+  const addInstead = async () => {
+    if (!account) return;
+    setBusy(true); setRefused(null);
+    const program = kinds.find((k) => k.kind === f.kind)?.name ?? f.kind;
+    const fresh = Object.fromEntries(Object.entries(bodyOf(f, kinds)).filter(([, v]) => v !== ""));
+    const { r, error } = await send<Saved>("/api/accounts", { ...fresh, label: `${f.label.trim() || account.label} (${program})`, offer: true }, KEYS, null);
+    setBusy(false);
+    if (!r) { setRefused(error); return; }
+    setInUse(null);
+    setDone({ id: r.account?.id ?? "", command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote: null, offered: true, modelNote: null, added: true });
+  };
+
   const save = async () => {
-    setTried(true); setRefused(null);
+    setTried(true); setRefused(null); setInUse(null);
     if (Object.keys(missingIn(f, kinds)).length) return;
     setBusy(true);
     const body = bodyOf(f, kinds);
-    type Check = { model: string; listed: boolean; offers: string[] } | null;
-    let r: { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: Check } | null, error: string | null;
+    let r: Saved | null, error: string | null;
     if (editing) {
       const before = bodyOf(start, kinds);
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
-      ({ r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}`, changed, KEYS));
+      ({ r, error } = await change(changed));
+      if (!r && inUseNow.current) { setBusy(false); return; }
     } else {
       const fresh = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== ""));
       if (f.id.trim()) fresh.id = f.id.trim();
@@ -151,9 +200,10 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   };
 
   if (done) {
+    const saved = editing && !done.added;
     return (
-      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={editing ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
-        description={editing ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{done.id}</span>. {done.offered
+      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={saved ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
+        description={saved ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{done.id}</span>. {done.offered
           ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
           : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
         {done.modelNote && (
@@ -262,6 +312,11 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             <span className="text-sm font-semibold">Program</span>
             <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
               options={kindsFor(kinds, "server").map((k) => ({ value: k.kind, label: k.name }))} />
+            {f.kind === "model" && (
+              <p id="account-model-only" className="text-xs text-muted-foreground">
+                No agent program: each message goes straight to the model, with the conversation so far, and its answer comes back as it writes. It has no tools, so it reads and changes no files. For trying a model, or for building a loop of your own on top of it.
+              </p>
+            )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {field("base_url", { label: "Server address", mono: true, placeholder: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
@@ -284,6 +339,15 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           <span className="grid gap-0.5"><span className="font-medium">Use it for new work</span>
             <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which cannot run a turn yet (${currentReadiness?.words.toLowerCase()})`}` : ""}. You can change it on this page.`}</span></span>
         </label>
+      )}
+      {inUse && (
+        <div id="account-in-use" role="alert" className="grid gap-3 rounded-lg border border-wb-s-amber/40 bg-wb-s-amber/10 px-3 py-3 text-sm">
+          <p className="flex gap-2"><CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden /><span className="min-w-0 break-words">{inUse.words}</span></p>
+          <div className="flex flex-wrap gap-2">
+            <Button id="account-switch-anyway" type="button" size="sm" disabled={busy} onClick={() => void switchAnyway()}>Switch to {inUse.to} anyway</Button>
+            <Button id="account-add-instead" type="button" size="sm" variant="outline" disabled={busy} onClick={() => void addInstead()}>Add a new account for {inUse.to}</Button>
+          </div>
+        </div>
       )}
       <Refusal text={refused} />
     </FormDialog>

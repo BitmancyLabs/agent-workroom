@@ -35,17 +35,23 @@ pub enum AgentKind {
     /// Pi, the minimal open-source coding agent, or a launcher of the person's built on it, through the pi-acp
     /// adapter, which speaks ACP for it (`pi.rs`). Like Hermes Agent, it runs on a model server of the person's own.
     Pi,
+    /// No agent program: the model itself, on a model server of the person's own, asked as a chat. Workroom's own
+    /// small ACP agent (`workroom chat-agent`) sends the conversation to the server and gives back its answer; it has
+    /// no tools, so nothing in the work copy is read or changed. For trying a model, and for people building loops of
+    /// their own.
+    Model,
     /// Any other program that speaks ACP itself. Its program and arguments are given in the settings.
     Acp,
 }
 
 impl AgentKind {
-    pub const ALL: [AgentKind; 6] = [
+    pub const ALL: [AgentKind; 7] = [
         AgentKind::Claude,
         AgentKind::Antigravity,
         AgentKind::Copilot,
         AgentKind::Hermes,
         AgentKind::Pi,
+        AgentKind::Model,
         AgentKind::Acp,
     ];
 
@@ -67,6 +73,7 @@ impl AgentKind {
             AgentKind::Copilot => "copilot",
             AgentKind::Hermes => "hermes",
             AgentKind::Pi => "pi",
+            AgentKind::Model => "model",
             AgentKind::Acp => "acp",
         }
     }
@@ -94,6 +101,7 @@ impl AgentKind {
             AgentKind::Copilot => "GitHub Copilot CLI",
             AgentKind::Hermes => "Hermes Agent",
             AgentKind::Pi => "Pi",
+            AgentKind::Model => "Model only",
             AgentKind::Acp => "an ACP agent",
         }
     }
@@ -105,7 +113,8 @@ impl AgentKind {
         }
     }
 
-    /// The program's usual name on PATH. `acp` has none: its program must be given.
+    /// The program's usual name on PATH. `acp` has none: its program must be given. `model` has none either: its
+    /// program is Workroom's own.
     pub fn program(self) -> Option<&'static str> {
         match self {
             AgentKind::Claude => Some("claude"),
@@ -113,16 +122,16 @@ impl AgentKind {
             AgentKind::Copilot => Some("copilot"),
             AgentKind::Hermes => Some("hermes"),
             AgentKind::Pi => Some("pi"),
-            AgentKind::Acp => None,
+            AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
     /// Does the program run only as an account with a model server of the person's own (`base_url` and `model`)?
     /// Hermes Agent does: the sign-ins and keys it keeps for its providers (in `~/.hermes`) are never shown to it in
     /// the sandbox, so without a server of the person's own it would have no model. So does Pi, whose sign-ins and
-    /// keys (`~/.pi`) are never shown either.
+    /// keys (`~/.pi`) are never shown either. So does Model only, which is nothing but the server's model.
     pub fn needs_model_server(self) -> bool {
-        matches!(self, AgentKind::Hermes | AgentKind::Pi)
+        matches!(self, AgentKind::Hermes | AgentKind::Pi | AgentKind::Model)
     }
 
     /// How an account of this kind reaches its model, in the words the API and the page use: `signin`, a login the
@@ -132,7 +141,7 @@ impl AgentKind {
         match self {
             AgentKind::Claude => &["signin", "key", "server"],
             AgentKind::Antigravity | AgentKind::Copilot | AgentKind::Acp => &["signin"],
-            AgentKind::Hermes | AgentKind::Pi => &["server"],
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model => &["server"],
         }
     }
 
@@ -161,6 +170,8 @@ impl AgentKind {
             // None: Workroom starts the pi-acp adapter on the launcher's runtime (`pi::Install::args`), and the
             // adapter starts the launcher.
             AgentKind::Pi => &[],
+            // Workroom's own chat agent takes no words of the person's.
+            AgentKind::Model => &["chat-agent"],
         }
     }
 
@@ -184,7 +195,7 @@ impl AgentKind {
                 ("api.individual.githubcopilot.com", 443),
             ],
             // None: its model is the account's own server, which is the whole of its network.
-            AgentKind::Hermes | AgentKind::Pi => &[],
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model => &[],
             AgentKind::Acp => &[],
         }
     }
@@ -203,7 +214,7 @@ impl AgentKind {
             AgentKind::Copilot => Some(".copilot/config.json"),
             // Its provider sign-ins and keys (`~/.hermes/auth.json`, `~/.hermes/.env`) are never shown to it.
             // Pi's (`~/.pi/agent/auth.json`) are never shown either.
-            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
@@ -215,7 +226,11 @@ impl AgentKind {
         match self {
             AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
             AgentKind::Copilot => Some("COPILOT_HOME"),
-            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Antigravity
+            | AgentKind::Hermes
+            | AgentKind::Pi
+            | AgentKind::Model
+            | AgentKind::Acp => None,
         }
     }
 
@@ -226,7 +241,11 @@ impl AgentKind {
             AgentKind::Claude => Some((".claude", ".credentials.json")),
             // The token is in this file only when the machine has no keyring for it.
             AgentKind::Copilot => Some((".copilot", "config.json")),
-            AgentKind::Antigravity | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Antigravity
+            | AgentKind::Hermes
+            | AgentKind::Pi
+            | AgentKind::Model
+            | AgentKind::Acp => None,
         }
     }
 
@@ -249,7 +268,8 @@ impl AgentKind {
             // Its model list and settings are written by Workroom before each turn (`pi.rs`), in place of any it
             // wrote; a sign-in file of its own there would be one the agent wrote.
             AgentKind::Pi => &[".pi/agent/auth.json"],
-            AgentKind::Acp => &[],
+            // It reads no settings file: what it is started with comes from Workroom.
+            AgentKind::Model | AgentKind::Acp => &[],
         }
     }
 
@@ -264,7 +284,7 @@ impl AgentKind {
             AgentKind::Hermes => &[".hermes.md", "HERMES.md", ".hermes/"],
             // Its project settings, extensions, prompts and skills.
             AgentKind::Pi => &[".pi/"],
-            AgentKind::Acp => &[],
+            AgentKind::Model | AgentKind::Acp => &[],
         }
     }
 
@@ -294,7 +314,7 @@ impl AgentKind {
                 ("PI_SKIP_VERSION_CHECK", "1"),
                 ("PI_SANDBOX", "off"),
             ],
-            AgentKind::Acp => &[],
+            AgentKind::Model | AgentKind::Acp => &[],
         }
     }
 
@@ -331,6 +351,7 @@ impl AgentKind {
             AgentKind::Pi => {
                 "the model server its account names; Pi and pi-acp are open source (MIT)"
             }
+            AgentKind::Model => "the model server its account names; nothing else runs",
             AgentKind::Acp => "the account it is signed in to, under its provider's terms",
         }
     }
@@ -354,6 +375,7 @@ impl AgentKind {
                 "npm install -g @earendil-works/pi-coding-agent pi-acp",
                 "or another Pi launcher, named as the account's program, and: npm install -g pi-acp",
             ],
+            AgentKind::Model => &["Nothing to install: Workroom asks the model server itself."],
             AgentKind::Acp => {
                 &["Install the program, then set agent.program and agent.args in Settings."]
             }
@@ -370,7 +392,7 @@ impl AgentKind {
             // On a machine with no display it uses GitHub's device code: a link and a code to type there.
             AgentKind::Copilot => Some("copilot login"),
             // Nothing to sign in to: it runs on the account's own model server.
-            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
@@ -385,7 +407,7 @@ impl AgentKind {
             // GitHub's device code: a link and a code to type there. With no keyring it asks before keeping the
             // token in its own config file, a question answered on the page (1.0.128).
             AgentKind::Copilot => Some(&["login", "--device-code"]),
-            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
@@ -399,7 +421,7 @@ impl AgentKind {
             AgentKind::Antigravity => Some(&["update"]),
             // Downloads the newest stable release to its own cache; it runs from the next start (1.0.128).
             AgentKind::Copilot => Some(&["update"]),
-            AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
@@ -412,7 +434,7 @@ impl AgentKind {
             AgentKind::Hermes => {
                 Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash")
             }
-            AgentKind::Antigravity | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Antigravity | AgentKind::Pi | AgentKind::Model | AgentKind::Acp => None,
         }
     }
 
@@ -426,7 +448,11 @@ impl AgentKind {
             AgentKind::Claude => Some(&["auth", "status"]),
             // "exits 0 if you're signed in, 1 otherwise" (the maker's install page).
             AgentKind::Antigravity => Some(&["login", "--status"]),
-            AgentKind::Copilot | AgentKind::Hermes | AgentKind::Pi | AgentKind::Acp => None,
+            AgentKind::Copilot
+            | AgentKind::Hermes
+            | AgentKind::Pi
+            | AgentKind::Model
+            | AgentKind::Acp => None,
         }
     }
 
@@ -448,6 +474,7 @@ impl AgentKind {
             ),
             AgentKind::Hermes => Some("https://hermes-agent.nousresearch.com/docs"),
             AgentKind::Pi => Some("https://github.com/earendil-works/pi"),
+            AgentKind::Model => None,
             AgentKind::Acp => Some("https://agentclientprotocol.com"),
         }
     }
@@ -466,7 +493,7 @@ mod tests {
         }
         let said = AgentKind::parse(Some("gemini")).unwrap_err();
         assert!(
-            said.contains("claude, antigravity, copilot, hermes, pi, acp"),
+            said.contains("claude, antigravity, copilot, hermes, pi, model, acp"),
             "{said}"
         );
     }
@@ -581,8 +608,12 @@ mod tests {
                 kind.protocol() == Protocol::ClaudeStream,
                 kind == AgentKind::Claude
             );
-            // Every kind but the open one names its program; the open one has nothing to start without settings.
-            assert_eq!(kind.program().is_none(), kind == AgentKind::Acp);
+            // Every kind but the open one and Model only names its program: the open one has nothing to start
+            // without settings, and Model only's is Workroom's own.
+            assert_eq!(
+                kind.program().is_none(),
+                matches!(kind, AgentKind::Acp | AgentKind::Model)
+            );
         }
     }
 }

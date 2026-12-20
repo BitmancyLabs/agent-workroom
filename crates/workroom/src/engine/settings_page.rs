@@ -120,6 +120,7 @@ fn agent_choices(s: &Settings, data: &std::path::Path) -> Value {
             .program
             .clone()
             .or_else(|| a.kind.program().map(str::to_string))
+            .or_else(|| crate::settings::model_only_program(a.kind))
             .unwrap_or_default();
         let at = found(&program);
         out.push(
