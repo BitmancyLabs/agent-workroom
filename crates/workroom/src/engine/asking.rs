@@ -127,7 +127,7 @@ impl Engine {
         let asked = Asked {
             tool: rules::QUESTION_TOOL.to_string(),
             what: summarize(rules::QUESTION_TOOL, &input),
-            names: input.clone(),
+            names: gate::Looked::Text(input.clone()),
             call: Value::Null,
             description: Value::Null,
             question: true,
@@ -138,7 +138,7 @@ impl Engine {
             input,
         };
         // A question that names the agent's sign-in is refused as every request that does, before the person.
-        if names_sign_in(&asked.names) {
+        if asked.names.sign_in_refusal(None).is_some() {
             let why = "This request names the agent's sign-in file. Tools do not read, copy or change it.";
             self.emit(
                 task_id,

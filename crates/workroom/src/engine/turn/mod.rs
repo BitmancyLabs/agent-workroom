@@ -342,6 +342,7 @@ impl Engine {
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         live.plan_approved.store(false, Ordering::SeqCst);
+        lock(&live.refused).clear();
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         let replaced = self

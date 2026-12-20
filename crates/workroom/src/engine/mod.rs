@@ -615,6 +615,10 @@ pub struct Live {
     /// The last turn whose answer asked for its program to be kept. A late ask of an earlier turn's, in the same
     /// program kept since, is lower than the turn that runs and ends nothing.
     park: AtomicI64,
+    /// The ACP agent's requests that a rule refused in the turn that runs, each as what it asked and why it was
+    /// refused. ACP carries no words with a refusal, so an agent that stops on one is told them after the turn
+    /// (`acp.rs`, `refusal_follow_up`).
+    refused: Mutex<Vec<(String, String)>>,
 }
 
 #[derive(Clone)]
@@ -747,6 +751,9 @@ struct TurnEnd {
     limit: Option<rest::Limit>,
     /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
     parked: bool,
+    /// The agent stopped without a word after a rule refused one of its requests: what Workroom tells it in a turn
+    /// of its own, which starts at once after this one.
+    follow_up: Option<String>,
 }
 
 /// Shared state and locks for the running Workroom server.
@@ -758,7 +765,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `consent_word`, `agents`, `commands`, `intake`,
+/// - `db`, `record`, `live`, `retried`, `refusal_told`, `consent_word`, `agents`, `commands`, `intake`,
 ///   `backup_next`, and `tidied` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
@@ -771,6 +778,9 @@ pub struct Engine {
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
+    /// Sessions whose agent Workroom has told, in a turn it started by itself, why a rule refused a request the
+    /// agent stopped on. Once in a row: an agent that stops again on a refusal is left to the person.
+    refusal_told: Mutex<HashSet<i64>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
     /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
@@ -915,6 +925,7 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
+            refusal_told: Mutex::new(HashSet::new()),
             verified: Mutex::new(None),
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),

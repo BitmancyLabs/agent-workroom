@@ -527,7 +527,7 @@ fn both_forms(places: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 
 /// Where a path leads, following links by name. No file is opened. A part that does not exist is kept as written
 /// (a file about to be made). Anything that goes through /proc is refused: its links lead to other views of the disk.
-fn resolve(path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn resolve(path: &Path) -> Result<PathBuf, String> {
     let mut todo: Vec<PathBuf> = parts_of(path);
     let mut at = PathBuf::from("/");
     let mut links = 0;
