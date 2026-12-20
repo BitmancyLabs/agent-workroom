@@ -25,6 +25,23 @@ struct Example {
 
 const EXAMPLES: &[Example] = &[
     Example {
+        id: "plan-build-review",
+        name: "Plan, build and review",
+        about: "An agent plans with a done-when list you approve, an agent builds, another checks it against the plan, then you decide",
+        workflow: include_str!("../../../../docs/examples/workflows/plan-build-review.yaml"),
+        prompts: &[
+            ("prompts/plan.md", include_str!("../../../../docs/examples/workflows/prompts/plan.md")),
+            ("prompts/build-to-plan.md", include_str!("../../../../docs/examples/workflows/prompts/build-to-plan.md")),
+            ("prompts/check-against-plan.md", include_str!("../../../../docs/examples/workflows/prompts/check-against-plan.md")),
+        ],
+        agents: &[
+            ("planner", include_str!("../../../../docs/examples/workflows/agents/planner.md")),
+            ("builder", include_str!("../../../../docs/examples/workflows/agents/builder.md")),
+            ("reviewer", include_str!("../../../../docs/examples/workflows/agents/reviewer.md")),
+        ],
+        takes_check: true,
+    },
+    Example {
         id: "build-and-review",
         name: "Build and review",
         about: "An agent builds, a second agent reviews the change, then you decide",
@@ -66,6 +83,36 @@ const EXAMPLES: &[Example] = &[
             include_str!("../../../../docs/examples/workflows/agents/bug-reviewer.md"),
         )],
         // It has no build: nothing for a check to run on before its review.
+        takes_check: false,
+    },
+    Example {
+        id: "draft-and-approve",
+        name: "Draft and approve",
+        about: "An agent writes a draft, then you approve it or say what to change",
+        workflow: include_str!("../../../../docs/examples/workflows/draft-and-approve.yaml"),
+        prompts: &[
+            ("prompts/draft.md", include_str!("../../../../docs/examples/workflows/prompts/draft.md")),
+        ],
+        agents: &[
+            ("writer", include_str!("../../../../docs/examples/workflows/agents/writer.md")),
+        ],
+        // Writing, not code: nothing to check before you read it.
+        takes_check: false,
+    },
+    Example {
+        id: "research-and-decide",
+        name: "Research and decide",
+        about: "An agent researches and recommends, another looks for what it missed, then you decide",
+        workflow: include_str!("../../../../docs/examples/workflows/research-and-decide.yaml"),
+        prompts: &[
+            ("prompts/research.md", include_str!("../../../../docs/examples/workflows/prompts/research.md")),
+            ("prompts/challenge.md", include_str!("../../../../docs/examples/workflows/prompts/challenge.md")),
+        ],
+        agents: &[
+            ("researcher", include_str!("../../../../docs/examples/workflows/agents/researcher.md")),
+            ("challenger", include_str!("../../../../docs/examples/workflows/agents/challenger.md")),
+        ],
+        // It changes nothing in the work: nothing for a check to run on.
         takes_check: false,
     },
 ];
@@ -126,7 +173,7 @@ fn with_check(text: &str, command: &str) -> R<String> {
         ));
     }
     let step = format!(
-        "  - id: check\n    name: Checking\n    category: active\n    manual: false                  \
+        "  - id: check\n    name: Checking\n    about: Workroom runs your check command on the work\n    category: active\n    manual: false                  \
          # only a finished build leads here\n    max_visits: 3\n    on_cap: needs-me\n    on:\n      enter:\n        - run_command: {{ run: [\"sh\", \"-c\", {}], \
          timeout: 600 }}\n        - use_outcome\n    outcomes:\n      ok:     review\n      failed: build                \
          # back to the builder, who is shown the output; build's max_visits bounds the loop\n\n",
@@ -143,6 +190,10 @@ fn with_check(text: &str, command: &str) -> R<String> {
     ];
     let mut out = text.to_string();
     for (from, to) in swaps {
+        // An example whose builder is shown the command's output already has no such line: that is checked below.
+        if from.starts_with("    show:") && !out.contains(from) {
+            continue;
+        }
         if out.matches(from).count() != 1 {
             return Err(no(
                 500,
@@ -150,6 +201,23 @@ fn with_check(text: &str, command: &str) -> R<String> {
             ));
         }
         out = out.replacen(from, &to, 1);
+    }
+    // The builder sent back by a failed check must be shown what it printed.
+    let id = out
+        .lines()
+        .find_map(|l| l.strip_prefix("id: "))
+        .unwrap_or("");
+    let shown = workflows::parse(id, &out).ok().is_some_and(|p| {
+        p.workflow
+            .steps
+            .iter()
+            .any(|s| s.id == "build" && s.show.iter().any(|w| w == "command_output"))
+    });
+    if !shown {
+        return Err(no(
+            500,
+            "the example's builder is not shown what the check printed",
+        ));
     }
     Ok(out)
 }
@@ -429,7 +497,7 @@ mod tests {
     }
 
     #[test]
-    fn the_examples_are_build_and_review_and_bug_review() {
+    fn the_examples_are_the_templates_in_order() {
         let offered: Vec<(&str, &str, bool)> = EXAMPLES
             .iter()
             .map(|e| (e.id, e.name, e.takes_check))
@@ -437,8 +505,11 @@ mod tests {
         assert_eq!(
             offered,
             [
+                ("plan-build-review", "Plan, build and review", true),
                 ("build-and-review", "Build and review", true),
-                ("bug-review", "Bug review", false)
+                ("bug-review", "Bug review", false),
+                ("draft-and-approve", "Draft and approve", false),
+                ("research-and-decide", "Research and decide", false),
             ]
         );
         // Bug review: one agent, which only reads, and its list waits for the person.
@@ -491,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_second_copy_gets_its_own_id_and_name() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         let t = renamed(e.workflow, e, "build-and-review-2", "Build and review 2");
         let p = workflows::parse("build-and-review-2", &t).unwrap();
         assert_eq!(p.workflow.name, "Build and review 2");
@@ -500,7 +571,7 @@ mod tests {
 
     #[test]
     fn a_name_is_kept_as_written_whatever_yaml_would_make_of_it() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         for name in [
             "Ship #2",
             "Fix: crash",
@@ -521,7 +592,7 @@ mod tests {
 
     #[test]
     fn a_check_command_becomes_a_step_between_build_and_review() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         let t = with_check(e.workflow, r#"python3 -m unittest -k "a \\ b""#).unwrap();
         let p = workflows::parse(e.id, &t).unwrap_or_else(|w| panic!("{w:?}\n{t}"));
         assert!(p.warnings.is_empty(), "{:?}", p.warnings);
@@ -572,7 +643,7 @@ mod tests {
     /// the item flagged where it stands.
     #[test]
     fn every_step_of_a_loop_in_the_example_with_a_check_names_its_on_cap() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         for t in [
             e.workflow.to_string(),
             with_check(e.workflow, "make test").unwrap(),
@@ -608,7 +679,7 @@ mod tests {
     /// project's check command has is kept, as the shell would read it.
     #[test]
     fn a_check_command_with_a_tab_is_taken_as_it_is() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         for good in [
             "make test",
             "make\ttest",
@@ -636,7 +707,7 @@ mod tests {
 
     #[test]
     fn a_check_command_is_one_line() {
-        let e = &EXAMPLES[0];
+        let e = example_of("build-and-review").unwrap();
         for bad in ["make test\nrm -rf x", "a\rb", "\u{1b}[31m"] {
             assert_eq!(
                 with_check(e.workflow, bad).unwrap_err().status,

@@ -143,7 +143,7 @@ steps:
 Workroom has no review of its own: no Review button, no reviewer and no task that is "under review". An agent that
 reviews is a step like any other, and [`examples/workflows/build-and-review.yaml`](examples/workflows/build-and-review.yaml)
 is one to copy and change, with its two prompt files and two named agents beside it (New workflow on the page offers
-it as "Example: Build and review", and writes all five files into the organization, keeping any agent or prompt of
+it under Templates as "Build and review", and writes all five files into the organization, keeping any agent or prompt of
 the same name it has already)
 ([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
 [`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
@@ -187,13 +187,37 @@ What the example's review step is, and is not:
 agent that only reads ([`agents/bug-reviewer.md`](examples/workflows/agents/bug-reviewer.md), `access: read`)
 looks over the project as it is, or the part the item names, and writes one sorted list of findings in its reply;
 then the item waits for you in "Findings for me", where `done` ends it and `again` asks for another look. New
-workflow offers it as "Example: Bug review" (it takes no check command). Its prompt
+workflow offers it under Templates as "Bug review" (it takes no check command). Its prompt
 ([`prompts/bug-review.md`](examples/workflows/prompts/bug-review.md)) asks for what makes such a list usable: say
 which copy was reviewed, since the item's copy is the project's base and may be behind its remote (Workroom says
 so in the item when it is); for each finding where it is, what goes wrong, how to see it and how sure the agent is;
 each finding checked against the work as it is before it is listed; findings grouped by cause, with duplicates
 marked; and a short ranked top 5 at the end. The agent files no issue and contacts nobody: what to file, fix or
 drop is yours. It works for any work the agent can read, code or not.
+
+### Templates to start from
+
+New workflow on the page lists, under Templates, the built-in Basic board and each example here. Choosing one writes
+ordinary files into the organization, which you then change like any other; nothing of them is built in, and a
+task follows only the workflow its project uses. Besides Build and review and Bug review above:
+
+- **Plan, build and review** ([`plan-build-review.yaml`](examples/workflows/plan-build-review.yaml)): an agent that
+  only reads writes a plan and a numbered "Done when" list before any work starts, and the item waits in "Plan
+  ready" for your approval. Then an agent does the work and another checks it against that list, line by line, not
+  against the builder's account of it. The check step says `independent_of: [build]`, so the agent that built
+  cannot check its own work ([A step someone else must do](#a-step-someone-else-must-do)), and `show: [notes, diff,
+  command_output]`, so it reads the plan and the builder's note side by side. A change sent back is redone once by
+  the workflow (`max_visits: 2`); after that, or when an agent is stuck, the item waits in "Needs a decision", where
+  you can send it back to the build or to the plan, or stop it. It takes a check command like Build and review.
+- **Draft and approve** ([`draft-and-approve.yaml`](examples/workflows/draft-and-approve.yaml)): for writing that is
+  not code. An agent writes the draft as a file in the item's work, the item waits for your OK, and `changes` with
+  your reason sends it back to the writer.
+- **Research and decide** ([`research-and-decide.yaml`](examples/workflows/research-and-decide.yaml)): an agent that
+  only reads compares the options for a question and recommends one with its sources, a second agent
+  (`independent_of: [research]`) looks for what it missed, and the item waits for your decision; `dig` sends it back
+  to the researcher with the second look and your reason.
+
+Every step of these says what it is for (`about`), so the page shows it on the graph and the board.
 
 ### A check against a rubric, for work that is not code
 
@@ -630,7 +654,7 @@ it did, with nothing to write. It is read from this text, as a file would be:
 ```yaml
 schema: 1
 id: simple
-name: Simple
+name: Basic board
 about: To do, doing, done. Its steps follow what you do with the task.
 start: todo
 

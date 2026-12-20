@@ -144,7 +144,7 @@ const MAX_FILES: usize = 200;
 pub const BUILTIN_TEXT: &str = "\
 schema: 1
 id: simple
-name: Simple
+name: Basic board
 about: To do, doing, done. Its steps follow what you do with the task.
 start: todo
 
