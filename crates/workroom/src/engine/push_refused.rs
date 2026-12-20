@@ -8,17 +8,22 @@
 pub(super) fn explain(output: &str, again: &str) -> Option<String> {
     let lower = output.to_lowercase();
     let denied = denied_to(output);
+    // Only GitHub's own refusals (git's "Permission to ... denied to ..." is GitHub's words): a 403 or 401 from another
+    // host, such as another forge or a build cache, is not about a GitHub token.
+    if denied.is_none() && !lower.contains("github") {
+        return None;
+    }
     let no_access = denied.is_some()
         || lower.contains("write access to repository not granted")
         || lower.contains("resource not accessible by")
         || lower.contains("the requested url returned error: 403")
-        || (lower.contains("http 403") && lower.contains("github"));
+        || lower.contains("http 403");
     let no_sign_in = lower.contains("invalid username or token")
         || lower.contains("invalid username or password")
         || lower.contains("the requested url returned error: 401")
         || lower.contains("bad credentials")
-        || (lower.contains("authentication failed for") && lower.contains("github"))
-        || (lower.contains("could not read username") && lower.contains("github"));
+        || lower.contains("authentication failed for")
+        || lower.contains("could not read username");
     let repo = denied
         .as_ref()
         .map(|(repo, _)| repo.clone())
@@ -132,11 +137,9 @@ mod tests {
 
     #[test]
     fn a_refusal_that_names_no_repository_says_this_repository() {
-        let text = explain(
-            "remote: Write access to repository not granted.\n",
-            "try again",
-        )
-        .expect("a refusal");
+        let said = "remote: Write access to repository not granted.\n\
+                    fatal: unable to access 'https://github.com/': The requested URL returned error: 403\n";
+        let text = explain(said, "try again").expect("a refusal");
         assert!(
             text.contains("no write access to this repository."),
             "{text}"
@@ -164,6 +167,8 @@ mod tests {
             "fatal: unable to access 'https://github.com/acme/app/': Failed to connect to github.com port 443\n",
             "make: *** [deploy] Error 2\nHTTP 403 from the build cache\n",
             "! [rejected]        main -> main (non-fast-forward)\n",
+            "fatal: unable to access 'https://forge.example/acme/app/': The requested URL returned error: 403\n",
+            "fatal: Authentication failed for 'https://forge.example/acme/app.git/'\n",
         ] {
             assert_eq!(explain(said, "try again"), None, "{said}");
         }
