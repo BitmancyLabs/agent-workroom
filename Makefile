@@ -121,18 +121,22 @@ test-fence:
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
 # socat. Its later parts run FLOW_JOBS - 1 at a time beside the first walk, each with a Workroom of its own; most of
 # their time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
+# FLOW_SHARD=K/N runs share K of N (CI splits the flow between runners; crates/workroom/tests/durations.json).
 FLOW_JOBS ?= 4
+FLOW_SHARD ?=
 test-flow:
 	cargo build --locked --workspace
-	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom --jobs $(FLOW_JOBS)
+	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom --jobs $(FLOW_JOBS) $(if $(FLOW_SHARD),--shard $(FLOW_SHARD))
 
 # The page in a real browser, with the same stand-in, and each kit page's own checks (tests/pages-*.mjs), PAGE_JOBS at a
 # time, each with a Workroom and a browser of its own. Needs Node.js 22 and Chromium or Chrome; without a browser it says
 # so and passes, but not in CI.
+# The longest files start first; PAGE_SHARD=K/N runs share K of N, as FLOW_SHARD does.
 PAGE_JOBS ?= 3
+PAGE_SHARD ?=
 test-page:
 	cargo build --locked --workspace
-	$(PYTHON) scripts/side_by_side.py --jobs $(PAGE_JOBS) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
+	$(PYTHON) scripts/side_by_side.py --jobs $(PAGE_JOBS) --durations crates/workroom/tests/durations.json:page $(if $(PAGE_SHARD),--shard $(PAGE_SHARD)) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
