@@ -84,6 +84,25 @@ copy of your files. What it wrote comes back through one checked path, and you r
    that may only read; the rules and your grants decide the rest, and what they leave is asked of you. Each decision
    is written to the record the same way for both (`permission.rule`, `permission.ask`). Tests in `engine/gate.rs` and
    `crates/workroom/tests/flow_acp_flow.py` hold that both protocols are refused and recorded alike.
+   A file tool's request (Claude Code's `Read`, `Write`, `Edit`, `MultiEdit`, `NotebookEdit`; an ACP agent's `read`,
+   `edit`, `delete`, `move`) is looked at for the sign-in by the paths it reads or changes (its places, a diff's path,
+   the path fields of its input) and its title, not by the text it would write: an edit of a file that only mentions
+   a sign-in's name is not refused. Each path is looked at as written, tidied by its text (`.`, `..`, doubled `/`), as
+   a `file://` address's path, and with the links on the way followed by name from the work copy (which the sandbox
+   shows at its own path, so a link the agent made there leads here where it leads there); a path through `/proc` or
+   with too many links is refused, since where it leads cannot be told. A command, a search, a fetch, any other tool,
+   and a file tool whose paths cannot be found are looked at by their whole text, as before. This is a guard by name
+   at the moment of the request, not a boundary: a command can reach the file without naming it, and a link can be
+   changed after the check. What keeps Claude Code's tools from the sign-in is the wall (step 3); what keeps any
+   agent's is that its sign-in is shown only as long as its program needs it (`agents.md`). Tests in
+   `agent/src/guards.rs`, `engine/gate.rs` and `flow_acp_flow.py` hold both ways: the edit that only mentions a name
+   goes to the rules, and a path at the sign-in, however written or linked, is refused.
+   ACP's answer to a request carries no words, and Antigravity CLI ends its turn without a reply on any refusal,
+   cancelling the calls it sent with it. When an ACP agent ends a turn without a word after a rule refused one of its
+   requests, the turn is not a failure: the conversation says what was refused and why, and Workroom tells the agent
+   the same in a turn it starts for it at once (by `workroom` in the record), so it can go on. Once in a row: an agent
+   that stops on a refusal again fails the turn with words that name the refusal, and a message of yours that waits
+   goes to it instead of Workroom's.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its

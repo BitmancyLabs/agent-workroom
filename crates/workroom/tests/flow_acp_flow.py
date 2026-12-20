@@ -169,6 +169,49 @@ def acp_flow(base, others):
               "a plain no ends the turn quietly too, and nothing is sent after it", str(after))
         h.kill(signal.SIGTERM)
 
+    def refused_by_rule():
+        """a file tool is looked at for the sign-in by its paths, and an agent that stops on a rule's refusal is told why"""
+        mention = "the sign-in file, such as ~/.copilot/config.json or ~/.gemini/antigravity-cli/antigravity-oauth-token"
+        t = h.new_task(project["id"], f"agyedit notes.md {mention}\nsay done", title="Edit about sign-ins", start=True)
+        v = h.wait(t, lambda v: v["permissions"] or idle(v))
+        refused = [r for r in record_of(h, t, "permission.rule") if r.get("decision") == "deny"]
+        check(v["permissions"] and v["permissions"][0]["tool"] == "acp:edit" and not refused,
+              "an edit whose text only mentions a sign-in's name is asked about like any edit, not refused for the sign-in",
+              str(refused)[:400] + str(v["permissions"])[:300])
+        if v["permissions"]:
+            h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow"})
+        v = h.wait(t, idle)
+        check(any("edited notes.md" in x for x in says(v)), "and once allowed the edit is made", str(says(v))[-300:])
+        # A request at the sign-in itself, written with a doubled / and a ..: still refused, before any rule.
+        prompts = lambda v: [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        t2 = h.new_task(project["id"], "stoponno\nread /run//workroom-login/../workroom-login/credentials.json\nbash echo after",
+                        title="Stops on a refusal", start=True)
+        v = h.wait(t2, lambda v: idle(v) and len(prompts(v)) >= 2, secs=60)
+        why = [r["why"] for r in record_of(h, t2, "permission.rule") if r.get("decision") == "deny"]
+        check(why and "sign-in file" in why[0], "a read of the sign-in written another way is refused by rule", str(why))
+        ends = record_of(h, t2, "turn.end")
+        told = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("after_refusal")]
+        second = prompts(v)[1]
+        check(ends and ends[0]["state"] == "done" and ends[0].get("told_refusal") is True and told
+              and "stopped without a reply after Workroom refused a request by rule" in told[0] and "sign-in file" in told[0],
+              "an agent that stops without a word on a rule's refusal does not fail the turn; the conversation says what was refused and why",
+              str(ends)[:400] + str(told))
+        check(second.get("by") == "workroom" and second.get("text", "").startswith("Workroom refused this request of yours")
+              and "sign-in file" in second["text"] and "redo the cancelled calls" in second["text"],
+              "Workroom tells the agent, in a turn of its own, what was refused and why, which ACP's answer cannot carry", str(second)[:500])
+        check(len(ends) >= 2 and ends[1]["state"] == "done" and any("turn 2 of this conversation" in x for x in says(v)),
+              "and the agent goes on in its next turn", str(ends)[:400])
+        # An agent that stops on the same refusal after it was told: told once only, then a plain failure.
+        t3 = h.new_task(project["id"], "stoponno\nstubborn\nread /run/workroom-login/credentials.json",
+                        title="Stops again", start=True)
+        v = h.wait(t3, lambda v: idle(v) and len(record_of(h, t3, "turn.end")) >= 2, secs=60)
+        ends = record_of(h, t3, "turn.end")
+        check(len(prompts(v)) == 2 and [e["state"] for e in ends] == ["done", "failed"]
+              and "again after it was told why" in ends[1]["outcome"] and "sign-in file" in ends[1]["outcome"]
+              and "ended its turn without a reply" not in ends[1]["outcome"],
+              "an agent that stops on a refusal again is told once only, and the turn fails with words that say what was refused",
+              str(ends)[:600])
+
     def two():
         """an agent that is not signed in"""
         home2, repo2 = base / "h-acp2", new_repo(base / "repo-acp2")
@@ -579,6 +622,6 @@ def acp_flow(base, others):
               "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, no_with_words, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
         part(fn)
     h.kill(signal.SIGTERM)

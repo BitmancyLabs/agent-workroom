@@ -211,6 +211,78 @@ fn a_step_says_what_its_agent_is_shown() {
 }
 
 #[test]
+fn a_step_may_say_what_it_is_for() {
+    let p = parse("plain", PLAIN).unwrap();
+    assert!(p.workflow.steps.iter().all(|s| s.about.is_empty()));
+    assert!(
+        p.workflow.json()["steps"][0].get("about").is_none(),
+        "a step that does not say has no about"
+    );
+    let text = PLAIN.replacen(
+        "    category: active\n",
+        "    category: active\n    about: An agent works on the item\n",
+        1,
+    );
+    assert_ne!(text, PLAIN);
+    let p = parse("plain", &text).unwrap();
+    assert_eq!(p.warnings, []);
+    assert_eq!(
+        p.workflow.step("doing").unwrap().about,
+        "An agent works on the item"
+    );
+    assert_eq!(
+        p.workflow.json()["steps"][1]["about"],
+        "An agent works on the item"
+    );
+    // One line, as the workflow's own about.
+    let long = PLAIN.replacen(
+        "    category: active\n",
+        &format!("    category: active\n    about: {}\n", "a".repeat(301)),
+        1,
+    );
+    assert!(first(&parse("plain", &long).unwrap_err()).contains("about"));
+    let two = PLAIN.replacen(
+        "    category: active\n",
+        "    category: active\n    about: |\n      one\n      two\n",
+        1,
+    );
+    assert!(first(&parse("plain", &two).unwrap_err()).contains("about"));
+}
+
+#[test]
+fn who_has_the_next_move_is_worked_out_from_what_a_step_does() {
+    let p = parse("build-and-check", FULL).unwrap();
+    let next = |id: &str| p.workflow.step(id).unwrap().next_move();
+    assert_eq!(next("todo"), NEXT_PERSON, "no actions: someone moves it");
+    assert_eq!(next("build"), NEXT_AGENT);
+    assert_eq!(next("check"), NEXT_WORKROOM, "a command runs");
+    assert_eq!(next("split"), NEXT_WORKROOM, "items are made");
+    assert_eq!(next("approve"), NEXT_PERSON, "it waits for you");
+    assert_eq!(next("needs-me"), NEXT_PERSON);
+    assert_eq!(next("finished"), NEXT_NOBODY);
+    let json = p.workflow.json();
+    let steps = json["steps"].as_array().unwrap();
+    assert!(steps
+        .iter()
+        .all(|s| NEXT_MOVES.contains(&s["next_move"].as_str().unwrap())));
+    assert_eq!(steps[1]["next_move"], "agent");
+    // The built-in workflow's steps follow the task: a person moves each.
+    let b = parse(BUILTIN, BUILTIN_TEXT).unwrap();
+    for s in &b.workflow.steps {
+        assert_eq!(
+            s.next_move(),
+            if s.is_final() {
+                NEXT_NOBODY
+            } else {
+                NEXT_PERSON
+            },
+            "{}",
+            s.id
+        );
+    }
+}
+
+#[test]
 fn every_trigger_and_action_reads_and_the_arrows_come_from_the_steps() {
     let p = parse("build-and-check", FULL).unwrap();
     assert_eq!(p.warnings, [], "{:?}", p.warnings);

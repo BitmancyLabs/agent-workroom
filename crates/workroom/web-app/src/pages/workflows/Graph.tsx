@@ -62,9 +62,10 @@ const StepBox = memo(function StepBox({ data, selected }: NodeProps<StepNode>) {
       <Handle type="target" position={Position.Top} aria-label={`Into ${step.name}`} />
       <div className="flex items-center gap-2">
         <span aria-hidden className={cn("size-2 shrink-0 rounded-full", CATEGORY_DOT[step.category] ?? "bg-muted-foreground")} />
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={step.name}>{step.name || step.id}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={step.about ? `${step.name}: ${step.about}` : step.name}>{step.name || step.id}</span>
         {step.manual === false && <Lock className="size-3.5 shrink-0 text-muted-foreground" aria-label="Only the workflow moves items here" />}
       </div>
+      {step.about && <p className="wf-step-about mt-1 line-clamp-2 text-[11px] leading-snug text-muted-foreground">{step.about}</p>}
       <div className="mt-1.5 flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">{step.id}</span>
         {start && <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary"><Flag className="size-3" />Start</span>}
