@@ -1,0 +1,151 @@
+"""CI's shortcuts never leave a check out.
+
+CI splits the flow and the page tests between runners (`--shard K/N`), and the merge queue does not test again a tree
+that already passed every job in its pull request's CI (scripts/ci_tested_tree.py). Both only save time: every part and
+file runs in exactly one share, and the queue skips only for an artifact of a run of this repository, for the head
+commit it holds, on the very same tree.
+"""
+import importlib.util
+import json
+import pathlib
+import re
+import sys
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+TESTS = ROOT / "crates/workroom/tests"
+
+
+def load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+side_by_side = load(ROOT / "scripts/side_by_side.py", "side_by_side")
+tested_tree = load(ROOT / "scripts/ci_tested_tree.py", "ci_tested_tree")
+DURATIONS = json.loads((TESTS / "durations.json").read_text())
+
+
+def flow_parts():
+    """LATER of flow.py, read as text: importing flow.py would import every part."""
+    text = (TESTS / "flow.py").read_text()
+    block = re.search(r"^LATER = \[(.*?)\]", text, re.M | re.S).group(1)
+    return re.findall(r'"(\w+)"', block)
+
+
+def page_files():
+    return ["page.mjs"] + sorted(p.name for p in TESTS.glob("pages-*.mjs"))
+
+
+class SharesTest(unittest.TestCase):
+    def check_split(self, names, table):
+        weight = lambda n: table.get(n, side_by_side.UNLISTED)
+        for n in (1, 2, 3):
+            shares = side_by_side.split(names, weight, n)
+            self.assertEqual(len(shares), n)
+            together = [x for share in shares for x in share]
+            self.assertEqual(sorted(together), sorted(names), "a name left out or run twice")
+            self.assertEqual(shares, side_by_side.split(list(reversed(names)), weight, n), "the split depends on order")
+        a, b = side_by_side.split(names, weight, 2)
+        total = sum(map(weight, names))
+        self.assertLess(abs(sum(map(weight, a)) - sum(map(weight, b))), max(map(weight, names)) + 1, (total, a, b))
+
+    def test_the_flow_parts_split_in_shares_that_hold_each_once(self):
+        self.check_split(flow_parts(), DURATIONS["flow"])
+
+    def test_the_page_files_split_in_shares_that_hold_each_once(self):
+        self.check_split(page_files(), DURATIONS["page"])
+
+    def test_the_table_names_only_parts_and_files_that_exist(self):
+        self.assertEqual(sorted(set(DURATIONS["flow"]) - set(flow_parts())), [])
+        self.assertEqual(sorted(set(DURATIONS["page"]) - set(page_files())), [])
+
+    def test_a_command_weighs_what_its_test_file_took(self):
+        weight = side_by_side.command_weight(DURATIONS["page"])
+        self.assertEqual(weight("node crates/workroom/tests/pages-layout.mjs target/debug/workroom"), DURATIONS["page"]["pages-layout.mjs"])
+        self.assertEqual(weight("node crates/workroom/tests/pages-new-one.mjs target/debug/workroom"), side_by_side.UNLISTED)
+
+    def test_a_shard_is_one_of_n(self):
+        self.assertEqual(side_by_side.parse_shard("2/2"), (2, 2))
+        for bad in ("0/2", "3/2", "x"):
+            with self.assertRaises(ValueError):
+                side_by_side.parse_shard(bad)
+
+
+TREE, HEAD, REPO_ID = "a" * 40, "b" * 40, 7
+
+
+def artifact(**change):
+    a = {"name": "passed-tree-" + TREE, "expired": False,
+         "workflow_run": {"id": 1, "head_sha": HEAD, "repository_id": REPO_ID, "head_repository_id": REPO_ID}}
+    run = change.pop("run", {})
+    a.update(change)
+    a["workflow_run"].update(run)
+    return a
+
+
+def api_with(artifacts, tree=TREE, head=HEAD):
+    def api(path):
+        if "/git/commits/" in path:
+            return {"tree": {"sha": tree}}
+        if "/pulls/" in path:
+            return {"head": {"sha": head}}
+        if "/actions/artifacts" in path:
+            return {"artifacts": artifacts}
+        return {"id": REPO_ID}
+    return api
+
+
+QUEUE = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "c" * 40,
+         "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-343-" + "d" * 40}
+
+
+class TestedTreeTest(unittest.TestCase):
+    def test_the_queue_skips_a_tree_its_pull_requests_ci_passed(self):
+        skip, tree, why = tested_tree.decide(QUEUE, api_with([artifact()]))
+        self.assertTrue(skip, why)
+        self.assertEqual(tree, TREE)
+
+    def test_the_queue_tests_in_full_when_anything_differs(self):
+        cases = {
+            "another tree (main moved)": api_with([artifact(name="passed-tree-" + "e" * 40)]),
+            "no artifact": api_with([]),
+            "an expired one": api_with([artifact(expired=True)]),
+            "a run of another head commit": api_with([artifact(run={"head_sha": "f" * 40})]),
+            "a run from a fork": api_with([artifact(run={"head_repository_id": 99})]),
+            "a run of another repository": api_with([artifact(run={"repository_id": 99})]),
+        }
+        for what, api in cases.items():
+            with self.subTest(what):
+                skip, _, why = tested_tree.decide(QUEUE, api)
+                self.assertFalse(skip, why)
+
+    def test_a_pull_request_always_runs_in_full(self):
+        env = dict(QUEUE, GITHUB_EVENT_NAME="pull_request")
+        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+
+    def test_a_queue_branch_without_a_pull_request_number_runs_in_full(self):
+        env = dict(QUEUE, GITHUB_REF="refs/heads/gh-readonly-queue/main/something")
+        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+
+    def test_main_after_the_queue_does_not_test_again(self):
+        env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
+        self.assertTrue(tested_tree.decide(env, api_with([]))[0])
+
+    def test_the_pull_request_number_is_read_from_the_queue_branch(self):
+        self.assertEqual(tested_tree.pull_number("refs/heads/gh-readonly-queue/main/pr-343-5258d67051e24017b12a42c76faa370e3b975be8"), 343)
+        self.assertIsNone(tested_tree.pull_number("refs/heads/main"))
+
+
+class WorkflowTest(unittest.TestCase):
+    def test_the_pull_request_run_names_the_tree_only_after_every_job_passed(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        checks = text[text.index("\n  checks:"):text.index("\n  secrets:")]
+        self.assertLess(checks.index("Every part of make ci passed"), checks.index("passed-tree-"))
+        self.assertIn("needs: [tested, lint, flow, page, phone, old-git]", checks)
+
+
+if __name__ == "__main__":
+    unittest.main()

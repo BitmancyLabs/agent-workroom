@@ -402,6 +402,7 @@ impl Reader {
             let v = &e.value;
             match e.key.as_str() {
                 "name" => step.name = self.line(v, "name", MAX_NAME).unwrap_or_default(),
+                "about" => step.about = self.line(v, "about", MAX_ABOUT).unwrap_or_default(),
                 "category" => match self.text(v, "category") {
                     Some(c) if CATEGORIES.contains(&c.as_str()) => step.category = c,
                     Some(c) => self.no(

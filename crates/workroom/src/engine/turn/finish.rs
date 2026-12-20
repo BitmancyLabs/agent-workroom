@@ -40,6 +40,12 @@ impl Engine {
                 params![now(), ctx.turn_id],
             )
         });
+        // The agent stopped on a rule's refusal and is told why in a turn of its own (`acp.rs`, `after_refusal`); any
+        // other end starts the count again.
+        let follow_up = end.follow_up.clone();
+        if follow_up.is_none() {
+            lock(&self.refusal_told).remove(&sid);
+        }
         let result = end.result.as_ref();
         let is_error = result.is_some_and(|r| r["is_error"].as_bool().unwrap_or(false));
         // A program kept ready after its answer has not ended: its turn went as one that ended well does.
@@ -462,6 +468,7 @@ impl Engine {
                 "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
                 "started_again": retry, "kept_ready": kept_ready,
+                "told_refusal": follow_up.is_some() && state == "done",
             }),
         );
         if retry {
@@ -471,6 +478,13 @@ impl Engine {
                     "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
                     ctx.prompt
                 ),
+                by: "workroom".into(),
+                extra: Box::default(),
+            };
+        }
+        if let Some(prompt) = follow_up.filter(|_| state == "done" && !stopped) {
+            return TurnAfter::Again {
+                prompt,
                 by: "workroom".into(),
                 extra: Box::default(),
             };

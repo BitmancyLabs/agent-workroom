@@ -940,6 +940,7 @@ impl Engine {
             set_up: AtomicBool::new(false),
             may_park: AtomicI64::new(0),
             park: AtomicI64::new(0),
+            refused: Mutex::new(Vec::new()),
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)

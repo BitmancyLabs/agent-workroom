@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
 import { useNow } from "../lib/time";
-import { CATEGORY_DOT, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
+import { CATEGORY_DOT, nextMoveWords, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
@@ -32,7 +32,7 @@ type Card = {
     running: { action: string; since: number } | null; offered: { word: string; to: string }[];
   };
 };
-type Column = { id: string; name: string; category: string; final: boolean; manual: boolean; agent: string | null; tasks: Card[] };
+type Column = { id: string; name: string; category: string; final: boolean; manual: boolean; agent: string | null; about?: string | null; next_move?: string; tasks: Card[] };
 type Board = {
   project: number; org: string; default: string; problem: string | null;
   workflow: { id: string; name: string; about: string; builtin: boolean; default: boolean };
@@ -280,6 +280,15 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
                         onClick={() => setOpen((o) => ({ ...o, [lane.id]: false }))}>Fold</button>
                     )}
                   </header>
+                  {(() => {
+                    // A column says what it is for, and who moves its cards on where that is not you: an agent or
+                    // Workroom itself. Every card already says when it waits for you.
+                    const auto = lane.next_move === "agent" || lane.next_move === "workroom";
+                    const words = [lane.about ?? "", auto ? nextMoveWords(lane.next_move, lane.agent ? agentName(lane.agent) : undefined) : ""].filter(Boolean);
+                    return words.length > 0 && lane.id !== "strays" && (
+                      <p className="lane-about -mt-1.5 px-1.5 pb-2.5 text-xs text-muted-foreground" data-next-move={lane.next_move}>{words.join(" · ")}</p>
+                    );
+                  })()}
                   <ol className="flex min-h-16 flex-1 flex-col gap-2">
                     {lane.tasks.map((card) => (
                       <CardView key={card.id} card={card} app={byId.get(card.id)} now={now} lanes={board.steps} dragging={drag?.id === card.id} open={opened === card.id}
