@@ -917,6 +917,7 @@ impl Engine {
             held: agent.held_places(),
             handed_from: Mutex::new(handed_from),
             warm: Mutex::new(None),
+            set_up: AtomicBool::new(false),
             may_park: AtomicI64::new(0),
             park: AtomicI64::new(0),
         });

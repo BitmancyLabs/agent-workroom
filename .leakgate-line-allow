@@ -61,3 +61,4 @@ ff55c612e18f5e777a66d2765a7f8a79ef3825bf5aacacc6ad7cb0e0c37f4441 crates/workroom
 0bea938569464eeea84ff274f705efaa96705b676348bf61b9d02a94821d40dd crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
 0b5432856f97bcae25f73a92bb75ce2945a32ee0508e14a161ae21f7015776d5 crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
 1364bf283062e0cd2c02da0f81ae6659f93332d57f771f32fbea3ca77009f790 crates/workroom/tests/pages-accounts.mjs [credential] a test sign-in file with a made-up stand-in token, no secret
+8859543a8b1f7f1a2ecb400638d96df9fa939d680b8edeebc851217658423e37 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address

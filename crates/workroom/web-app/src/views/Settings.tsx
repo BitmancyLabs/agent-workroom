@@ -464,6 +464,7 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
+        {project ? <ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /> : null}
         {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
@@ -524,6 +525,34 @@ function ProjectCheck({ p }: { p: any }) {
         <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
       </div>
       <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
+  );
+}
+
+// A command of the person's that Workroom runs on a task's work copy before its agent starts in a new sandbox (an
+// install of the project's packages), in a sandbox of its own with no network, as the check. Empty: none.
+function ProjectSetup({ p }: { p: any }) {
+  const [command, setCommand] = useState(p.task_setup ?? "");
+  const [why, setWhy] = useState("");
+  const same = command.trim() === (p.task_setup ?? "");
+  const save = async () => {
+    setWhy("");
+    try {
+      await api("POST", `/api/projects/${p.id}/setup`, { command });
+      toast(command.trim() ? "Saved: it runs before the agent starts in a new sandbox, from the next turn." : "Saved: no setup.");
+      await loadState().catch(() => {});
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  return (
+    <section className="settings-sec" data-section="setup" id="ps-setup"><h3 className="text-balance">Setup before the agent starts</h3>
+      <p className="dim small">Workroom runs this on a task's work copy before the agent starts in a new sandbox (its first turn, and after the sandbox is made again), in a sandbox of its own with no network and no sign-in, as the check. What it installs is there when the agent starts, so the agent need not ask for packages it cannot download. When it fails, the conversation says so and the agent starts without it.</p>
+      <div className="setting" data-key="task_setup">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-setup-command">Setup command</label><div className="setting-help">One shell command, such as an install from the package cache the sandbox is shown. Empty: none.</div></div>
+        <div className="setting-control"><input id="ps-setup-command" type="text" className="mono" value={command} placeholder="e.g. npm ci (none)" autoComplete="off" spellCheck={false}
+          onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
+      </div>
+      <div className="row"><span className="grow" /><button id="ps-setup-save" type="button" disabled={same} onClick={() => void save()}>Save the setup</button></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
   );

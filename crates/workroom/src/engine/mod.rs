@@ -88,6 +88,7 @@ mod said;
 mod session;
 mod session_reading;
 mod settings_page;
+mod setup;
 mod shares;
 mod task_agent;
 use task_agent::*;
@@ -610,6 +611,9 @@ pub struct Live {
     handed_from: Mutex<String>,
     /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
     warm: Mutex<Option<warm::Kept>>,
+    /// The project's setup ran on this sandbox's work copy and ended with 0, or the project has none (`setup.rs`):
+    /// it is not run again before the next turn in this sandbox.
+    set_up: AtomicBool,
     /// The turn whose program may be kept after its answer: its answer asks for that ([`Live::park`]) instead of
     /// closing the program's input. 0: none.
     may_park: AtomicI64,

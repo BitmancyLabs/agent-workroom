@@ -51,6 +51,7 @@ from flow_notices import notices
 from flow_news import news
 from flow_tidy import tidy
 from flow_archive import archive
+from flow_task_setup import task_setup
 from flow_health import health
 from flow_backups import backups
 from flow_live_stream import live_stream
@@ -117,7 +118,7 @@ LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading",
-         "shares", "instructions", "leads", "memory", "project_controls"]
+         "shares", "instructions", "leads", "memory", "project_controls", "task_setup"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

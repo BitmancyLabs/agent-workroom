@@ -88,6 +88,10 @@ impl Engine {
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
+        // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
+        if !live.set_up.load(Ordering::SeqCst) {
+            self.set_up_sandbox(live, ctx);
+        }
         // The project's agent: a project can run another program than the rest.
         let agent = match self.task_agent(ctx.task_id) {
             Ok(agent) => agent,
@@ -174,6 +178,9 @@ impl Engine {
             system.push_str(&text);
         }
         if let Some(text) = self.shares_note(ctx) {
+            system.push_str(&text);
+        }
+        if let Some(text) = self.work_note_for(ctx) {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));

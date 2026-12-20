@@ -204,6 +204,9 @@ impl Engine {
         if let Some(text) = self.shares_note(ctx) {
             preamble.push_str(&text);
         }
+        if let Some(text) = self.work_note_for(ctx) {
+            preamble.push_str(&text);
+        }
         preamble.push_str(&self.project_notes(ctx));
         end.acp.preamble = preamble;
         argv
