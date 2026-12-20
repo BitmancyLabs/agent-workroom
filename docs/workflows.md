@@ -415,7 +415,8 @@ the step, or from the end of its last turn there when that is later. Past it, th
 turn or an action that is running is never cut; an item from outside that waits to be let in, and the items of a
 paused project, are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
 tried again. It suits a wait nobody answered, an agent's turn that failed and left the item where it was, or a
-step that should not hold work for long.
+step that should not hold work for long. On the board every card that is not running and not done says how long it has been in its
+step, and on a step with a time limit, its words say where the item goes after it.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.

@@ -666,6 +666,25 @@ path, so the folder can be copied to another machine. It cannot widen what an ag
 sandbox decide that, as for any task. Each change made from the page is in the record, with the whole file; a removed
 agent's file is kept there.
 
+<a id="decision-rights"></a>**What it decides, asks about and never does.** Its instructions can say, under three headings,
+what the agent settles by itself, what it asks you about first, and what it never does: the decision rights of a
+seat in an organization. The agent is told them with the rest of its instructions; "Add what it decides, asks you
+about and never does" on the Agents page puts the headings in once. They guide the agent, and nothing more: what it
+may do is still the rules' and the sandbox's.
+
+```
+## Decides alone
+- the order of the steps, and how each line of the done-when list is checked
+
+## Asks you about
+- a step you think the item did not ask for
+
+## Never
+- change a file of the work: planning reads only
+```
+
+The agents of the [templates](workflows.md#templates-to-start-from) each have them.
+
 A task can be started as a named agent: choose it in the New task form's "As" menu, or press New task on its card (the form then
 picks the first project of the agent's organization). The
 form takes its program, model and mode, which can still be changed (choosing another program drops the named agent);

@@ -343,6 +343,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // when the task came into the step it is in (`engine/actions/stall.rs` counts a step's `stall_after` from it,
         // or from the last turn's end when that is later); 0 for a task that has not moved since this was kept
         ("tasks", "step_ts", "INTEGER NOT NULL DEFAULT 0"),
+        // when an "always allow" for a project lapses (`rules.project_allow_days`, `engine/lapses.rs`); 0 for never
+        ("project_rules", "until_ts", "INTEGER NOT NULL DEFAULT 0"),
         // 1 for a turn that only read the work (`access: read` on its step): nothing of it is brought back or
         // committed, also when Workroom stopped while it ran
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),

@@ -15,7 +15,7 @@ import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
-import { useNow } from "../lib/time";
+import { ago, useNow } from "../lib/time";
 import { CATEGORY_DOT, nextMoveWords, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
@@ -25,14 +25,15 @@ import { FinishBadge } from "../task/finish";
 import { Page } from "./Page";
 
 type Card = {
-  id: number; title: string; state: string; step: string; current: boolean; created_ts: number; agent_name: string; named_agent: string;
+  id: number; title: string; state: string; step: string; current: boolean; created_ts: number; step_ts?: number; agent_name: string; named_agent: string;
   agent_on?: { name?: string } | null; step_name?: string;
   status: {
     step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
     running: { action: string; since: number } | null; offered: { word: string; to: string }[];
   };
 };
-type Column = { id: string; name: string; category: string; final: boolean; manual: boolean; agent: string | null; about?: string | null; next_move?: string; tasks: Card[] };
+type Column = { id: string; name: string; category: string; final: boolean; manual: boolean; agent: string | null; about?: string | null; next_move?: string;
+  stall_after?: string; on_stall?: string; tasks: Card[] };
 type Board = {
   project: number; org: string; default: string; problem: string | null;
   workflow: { id: string; name: string; about: string; builtin: boolean; default: boolean };
@@ -142,8 +143,9 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   const byId = useMemo(() => new Map(tasks.map((t) => [t.id, t])), [tasks]);
   const all = board.steps.flatMap((s) => s.tasks).concat(board.strays);
   const running = all.some((c) => c.status.busy || byId.get(c.id)?.state === "working");
-  // Ticks once a second while something on the board runs, so the elapsed times move.
-  const now = useNow(1000, running);
+  // Ticks once a second while something on the board runs, so the elapsed times move; otherwise twice a minute, for
+  // how long each card has been in its step.
+  const now = useNow(running ? 1000 : 30000);
   const total = all.length;
   const elsewhere = board.elsewhere.find((e) => e.org === board.org);
   const agents = useOrgAgents(board.org).data?.agents ?? [];
@@ -324,6 +326,12 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
   const since = card.status.running?.since ?? (app?.state === "working" ? app?.state_ts : null);
   const agent = card.agent_on?.name || card.agent_name || app?.agent_name || "";
   const targets = lanes.filter((l) => l.id !== card.step && l.manual);
+  // How long it has been in its step, where it is not running and not done: what waits longest is seen first. Where
+  // the step has a time limit, the words over it say where it goes after that.
+  const lane = lanes.find((l) => l.id === card.step);
+  const limit = lane?.stall_after && lane.on_stall
+    ? `; after ${lane.stall_after} with nothing running it goes to ${lanes.find((l) => l.id === lane.on_stall)?.name ?? lane.on_stall}` : "";
+  const inStep = s !== "running" && s !== "discarded" && !(lane?.final ?? card.status.step.final) && card.step_ts ? ago(card.step_ts, now / 1000) : "";
   return (
     <li
       data-card={card.id}
@@ -357,6 +365,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
         {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"
           className="wb-num rounded-full bg-wb-s-amber-bg px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap text-wb-s-amber focus-visible:outline-2 focus-visible:outline-ring">{app.messages_held === 1 ? "message held" : `${app.messages_held} messages held`}</a> : null}
         {s === "running" && since && <span className="wb-num font-mono text-xs text-primary tabular-nums" title="How long it has been running">{elapsed(Math.max(0, Math.floor(now / 1000 - since)))}</span>}
+        {inStep && <span data-in-step className="wb-num text-[11px] text-muted-foreground tabular-nums" title={`In ${lane?.name ?? card.status.step.name} for ${inStep}${limit}`}>{inStep} in step</span>}
         <span className="ml-auto font-mono text-[11px] text-muted-foreground">#{card.id}</span>
       </div>
       {!card.current && <p className="mt-1.5 text-[11px] text-muted-foreground">On an earlier version of this workflow</p>}

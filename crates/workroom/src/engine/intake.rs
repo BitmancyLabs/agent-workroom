@@ -260,6 +260,9 @@ impl Engine {
                     seen.stamp(now());
                     // Items that stayed in a step with a time limit longer than it allows.
                     engine.stall_tick(clock());
+                    seen.stamp(now());
+                    // "Always allow" answers for a project whose days are over.
+                    engine.lapse_tick(clock());
                 }));
                 seen.end(now(), ran.is_ok());
                 if ran.is_err() {

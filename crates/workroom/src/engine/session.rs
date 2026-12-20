@@ -207,16 +207,30 @@ impl Engine {
             }
         }
         let line = sent.map(|(line, _)| line);
+        // An "always allow" for a project holds until taken back, or for the days `rules.project_allow_days` says.
+        let lasts = self.agents().project_allow_secs;
+        let until = if scope == "project" && lasts > 0 {
+            now() + lasts
+        } else {
+            0
+        };
         self.db(|c| {
             if scope == "task" {
                 db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
             } else if scope == "project" {
                 db::exec(
                     c,
-                    "INSERT INTO project_rules (project_id, tool, prefix, created_ts) \
-                     SELECT project_id, ?2, ?3, ?4 FROM tasks WHERE id = ?1 AND NOT EXISTS \
+                    "INSERT INTO project_rules (project_id, tool, prefix, created_ts, until_ts) \
+                     SELECT project_id, ?2, ?3, ?4, ?5 FROM tasks WHERE id = ?1 AND NOT EXISTS \
                      (SELECT 1 FROM project_rules r WHERE r.project_id = tasks.project_id AND r.tool = ?2 AND r.prefix = ?3)",
-                    params![task_id, tool, prefix, now()],
+                    params![task_id, tool, prefix, now(), until],
+                )?;
+                // The same words given again for the project start their days again.
+                db::exec(
+                    c,
+                    "UPDATE project_rules SET until_ts = ?4 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1) \
+                     AND tool = ?2 AND prefix = ?3",
+                    params![task_id, tool, prefix, until],
                 )?;
             }
             match &line {
@@ -240,7 +254,7 @@ impl Engine {
             "permission.answer",
             &subject(task_id),
             json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers,
-                "scope": scope, "prefix": prefix}),
+                "scope": scope, "prefix": prefix, "until": until}),
         )
         .map_err(|e| no(500, e))?;
         if tool == rules::PLAN_TOOL && decision != "deny" {

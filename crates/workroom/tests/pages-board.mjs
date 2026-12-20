@@ -33,7 +33,7 @@ const CONTRAST = `(() => {
 try {
   await post("/api/orgs/default/workflows", { text: [
     "schema: 1", "id: letters", "name: Letters", "start: todo", "", "steps:",
-    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: todo", "    name: To do", "    category: backlog", "    stall_after: 2d", "    on_stall: sent",
     "  - id: drafting", "    name: Drafting", "    category: active", "    on:", "      enter:", "        - start_agent",
     "  - id: sent", "    name: Sent", "    category: done", "",
   ].join("\n") });
@@ -45,6 +45,11 @@ try {
   await w.open("board");
   await b.until(`[...document.querySelectorAll('#board-bar button')].some((e) => /on Letters/.test(e.innerText))`, "the items on Letters", 20000);
   await b.evaluate(`[...document.querySelectorAll('#board-bar button')].find((e) => /on Letters/.test(e.innerText)).click()`);
+  // A card that waits says how long it has been in its step, and where its step's time limit sends it.
+  await b.wait(`[data-card="${letter}"] [data-in-step]`, 10000);
+  const inStep = await b.evaluate(`(() => { const e = document.querySelector('[data-card="${letter}"] [data-in-step]'); return e.innerText + " | " + e.title; })()`);
+  ok(/^\d+[sm] in step \| In To do for \d+[sm]; after 2d with nothing running it goes to Sent$/.test(inStep),
+    "a waiting card says how long it has been in its step, and where the step's time limit sends it", inStep);
   await openCard(letter);
   ok(await panelOpen(), "a card's title opens the item beside the board");
   ok((await b.evaluate("location.hash")) === `#board?workflow=letters&card=${letter}`, "the workflow shown and the open card are in the address", await b.evaluate("location.hash"));

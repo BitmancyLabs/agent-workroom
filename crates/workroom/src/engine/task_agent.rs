@@ -265,8 +265,8 @@ impl Engine {
                 c,
                 "SELECT tool, prefix, 0 AS project FROM rules WHERE task_id = ?1 \
                  UNION ALL SELECT tool, prefix, 1 AS project FROM project_rules \
-                 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1)",
-                params![task_id],
+                 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1) AND (until_ts = 0 OR until_ts > ?2)",
+                params![task_id, now()],
             )
         })
         .unwrap_or_default()

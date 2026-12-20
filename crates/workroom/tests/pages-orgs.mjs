@@ -78,10 +78,17 @@ try {
   await pick("#ag-mode", "Plans first");
   await b.click("#ag-tool-notes");
   await b.type("#ag-instructions", "Keep it under a page.");
+  // Its decision rights: three headings added to its instructions once, and the offer goes while they are there.
+  await b.wait("#ag-rights", 5000);
+  await b.click("#ag-rights");
+  await b.until("!document.querySelector('#ag-rights')", "the headings to be added");
+  const rights = "Keep it under a page.\n\n## Decides alone\n- \n\n## Asks you about\n- \n\n## Never\n- \n";
+  ok(await b.evaluate("document.querySelector('#ag-instructions').value") === rights,
+    "Add what it decides puts Decides alone, Asks you about and Never under its instructions, and is offered no more", await b.evaluate("document.querySelector('#ag-instructions').value"));
   await b.click("#ag-save");
   await b.until(`fetch('/api/orgs/${ORG}/agents').then((r) => r.json()).then((v) => v.agents.some((a) => a.id === 'weekly-writer'))`, "the agent to be made");
   let a = (await agentsOf()).find((x) => x.id === "weekly-writer");
-  ok(a?.model === "sonnet" && a.mode === "plan" && a.about === "Turns the visit notes into a letter" && a.instructions === "Keep it under a page." && JSON.stringify(a.tools) === '["notes"]',
+  ok(a?.model === "sonnet" && a.mode === "plan" && a.about === "Turns the visit notes into a letter" && a.instructions === rights.trim() && JSON.stringify(a.tools) === '["notes"]',
     "the agent made on the page is in its organization's agents, with its model, mode, tool and instructions", JSON.stringify(a));
   ok(!(await get("/api/orgs/default/agents")).agents.some((x) => x.id === "weekly-writer"), "and not in the built-in organization's");
   await b.wait('[data-agent="weekly-writer"]', 5000);

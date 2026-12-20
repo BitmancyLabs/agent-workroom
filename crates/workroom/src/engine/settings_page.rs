@@ -62,6 +62,10 @@ fn row_of(s: &Setting, fields: Value) -> Value {
 fn used_when(key: &str) -> (&'static str, &'static str) {
     match key {
         _ if at_start(key) => ("It is used from the next start of Workroom.", ""),
+        settings::PROJECT_ALLOW_DAYS => (
+            "It is used for the next \"always allow\" given for a project; one given before keeps the end it had.",
+            "used for the next always allow",
+        ),
         _ if key.starts_with("rules.") => (
             "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
             "stricter now, looser next turn",

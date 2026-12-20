@@ -129,6 +129,7 @@ impl Engine {
         // Every request and question that waits on the person, oldest first, with one line on what it is about, and
         // the words offered for "always allow" under its task's rules.
         let mut allowed_of: HashMap<i64, (Vec<rules::Grant>, rules::Rules)> = HashMap::new();
+        let allow_days = self.agents().project_allow_secs / 86_400;
         let waiting: Vec<Value> = waiting
             .into_iter()
             .map(|mut w| {
@@ -146,6 +147,7 @@ impl Engine {
                     &input,
                     allowed
                 ));
+                w["allow_days"] = json!(allow_days);
                 if let Some(o) = w.as_object_mut() {
                     o.remove("input");
                 }
@@ -423,6 +425,7 @@ impl Engine {
         } else {
             self.allowed_now(task_id)
         };
+        let days = self.agents().project_allow_secs / 86_400;
         for p in perms.iter_mut() {
             let input = p["input"]
                 .as_str()
@@ -434,6 +437,8 @@ impl Engine {
                 &allowed
             ));
             p["input"] = input;
+            // How many days "always allow" for the project holds (`rules.project_allow_days`), 0 for until taken back.
+            p["allow_days"] = json!(days);
         }
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);

@@ -1100,7 +1100,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
-                 flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
+                 step_ts, flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
                 params![project_id],
             )
         })?;
@@ -1130,7 +1130,8 @@ impl Engine {
             .into_iter()
             .map(|s| {
                 json!({"id": s["id"], "name": s["name"], "category": s["category"], "final": s["final"],
-                    "manual": s["manual"], "agent": s["agent"], "about": s["about"], "next_move": s["next_move"], "tasks": []})
+                    "manual": s["manual"], "agent": s["agent"], "about": s["about"], "next_move": s["next_move"],
+                    "stall_after": s["stall_after"], "on_stall": s["on_stall"], "tasks": []})
             })
             .collect();
         let mut strays = Vec::new();
@@ -1145,6 +1146,10 @@ impl Engine {
             let mut card = t.clone();
             card["visits"] = visits_of(t);
             card["current"] = json!(t["workflow_sha"] == sha.as_str());
+            // Since when it is in its step: a task from before the column was kept counts from when it was made.
+            if t["step_ts"].as_i64().unwrap_or(0) <= 0 {
+                card["step_ts"] = t["created_ts"].clone();
+            }
             // Whether it waits for the person and why, the words offered, and what the workflow does on it now.
             card["status"] = self.flow_status(t);
             // The card names the item's own agent; the one a step put on it is `agent_on`.
