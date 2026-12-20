@@ -13,6 +13,7 @@ import { CopyText } from "@/components/app/copy";
 import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
+import { LeadOverview } from "../pages/Project";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
 // allow" since.
@@ -61,7 +62,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
       <div className="phone-only details-head"><b>Details</b><span className="grow" /><button id="details-close" className="link" type="button" onClick={onClose}>Close</button></div>
       <KV id="d-facts" className="kv" pairs={[
         ["State", pill],
-        ["Project", chat ? CHAT_WORDS : project.name],
+        // A coordinator's conversation is a quick chat of its own, about one project: that project is named.
+        ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
         // The goal it counts toward, as it was when the task was put in it.
         !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
         !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
@@ -89,6 +91,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
         !chat && ["check", !project.check_command ? "none set (the project's settings)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />
+      {task.lead_of ? <><h4 className="sec">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></> : null}
       {chat ? null : <Links taskId={task.id} st={st} />}
       {chat ? null : <Requests task={task} st={st} />}
       <h4 className="sec">Shared folders</h4>

@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-20-project-page",
+    "date": "2026-12-20",
+    "title": "Each project has a page of its own",
+    "body": "Click a project's name in the side column. Its page has a box that starts a task (or tells its coordinator), every task grouped by where it stands, what waits on you first, and beside them its coordinator, instructions, shared folders and check.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-19-archive-tasks",
     "date": "2026-12-19",
     "title": "Archive a task",

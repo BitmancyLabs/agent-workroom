@@ -404,8 +404,8 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 // Each setting a project can have, with its own value, or the one every project has and a way back to it.
 let projectQueued: any = null;
 const projectFns = new Set<() => void>();
-// `section`: the part to bring into view and focus (`check`), else the dialog's Done.
-export async function openProjectSettings(id: number, section?: "check") {
+// `section`: the part to bring into view and focus (its first box), else the dialog's Done.
+export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares") {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
     for (const fn of projectFns) fn();
@@ -415,7 +415,7 @@ export async function openProjectSettings(id: number, section?: "check") {
     const place = () => {
       const part = section ? byId(`ps-${section}`) : byId("ps-close");
       if (!part && tries++ < 30) { requestAnimationFrame(place); return; }
-      if (section && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("input")?.focus(); }
+      if (section && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
       else part?.focus();
     };
     setTimeout(place);
