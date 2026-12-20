@@ -34,7 +34,11 @@ export type Block =
   | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
-  | { t: "afterAgain"; key: string; text: string; task: number; done: boolean };
+  | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
+  // How the project's own step after Finish ended, in plain words: what it did (a pull request it opened), why it
+  // stopped, what to do, and where it is set. What it printed folds below. One that did not end well offers to run it
+  // again (until a run after it started).
+  | { t: "afterEnd"; key: string; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; ok: boolean; done: boolean };
 
 // `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
 // decisions: a task that has them still shows them, each as one line. Nothing makes them now.
@@ -275,8 +279,12 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
       } else if (k === "note" && d.after_finish) {
         // The project's command after Finish: its start and how it ended are each a line of their own, never folded.
         // One that failed offers to run it again; a later start offers it no more.
-        if (d.after_finish === "started") for (const b of blocks) if (b.t === "afterAgain") b.done = true;
-        if ((d.after_finish === "failed" || d.after_finish === "unknown") && where?.task) {
+        if (d.after_finish === "started") for (const b of blocks) if (b.t === "afterAgain" || b.t === "afterEnd") b.done = true;
+        if (d.after_finish !== "started" && typeof d.summary === "string" && where?.task) {
+          alone({ t: "afterEnd", key: `e${e.id}`, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
+            pulls: Array.isArray(d.pulls) ? d.pulls.map(String) : [], project: Number(d.project ?? where.project ?? 0), task: where.task,
+            ok: d.after_finish === "done", done: false });
+        } else if ((d.after_finish === "failed" || d.after_finish === "unknown") && where?.task) {
           alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task: where.task, done: false });
         } else {
           alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });

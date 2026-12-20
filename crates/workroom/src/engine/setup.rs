@@ -1,0 +1,581 @@
+//! A project's setup: one command of the person's (`npm ci`, `make deps`, `uv sync --offline`) that Workroom runs on a
+//! task's work copy before its agent starts, whenever the agent is given a new sandbox: the task's first turn, and any
+//! turn after the sandbox was made anew (a restart, a change of settings). What it installs is there when the agent
+//! starts, so an agent need not ask for packages it cannot download, and the check carries them in like anything an
+//! agent installed (`check_carry`).
+//!
+//! - **Set by the person only**, in the project's settings (`POST /api/projects/N/setup`), and written to the record
+//!   (`project.task_setup`). An agent cannot reach the page's API, and no workflow action sets it.
+//! - **Run in a sandbox of its own, as the check is**: the work copy's files, the project's tool folders and read-only
+//!   folders (`agent.tools`, `agent.extra_ro`: a package cache there is how an install works with no network), no
+//!   network, no sign-in, no git metadata. It is never run in the agent's own sandbox, which may show a sign-in and has
+//!   the agent's network. What it runs is the work as it is: a Makefile an agent changed is run as changed, as the
+//!   check runs it.
+//! - **Brought back into the work copy** before the agent starts: what it wrote is the agent's to see, as if it had
+//!   run it. Ignored files (installed packages) stay out of every commit; anything else it writes shows in the task's
+//!   changes.
+//! - **Not a gate**: a setup that fails is said in the conversation and the record with the end of what it printed,
+//!   and the agent starts without it. It runs again before the next turn, until it ends with 0.
+//! - It runs in a folder of its own, so a tool that writes the folder's path into what it installs (a Python virtual
+//!   environment) makes a copy that does not run in the agent's folder: install those with a path of their own.
+
+use std::time::Instant;
+
+use super::check::{offline_hint, tail, Fenced, FencedEnd};
+use super::*;
+
+/// The longest command taken.
+pub(super) const MAX_SETUP: usize = 2000;
+/// The longest a setup may run before Workroom ends it.
+const SETUP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How much of the end of what it printed is read.
+const MAX_SETUP_OUTPUT: usize = 16 * 1024;
+/// How much of that the conversation and the record keep.
+const KEPT: usize = 4000;
+
+/// How a setup ended: whether it ended with 0, its code when it had one, and why not in words.
+pub(super) struct SetupEnd {
+    pub ok: bool,
+    pub exit_code: Option<i32>,
+    pub why: String,
+    pub output: String,
+}
+
+/// A setup's end, from how its program ended behind the fence.
+fn setup_end(ran: Fenced) -> SetupEnd {
+    let output = ran.output;
+    let (ok, exit_code, why) = match ran.end {
+        FencedEnd::NotStarted(why) => (false, None, why),
+        FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
+        FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
+        FencedEnd::TimedOut => (
+            false,
+            None,
+            format!(
+                "it ran longer than {} minutes and was ended",
+                SETUP_TIMEOUT.as_secs() / 60
+            ),
+        ),
+        FencedEnd::Ended(Outcome::Program(0) | Outcome::Unrecorded(0)) => {
+            (true, Some(0), String::new())
+        }
+        FencedEnd::Ended(Outcome::Program(code) | Outcome::Unrecorded(code)) => (
+            false,
+            Some(code),
+            format!(
+                "it ended with {code}{}",
+                offline_hint(&output).unwrap_or_default()
+            ),
+        ),
+        FencedEnd::Ended(Outcome::Fence(why)) => (false, None, format!("the sandbox: {why}")),
+        FencedEnd::Ended(Outcome::Killed(signal)) => {
+            (false, None, format!("it was ended by signal {signal}"))
+        }
+    };
+    SetupEnd {
+        ok,
+        exit_code,
+        why,
+        output,
+    }
+}
+
+/// The command as the person wrote it, checked: one shell command of at most [`MAX_SETUP`] bytes. Empty is none.
+pub(super) fn setup_command(body: &Value) -> Result<String, String> {
+    let command = body["command"]
+        .as_str()
+        .ok_or("send {\"command\": \"...\"}; an empty command means none")?
+        .trim()
+        .to_string();
+    if command.len() > MAX_SETUP || command.contains('\0') {
+        return Err(format!(
+            "a setup is one shell command of at most {MAX_SETUP} bytes"
+        ));
+    }
+    Ok(command)
+}
+
+/// Told the agent after [`work_note`] when the setup of its sandbox did not end with 0 this turn.
+pub(super) const SETUP_FAILED_NOTE: &str = "\n- This time the setup did not end with 0, so what it installs may be missing or \
+half made in your work copy. If your work needs it, tell the person what failed instead of working around it.";
+
+/// What a take-back says of a link it left out.
+const LINK_LEFT_OUT: &str = "a link: links are not taken back";
+/// The most links kept from one setup.
+const MAX_LINKS: usize = 200_000;
+
+/// Where the link at `rel` (a path below the top of a copy) with the text `target` leads, as a path below the same top:
+/// `None` when its text is absolute or climbs above the top. Read as text: nothing on the way is looked at.
+fn link_inside(rel: &str, target: &Path) -> Option<()> {
+    if target.is_absolute() || target.as_os_str().is_empty() {
+        return None;
+    }
+    let mut depth: usize = rel.split('/').count().checked_sub(1)?;
+    for part in target.components() {
+        match part {
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => depth = depth.checked_sub(1)?,
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// Make again in `to` (the agent's work copy) the links the setup made in `from` (its own copy, which nothing runs in
+/// now) that the take-back left out, each one only when it leads inside the copy, its name is free in `to` and every
+/// folder on the way there is a folder (no link followed). Workroom's own places at the top (`.git`, `.workroom`) get
+/// none. Says how many it made.
+fn keep_links(from: &Path, to: &Path, left_out: &[(String, String)]) -> usize {
+    let mut made = 0;
+    for (rel, _) in left_out.iter().filter(|(_, why)| why == LINK_LEFT_OUT) {
+        if made >= MAX_LINKS {
+            break;
+        }
+        let first = rel.split('/').next().unwrap_or("");
+        if first.starts_with(".git") || first == ".workroom" {
+            continue;
+        }
+        let Ok(target) = std::fs::read_link(from.join(rel)) else {
+            continue;
+        };
+        if link_inside(rel, &target).is_none() {
+            continue;
+        }
+        let parts: Vec<&str> = rel.split('/').collect();
+        let (name, folders) = parts.split_last().expect("a path has a last part");
+        let mut dir =
+            match fence::sys::open_dir_no_links(to).and_then(|p| fence::sys::open_pinned_dir(&p)) {
+                Ok(d) => d,
+                Err(_) => return made,
+            };
+        let mut reached = true;
+        for folder in folders {
+            let next = fence::sys::pin_at(&dir, std::ffi::OsStr::new(folder)).and_then(|pin| {
+                if fence::sys::meta_of(&pin)?.kind == fence::sys::Kind::Dir {
+                    fence::sys::open_pinned_dir(&pin)
+                } else {
+                    Err(std::io::Error::other("not a folder"))
+                }
+            });
+            match next {
+                Ok(d) => dir = d,
+                Err(_) => {
+                    reached = false;
+                    break;
+                }
+            }
+        }
+        let name = std::ffi::OsStr::new(name);
+        if reached
+            && matches!(fence::sys::meta_at(&dir, name), Ok(None))
+            && fence::sys::symlink_at(target.as_os_str(), &dir, name).is_ok()
+        {
+            made += 1;
+        }
+    }
+    made
+}
+
+impl Engine {
+    /// Set or clear a project's setup. An empty command means none.
+    pub fn set_task_setup(&self, project_id: i64, body: &Value) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"].as_str() == Some(chats::CHATS) {
+            return Err(no(409, "a quick chat has no work copy to set up"));
+        }
+        let command = setup_command(body).map_err(|e| no(400, e))?;
+        if project["task_setup"].as_str() == Some(command.as_str()) {
+            return Ok(project);
+        }
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE projects SET task_setup = ?1 WHERE id = ?2",
+                params![command, project_id],
+            )
+        })?;
+        self.rec(
+            "person",
+            "project.task_setup",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "command": command}),
+        )
+        .map_err(|e| {
+            no(
+                500,
+                format!("the change could not be written to the record: {e}"),
+            )
+        })?;
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        self.row("projects", project_id)
+    }
+
+    /// Before the agent's program starts in a sandbox that has not been set up yet: run the project's setup on its
+    /// work copy, when the project has one. On the turn's own thread, so the turn shows as running meanwhile and a
+    /// stop asked for ends the setup too.
+    pub(super) fn set_up_sandbox(&self, live: &Live, ctx: &TurnCtx) {
+        let project = self
+            .row("tasks", ctx.task_id)
+            .ok()
+            .and_then(|t| t["project_id"].as_i64())
+            .and_then(|p| self.row("projects", p).ok());
+        let Some(project) = project else {
+            return;
+        };
+        let command = project["task_setup"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if command.is_empty() {
+            live.set_up.store(true, Ordering::SeqCst);
+            return;
+        }
+        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let work = lock(&live.fence).work_copy().to_path_buf();
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "note",
+            json!({"text": format!("Running the project's setup before the agent starts, in a sandbox of its own with no network: {command}"),
+                "setup": "started"}),
+        );
+        let started = Instant::now();
+        let end = self.setup_in_sandbox(ctx.task_id, &agent, &work, &command, &live.stop_asked);
+        let ms = started.elapsed().as_millis() as i64;
+        let output = tail(&end.output, KEPT);
+        self.note(
+            ctx.task_id,
+            "workroom",
+            "task.setup",
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "command": command, "ok": end.ok,
+                "exit_code": end.exit_code, "duration_ms": ms, "why": clip(&end.why, 600), "output": output}),
+        );
+        let secs = format!("{:.1} s", ms as f64 / 1000.0);
+        if end.ok {
+            live.set_up.store(true, Ordering::SeqCst);
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": format!("The project's setup ended with 0 in {secs}; what it wrote is in the agent's work copy."),
+                    "setup": "passed", "output": output}),
+            );
+        } else {
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": format!("The project's setup did not end with 0 ({}), after {secs}. The agent starts without it, and it runs again before the next turn. What it printed last:\n{output}", end.why),
+                    "setup": "failed", "error": true, "output": output}),
+            );
+        }
+    }
+
+    /// Run `command` on the folder `work` (the agent's work copy, which nothing runs in now) in a sandbox made for
+    /// this one run, and bring what it changed back into `work`. The sandbox is the check's: the project's tool
+    /// folders and read-only folders, no login folder, no sign-in and no network.
+    fn setup_in_sandbox(
+        &self,
+        task_id: i64,
+        agent: &AgentEntry,
+        work: &Path,
+        command: &str,
+        stop: &AtomicBool,
+    ) -> SetupEnd {
+        let failed = |why: String| SetupEnd {
+            ok: false,
+            exit_code: None,
+            why,
+            output: String::new(),
+        };
+        let dir = self.home.join("setups").join(format!("t{task_id}"));
+        // What a run that Workroom's end cut off left behind goes first.
+        if let Ok(top) = fence::sys::open_dir_readable(&dir) {
+            let _ = fence::remove::empty_dir(&top);
+        }
+        if let Err(e) = crate::fsutil::private_dir(&dir) {
+            return failed(e);
+        }
+        let mut start = Start::new(Backend::Bwrap, "setup", &dir, &self.cfg.fence_bin);
+        if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
+            start.ro_binds.push((
+                entry::SYSTEM_LINKS.to_string(),
+                entry::SYSTEM_LINKS.to_string(),
+            ));
+        }
+        start.ro_binds.extend(agent.tool_binds());
+        start.ro_binds.extend(agent.extra_ro.iter().cloned());
+        if let Some(path) = agent.fenced_path() {
+            start.env.insert("PATH".into(), path);
+        }
+        if std::env::var_os("XDG_RUNTIME_DIR").is_some()
+            && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
+        {
+            start.scope = Some(Scope {
+                unit: None,
+                memory_max: "4G".to_string(),
+                tasks_max: 512,
+                extra_props: Vec::new(),
+            });
+        }
+        start.now = now();
+        let mut fence = match Session::start(start) {
+            Ok(f) => f,
+            Err(e) => return failed(format!("the sandbox could not be made: {e}")),
+        };
+        let argv: Vec<OsString> = ["/bin/sh", "-c", command]
+            .iter()
+            .map(OsString::from)
+            .collect();
+        let mut end = match fence.hand_in(work) {
+            Err(e) => failed(format!(
+                "the work copy could not be handed to the sandbox: {e}"
+            )),
+            Ok(_) => setup_end(self.run_in_fence(
+                &mut fence,
+                &argv,
+                SETUP_TIMEOUT,
+                MAX_SETUP_OUTPUT,
+                Some(stop),
+            )),
+        };
+        fence.stop();
+        // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
+        // agent's to see, as it would be had the agent run the command.
+        match fence.take_back() {
+            Err(e) => {
+                end.ok = false;
+                end.why =
+                    format!("what it wrote could not be brought back into the work copy: {e}");
+            }
+            // A take-back brings no link back (they are the agent's to make, never the host's), but an install is
+            // made of them (`node_modules/.bin`, pnpm's whole tree). Those that lead to a place inside the copy are
+            // made again in the agent's work copy, which only the agent's own sandbox reads.
+            Ok(receipt) => {
+                let kept = keep_links(fence.work_copy(), work, &receipt.report().left_out);
+                if kept > 0 {
+                    end.output.push_str(&format!(
+                        "\n[Workroom] {kept} links the setup made inside the work copy are kept there."
+                    ));
+                }
+            }
+        }
+        let _ = fence.discard();
+        let _ = std::fs::remove_dir(&dir);
+        end
+    }
+}
+
+/// What an agent is told of the project's own steps around its work, from the project's row: the setup that ran before
+/// it started, the check run on its commits, and what Finish does. Without it an agent that cannot push, open a pull
+/// request or run a test that needs what its sandbox lacks stops to ask how to finish, when the person's Finish (or
+/// the check) does that part. `None` when the project has none of them and no base branch to say.
+pub(super) fn work_note(project: &Value) -> Option<String> {
+    let word = |k: &str| project[k].as_str().unwrap_or("").trim().to_string();
+    let (setup, check, prepare, after) = (
+        word("task_setup"),
+        word("check_command"),
+        word("check_prepare"),
+        word("after_finish"),
+    );
+    let base = word("base_branch");
+    let base = if base.is_empty() {
+        "the project's base branch".to_string()
+    } else {
+        base
+    };
+    let mut lines = Vec::new();
+    if !setup.is_empty() {
+        lines.push(format!(
+            "- Before your first turn in a new sandbox, Workroom runs the project's setup on your work copy, with no \
+             network: `{setup}`. What it installs (ignored folders such as installed packages) is in your work copy."
+        ));
+    }
+    if !check.is_empty() {
+        let first = if prepare.is_empty() {
+            String::new()
+        } else {
+            format!(" after `{prepare}`")
+        };
+        lines.push(format!(
+            "- After a turn that commits work, Workroom runs the project's check on the commit, in a sandbox of its \
+             own with no network, and shows the person the result: `{check}`{first}."
+        ));
+    }
+    lines.push(match after.is_empty() {
+        false => format!(
+            "- When the person presses Finish, Workroom merges the task into {base} and then runs `{after}` in the \
+             project folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, \
+             a pull request, its own checks, a deploy). You do not push or open pull requests yourself. A check your \
+             sandbox cannot run is left to that step: say which ones you did not run, and why, then end your turn."
+        ),
+        true => format!(
+            "- The person delivers the work: Finish merges it into {base}, and the task's page has Push branch and \
+             Open draft PR. You do not push or open pull requests yourself. A check your sandbox cannot run is left to \
+             them: say which ones you did not run, and why, then end your turn."
+        ),
+    });
+    Some(format!(
+        "\n\nHow this project's work gets done around your turns:\n{}",
+        lines.join("\n")
+    ))
+}
+
+impl Engine {
+    /// The project's [`work_note`] for a turn of a task with a worktree; none for a quick chat.
+    pub(in crate::engine) fn work_note_for(&self, ctx: &TurnCtx) -> Option<String> {
+        let task = self.task(ctx.task_id).ok()?;
+        let project = self.row("projects", task.project_id).ok()?;
+        if project["kind"].as_str() == Some(chats::CHATS) {
+            return None;
+        }
+        let mut note = work_note(&project)?;
+        // The setup of this turn's sandbox did not end with 0: what it installs may be missing or half there.
+        let unset = lock(&self.live)
+            .get(&ctx.sid)
+            .is_some_and(|live| !live.set_up.load(Ordering::SeqCst));
+        if unset
+            && !project["task_setup"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+        {
+            note.push_str(SETUP_FAILED_NOTE);
+        }
+        Some(note)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setup_is_one_shell_command_of_a_bounded_length() {
+        assert_eq!(
+            setup_command(&json!({"command": "  npm ci --offline \n"})).unwrap(),
+            "npm ci --offline"
+        );
+        assert_eq!(setup_command(&json!({"command": ""})).unwrap(), "");
+        assert!(setup_command(&json!({})).unwrap_err().contains("send {"));
+        assert!(setup_command(&json!({"command": 3})).is_err());
+        assert!(setup_command(&json!({"command": "a\0b"}))
+            .unwrap_err()
+            .contains("at most"));
+        let long = "x".repeat(MAX_SETUP + 1);
+        assert!(setup_command(&json!({"command": long}))
+            .unwrap_err()
+            .contains("at most"));
+    }
+
+    #[test]
+    fn only_a_link_that_stays_inside_the_copy_is_kept() {
+        let inside = |rel: &str, t: &str| link_inside(rel, Path::new(t)).is_some();
+        assert!(inside("node_modules/.bin/vite", "../vite/bin/vite.js"));
+        assert!(inside("node_modules/x", ".pnpm/x@1/node_modules/x"));
+        assert!(inside("a/b/c", "../../d"));
+        assert!(!inside("a/b/c", "../../../d"), "one step above the top");
+        assert!(!inside("top", "../x"));
+        assert!(!inside("a/l", "/etc/hostname"));
+        assert!(!inside("a/l", ""));
+    }
+
+    #[test]
+    fn a_link_is_made_again_only_inside_the_agents_copy_and_never_through_a_link() {
+        let t = testdir::TestDir::new("wr-setup", "links");
+        let (from, to, away) = (
+            t.path().join("from"),
+            t.path().join("to"),
+            t.path().join("away"),
+        );
+        for d in [
+            &from.join("nm/.bin"),
+            &from.join("nm/vite"),
+            &to.join("nm/.bin"),
+            &to.join("nm/vite"),
+            &away,
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink("../vite/v.js", from.join("nm/.bin/vite")).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", from.join("nm/.bin/out")).unwrap();
+        std::fs::create_dir_all(from.join("lnk")).unwrap();
+        std::os::unix::fs::symlink("x", from.join("lnk/l")).unwrap();
+        std::os::unix::fs::symlink("vite", from.join(".gitx")).unwrap();
+        // In the agent's copy a folder on the way is a link elsewhere: nothing is made through it.
+        std::os::unix::fs::symlink(&away, to.join("lnk")).unwrap();
+        let left: Vec<(String, String)> = [
+            "nm/.bin/vite",
+            "nm/.bin/out",
+            "lnk/l",
+            ".gitx",
+            "nm/vite/missing",
+        ]
+        .iter()
+        .map(|r| (r.to_string(), LINK_LEFT_OUT.to_string()))
+        .collect();
+        assert_eq!(keep_links(&from, &to, &left), 1);
+        assert_eq!(
+            std::fs::read_link(to.join("nm/.bin/vite")).unwrap(),
+            Path::new("../vite/v.js")
+        );
+        assert!(std::fs::symlink_metadata(to.join("nm/.bin/out")).is_err());
+        assert!(
+            std::fs::read_dir(&away).unwrap().next().is_none(),
+            "nothing made through a link"
+        );
+        assert!(std::fs::symlink_metadata(to.join(".gitx")).is_err());
+        // Made once: a name already there is left as it is.
+        assert_eq!(keep_links(&from, &to, &left), 0);
+    }
+
+    #[test]
+    fn the_agent_is_told_what_runs_around_its_turns_and_that_finish_delivers() {
+        let none = work_note(&json!({"base_branch": "main"})).unwrap();
+        assert!(none.contains("Finish merges it into main") && none.contains("Open draft PR"));
+        assert!(!none.contains("setup") && !none.contains("check on the commit"));
+        let all = work_note(&json!({"base_branch": "main", "task_setup": "make web-deps",
+            "check_command": "make test", "check_prepare": "make build", "after_finish": "ship-it"}))
+        .unwrap();
+        for said in [
+            "`make web-deps`",
+            "`make test` after `make build`",
+            "merges the task into main and then runs `ship-it`",
+            "You do not push",
+            "say which ones you did not run",
+        ] {
+            assert!(all.contains(said), "{said:?} in {all}");
+        }
+    }
+
+    #[test]
+    fn only_an_end_with_0_is_a_setup_that_went_well() {
+        let ran = |end| {
+            Fenced {
+            end,
+            output: "npm ERR! request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN".into(),
+        }
+        };
+        assert!(setup_end(ran(FencedEnd::Ended(Outcome::Program(0)))).ok);
+        assert!(setup_end(ran(FencedEnd::Ended(Outcome::Unrecorded(0)))).ok);
+        let failed = setup_end(ran(FencedEnd::Ended(Outcome::Program(1))));
+        assert!(!failed.ok && failed.exit_code == Some(1));
+        assert!(
+            failed.why.contains("network"),
+            "an install that wanted the network says so: {}",
+            failed.why
+        );
+        for end in [
+            FencedEnd::TimedOut,
+            FencedEnd::Stopped,
+            FencedEnd::Unread,
+            FencedEnd::NotStarted("no".into()),
+            FencedEnd::Ended(Outcome::Killed(9)),
+        ] {
+            assert!(!setup_end(ran(end)).ok);
+        }
+    }
+}

@@ -22,6 +22,11 @@ impl Engine {
         let mut sent = 0;
         for listed in rows {
             let id = listed["id"].as_i64().unwrap_or(0);
+            // One about the next sandbox (a folder just shared) waits for this turn to end: this sandbox lacks it. So do
+            // those after it, which go in their order, after it.
+            if composer::Extra::stored_in(&listed).after_turn {
+                break;
+            }
             // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
             // it is when it leaves the line.
             let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {
@@ -88,6 +93,10 @@ impl Engine {
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
+        // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
+        if !live.set_up.load(Ordering::SeqCst) {
+            self.set_up_sandbox(live, ctx);
+        }
         // The project's agent: a project can run another program than the rest.
         let agent = match self.task_agent(ctx.task_id) {
             Ok(agent) => agent,
@@ -179,8 +188,18 @@ impl Engine {
         if let Some(text) = self.shares_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.work_note_for(ctx) {
+            system.push_str(&text);
+        }
         system.push_str(&self.project_notes(ctx));
         add(&["--append-system-prompt", &system]);
+        // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
+        // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
+        // of them. Nothing there can be written: the binds are read-only. `--add-dir` takes every word up to the next
+        // flag, so a flag follows it.
+        if self.has_shares(ctx) {
+            add(&["--add-dir", super::super::shares::SHARE_ROOT]);
+        }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);

@@ -45,6 +45,8 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "settings.project.unset": (d) => `set ${settingNoun(d.key)} in ${folderName(d.project)} back to every project's`,
   "named_agent.add": (d) => `added the agent ${d.name ?? d.id ?? ""}`, "named_agent.change": (d) => `changed the agent ${d.name ?? d.id ?? ""}`,
   "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
+  "project.task_setup": (d) => (d.command ? `set the setup before an agent starts to ${d.command}` : "took the setup before an agent starts away"),
+  "task.setup": (d) => `ran the project's setup${d.ok ? "" : ", which did not end with 0"}: ${d.command ?? ""}`,
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
   "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),

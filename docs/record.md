@@ -36,6 +36,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
+| `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
 | `project.check_when` | set when the check runs to {when} | Workroom |
@@ -82,6 +83,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.merge` | finished into {into} | Workroom |
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |
+| `task.setup` | ran the project's setup before the agent started: {command} | Workroom |
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |
