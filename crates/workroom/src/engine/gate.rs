@@ -3,7 +3,8 @@
 //! reader, and from there everything is the same code: the checks, in one order, and what is written down.
 //!
 //! The checks, in order, each before the next ([`decide`]):
-//! 1. a request that names the agent's sign-in is refused, whatever the rules say;
+//! 1. a request that names the agent's sign-in is refused, whatever the rules say: a file tool's by the paths it
+//!    reads or changes, everything else by its whole text ([`Looked`]);
 //! 2. the task's agent is read from the settings as they are now; when that fails nothing is allowed;
 //! 3. in plan mode a request to change a file is refused, until the person approved the plan in this turn;
 //! 4. in a turn that may only read the work, a change or a command that does more than read is refused;
@@ -28,9 +29,8 @@ pub(super) struct Asked {
     pub tool: String,
     /// What the rules read: the command, the path.
     pub input: Value,
-    /// Everything the request names, looked through for the sign-in: the input, and for an ACP agent its whole tool
-    /// call (its title and the places it names).
-    pub names: Value,
+    /// What the request is looked at for the sign-in ([`Looked`]).
+    pub names: Looked,
     /// What it asks, in a line, for the record and the notice.
     pub what: String,
     /// The tool call it is for, as the conversation shows it: the page puts the answer on that step.
@@ -49,6 +49,154 @@ pub(super) struct Asked {
     pub pending: Pending,
 }
 
+/// What a request is looked at for the agent's sign-in. A file tool's request (Claude Code's `Read`, `Write`, `Edit`,
+/// `MultiEdit` and `NotebookEdit`; an ACP agent's `read`, `edit`, `delete` and `move`) by the paths it reads or
+/// changes and its title, never by the text it would write: an edit of a file that only mentions a sign-in's name is
+/// not a request for the sign-in. Everything else (a command, a search, a fetch, a tool Workroom does not know, and a
+/// file tool whose paths cannot be found) by its whole text, as before.
+#[derive(Debug, Clone)]
+pub(super) enum Looked {
+    Text(Value),
+    Paths { paths: Vec<String>, title: String },
+}
+
+/// Claude Code's file tools whose input names the one file they read or change.
+const CLAUDE_FILE_TOOLS: [&str; 5] = ["Read", "Write", "Edit", "MultiEdit", "NotebookEdit"];
+/// The kinds of an ACP agent's tool call that read or change files at the places they name.
+const ACP_FILE_KINDS: [&str; 4] = ["read", "edit", "delete", "move"];
+
+impl Looked {
+    /// Claude Code's request: a file tool by its `file_path` or `notebook_path`, the rest by their whole input.
+    fn of_claude(tool: &str, input: &Value) -> Looked {
+        if CLAUDE_FILE_TOOLS.contains(&tool) {
+            let paths: Vec<String> = ["file_path", "notebook_path"]
+                .iter()
+                .filter_map(|k| input[*k].as_str().map(str::to_string))
+                .collect();
+            if !paths.is_empty() {
+                return Looked::Paths {
+                    paths,
+                    title: String::new(),
+                };
+            }
+        }
+        Looked::Text(input.clone())
+    }
+
+    /// An ACP agent's tool call: a file kind by the places it names (`locations`, a diff's `path`, and the path
+    /// fields of its input, whichever the program calls them: `rawInput`, or Antigravity CLI's `args`) and its
+    /// title; the rest by the whole call.
+    fn of_acp(call: &Value) -> Looked {
+        if call["kind"]
+            .as_str()
+            .is_some_and(|k| ACP_FILE_KINDS.contains(&k))
+        {
+            let mut paths = Vec::new();
+            for place in call["locations"].as_array().into_iter().flatten() {
+                if let Some(p) = place["path"].as_str() {
+                    paths.push(p.to_string());
+                }
+            }
+            for part in call["content"].as_array().into_iter().flatten() {
+                if let Some(p) = part["path"].as_str() {
+                    paths.push(p.to_string());
+                }
+            }
+            path_fields(&call["rawInput"], &mut paths);
+            path_fields(&call["args"], &mut paths);
+            if !paths.is_empty() {
+                return Looked::Paths {
+                    paths,
+                    title: call["title"].as_str().unwrap_or("").to_string(),
+                };
+            }
+        }
+        Looked::Text(call.clone())
+    }
+
+    /// Why the request is refused for the agent's sign-in, if it is. `work` is the work copy, which a path that is
+    /// not a full path starts from.
+    pub fn sign_in_refusal(&self, work: Option<&std::path::Path>) -> Option<String> {
+        const NAMED: &str =
+            "This request names the agent's sign-in file. Tools do not read, copy or change it.";
+        match self {
+            Looked::Text(text) => names_sign_in(text).then(|| NAMED.to_string()),
+            Looked::Paths { paths, title } => {
+                if agent::guards::text_names_sign_in(title) {
+                    return Some(NAMED.to_string());
+                }
+                for path in paths {
+                    match agent::guards::path_names_sign_in(path, work) {
+                        Ok(false) => {}
+                        Ok(true) => return Some(NAMED.to_string()),
+                        Err(why) => {
+                            return Some(format!(
+                                "Workroom could not tell where the path {} leads ({why}), so the request is refused: \
+                                 a file tool may use only a path the sign-in check can follow.",
+                                clip(path, 300)
+                            ))
+                        }
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+/// The values of the fields of `input` (at any depth) whose names say they hold a path, whatever their letter case
+/// and `_` or `-`: `path`, `file_path`, Antigravity CLI's `Path`, a move's `source` and `destination`, and the like.
+/// A field such as `Target` or `content` holds text to write or find, not a path, and is not read.
+fn path_fields(input: &Value, out: &mut Vec<String>) {
+    const PATH_KEYS: [&str; 22] = [
+        "path",
+        "paths",
+        "filepath",
+        "filepaths",
+        "file",
+        "files",
+        "filename",
+        "notebookpath",
+        "targetfile",
+        "abspath",
+        "absolutepath",
+        "dirpath",
+        "directorypath",
+        "directory",
+        "source",
+        "destination",
+        "sourcepath",
+        "destinationpath",
+        "oldpath",
+        "newpath",
+        "from",
+        "to",
+    ];
+    match input {
+        Value::Object(map) => {
+            for (key, value) in map {
+                let key: String = key
+                    .chars()
+                    .filter(|c| !matches!(c, '_' | '-'))
+                    .flat_map(char::to_lowercase)
+                    .collect();
+                if PATH_KEYS.contains(&key.as_str()) || key == "uri" {
+                    match value {
+                        Value::String(p) => out.push(p.clone()),
+                        Value::Array(list) => {
+                            out.extend(list.iter().filter_map(|v| v.as_str().map(str::to_string)))
+                        }
+                        _ => {}
+                    }
+                }
+                path_fields(value, out);
+            }
+        }
+        Value::Array(list) => list.iter().for_each(|v| path_fields(v, out)),
+        _ => {}
+    }
+}
+
 /// What the gate decided before the person: allowed or refused with why, or asked of the person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Gate {
@@ -65,15 +213,14 @@ pub(super) struct Standing<'a> {
     pub mode: &'a str,
     pub plan_approved: bool,
     pub read_only: bool,
+    /// The work copy, where a path that is not a full path starts.
+    pub work: Option<&'a std::path::Path>,
 }
 
 /// The checks of the top, in their order, on what they need and nothing else: the same for both protocols.
 pub(super) fn decide(asked: &Asked, now: &Standing) -> Gate {
-    if names_sign_in(&asked.names) {
-        return Gate::Deny(
-            "This request names the agent's sign-in file. Tools do not read, copy or change it."
-                .into(),
-        );
+    if let Some(why) = asked.names.sign_in_refusal(now.work) {
+        return Gate::Deny(why);
     }
     let rules = match &now.rules {
         Ok(rules) => rules,
@@ -122,6 +269,9 @@ impl Engine {
         let tool = asked.tool.clone();
         let auto = |allowed: bool, why: &str| {
             answer(allowed, why);
+            if !allowed && tool.starts_with("acp:") {
+                lock(&live.refused).push((asked.what.clone(), why.to_string()));
+            }
             let decision = if allowed { "allow" } else { "deny" };
             self.emit(
                 task_id,
@@ -141,8 +291,9 @@ impl Engine {
         // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
         // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
         let grants = self.grants(task_id);
+        let work = lock(&live.fence).work_copy().to_path_buf();
         let standing = Standing {
-            rules: if names_sign_in(&asked.names) {
+            rules: if asked.names.sign_in_refusal(Some(&work)).is_some() {
                 Ok(ctx.rules.clone())
             } else {
                 self.task_agent(task_id)
@@ -153,6 +304,7 @@ impl Engine {
             mode: ctx.mode,
             plan_approved: live.plan_approved.load(Ordering::SeqCst),
             read_only: ctx.read_only,
+            work: Some(&work),
         };
         match decide(&asked, &standing) {
             Gate::Allow(why) => auto(true, &why),
@@ -239,7 +391,7 @@ pub(super) fn asked_of_claude(request_id: &str, req: &Value) -> Asked {
     let input = req["input"].clone();
     Asked {
         what: summarize(&tool, &input),
-        names: input.clone(),
+        names: Looked::of_claude(&tool, &input),
         call: req["tool_use_id"].clone(),
         description: req["description"].clone(),
         question: tool == rules::QUESTION_TOOL,
@@ -272,7 +424,7 @@ pub(super) fn asked_of_acp(id: &Value, params: &Value) -> Asked {
     Asked {
         tool: rules::acp_tool(call["kind"].as_str()),
         input,
-        names: call.clone(),
+        names: Looked::of_acp(call),
         what: clip(&title, 300),
         call: call["toolCallId"].clone(),
         description: json!(title),
@@ -302,6 +454,7 @@ mod tests {
             mode,
             plan_approved: false,
             read_only,
+            work: None,
         }
     }
 
@@ -430,6 +583,129 @@ mod tests {
             ),
             Gate::Deny(_)
         ));
+    }
+
+    /// A request as Antigravity CLI sent one on Dec 20: an edit of a file of the work copy whose text to replace
+    /// mentions a sign-in's name. A file tool is looked at by its paths, so it goes to the rules like any edit; Claude
+    /// Code's edit and write with such text too. A command that names it is still refused by its whole text.
+    #[test]
+    fn an_edit_whose_text_mentions_a_sign_in_is_not_refused_for_it() {
+        let rules = agent::rules::Rules::default();
+        let now = standing("ask", false, Ok(rules));
+        let text = "the sign-in file, such as ~/.copilot/config.json, \
+                    ~/.gemini/antigravity-cli/antigravity-oauth-token or /run/workroom-login/credentials.json";
+        let table = "/w/s20/work/crates/workroom/src/settings/table.rs";
+        let agy = asked_of_acp(
+            &json!(3),
+            &json!({"toolCall": {"toolCallId": "call_1", "name": "edit_file", "kind": "edit",
+                "title": "File crates/workroom/src/settings/table.rs",
+                "locations": [{"path": table}],
+                "args": {"Path": table, "Target": text, "Replacement": "x"},
+                "rawInput": {"Path": table, "Target": text, "Replacement": "x"},
+                "content": [{"type": "diff", "path": table, "oldText": text, "newText": "x"}]}}),
+        );
+        let many = asked_of_acp(
+            &json!(4),
+            &json!({"toolCall": {"toolCallId": "call_2", "kind": "edit", "title": "File a.rs",
+                "args": {"Path": "/w/a.rs", "Edits": [{"Target": text, "Replacement": text}]}}}),
+        );
+        let (claude_edit, _) = both(
+            "Edit",
+            json!({"file_path": table, "old_string": text, "new_string": "x"}),
+            "edit",
+            json!({}),
+        );
+        let (claude_write, _) = both(
+            "Write",
+            json!({"file_path": "/w/docs/agents.md", "content": text}),
+            "edit",
+            json!({}),
+        );
+        for asked in [&agy, &many, &claude_edit, &claude_write] {
+            assert_eq!(decide(asked, &now), Gate::Ask, "{:?}", asked.names);
+        }
+        let command = both(
+            "Bash",
+            json!({"command": format!("echo '{text}'")}),
+            "execute",
+            json!({"CommandLine": format!("echo '{text}'")}),
+        );
+        for asked in [&command.0, &command.1] {
+            assert!(matches!(decide(asked, &now), Gate::Deny(why) if why.contains("sign-in")));
+        }
+    }
+
+    /// A file tool that names a sign-in by its path is still refused, however the path is written and wherever the
+    /// program puts it: its places, a diff, its input (`Path`, `file_path`, a move's `destination`), its title. A
+    /// file request whose paths cannot be found is looked at whole, and one whose path cannot be followed is refused.
+    #[test]
+    fn a_file_tool_at_a_sign_in_is_refused_however_it_names_it() {
+        let now = standing("ask", false, Ok(agent::rules::Rules::default()));
+        let refused = |asked: &Asked| match decide(asked, &now) {
+            Gate::Deny(why) => why,
+            other => panic!("{:?}: {other:?}", asked.names),
+        };
+        let acp = |call: Value| asked_of_acp(&json!(1), &json!({"toolCall": call}));
+        let agy_read = acp(json!({"kind": "read", "title": "File secrets",
+            "args": {"Path": "/w/home/.gemini/antigravity-cli/../antigravity-cli/antigravity-oauth-token"}}));
+        let doubled = acp(json!({"kind": "read", "title": "Read",
+            "locations": [{"path": "/w/home/.copilot//config.json"}]}));
+        let address = acp(json!({"kind": "read", "title": "Read",
+            "locations": [{"path": "file:///run/workroom%2Dlogin/credentials.json"}]}));
+        let diff = acp(json!({"kind": "edit", "title": "Edit",
+            "content": [{"type": "diff", "path": "/w/home/.copilot/./config.json", "newText": "{}"}]}));
+        let moved = acp(json!({"kind": "move", "title": "Move",
+            "rawInput": {"source": "/w/a.txt", "destination": "/w/home/.copilot/plugins/../config.json"}}));
+        let titled = acp(
+            json!({"kind": "delete", "title": "Delete .copilot/config.json",
+            "locations": [{"path": "/w/home/x"}]}),
+        );
+        let unread = acp(json!({"kind": "edit", "title": "Edit",
+            "rawInput": {"what": "/run/workroom-login/credentials.json"}}));
+        let claude = asked_of_claude(
+            "r",
+            &json!({"tool_name": "Read",
+            "input": {"file_path": "/x/login/s1/./.credentials.json"}}),
+        );
+        for asked in [
+            &agy_read, &doubled, &address, &diff, &moved, &titled, &unread, &claude,
+        ] {
+            assert!(refused(asked).contains("sign-in file"), "{:?}", asked.names);
+        }
+        let through_proc = acp(json!({"kind": "read", "title": "Read",
+            "locations": [{"path": "/proc/self/root/etc/hostname"}]}));
+        assert!(refused(&through_proc).contains("could not tell where the path"));
+    }
+
+    /// A link the agent made in its work copy to the sign-in is followed: a file tool given the link's name, from the
+    /// work copy or by its full path, is refused, and the file beside it is not.
+    #[test]
+    fn a_link_in_the_work_copy_to_the_sign_in_is_followed() {
+        let work = testdir::TestDir::new("gate", "link");
+        std::os::unix::fs::symlink(
+            "/run/workroom-login/credentials.json",
+            work.join("notes.txt"),
+        )
+        .unwrap();
+        std::fs::write(work.join("plain.txt"), "x").unwrap();
+        let mut now = standing("ask", false, Ok(agent::rules::Rules::default()));
+        now.work = Some(work.path());
+        let read = |path: String| {
+            asked_of_acp(
+                &json!(1),
+                &json!({"toolCall": {"kind": "read", "title": "File", "args": {"Path": path}}}),
+            )
+        };
+        let full = work.join("notes.txt").to_string_lossy().into_owned();
+        for path in ["notes.txt".to_string(), "./notes.txt".to_string(), full] {
+            assert!(
+                matches!(decide(&read(path.clone()), &now), Gate::Deny(why) if why.contains("sign-in")),
+                "{path}"
+            );
+        }
+        assert!(
+            !matches!(decide(&read("plain.txt".into()), &now), Gate::Deny(why) if why.contains("sign-in"))
+        );
     }
 
     /// Accept-edits: an ACP agent's edit the rules would ask about is allowed here, as Claude Code's own mode allows

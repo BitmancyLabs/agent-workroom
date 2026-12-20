@@ -7,16 +7,21 @@ request and a question, send a follow-up, read the diff, merge; two tasks at onc
 stop; kill the program and start it again; resume. After each part it reads what is on disk (the project folder, the
 worktrees, the processes, the record) and not only what the API says.
 
-usage: flow.py WORKROOM [--keep] [--jobs N] [--only PART|walk]     exit 0 = every check held; the last line is the count
+usage: flow.py WORKROOM [--keep] [--jobs N] [--shard K/N] [--only PART|walk]   exit 0 = every check held; last line: count
        --jobs N runs the later parts N - 1 at a time beside the first walk, each in a process and a Workroom of its own.
+       --shard K/N runs share K of N of the later parts (tests/durations.json splits them by time), and the first walk
+       only in share 1, so N machines together run every check once. A share without the walk runs N parts at a time.
        `workroom-fence` must lie beside WORKROOM.
 """
-import os, pathlib, shutil, signal, subprocess, sys, tempfile, time
+import json, os, pathlib, shutil, signal, subprocess, sys, tempfile, time
 
 # Each part is a file of its own beside this one (flow_PART.py, the first walk in flow_walk.py); what they share,
 # the check count with it, is in flowlib.py. The folder of this file is where they are found, also under `python3 -P`.
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(1, str(HERE.parents[2] / "scripts"))
 import flowlib
+from side_by_side import UNLISTED, parse_shard, split
 from flowlib import failed, new_repo, processes_of, report, Workroom, WORKROOM
 from flow_walk import flow
 from flow_adding import adding
@@ -89,10 +94,17 @@ def main():
             return report(base)
         jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
         parts = [] if only else LATER
-        beside = in_parallel(parts, jobs - 1) if jobs > 1 else None
-        h.start()
-        flow(h, home, repo)
-        adding(h, base, home, repo)
+        walk = True
+        if "--shard" in sys.argv and not only:
+            k, n = parse_shard(sys.argv[sys.argv.index("--shard") + 1])
+            parts, walk = split(parts, seconds, n)[k - 1], k == 1
+            print(f"flow: share {k} of {n}: {'the first walk and ' if walk else ''}{len(parts)} of {len(LATER)} later parts")
+        slots = jobs - 1 if walk else jobs
+        beside = in_parallel(parts, slots) if jobs > 1 else None
+        if walk:
+            h.start()
+            flow(h, home, repo)
+            adding(h, base, home, repo)
         if beside is not None:
             for part in beside:
                 part.result()
@@ -120,8 +132,12 @@ LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading",
          "shares", "instructions", "leads", "memory", "project_controls", "project_files", "stall"]
-# The slowest parts, started first when they run side by side.
-SLOWEST = ["harder", "step_options", "messages", "intake"]
+# How long each part took in CI, so the slowest start first and the shares of --shard take about the same time.
+DURATIONS = json.loads((HERE / "durations.json").read_text())["flow"]
+
+
+def seconds(part):
+    return DURATIONS.get(part, UNLISTED)
 
 
 def in_parallel(parts, jobs):
@@ -130,7 +146,7 @@ def in_parallel(parts, jobs):
     future for each part."""
     import concurrent.futures, threading
     lock = threading.Lock()
-    order = [p for p in SLOWEST if p in parts] + [p for p in parts if p not in SLOWEST]
+    order = sorted(parts, key=lambda p: -seconds(p))
     extra = ["--keep"] if "--keep" in sys.argv else []
 
     def one(part):

@@ -1215,7 +1215,9 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   and the program then read the file with its own tool and reached its model service, so it did not need its sign-in
   file again in that turn. Its request to list the folder named the sign-in's place and was refused by Workroom's rule
   before it reached the person; afterwards the folder on the host was empty and the sign-in file unchanged. The agent
-  then ended its turn without a reply, which showed as finished; such a turn now fails, saying so.
+  then ended its turn without a reply, which showed as finished; such a turn now fails, saying so. Since Dec 20 a
+  turn that ends so after a rule's refusal is followed by one turn in which Workroom tells the agent what was refused
+  and why ([architecture.md](architecture.md), step 5).
 - Hermes Agent 1.0 (commit 066a7c17, installed by its own package manager), unmodified, in the sandbox, with a
   stand-in server that speaks the OpenAI chat API and calls a tool when asked: its first turn ran `head -1 README.md`
   without asking and answered with the line; the server saw the sandbox's address and the placeholder token. A follow-up

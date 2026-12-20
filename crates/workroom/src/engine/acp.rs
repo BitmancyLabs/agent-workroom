@@ -116,7 +116,84 @@ pub(super) fn answer(id: &Value, options: &[Value], allow: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}})
 }
 
+/// What an ACP agent that stopped on a rule's refusal is told, in a turn Workroom starts for it: what was refused
+/// and why, which ACP's answer to a request has no place for. Antigravity CLI ends its turn without a word on any
+/// refusal, cancelling the calls it had lined up with the refused one, as it does after a person's no.
+pub(super) fn refusal_follow_up(refused: &[(String, String)]) -> String {
+    let lines: Vec<String> = refused
+        .iter()
+        .map(|(what, why)| {
+            format!(
+                "- {}: {why}",
+                if what.trim().is_empty() {
+                    "a tool call"
+                } else {
+                    what.trim()
+                }
+            )
+        })
+        .collect();
+    let (them, these) = if refused.len() == 1 {
+        ("it", "this request")
+    } else {
+        ("them", "these requests")
+    };
+    format!(
+        "Workroom refused {these} of yours by the task's rules, and the tool calls you had sent with {them} were \
+         cancelled:\n{}\nNothing else was done for {them}. Go on with the task: redo the cancelled calls you still \
+         need, and do not ask for a refused one again in the same form. If you cannot go on without it, say why and \
+         stop.",
+        lines.join("\n")
+    )
+}
+
 impl Engine {
+    /// The ACP agent ended its turn without a word after a rule refused one of its requests. The first time in a
+    /// row, the turn is not a failure: Workroom tells the agent why in a turn it starts at once
+    /// ([`refusal_follow_up`]), and the conversation says so. When the agent stops on a refusal again, or a
+    /// person's message waits to go to it, the conversation says plainly what was refused and why.
+    fn after_refusal(
+        &self,
+        ctx: &TurnCtx,
+        end: &mut TurnEnd,
+        name: &str,
+        refused: &[(String, String)],
+    ) -> Value {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        let (what, why) = &refused[0];
+        let first = format!("{}: {why}", clip(what.trim(), 200));
+        let more = match refused.len() {
+            1 => String::new(),
+            n => format!(" (and {} more)", n - 1),
+        };
+        let waits = self.queued(task_id).map(|q| !q.is_empty()).unwrap_or(false);
+        let tell = !waits && lock(&self.refusal_told).insert(sid);
+        self.note(
+            task_id,
+            "workroom",
+            "agent.no_reply",
+            json!({"session": sid, "tools": end.acp.tools.len(), "after_refusal": true, "told": tell}),
+        );
+        if tell {
+            self.emit(task_id, sid, "note", json!({"text": format!(
+                "{name} stopped without a reply after Workroom refused a request by rule ({first}){more}. Workroom tells it why and lets it go on."
+            ), "after_refusal": true}));
+            end.follow_up = Some(refusal_follow_up(refused));
+            return json!({"subtype": "end_turn", "is_error": false, "result": ""});
+        }
+        if waits {
+            self.emit(task_id, sid, "note", json!({"text": format!(
+                "{name} stopped without a reply after Workroom refused a request by rule ({first}){more}. Your message goes to it now."
+            ), "after_refusal": true}));
+            return json!({"subtype": "end_turn", "is_error": false, "result": ""});
+        }
+        end.error = Some(format!(
+            "{name} stopped without a reply after Workroom refused a request by rule ({first}){more}, again after it \
+             was told why. Change the rule if the request should be allowed, or send a follow-up to say what to do instead"
+        ));
+        json!({"subtype": "error", "is_error": true, "result": "stopped after a refusal"})
+    }
+
     /// Did the person say no to a request of the agent's in this turn?
     fn person_said_no_in(&self, turn_id: i64) -> bool {
         self.db(|c| {
@@ -496,6 +573,13 @@ impl Engine {
                                 json!({"session": sid, "tools": end.acp.tools.len(), "after_no": true}),
                             );
                             json!({"subtype": "end_turn", "is_error": false, "result": ""})
+                        } else if stop == "end_turn"
+                            && end.said.trim().is_empty()
+                            && !lock(&live.refused).is_empty()
+                        {
+                            let refused = lock(&live.refused).clone();
+                            let name = kind.map_or("The agent", |k| k.name());
+                            self.after_refusal(ctx, end, name, &refused)
                         } else if stop == "end_turn" && end.said.trim().is_empty() {
                             // An agent that ends its turn without a word (Antigravity CLI 1.5.30 did, after a refused
                             // command) leaves the person nothing to go on: the turn is not shown as finished.
