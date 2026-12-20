@@ -145,6 +145,9 @@ CREATE TABLE IF NOT EXISTS shares (id INTEGER PRIMARY KEY, project_id INTEGER NO
   what TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '', guess TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
   by TEXT NOT NULL, from_turn INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, decided_ts INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS shares_project ON shares (project_id);
+CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT NOT NULL, bytes INTEGER NOT NULL,
+  sha256 TEXT NOT NULL, by TEXT NOT NULL, task_id INTEGER NOT NULL DEFAULT 0, text INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL, PRIMARY KEY (project_id, name));
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The

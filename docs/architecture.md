@@ -559,7 +559,10 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
 whether messages are on or off, and every agent given the server `propose_task`, `ask_for_folder` and, on a
 project, the memory tools (`engine/memory.rs`, [memory.md](memory.md)), which read and write only that project's
-memory folder in Workroom's data folder, by plain file names it checks, never a path, and never in a sandbox;
+memory folder in Workroom's data folder, by plain file names it checks, never a path, and never in a sandbox, and
+the file tools (`engine/project_files.rs`, [files.md](files.md)), which read that project's folder of files the same
+way and deliver into it only a plain file of the agent's own work copy, judged on the file as opened (no link
+followed at its last part, the kernel's name for it inside the work copy), so no path leads out of the work copy;
 "messages on" below means a session with that server. What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:

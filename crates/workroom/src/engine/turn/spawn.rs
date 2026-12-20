@@ -179,6 +179,9 @@ impl Engine {
         if let Some(text) = self.memory_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.files_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
@@ -453,7 +456,9 @@ impl Engine {
                     let at = since.elapsed().as_millis() as u64;
                     if waits_for_person {
                         heard.store(at, Ordering::SeqCst);
-                    } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet * 1000 {
+                    } else if at.saturating_sub(heard.load(Ordering::SeqCst))
+                        >= minutes_waited(quiet) * 1000
+                    {
                         quieted.store(true, Ordering::SeqCst);
                         // As a stop does: the program's group, and its whole systemd scope when it has one, so that
                         // a process of the turn that left the group and holds its output does not keep the turn

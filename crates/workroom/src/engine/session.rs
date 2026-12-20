@@ -166,15 +166,6 @@ impl Engine {
         if acp_note {
             self.refusal_note_next(task_id, &p, &message);
         }
-        if let Some((line, stdin)) = &sent {
-            write_line(stdin, line).map_err(|e| {
-                no(
-                    500,
-                    format!("the answer could not be sent to the agent: {e}"),
-                )
-            })?;
-        }
-        let line = sent.map(|(line, _)| line);
         let state = if decision == "deny" {
             "denied"
         } else {
@@ -182,6 +173,40 @@ impl Engine {
         };
         let stored =
             json!({"decision": decision, "message": message, "answers": answers}).to_string();
+        // The answer is kept before it goes: an agent may end its turn the moment it reads a no, and the end of the
+        // turn asks whether the person said no in it (`acp::person_said_no_in`) and cancels what is still pending.
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE permissions SET state = ?1, answer = ?2, answered_ts = ?3 WHERE id = ?4",
+                params![state, stored, now(), perm_id],
+            )
+        })?;
+        if let Some((line, stdin)) = &sent {
+            write_line(stdin, line).map_err(|e| {
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE permissions SET state = 'pending', answer = '', answered_ts = 0 WHERE id = ?1",
+                        params![perm_id],
+                    )
+                });
+                no(
+                    500,
+                    format!("the answer could not be sent to the agent: {e}"),
+                )
+            })?;
+            // A debug build can be told to wait here (`WORKROOM_TEST_ANSWER_SENT_PAUSE_MS`), so the flow check sees
+            // an agent that ends its turn before the rest of the answer is kept; a release build has no such wait.
+            #[cfg(debug_assertions)]
+            if let Some(ms) = std::env::var("WORKROOM_TEST_ANSWER_SENT_PAUSE_MS")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok())
+            {
+                std::thread::sleep(std::time::Duration::from_millis(ms.min(5_000)));
+            }
+        }
+        let line = sent.map(|(line, _)| line);
         self.db(|c| {
             if scope == "task" {
                 db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
@@ -194,11 +219,6 @@ impl Engine {
                     params![task_id, tool, prefix, now()],
                 )?;
             }
-            db::exec(
-                c,
-                "UPDATE permissions SET state = ?1, answer = ?2, answered_ts = ?3 WHERE id = ?4",
-                params![state, stored, now(), perm_id],
-            )?;
             match &line {
                 Some(line) => db::exec(
                     c,

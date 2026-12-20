@@ -157,6 +157,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.resume` | resumed project {name} | Workroom |
 | `project.archive` | archived project {name} | Workroom |
 | `project.unarchive` | brought back project {name} | Workroom |
+| `file.add` | added {name} to the files of project {project} | Workroom |
+| `file.remove` | took {name} out of the files of project {project} | Workroom |
 | `lead.set` | set the coordinator of project {name} | Workroom |
 | `lead.wake` | gave the coordinator news of project {project} | Workroom |
 | `lead.skip` | kept news from the coordinator: nothing changed | Workroom |
