@@ -82,6 +82,7 @@ export function StepPanel({ org, workflow, step, steps, start, agents, readOnly,
   if (step.independent_of?.length) facts.push(["Done by another agent and model than", step.independent_of.map(nameOf).join(", ")]);
   if (step.max_visits !== undefined) facts.push(["At most", <span className="wb-num">{step.max_visits} visits by the workflow</span>]);
   if (step.on_cap) facts.push(["Then it goes to", nameOf(step.on_cap)]);
+  if (step.on_stall) facts.push([`After ${step.stall_after} with nothing running`, `it goes to ${nameOf(step.on_stall)}`]);
   return (
     <div className="flex flex-col gap-5" data-panel="step">
       <div className="flex items-start gap-2">

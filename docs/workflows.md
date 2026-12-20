@@ -254,6 +254,8 @@ A step's keys:
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
+| `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
+| `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
@@ -394,6 +396,26 @@ agent, or one model, does not check its own work. It holds for every turn that s
 `start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
 refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
 the item on yourself. Nothing is checked in a workflow that does not say it.
+
+<a id="a-steps-time-limit"></a>**A step's time limit.** A step can say how long an item may stay in it with nothing
+running, and where it then goes:
+
+```yaml
+  - id: approval
+    name: Waiting for my OK
+    category: waiting
+    stall_after: 3d                # three days with nobody answering
+    on_stall: needs-me
+```
+
+Workroom looks at the clock, never at what an agent says of itself: the time counts from when the item came into
+the step, or from the end of its last turn there when that is later. Past it, the workflow moves the item to
+`on_stall` as a move of its own (in the record first as `workflow.stalled`, with what the last turn came to, then
+`task.move`; counted against `on_stall`'s `max_visits`), runs that step's `enter` list, and the item says why. A
+turn or an action that is running is never cut; an item from outside that waits to be let in, and the items of a
+paused project, are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
+tried again. It suits a wait nobody answered, an agent's turn that failed and left the item where it was, or a
+step that should not hold work for long.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.

@@ -73,7 +73,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 15] = [
+pub const STEP_KEYS: [&str; 17] = [
     "id",
     "name",
     "about",
@@ -85,6 +85,8 @@ pub const STEP_KEYS: [&str; 15] = [
     "independent_of",
     "max_visits",
     "on_cap",
+    "stall_after",
+    "on_stall",
     "ask_again",
     "manual",
     "on",
@@ -278,6 +280,12 @@ pub struct Step {
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
+    /// The longest an item may stay in this step with nothing running (no turn, no action): `stall_after` as the file
+    /// writes it (`45m`, `2h`, `3d`), and in seconds. Empty and 0: no limit.
+    pub stall_after: String,
+    pub stall_secs: i64,
+    /// Where an item goes when it has stayed here longer than `stall_after`. Set exactly when `stall_after` is.
+    pub on_stall: String,
     /// How often, in one visit, the agent is asked once more for its outcome when its turn reported none that the
     /// step can follow (`DEFAULT_ASK_AGAIN` when not said; 0: never).
     pub ask_again: i64,
@@ -379,7 +387,7 @@ pub struct Workflow {
 }
 
 /// One arrow of the graph: from a step to a step. `kind` says what makes it: `outcome` (with its word),
-/// `move_to` (an action that moves on by itself) or `on_cap`.
+/// `move_to` (an action that moves on by itself), `on_cap` or `on_stall`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edge {
     pub from: String,
@@ -410,6 +418,8 @@ impl Workflow {
                     ("agent", &s.agent),
                     ("prompt", &s.prompt),
                     ("on_cap", &s.on_cap),
+                    ("stall_after", &s.stall_after),
+                    ("on_stall", &s.on_stall),
                 ] {
                     if !text.is_empty() {
                         v[key] = json!(text);
@@ -421,6 +431,9 @@ impl Workflow {
                         .collect();
                 if !s.independent_of.is_empty() {
                     v["independent_of"] = json!(s.independent_of);
+                }
+                if s.stall_secs > 0 {
+                    v["stall_secs"] = json!(s.stall_secs);
                 }
                 v["on"] = Value::Object(on);
                 v["outcomes"] = Value::Object(
@@ -471,6 +484,14 @@ impl Workflow {
                     to: s.on_cap.clone(),
                     word: String::new(),
                     kind: "on_cap",
+                });
+            }
+            if !s.on_stall.is_empty() {
+                out.push(Edge {
+                    from: s.id.clone(),
+                    to: s.on_stall.clone(),
+                    word: String::new(),
+                    kind: "on_stall",
                 });
             }
         }

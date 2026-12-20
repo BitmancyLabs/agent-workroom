@@ -77,6 +77,11 @@
           "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
           "description": "Steps of this workflow whose agent may not take a turn here: the agent started in this step must be another named agent than the one whose turn last ended in each, on another model where both models are known. Not the step itself."
         },
+        "stall_after": {
+          "type": "string", "pattern": "^[0-9]{1,6}[mhd]$",
+          "description": "The longest an item may stay in this step with nothing running, from 1m to 30d (45m, 2h, 3d): counted from when it came into the step or its last turn ended, whichever is later. Then the workflow moves it to on_stall. A running turn is never cut. Not on a final step; goes with on_stall."
+        },
+        "on_stall": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has stayed here longer than stall_after. Not the step itself; goes with stall_after." },
         "max_visits": {
           "type": "integer",
           "minimum": 1,

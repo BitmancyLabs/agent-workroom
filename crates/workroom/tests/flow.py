@@ -28,6 +28,7 @@ from flow_quiet_turns import quiet_turns
 from flow_accounts import accounts
 from flow_orgs import orgs
 from flow_workflows import blank_endings, workflows
+from flow_stall import stall
 from flow_workflow_actions import workflow_actions
 from flow_restart_sweeps import restart_sweeps
 from flow_intake import intake
@@ -118,7 +119,7 @@ LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading",
-         "shares", "instructions", "leads", "memory", "project_controls", "project_files"]
+         "shares", "instructions", "leads", "memory", "project_controls", "project_files", "stall"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

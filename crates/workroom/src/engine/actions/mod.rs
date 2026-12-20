@@ -49,6 +49,7 @@ mod blocked;
 mod children;
 mod command;
 mod outcomes;
+mod stall;
 pub(super) mod status;
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
@@ -1196,7 +1197,7 @@ impl Engine {
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
                 params![to, visits.to_string(), flow.text(), at.task_id],
             )
         })

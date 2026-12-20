@@ -78,6 +78,7 @@ row_struct! {
         parent_id: i64,
         lead_of: i64,
         archived_ts: i64,
+        step_ts: i64,
     }
 }
 

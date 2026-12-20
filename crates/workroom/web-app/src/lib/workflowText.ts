@@ -10,9 +10,9 @@ export const CATEGORIES = ["backlog", "active", "waiting", "done", "stopped"] as
 
 export type Step = {
   id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; show?: string[]; independent_of?: string[];
-  max_visits?: number; on_cap?: string; manual?: boolean; on?: Record<string, unknown[]>; outcomes?: Record<string, string>;
+  max_visits?: number; on_cap?: string; stall_after?: string; on_stall?: string; manual?: boolean; on?: Record<string, unknown[]>; outcomes?: Record<string, string>;
 };
-export type Edge = { from: string; to: string; word: string; kind: "outcome" | "move_to" | "on_cap" };
+export type Edge = { from: string; to: string; word: string; kind: "outcome" | "move_to" | "on_cap" | "on_stall" };
 export type Model = { name: string; about: string; start: string; steps: Step[] };
 
 export type Op =
@@ -28,7 +28,7 @@ export type Op =
 
 export class FlowForm extends Error {}
 
-// The arrows of a model: outcomes, move_to actions and on_cap, as the program works them out.
+// The arrows of a model: outcomes, move_to actions, on_cap and on_stall, as the program works them out.
 export function edgesOf(steps: Step[]): Edge[] {
   const edges: Edge[] = [];
   for (const s of steps) {
@@ -40,6 +40,7 @@ export function edgesOf(steps: Step[]): Edge[] {
       }
     }
     if (s.on_cap) edges.push({ from: s.id, to: s.on_cap, word: "", kind: "on_cap" });
+    if (s.on_stall) edges.push({ from: s.id, to: s.on_stall, word: "", kind: "on_stall" });
   }
   return edges;
 }
@@ -74,6 +75,8 @@ export function apply(m: Model, o: Op): Model {
       for (const s of left) {
         if (s.outcomes) for (const [w, to] of Object.entries(s.outcomes)) if (to === o.step) delete s.outcomes[w];
         if (s.on_cap === o.step) s.on_cap = undefined;
+        // A time limit goes with the step it led to: the two keys go together.
+        if (s.on_stall === o.step) { s.on_stall = undefined; s.stall_after = undefined; }
         // Its move_to actions go as the text's do, and a trigger left with none with them.
         if (s.on) {
           const on = Object.fromEntries(Object.entries(s.on)
@@ -97,6 +100,7 @@ export function apply(m: Model, o: Op): Model {
         if (s.id === was) s.id = o.to;
         if (s.outcomes) s.outcomes = Object.fromEntries(Object.entries(s.outcomes).map(([w, t]) => [w, to(String(t))]));
         if (s.on_cap) s.on_cap = to(s.on_cap);
+        if (s.on_stall) s.on_stall = to(s.on_stall);
         if (s.on) {
           s.on = Object.fromEntries(Object.entries(s.on).map(([t, list]) => [t, Array.isArray(list) ? list.map((a) => {
             const mv = a && typeof a === "object" ? (a as Record<string, unknown>).move_to : undefined;
@@ -253,6 +257,13 @@ function dropArrowInto(lines: string[], id: string): boolean {
   for (const x of stepsOf(lines)?.items ?? []) {
     const cap = x.keys.get("on_cap");
     if (cap && unquote(cap.kv.value) === id) { lines.splice(cap.line, cap.end - cap.line); return true; }
+    const stall = x.keys.get("on_stall");
+    if (stall && unquote(stall.kv.value) === id) {
+      // stall_after goes with it: the two keys go together. The later line first, so the earlier stays where it is.
+      const after = x.keys.get("stall_after");
+      for (const k of [stall, after].filter((k) => !!k).sort((a, b) => b!.line - a!.line)) lines.splice(k!.line, k!.end - k!.line);
+      return true;
+    }
     const outs = x.keys.get("outcomes");
     if (outs && !outs.kv.value) {
       const c = children(lines, outs);
@@ -316,6 +327,8 @@ function renameStep(lines: string[], was: string, to: string) {
   for (const x of stepsOf(lines)?.items ?? []) {
     const cap = x.keys.get("on_cap");
     if (cap && unquote(cap.kv.value) === was) setValue(lines, cap, scalar(to));
+    const stall = x.keys.get("on_stall");
+    if (stall && unquote(stall.kv.value) === was) setValue(lines, stall, scalar(to));
     const outs = x.keys.get("outcomes");
     if (outs && !outs.kv.value) {
       for (const k of children(lines, outs).list) {
