@@ -73,6 +73,10 @@
           "items": { "enum": ["diff", "last_message", "command_output"] },
           "description": "What is added to what the step's agent is told when the step starts it: the change on the item's branch against its base, the last message of the agent that worked on the item before, the end of the last command's output."
         },
+        "independent_of": {
+          "type": "array", "maxItems": 20, "uniqueItems": true, "items": { "$ref": "#/$defs/word" },
+          "description": "Steps of this workflow whose agent may not take a turn here: the agent started in this step must be another named agent than the one whose turn last ended in each, on another model where both models are known. Not the step itself."
+        },
         "max_visits": {
           "type": "integer",
           "minimum": 1,

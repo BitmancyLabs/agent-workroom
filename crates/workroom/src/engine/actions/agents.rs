@@ -95,6 +95,7 @@ impl Engine {
         {
             now_is.insert("kind", was.0.clone());
         }
+        self.independent_check(task_id, step, dir, &now_is)?;
         let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
         self.db(|c| {
             db::exec(
@@ -110,6 +111,96 @@ impl Engine {
             switched: was != (get("kind"), get("named_agent")),
             now_is,
         })
+    }
+
+    /// The model an agent runs, where it is known: the one it is set to, else the one its account fixes (a
+    /// model server's). Empty: the program's own default, which Workroom does not know.
+    fn model_known(&self, dir: &str, kind: &str, model: &str) -> String {
+        if !model.is_empty() {
+            return model.to_string();
+        }
+        let entry = if kind.is_empty() {
+            Some(self.agent_for(dir))
+        } else {
+            self.agent_of_kind(dir, kind)
+        };
+        entry
+            .and_then(|e| composer::fixed_model(&e))
+            .unwrap_or_default()
+    }
+
+    /// A step that says `independent_of` takes no turn by an agent that worked the item in one of those steps: the
+    /// same named agent (or the item's own, both times), or the same model where both are known. One agent, or one
+    /// model, does not check its own work. It holds for every turn that starts in the step, as `put_step_agent`
+    /// does, and is said as the reason the item waits for the person. Who ran in each step is kept when a turn
+    /// there ends (`flow_keep_ran`); a step nobody's turn ended in yet stops nothing.
+    fn independent_check(
+        &self,
+        task_id: i64,
+        step: &Value,
+        dir: &str,
+        now_is: &BTreeMap<&str, String>,
+    ) -> Result<(), String> {
+        let Some(steps) = step["independent_of"].as_array() else {
+            return Ok(());
+        };
+        let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
+        let agent = get("named_agent");
+        let model = self.model_known(dir, &get("kind"), &get("model"));
+        for other in steps.iter().filter_map(Value::as_str) {
+            let ran = self.flow_kept(task_id, &format!("ran:{other}"));
+            if ran.is_null() {
+                continue;
+            }
+            let ran_agent = ran["agent"].as_str().unwrap_or("");
+            let ran_model = ran["model"].as_str().unwrap_or("");
+            let step_name = ran["step_name"].as_str().unwrap_or(other);
+            let who = |id: &str, name: &str| {
+                if id.is_empty() {
+                    "the item's own agent".to_string()
+                } else if name.is_empty() {
+                    format!("the agent {id}")
+                } else {
+                    format!("{name} ({id})")
+                }
+            };
+            if ran_agent == agent {
+                return Err(format!(
+                    "this step must be done by another agent than {step_name}, and {} worked the item there: give this step another agent, or move the item on yourself",
+                    who(ran_agent, ran["agent_name"].as_str().unwrap_or(""))
+                ));
+            }
+            if !model.is_empty() && model == ran_model {
+                return Err(format!(
+                    "this step must be done on another model than {step_name}, and {} runs {model}, the model that worked the item there: give this step's agent another model, or move the item on yourself",
+                    who(&agent, &get("agent_name"))
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Who took the turn that just ended in the item's step: the named agent (empty: the item's own), its account
+    /// and the model where known. `independent_check` reads it for steps that must be done by someone else.
+    pub(super) fn flow_keep_ran(&self, task_id: i64) {
+        let Ok(task) = self.task(task_id) else {
+            return;
+        };
+        let dir = self
+            .row("projects", task.project_id)
+            .ok()
+            .and_then(|p| p["path"].as_str().map(str::to_string))
+            .unwrap_or_default();
+        let step_name = self
+            .version(&task.workflow_sha)
+            .ok()
+            .and_then(|p| {
+                step_of(&p, &task.step).and_then(|s| s["name"].as_str().map(str::to_string))
+            })
+            .unwrap_or_else(|| task.step.clone());
+        let ran = json!({"step": task.step, "step_name": step_name, "agent": task.named_agent, "agent_name": task.agent_name,
+            "kind": task.kind, "model": self.model_known(&dir, &task.kind, &task.model), "ts": now()});
+        self.flow_keep(task_id, &format!("ran:{}", task.step), &ran);
     }
 
     /// Whether an item that runs as `now` (a kind or an account) where its agent runs as `kind` got there by
@@ -613,6 +704,7 @@ impl Engine {
         let state = turn.as_ref().map_or("", |t| t.state.as_str());
         if let Some(turn) = turn.as_ref().filter(|t| t.state == "done") {
             self.flow_keep_note(task_id, turn, said);
+            self.flow_keep_ran(task_id);
         }
         if listens && state != "done" {
             self.flow_stuck(

@@ -73,7 +73,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 14] = [
+pub const STEP_KEYS: [&str; 15] = [
     "id",
     "name",
     "about",
@@ -82,6 +82,7 @@ pub const STEP_KEYS: [&str; 14] = [
     "prompt",
     "access",
     "show",
+    "independent_of",
     "max_visits",
     "on_cap",
     "ask_again",
@@ -270,6 +271,10 @@ pub struct Step {
     pub access: String,
     /// Words of `SHOWS`, in the file's order: what is added to what the step's agent is told.
     pub show: Vec<String>,
+    /// Steps whose agent may not take a turn here: an agent that is started in this step must be another named
+    /// agent than the one whose turn last ended in each of them, on another model where both models are known
+    /// (`engine/actions/agents.rs`, `put_step_agent`). Empty: any agent may.
+    pub independent_of: Vec<String>,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
@@ -414,6 +419,9 @@ impl Workflow {
                     s.on.iter()
                         .map(|(t, acts)| (t.clone(), acts.iter().map(Action::json).collect()))
                         .collect();
+                if !s.independent_of.is_empty() {
+                    v["independent_of"] = json!(s.independent_of);
+                }
                 v["on"] = Value::Object(on);
                 v["outcomes"] = Value::Object(
                     s.outcomes

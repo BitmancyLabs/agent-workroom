@@ -453,6 +453,23 @@ impl Reader {
                         }
                     }
                 }
+                "independent_of" => {
+                    let Some(words) = self.list(v, "independent_of") else {
+                        continue;
+                    };
+                    if words.len() > MAX_LIST {
+                        self.no(v.line, format!("independent_of names at most {MAX_LIST} steps"));
+                    }
+                    for w in words {
+                        match self.word(w, "a step of independent_of") {
+                            Some(t) if step.independent_of.contains(&t) => {
+                                self.no(w.line, format!("independent_of names {t:?} twice"))
+                            }
+                            Some(t) => step.independent_of.push(t),
+                            None => {}
+                        }
+                    }
+                }
                 "max_visits" => {
                     step.max_visits = self
                         .whole(v, "max_visits", 1, MAX_VISITS)
@@ -733,6 +750,9 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
             }
         };
         missing("on_cap".into(), &s.on_cap);
+        for to in &s.independent_of {
+            missing("independent_of".into(), to);
+        }
         for (word, to) in &s.outcomes {
             missing(format!("the outcome {word}"), to);
         }
@@ -743,6 +763,14 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
                 }
             }
         }
+    }
+    for s in w.steps.iter().filter(|s| s.independent_of.contains(&s.id)) {
+        r.wrong.push(Said {
+            line: s.line,
+            step: s.id.clone(),
+            text: "independent_of names the step itself: name the steps whose agent may not take a turn here"
+                .into(),
+        });
     }
     if !r.wrong.is_empty() {
         r.wrong.sort_by_key(|s| s.line);

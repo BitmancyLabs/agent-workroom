@@ -298,6 +298,45 @@ def step_options(base, others):
               "a turn that only reads and was cut off by a stop of Workroom brings nothing back at the next start and commits nothing: its copy is removed",
               json.dumps({"turn": v["turns"][0], "head": [before, head(wt)], "status": git(wt, "status", "--porcelain"),
                           "recover": [e["detail"] for e in recovered]})[:700])
+        # --- independent_of: a step whose agent may not be the one that worked the item in another step. The same
+        # named agent is refused, and so is the same model where both are known; another agent goes ahead.
+        (root / "agents" / "checker.md").write_text("---\nname: Checker\nkind: claude\n---\ncheck-rule\n")
+        (root / "agents" / "maker-m.md").write_text("---\nname: Maker M\nkind: claude\nmodel: model-one\n---\nmake-rule\n")
+        (root / "agents" / "checker-m.md").write_text("---\nname: Checker M\nkind: claude\nmodel: model-one\n---\ncheck-rule\n")
+        prompt("made.md", "writenow made.txt made\noutcome done\n")
+        prompt("checked.md", "outcome approve\n")
+        def four_eyes(id, maker, checker):
+            add(workflow_yaml(id, "todo",
+                step_yaml("todo", "To do", "backlog"),
+                step_yaml("make", "Making", "active", agent=maker, prompt="prompts/made.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "check"}),
+                step_yaml("check", "Checking", "active", agent=checker, prompt="prompts/checked.md", independent_of="[make]",
+                          on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "end"}),
+                step_yaml("end", "End", "done")))
+        four_eyes("same-agent", "builder", "builder")
+        four_eyes("same-model", "maker-m", "checker-m")
+        four_eyes("other-agent", "builder", "checker")
+        got = h.ok("GET", "/api/orgs/default/workflows/same-agent")["workflow"]["steps"]
+        check(got[2].get("independent_of") == ["make"] and "independent_of" not in got[1], "a step says which steps' agents may not take its turns", str(got[2]))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("self-check", "a", step_yaml("a", "A", "active", independent_of="[a]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and "independent_of names the step itself" in said.get("error", ""), "a step that names itself in independent_of refuses the file", str(said))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("no-such", "a", step_yaml("a", "A", "active", independent_of="[gone]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'independent_of names the step "gone", which is not there' in said.get("error", ""), "independent_of must name steps of the workflow", str(said))
+        sa, sm, oa = new("Same agent", "same-agent"), new("Same model", "same-model"), new("Other agent", "other-agent")
+        for t in (sa, sm, oa):
+            move(t, "make")
+        v = h.wait(sa, lambda v: v["task"]["step"] == "check" and rested(v) and (v["workflow"].get("why") or ""), secs=90)
+        check(len(v["turns"]) == 1 and "must be done by another agent than Making" in v["workflow"]["why"] and "Builder (builder)" in v["workflow"]["why"],
+              "the same named agent is not started in a step that must be done by another: the item waits for you, with why", json.dumps(v["workflow"])[:600])
+        v = h.wait(sm, lambda v: v["task"]["step"] == "check" and rested(v) and (v["workflow"].get("why") or ""), secs=90)
+        check(len(v["turns"]) == 1 and "must be done on another model than Making" in v["workflow"]["why"] and "model-one" in v["workflow"]["why"],
+              "another agent on the same model is not started either: one model does not check its own work", json.dumps(v["workflow"])[:600])
+        status, said = h.call("POST", f"/api/tasks/{sa}/prompt", {"text": "outcome approve"})
+        v = h.wait(sa, lambda v: rested(v), secs=60)
+        check(status == 409 and "must be done by another agent" in said.get("error", "") and len(v["turns"]) == 1,
+              "a message to the item in that step starts no turn by the same agent either", f"{status} {said}")
+        v = h.wait(oa, at("end"), secs=90)
+        check(len(v["turns"]) == 2, "another named agent takes the step's turn, and the item goes on", json.dumps(v["workflow"])[:400])
+
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

@@ -231,6 +231,7 @@ A step's keys:
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
 | `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
 | `on_cap` | | the step an item goes to when it has been here that often |
 | `ask_again` | | how often, in one visit, the step's agent is asked once more for its outcome when its turn reported none this step can follow: 0 to 3, 1 when not said. See [When the agent reports no outcome](#when-the-agent-reports-no-outcome) |
@@ -360,6 +361,15 @@ is one answer for a step, whoever starts the turn. What follows from it:
 - To send an item back with your reason, choose the outcome with a message
   ([`POST /api/tasks/N/outcome`](#how-a-workflow-runs)): the word decides the step, and that step's agent is
   given your words.
+
+<a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
+agent that would take a turn in it is compared with the one whose turn last ended in `build` on this item. It is
+refused when it is the same named agent (or the item's own agent both times), and when it runs the same model where
+both models are known: the model the named agent is set to, or the one its account fixes (a model server's). One
+agent, or one model, does not check its own work. It holds for every turn that starts in the step, the one
+`start_agent` begins and one your message begins; a refused start leaves the item waiting for you with why, and a
+refused message is answered 409. A step no turn has ended in yet stops nothing, and nothing stops you from moving
+the item on yourself. Nothing is checked in a workflow that does not say it.
 
 <a id="what-a-step-shows-its-agent"></a>**What a step shows its agent.** An agent of a step starts in a
 conversation of its own when another agent worked before it, and knows only what it is told and what it reads.
