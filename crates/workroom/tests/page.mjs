@@ -877,7 +877,12 @@ try {
   ok(true, "Unarchive in the task puts it back in its project's list");
   await b.click("#act-archive");
   await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts > 0)`, "the task archived from its own page", 10000);
-  ok(!!(await b.evaluate(`!!document.querySelector("${arcLine}.archived")`)), "the task that is open stays listed while it is archived");
+  // With the archived ones hidden, the open task's line leaves the list too: it said "It left the list" and stayed.
+  if (/Hide archived/.test(await b.text("#projects .archived-toggle[data-project='1']"))) await b.click("#projects .archived-toggle[data-project='1']");
+  await b.until(`/Archived \\(\\d+\\)/.test(document.querySelector("#projects .archived-toggle[data-project='1']")?.textContent ?? '')`, "the archived ones hidden", 5000);
+  await b.gone(arcLine, 5000).catch(() => {});
+  ok(!(await b.evaluate(`!!document.querySelector("${arcLine}")`)) && await b.evaluate(`document.querySelector('#act-archive')?.textContent === 'Unarchive'`),
+    "archiving the task that is open takes it out of the list at once, and it stays open", await b.text("#projects .archived-toggle[data-project='1']"));
   await b.until("document.querySelector('#toast-act')?.textContent === 'Undo'", "Undo on the note", 5000);
   await b.click("#toast-act");
   await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts === 0)`, "Undo to bring it back", 10000);
