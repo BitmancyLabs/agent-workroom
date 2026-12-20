@@ -91,6 +91,29 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
   </div>;
 }
 
+// How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
+// Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
+function CheckEnd({ b }: { b: Block & { t: "check" } }) {
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    setBusy(true);
+    await act(() => api("POST", `/api/tasks/${b.task}/check-fix`, {}));
+    setBusy(false);
+  };
+  return <div className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check">
+    <span>{b.words}</span>
+    {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
+    {b.passed ? null : <div className="row">
+      {b.sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
+        title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
+      {b.project ? <button type="button" className="link check-settings" onClick={() => void openProjectSettings(b.project, "check")}>Where the check is set</button> : null}
+    </div>}
+    <details className="check-output" open={(!b.passed && !b.failing.length && !!b.output) || undefined}><summary className="mono small dim">{b.command}</summary>
+      {b.output ? <pre className="step-out">{b.output}</pre> : null}
+    </details>
+  </div>;
+}
+
 // How the project's command after Finish ended, when not well, and its button: Workroom runs the project's command
 // (as it is set now) again on the merge of the task's last Finish. What happened comes back as notes of the task.
 function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
@@ -156,10 +179,6 @@ export function BlockView({ b }: { b: Block }) {
     case "afterAgain": return <AfterAgain b={b} />;
     case "afterEnd": return <AfterEnd b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
-    case "check":
-      return <details className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check" open={(!b.passed && !!b.output) || undefined}>
-        <summary>{b.words}</summary><div className="mono small dim">{b.command}</div>
-        {b.output ? <pre className="step-out">{b.output}</pre> : null}
-      </details>;
+    case "check": return <CheckEnd b={b} />;
   }
 }
