@@ -40,8 +40,9 @@ try {
   await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   await b.until("/ended well/.test(document.querySelector('#stream')?.textContent ?? '')", "the conversation to say the command ended");
   const said = await b.text("#stream");
-  ok(/Now running the project's command for after Finish/.test(said) && /ended well \(0\)/.test(said) && /built and restarted/.test(said),
-    "the conversation says the command started, that it ended well, and what it printed last", said.slice(-600));
+  ok(/Running this project's own step after Finish/.test(said) && /set it in the project's settings/.test(said) && /ended well \(0\)/.test(said)
+    && !/What it printed last/.test(said) && /built and restarted/.test(await b.evaluate("document.querySelector('#stream .after-end details.after-output').textContent")),
+    "the conversation says this project's own step started and where it is set, that it ended well, and folds what it printed", said.slice(-600));
   const merged = git(w.repo, "rev-parse", "main").trim();
   ok(fs.readFileSync(`${w.repo}/after.txt`, "utf8").trim() === `${merged} main ${id}`,
     "it ran in the project folder, after the merge, told the merge commit, the base and the task", fs.readFileSync(`${w.repo}/after.txt`, "utf8"));
@@ -52,7 +53,7 @@ try {
 
   // One that fails says so with a button to run it again; once the person fixed the command, the button runs it on the
   // same merge, and is offered no more.
-  await post(`/api/projects/${pid}/after-finish`, { command: "echo push refused >&2; exit 1" });
+  await post(`/api/projects/${pid}/after-finish`, { command: "echo opened https://github.com/acme/app/pull/7; echo push refused >&2; exit 1" });
   const id2 = (await post("/api/tasks", { project_id: pid, title: "Ship again", prompt: "writenow again.txt yes" })).id;
   await post(`/api/tasks/${id2}/start`);
   await waitFor(async () => (await get(`/api/tasks/${id2}`)).task.state === "idle", "the second task's turn to end");
@@ -60,8 +61,15 @@ try {
   await b.goto(`${w.url}#task-${id2}`);
   await b.wait(`#t-key[data-id="${id2}"]`, 20000);
   await b.wait("#stream .after-again .after-finish-again", 20000);
-  ok(/ended with 1/.test(await b.text("#stream .after-again")) && /push refused/.test(await b.text("#stream .after-again")),
-    "a command that failed says so, what it printed, and offers to run it again", await b.text("#stream .after-again"));
+  const failedSaid = await b.text("#stream .after-again");
+  ok(/stopped with an error \(it ended with 1\)/.test(failedSaid) && /Its last words: push refused/.test(failedSaid) && /Open the pull request/.test(failedSaid)
+    && await b.evaluate("document.querySelector('#stream .after-again a.after-pull')?.href") === "https://github.com/acme/app/pull/7"
+    && /Where it is set/.test(failedSaid) && await b.evaluate("!!document.querySelector('#stream .after-again details.after-output')"),
+    "a step that failed says so in plain words, links the pull request it opened, says where it is set, folds what it printed, and offers to run it again", failedSaid);
+  await b.click("#stream .after-again .after-settings");
+  await b.wait("#project-settings:not([hidden]) #ps-after", 10000);
+  ok(true, "Where it is set opens the project's settings at After Finish");
+  await b.click("#ps-close");
   await w.shot("after-finish-failed.png");
   await post(`/api/projects/${pid}/after-finish`, { command: 'echo "$WORKROOM_MERGE_COMMIT" > again.txt && echo fixed' });
   await b.click("#stream .after-finish-again");

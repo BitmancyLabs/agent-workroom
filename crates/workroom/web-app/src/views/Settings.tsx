@@ -406,7 +406,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 let projectQueued: any = null;
 const projectFns = new Set<() => void>();
 // `section`: the part to bring into view and focus (its first box), else the dialog's Done.
-export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause") {
+export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause" | "after" | "setup") {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
     for (const fn of projectFns) fn();
