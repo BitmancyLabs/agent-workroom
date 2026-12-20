@@ -274,6 +274,7 @@ fn usr_local_bin_is_not_shown_so_a_program_there_is_bound_by_its_file_or_refused
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let name = found.file_name().unwrap().to_str().unwrap();
     let by_name = McpServer::parse("local", name, &[], &[], "").unwrap();
@@ -323,6 +324,7 @@ fn a_tasks_tools_are_resolved_as_the_fence_shows_them_and_a_remote_one_widens_th
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let program = |id: &str, command: &str| McpServer::parse(id, command, &[], &[], "").unwrap();
     let remote = McpServer::parse("search", "", &[], &[], "https://mcp.example.com/mcp").unwrap();
@@ -614,6 +616,7 @@ fn a_tool_folder_is_looked_at_again_before_a_turn() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let data = me.join(".local/share/workroom");
     assert_eq!(agent.check_tools(&data), Ok(()));
@@ -787,6 +790,7 @@ fn tool_folders_come_first_on_the_agents_path() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     assert_eq!(agent.fenced_path(), None);
     agent.tools = vec![base.join("me/node"), base.join("me/plain")];

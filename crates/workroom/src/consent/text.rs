@@ -84,9 +84,11 @@ pub(super) fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> Stri
 }
 
 /// The words that start an ACP agent when the person gave them (`agent.args`) and they are not Workroom's own for
-/// its kind; None for Workroom's own, and for Hermes Agent, which Workroom starts by Hermes' own start-up.
+/// its kind; None for Workroom's own, for Hermes Agent, which Workroom starts by Hermes' own start-up, and for Pi,
+/// which Workroom starts through its adapter.
 pub(super) fn args_given(agent: &AgentEntry) -> Option<Vec<String>> {
     (agent.hermes.is_none()
+        && agent.pi.is_none()
         && agent
             .args
             .iter()
@@ -153,6 +155,23 @@ pub(super) fn choice_line(dir: &str, agent: &AgentEntry) -> String {
             .collect();
         format!("; its install shown read-only: {}", folders.join(", "))
     });
+    // Pi's install likewise: its launcher's package, the adapter's and the runtime, which an update can change.
+    let shown = match &agent.pi {
+        Some(p) => {
+            let mut parts: Vec<String> = p
+                .folders
+                .iter()
+                .map(|f| f.to_string_lossy().into_owned())
+                .collect();
+            parts.push(p.runtime.to_string_lossy().into_owned());
+            format!(
+                "{shown}; started through the pi-acp adapter {}; its install shown read-only: {}",
+                p.adapter.to_string_lossy(),
+                parts.join(", ")
+            )
+        }
+        None => shown,
+    };
     let words =
         args_given(agent).map_or(String::new(), |a| format!(" started as `{}`", a.join(" ")));
     format!(

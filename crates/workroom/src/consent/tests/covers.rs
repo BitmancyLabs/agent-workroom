@@ -280,6 +280,7 @@ fn a_project_may_take_away_but_not_add_without_asking() {
         server: None,
         mcp: vec![],
         hermes: None,
+        pi: None,
     };
     let own = |keys: &[&'static str]| {
         BTreeMap::from([(

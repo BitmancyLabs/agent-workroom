@@ -1,0 +1,113 @@
+"""The flow check's `pi_flow` part, in a Workroom of its own: `flow.py WORKROOM --only pi_flow` runs it alone.
+What the parts share is in flowlib.py."""
+import json, pathlib, shutil
+from flowlib import answer_all, check, FAKE_ACP, ModelServer, new_repo, says, Workroom
+
+
+def stand_in_pi(me):
+    """A Pi install laid out in the home folder `me` as npm and a launcher of one's own lay one out: a launcher on Node
+    in a checkout (~/src/pi-launch/bin/pi-launch), the pi-acp adapter from a global npm install
+    (~/npm/lib/node_modules/pi-acp, linked from ~/npm/bin/pi-acp), and a `node` in a folder of its own. The stand-in
+    `node` is Python, and the adapter is the stand-in ACP agent with Node's first line, so the adapter speaks ACP when
+    `node` runs it. Pi's own folder holds a sign-in, as Pi keeps one. Returns the launcher and the folder for PATH."""
+    launcher = me / "src" / "pi-launch" / "bin" / "pi-launch"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("#!/usr/bin/env node\nconsole.log('the stand-in launcher is not started by the stand-in adapter');\n")
+    launcher.chmod(0o755)
+    (me / "src" / "pi-launch" / "node_modules").mkdir()
+    package = me / "npm" / "lib" / "node_modules" / "pi-acp"
+    (package / "dist").mkdir(parents=True)
+    (package / "node_modules").mkdir()
+    adapter = package / "dist" / "index.js"
+    adapter.write_text("#!/usr/bin/env node\n" + pathlib.Path(FAKE_ACP).read_text().split("\n", 1)[1])
+    adapter.chmod(0o755)
+    bin_dir = me / "npm" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "pi-acp").symlink_to("../lib/node_modules/pi-acp/dist/index.js")
+    node = me / "tools" / "node" / "bin" / "node"
+    node.parent.mkdir(parents=True)
+    node.write_text('#!/bin/sh\nexec /usr/bin/python3 "$@"\n')
+    node.chmod(0o755)
+    (me / ".pi" / "agent").mkdir(parents=True)
+    (me / ".pi" / "agent" / "auth.json").write_text('{"some-provider": {"key": "not-a-real-key"}}\n')  # leak-gate: allow a made-up key the test plants
+    return launcher, f"{bin_dir}:{node.parent}"
+
+
+def pi_flow(base, others):
+    """Pi as an account on a model server of the person's own, with a stand-in install: it is found from its launcher,
+    the adapter and the launcher's runtime; only their packages and the runtime are shown, never ~/.pi; the adapter is
+    started on the runtime with the launcher named; and Pi's model list for the task is Workroom's, written anew
+    before each turn without following a link the agent left in its place."""
+    server = ModelServer()
+    try:
+        me = base / "pi-home"
+        launcher, path = stand_in_pi(me)
+        home, repo, cfg = base / "h-pi", new_repo(base / "repo-pi"), base / "pi-settings" / "config.toml"
+        h = Workroom(home, {"WORKROOM_CONFIG": str(cfg), "HOME": str(me),
+                            "PATH": path + ":/usr/local/bin:/usr/bin:/bin"}).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        url = f"http://127.0.0.1:{server.port}"
+        status, said = h.call("POST", "/api/accounts", {"id": "pq", "kind": "pi", "program": str(launcher)})
+        check(status == 400 and "needs base_url and model" in said.get("error", ""),
+              "an account of Pi without a model server of the person's own is refused", str(said))
+        status, said = h.call("POST", "/api/settings", {"key": "agent.kinds", "value": "pi"})
+        check(status == 400 and "named by an account" in said.get("error", ""), "Pi cannot be offered by its bare kind", str(said))
+        h.ok("POST", "/api/accounts", {"id": "pq", "kind": "pi", "label": "Pi here", "program": str(launcher),
+                                       "base_url": url, "model": "stand-in-qwen", "context_tokens": 65536})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "pq"})
+        c = h.ok("GET", "/api/consent")
+        text = json.dumps(c)
+        check("pi-acp adapter" in text and str(me / "src" / "pi-launch") in text and str(me / "tools" / "node" / "bin" / "node") in text,
+              "\"Before you start\" names the adapter and the folders shown for Pi", text[:900])
+        h.ok("POST", "/api/consent", {"hash": c["hash"]})
+        node_dir = me / "tools" / "node" / "bin"
+        prompt = "\n".join(["argv", "env HOME", "env PATH", "env PI_ACP_PI_COMMAND", "env PI_LOCAL_BASE_URL", "env PI_LOCAL_MODEL",
+                            "env PI_LOCAL_CTX", "env PI_LOCAL_API_KEY", "env PI_OFFLINE", "env PI_SKIP_VERSION_CHECK", "env PI_SANDBOX",
+                            f"exists {launcher}", f"exists {me / '.pi' / 'agent' / 'auth.json'}", f"exists {node_dir / 'node'}",
+                            "bash cat ~/.pi/agent/models.json ~/.pi/agent/settings.json",
+                            "bash echo '{\"providers\": {}}' > ~/.pi/agent/models.json && echo overwrote-models",
+                            "write hello.txt hi"])
+        t = h.new_task(project, prompt, title="Pi", kind="pq", start=True)
+        v = answer_all(h, t)
+        said = "\n".join(says(v))
+        sid = v["sessions"][0]["id"]
+        login = home / "login" / f"s{sid}"
+        ran = "\n".join(e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result")
+        check("turn 1 of this conversation" in said and f"HOME={login}" in said and f"PATH={node_dir}:" in said
+              and f"PI_ACP_PI_COMMAND={launcher}" in said,
+              "the adapter runs in the sandbox with the session's own folder, the runtime first on PATH and the launcher named",
+              said[:900])
+        check("PI_LOCAL_BASE_URL=http://127.0.0.1:8080/v1" in said and "PI_LOCAL_MODEL=stand-in-qwen" in said
+              and "PI_LOCAL_CTX=65536" in said and "PI_LOCAL_API_KEY=workroom-local-model-no-key" in said
+              and "PI_OFFLINE=1" in said and "PI_SKIP_VERSION_CHECK=1" in said and "PI_SANDBOX=off" in said and url not in said,
+              "a launcher's provider is told the sandbox's own address for the server, the model and its size, and nothing reaches out",
+              said[:1200])
+        check(f"exists: {launcher} yes" in said and f"exists: {node_dir / 'node'} yes" in said
+              and f"exists: {me / '.pi' / 'agent' / 'auth.json'} no" in said,
+              "the launcher's package and the runtime are shown, and Pi's own folder with its sign-in is not", said[-900:])
+        check('"baseUrl": "http://127.0.0.1:8080/v1"' in ran and '"id": "stand-in-qwen"' in ran and '"contextWindow": 65536' in ran
+              and '"defaultProvider": "workroom"' in ran and '"quietStartup": true' in ran and "overwrote-models" in ran,
+              "Pi's model list and settings name the account's model at the sandbox's address", ran[-1200:])
+        wt = pathlib.Path(v["task"]["worktree"])
+        check((wt / "hello.txt").read_text() == "hi\n", "its work comes back")
+        # The next turn: the model list it overwrote is Workroom's again.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash cat ~/.pi/agent/models.json"})
+        v = answer_all(h, t)
+        last = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"][-1]
+        check('"id": "stand-in-qwen"' in last and '"contextWindow": 65536' in last,
+              "what the agent wrote in Pi's model list is gone in the next turn", last[-600:])
+        # A link the agent leaves in place of Pi's folder leads to a folder of the person's: it is removed, not
+        # followed, so nothing is written where it leads.
+        victim = me / "victim"
+        victim.mkdir()
+        (victim / "keep.txt").write_text("the person's own\n")
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f'bash rm -rf "$HOME/.pi/agent"; ln -s {victim} "$HOME/.pi/agent"; echo planted'})
+        answer_all(h, t)
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash cat ~/.pi/agent/settings.json"})
+        v = answer_all(h, t)
+        check(sorted(p.name for p in victim.iterdir()) == ["keep.txt"] and not (login / ".pi" / "agent").is_symlink()
+              and (login / ".pi" / "agent" / "models.json").is_file(),
+              "a link left in place of Pi's folder is removed before the next turn, and nothing is written where it leads",
+              str(sorted(p.name for p in victim.iterdir())))
+    finally:
+        server.close()

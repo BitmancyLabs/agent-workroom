@@ -650,6 +650,7 @@ mod tests {
             AgentKind::Copilot,
             AgentKind::Antigravity,
             AgentKind::Hermes,
+            AgentKind::Pi,
             AgentKind::Acp,
         ] {
             assert!(!limit_in_words(kind, "You've hit your limit"), "{kind:?}");

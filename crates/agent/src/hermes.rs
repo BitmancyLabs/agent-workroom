@@ -750,6 +750,7 @@ mod tests {
             server: None,
             mcp: vec![],
             hermes: Some(got.clone()),
+            pi: None,
         };
         assert_eq!(agent.check_tools(&base.join("data")), Err(said));
         std::fs::remove_file(&late).unwrap();
