@@ -83,6 +83,9 @@ pub struct Start {
     pub socat_bridge: bool,
     /// With the bridge, its second port too (`bwrap::SANDBOX_WORKROOM_URL`), for Workroom's own tools.
     pub workroom_port: bool,
+    /// The fenced program may make sandboxes of its own (`bwrap::Spec::nested`): only for a project's check that
+    /// the person allowed it.
+    pub nested: bool,
     /// More read-only binds, each (source, destination).
     pub ro_binds: Vec<(String, String)>,
     /// Variables set for the program, after the fixed ones. Never a secret: behind bubblewrap these values are
@@ -114,6 +117,7 @@ impl Start {
             relay: false,
             socat_bridge: false,
             workroom_port: false,
+            nested: false,
             ro_binds: Vec::new(),
             env: BTreeMap::new(),
             scope: None,
@@ -343,6 +347,7 @@ impl Session {
             env: start.env,
             socat_bridge: start.socat_bridge,
             workroom_port: start.workroom_port,
+            nested: start.nested,
             scope: start.scope,
             node_bin: start.node_bin,
             bwrap: start.bwrap,

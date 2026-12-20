@@ -25,7 +25,7 @@
 //!
 //! FENCE-OPTIONS: --work-copy DIR (needed)  --work-read-only  --login-dir DIR  --sock-dir DIR
 //!                --relay-sock-name NAME
-//!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --node-bin PATH
+//!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --nested  --node-bin PATH
 //!                --bwrap PATH
 //!                --status-file FILE (once)
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
@@ -124,7 +124,7 @@ fn number(arg: &OsString, option: &str) -> Result<i32, Fail> {
 /// same words two ways.
 fn values_after(option: &OsStr) -> Option<usize> {
     Some(match option.to_str()? {
-        "--socat-bridge" | "--workroom-port" | "--scope" | "--work-read-only" => 0,
+        "--socat-bridge" | "--workroom-port" | "--nested" | "--scope" | "--work-read-only" => 0,
         "--ro-bind" | "--setenv" => 2,
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
@@ -188,6 +188,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
             }
             "--socat-bridge" => out.spec.socat_bridge = true,
             "--workroom-port" => out.spec.workroom_port = true,
+            "--nested" => out.spec.nested = true,
             "--work-read-only" => out.spec.work_read_only = true,
             "--scope" => {
                 scope.get_or_insert_with(Scope::default);
@@ -856,6 +857,7 @@ mod tests {
             ]),
             socat_bridge: true,
             workroom_port: true,
+            nested: true,
             scope: Some(Scope {
                 unit: Some("workroom-s-1-2.scope".into()),
                 memory_max: "256M".into(),
