@@ -136,6 +136,11 @@ def acp_flow(base, others):
 
     def no_with_words():
         """a no with words, to an agent that stops there as Antigravity CLI does"""
+        # In a Workroom of its own that waits a second after an answer has gone to the agent, before it does the rest:
+        # the agent ends its turn in that second, and the end of the turn still knows the person said no.
+        h = Workroom(base / "h-acp-no", {**env, "WORKROOM_CONFIG": str(base / "acp-no-settings" / "config.toml"),
+                                          "WORKROOM_TEST_ANSWER_SENT_PAUSE_MS": "1000"}).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-no"))})
         t = h.new_task(project["id"], "stoponno\nbash echo first\nread a.txt\nread b.txt", title="Stop on no", start=True)
         v = h.wait(t, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "hold on, I am updating the project"})
@@ -162,6 +167,7 @@ def acp_flow(base, others):
         after = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("after_no")]
         check(record_of(h, t2, "turn.end")[-1]["state"] == "done" and len(prompts(v)) == 1 and after and "Send a follow-up" in after[0],
               "a plain no ends the turn quietly too, and nothing is sent after it", str(after))
+        h.kill(signal.SIGTERM)
 
     def two():
         """an agent that is not signed in"""
