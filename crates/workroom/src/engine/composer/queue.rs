@@ -173,8 +173,14 @@ impl Engine {
         if self.task_held(task_id).is_some() {
             return;
         }
-        // Its account rests: the message waits for the reset, when `resume_tick` sends it.
-        if self.resting(&self.agent_id(task_id)).is_some() && self.fallback_to(task_id).is_none() {
+        // Its account rests, or its rest ended less than the margin after a reset ago: the message waits, and
+        // `resume_tick` sends it once the margin has passed. Asked with the clock of this moment: a tick that began
+        // the second before the reset, and so did not count the account as just reset, must not find it free here
+        // and send the message at the reset itself.
+        let account = self.agent_id(task_id);
+        if (self.resting(&account).is_some() || self.just_reset(&account, now()))
+            && self.fallback_to(task_id).is_none()
+        {
             return;
         }
         let Ok(Some(next)) = self.db(|c| {
