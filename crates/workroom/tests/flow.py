@@ -45,6 +45,7 @@ from flow_api_keys import api_keys
 from flow_acp_flow import acp_flow
 from flow_hermes_flow import hermes_flow
 from flow_pi_flow import pi_flow
+from flow_model_chat import model_chat
 from flow_messages import messages
 from flow_prompt_files import prompt_files
 from flow_workflow_edges import workflow_edges
@@ -127,7 +128,7 @@ def main():
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
-         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "messages", "prompt_files",
+         "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "model_chat", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading",
          "shares", "instructions", "leads", "memory", "project_controls", "project_files"]

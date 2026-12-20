@@ -704,6 +704,16 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   that may have read what it wrote ends, and the turn starts it afresh. They name the server as the sandbox reaches
   it and nothing else; the program can reach no other place, whatever they say.
 
+Model only (`workroom/src/chat_agent.rs`) runs only on such an account too. Its program is Workroom's own, started
+as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its
+whole setup. What is promised:
+
+- **It reaches only the bridge.** It speaks plain HTTP to the sandbox's bridge and to nothing else, so an `https://`
+  server with no key, which only a tunnel reaches, is refused before the turn starts. A test in
+  `crates/workroom/tests/flow_model_chat.py` holds it with a stand-in server of each API.
+- **It has no tools.** It offers no file system, terminal or MCP servers and never asks for a permission; it opens
+  no file but its own conversation file, named by an id it made (hex only), in the session's own folder.
+
 An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
 from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).
 The unmodified program runs in the same sandbox, and its requests leave through the proxy, which is where the key

@@ -254,6 +254,24 @@ impl Engine {
         let mut argv: Vec<OsString> = vec![agent.fenced_program().into()];
         argv.extend(agent.args.iter().map(OsString::from));
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
+        if agent.kind == AgentKind::Model {
+            // Model only has no tools, so nothing about folders, commands or the network applies to it: it is told
+            // only who it is and what the project asks, when anyone said.
+            let mut preamble = String::new();
+            for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
+                .into_iter()
+                .flatten()
+            {
+                preamble.push_str(&text);
+            }
+            let preamble = preamble.trim();
+            end.acp.preamble = if preamble.is_empty() {
+                String::new()
+            } else {
+                format!("[Workroom] {preamble}")
+            };
+            return argv;
+        }
         // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
         // so they go ahead of the first prompt of a conversation.
         let note = format!(

@@ -97,6 +97,11 @@ pub(super) fn probe(
     if !acp {
         cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"));
     }
+    if let (AgentKind::Model, Some(server)) = (agent.kind, &agent.server) {
+        // As in a turn, but with an address nothing answers at: only `initialize` and `session/new` are asked, and
+        // neither reaches the server.
+        cmd.envs(crate::chat_agent::env_for(server, "http://127.0.0.1:9"));
+    }
     if let Some(install) = &agent.pi {
         // As in a turn: the launcher the adapter would start. Only `initialize` is asked, which starts no launcher.
         cmd.envs(install.env());

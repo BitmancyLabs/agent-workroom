@@ -654,6 +654,9 @@ pub fn agent_from_lookup(
     let named = var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty());
     let usual = kind.program();
     let program = match (&named, usual) {
+        // Model only runs Workroom's own chat agent, this program (`workroom chat-agent`): no program is named for it.
+        _ if kind == AgentKind::Model => std::env::current_exe()
+            .map_err(|e| format!("cannot find Workroom's own program for Model only: {e}"))?,
         (Some(p), _) => find_program(p).ok_or(format!("the agent program {p} was not found"))?,
         (None, Some(name)) => find_program(name).ok_or(format!(
             "no `{name}` program was found on PATH; install {} or set WORKROOM_AGENT_PROGRAM",
@@ -670,8 +673,11 @@ pub fn agent_from_lookup(
         AgentKind::Copilot => copilot_native(&program).unwrap_or(program),
         _ => program,
     };
-    let program_named = program_as_named(named.as_deref().or(usual).unwrap_or_default())
-        .unwrap_or_else(|| program.clone());
+    let program_named = match kind {
+        AgentKind::Model => program.clone(),
+        _ => program_as_named(named.as_deref().or(usual).unwrap_or_default())
+            .unwrap_or_else(|| program.clone()),
+    };
     let args =
         match var("WORKROOM_AGENT_ARGS") {
             Some(s) if kind == AgentKind::Claude && !s.trim().is_empty() => return Err(
@@ -680,6 +686,9 @@ pub fn agent_from_lookup(
             ),
             Some(s) if kind == AgentKind::Hermes && !s.trim().is_empty() => return Err(
                 "agent.args is not for Hermes Agent: Workroom starts it in its ACP mode by Hermes' own start-up".into(),
+            ),
+            Some(s) if kind == AgentKind::Model && !s.trim().is_empty() => return Err(
+                "agent.args is not for Model only: it runs Workroom's own chat agent".into(),
             ),
             Some(s) if kind == AgentKind::Pi && !s.trim().is_empty() => return Err(
                 "agent.args is not for Pi: Workroom starts it through the pi-acp adapter, which starts the launcher"
@@ -766,6 +775,13 @@ pub fn agent_from_lookup(
     } else {
         None
     };
+    if kind == AgentKind::Model && var(MODEL_SERVER_VAR).is_none() {
+        return Err(format!(
+            "{} asks a model server of your own: add an account with kind = \"model\", base_url and model, and \
+             name that account in agent.kinds",
+            kind.name()
+        ));
+    }
     let args = match (&hermes, &pi) {
         (Some(h), _) => h.args(),
         (_, Some(p)) => p.args(),
