@@ -55,6 +55,11 @@ fn settle() -> Duration {
     Duration::from_millis(ms)
 }
 
+/// What Workroom's MCP server says of the coordinator's tools at `initialize`.
+pub(super) const INSTRUCTIONS: &str = "project_status shows where the project's tasks stand in short, \
+task_summary gives one task's summary, and start_task starts (or proposes, when you may only propose) a task in the \
+project you coordinate.";
+
 /// The coordinator's own tools, as `tools/list` gives them. `start_task` says what it does: starts, or proposes.
 pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
     let start = if may_make {

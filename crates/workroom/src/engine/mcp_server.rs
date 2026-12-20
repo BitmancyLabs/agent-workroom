@@ -1,0 +1,319 @@
+//! Workroom's own MCP server (`/.workroom/mcp`), answered directly by the session's proxy.
+//!
+//! Each sandboxed session that needs any Workroom tool connects to `http://127.0.0.1:8081/.workroom/mcp` over the
+//! fence's relay socket. The proxy hands those requests straight to [`Engine::mcp_answer`] without forwarding them
+//! anywhere, so the caller is always the session and running turn Workroom bound to that connection.
+//!
+//! This module owns only the streamable-HTTP JSON-RPC framing, tool listing, `initialize` instructions, and dispatch
+//! to each feature module:
+//! - `messages`: `list_peers`, `send_message`, `read_messages`
+//! - `session_reading`: `list_sessions`, `read_session`, `search_sessions`
+//! - `asking`: `ask_user` (agents with no question tool of its own)
+//! - `proposals`: `propose_task`
+//! - `shares`: `ask_for_folder`
+//! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
+
+use super::*;
+use proxy::{LocalAnswer, LocalRequest};
+
+/// The MCP protocol versions this server speaks, newest first.
+const PROTOCOLS: [&str; 3] = ["2025-11-25", "2025-06-18", "2025-03-26"];
+
+const ASK_INSTRUCTIONS: &str =
+    "ask_user asks the person a question, with the answers to pick from when there are \
+any, and gives you their answer. Ask only what you need to go on.";
+
+const PROPOSE_INSTRUCTIONS: &str =
+    "propose_task proposes a follow-up task to the person, who starts it or \
+dismisses it; nothing starts by itself.";
+
+/// An answer for the agent, as a tool's result.
+fn said(text: String, error: bool) -> Value {
+    json!({"content": [{"type": "text", "text": text}], "isError": error})
+}
+
+fn rpc_result(id: &Value, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn rpc_error(id: &Value, code: i64, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn answer_json(status: u16, v: &Value) -> LocalAnswer {
+    LocalAnswer {
+        status,
+        content_type: "application/json".into(),
+        body: v.to_string().into_bytes(),
+        sent: proxy::Sent::default(),
+    }
+}
+
+/// The server's `initialize` instructions, assembled from the tool groups this task's agent has.
+fn instructions_for(messaging: bool, reading: bool, asks: bool, lead: bool) -> String {
+    let mut out = Vec::new();
+    if messaging {
+        out.push(messages::INSTRUCTIONS);
+    }
+    if reading {
+        out.push(session_reading::INSTRUCTIONS);
+    }
+    if asks {
+        out.push(ASK_INSTRUCTIONS);
+    }
+    if lead {
+        out.push(leads::INSTRUCTIONS);
+    }
+    out.push(PROPOSE_INSTRUCTIONS);
+    out.push(shares::SHARE_INSTRUCTIONS);
+    out.join(" ")
+}
+
+impl Engine {
+    /// Is the agent at work on this task given Workroom's own server: its message tools, session reading,
+    /// `ask_user` (an agent with no question tool of its own, `asking.rs`), or a project coordinator's tools?
+    /// With it come `propose_task` and `ask_for_folder` (`shares.rs`). When none apply, there is no server, and a
+    /// sandbox with no place listed has no network at all: the person shares folders from the task's details or the
+    /// project's settings then.
+    pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
+        self.messaging_for(task_id)
+            || self.asks_here(task_id)
+            || self.reading_for(task_id)
+            || self.is_lead(task_id)
+    }
+
+    /// What answers the proxy's own path for one session: Workroom's own MCP tools, as that session's agent.
+    pub(super) fn workroom_local(&self, sid: i64) -> proxy::Local {
+        let me = self.me.get().cloned().unwrap_or_default();
+        Arc::new(move |req: LocalRequest| match me.upgrade() {
+            Some(engine) => engine.mcp_answer(sid, req),
+            None => answer_json(503, &json!({"error": "Workroom is stopping"})),
+        })
+    }
+
+    /// One request of the MCP client in the sandbox (streamable HTTP, JSON answers only).
+    fn mcp_answer(self: &Arc<Self>, sid: i64, req: LocalRequest) -> LocalAnswer {
+        if req.path.split('?').next() != Some("/.workroom/mcp") {
+            return answer_json(404, &json!({"error": "not here"}));
+        }
+        if req.method != "POST" {
+            // No stream of the server's own, and no session to end.
+            return answer_json(405, &json!({"error": "only POST is taken here"}));
+        }
+        let Ok(msg) = serde_json::from_slice::<Value>(&req.body) else {
+            return answer_json(400, &rpc_error(&Value::Null, -32700, "not JSON"));
+        };
+        if !msg.is_object() {
+            return answer_json(
+                400,
+                &rpc_error(&Value::Null, -32600, "one request at a time"),
+            );
+        }
+        let id = msg.get("id").cloned().unwrap_or(Value::Null);
+        let method = msg["method"].as_str().unwrap_or("");
+        // A notification, or an answer to a request this server never makes: taken, nothing to say.
+        if msg.get("id").is_none() || msg.get("method").is_none() {
+            return LocalAnswer {
+                status: 202,
+                content_type: String::new(),
+                body: Vec::new(),
+                sent: proxy::Sent::default(),
+            };
+        }
+        let mut then = proxy::Sent::default();
+        let result = match method {
+            "initialize" => {
+                let asked = msg["params"]["protocolVersion"].as_str().unwrap_or("");
+                let version = PROTOCOLS
+                    .iter()
+                    .find(|v| **v == asked)
+                    .unwrap_or(&PROTOCOLS[0]);
+                json!({
+                    "protocolVersion": version,
+                    "capabilities": {"tools": {"listChanged": false}},
+                    "serverInfo": {"name": "workroom", "version": env!("CARGO_PKG_VERSION")},
+                    "instructions": self.instructions(self.task_of_session(sid)),
+                })
+            }
+            "ping" => json!({}),
+            "tools/list" => self.mcp_tools(self.task_of_session(sid)),
+            "tools/call" => {
+                let name = msg["params"]["name"].as_str().unwrap_or("");
+                let args = &msg["params"]["arguments"];
+                let (value, sent) = self.mcp_call(sid, name, args, req.caller);
+                then = sent;
+                value
+            }
+            _ => return answer_json(200, &rpc_error(&id, -32601, "no such method")),
+        };
+        let mut answer = answer_json(200, &rpc_result(&id, result));
+        answer.sent = then;
+        answer
+    }
+
+    /// The tools exposed to `task_id` on `tools/list`.
+    fn mcp_tools(&self, task_id: i64) -> Value {
+        let mut list = if self.messaging_for(task_id) {
+            messages::message_tools(self.may(task_id).0, self.wait_most(task_id))
+        } else {
+            json!([])
+        };
+        if let Some(l) = list.as_array_mut() {
+            if self.reading_for(task_id) {
+                l.extend(session_reading::tools());
+            }
+            if self.asks_here(task_id) {
+                l.push(asking::ask_tool());
+            }
+            if self.workroom_server_for(task_id) {
+                l.push(proposals::propose_tool());
+                l.push(shares::share_tool());
+            }
+            if let Some(p) = self.lead_project(task_id) {
+                l.extend(leads::lead_tools(p["lead_may"] != "propose"));
+            }
+        }
+        json!({"tools": list})
+    }
+
+    /// Dispatch a single `tools/call` to the owning feature module.
+    fn mcp_call(
+        self: &Arc<Self>,
+        sid: i64,
+        name: &str,
+        args: &Value,
+        caller: proxy::Caller,
+    ) -> (Value, proxy::Sent) {
+        let task_id = self.task_of_session(sid);
+        match name {
+            "ask_user" => {
+                let asked = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.ask_user(sid, task_id, turn_id, &caller, args));
+                match asked {
+                    Ok((text, answered)) => {
+                        let sent = if answered {
+                            let engine = Arc::clone(self);
+                            proxy::Sent::then(move |written| engine.answer_sent(task_id, written))
+                        } else {
+                            proxy::Sent::default()
+                        };
+                        (said(text, false), sent)
+                    }
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "list_sessions" | "read_session" | "search_sessions" => {
+                let read = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.reading_call(task_id, turn_id, name, args));
+                match read {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "project_status" | "task_summary" | "start_task" => {
+                let done = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.lead_call(task_id, turn_id, name, args));
+                match done {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "ask_for_folder" => {
+                let asked = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.ask_for_folder(task_id, turn_id, args));
+                match asked {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "propose_task" => {
+                let proposed = if self.workroom_server_for(task_id) {
+                    self.running_turn(sid)
+                        .and_then(|turn_id| self.propose_task(task_id, turn_id, args))
+                } else {
+                    Err(no(404, "there is no tool \"propose_task\" here"))
+                };
+                match proposed {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            _ => {
+                let done = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.messages_call(task_id, turn_id, name, args, caller));
+                match done {
+                    Ok((text, sent)) => (said(text, false), sent),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+        }
+    }
+
+    /// The turn running in a session; refused when none runs: tools are called in a turn.
+    fn running_turn(&self, sid: i64) -> R<i64> {
+        let turn = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM turns WHERE session_id = ?1 AND state = 'running' ORDER BY id DESC LIMIT 1",
+                params![sid],
+            )
+        })?;
+        turn.and_then(|t| t["id"].as_i64())
+            .ok_or_else(|| no(409, "no turn of yours is running"))
+    }
+
+    /// The task a session is of (0 when it cannot be read).
+    fn task_of_session(&self, sid: i64) -> i64 {
+        self.row("sessions", sid)
+            .map(|s| s["task_id"].as_i64().unwrap_or(0))
+            .unwrap_or(0)
+    }
+
+    /// What the server says of itself at `initialize`, for the tools this task's agent has.
+    fn instructions(&self, task_id: i64) -> String {
+        instructions_for(
+            self.messaging_for(task_id),
+            self.reading_for(task_id),
+            self.asks_here(task_id),
+            self.lead_project(task_id).is_some(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instructions_include_only_enabled_tool_groups_including_coordinator() {
+        let plain = instructions_for(true, false, false, false);
+        assert!(plain.contains("list_peers"));
+        assert!(!plain.contains("read_session"));
+        assert!(!plain.contains("ask_user"));
+        assert!(!plain.contains("project_status"));
+        assert!(plain.contains("propose_task"));
+        assert!(plain.contains("ask_for_folder"));
+
+        let lead = instructions_for(true, false, true, true);
+        assert!(lead.contains("project_status"));
+        assert!(lead.contains("task_summary"));
+        assert!(lead.contains("start_task"));
+        assert!(lead.contains("ask_user"));
+        assert!(!lead.contains("read_session"));
+    }
+
+    #[test]
+    fn said_sets_text_content_and_error_flag() {
+        let ok = said("done".into(), false);
+        assert_eq!(ok["isError"], false);
+        assert_eq!(ok["content"][0]["text"], "done");
+        let err = said("nope".into(), true);
+        assert_eq!(err["isError"], true);
+        assert_eq!(err["content"][0]["text"], "nope");
+    }
+}

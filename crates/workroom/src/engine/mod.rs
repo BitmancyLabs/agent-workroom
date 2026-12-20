@@ -62,6 +62,7 @@ mod intake;
 mod leads;
 mod links;
 mod mcp;
+mod mcp_server;
 mod messages;
 mod news;
 mod notices;
