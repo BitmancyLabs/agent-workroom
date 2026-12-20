@@ -46,13 +46,18 @@ const MAX_NEWS: usize = 8_000;
 pub(super) const NEWS: &str = "lead:news";
 pub(super) const NEWS_WAITS: &str = "lead:note";
 
-/// How long news waits for more before it is told: 20 seconds, or what the tests set.
+/// How long news waits for more before it is told: 20 seconds. A debug build can be told another wait in milliseconds
+/// (`WORKROOM_TEST_LEAD_SETTLE_MS`), for the flow check; a release build is compiled without it, as the other test
+/// hooks are (`make dist` refuses a release program that holds the name).
 fn settle() -> Duration {
-    let ms = std::env::var("WORKROOM_TEST_LEAD_SETTLE_MS")
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("WORKROOM_TEST_LEAD_SETTLE_MS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(20_000);
-    Duration::from_millis(ms)
+    {
+        return Duration::from_millis(ms);
+    }
+    Duration::from_millis(20_000)
 }
 
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.

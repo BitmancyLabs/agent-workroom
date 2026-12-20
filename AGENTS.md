@@ -14,9 +14,23 @@ This repository is public from the first push, and it is being filled piece by p
   of its own, `crates/workroom/tests/flow_PART.py` (the first walk is `flow_walk.py`), beside what they share in
   `flowlib.py`. To run one part: `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
-- `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date).
+- `scripts/merge_main.sh` brings the newest `main` into your branch when it conflicts with `main` (the merge queue
+  tests every pull request on top of the newest `main`, so a branch that merges cleanly need not be brought up to date).
   The changelog merges by union (new notes go in `docs/changes/`, which never conflicts), and the page's built files
   are built again instead of merged by hand.
+
+## Merging
+
+`main` takes changes only through GitHub's merge queue: it tests each pull request on top of `main` and the pull
+requests queued ahead of it, and merges it when the required checks pass. There is no merge bot. When a pull request
+is ready (not a draft), turn on auto-merge for it yourself, and it joins the queue once its own checks pass:
+`gh pr merge NUMBER --auto --merge` (or "Enable auto-merge" on the pull request's page).
+
+Turning on auto-merge is pressing the merge button in advance: do it only for a pull request you would merge by hand.
+One that changes `.github/`, the `Makefile`, a dependency or lock file, a licence, or a security boundary (the
+sandbox, the proxy, the environment rules, the record, sign-in, secrets) is merged only by a maintainer, or with a
+maintainer's go-ahead, after the diff has been read; say in the pull request which of these it touches. Split a pull
+request that is too big to read in one sitting.
 
 ## Rules
 

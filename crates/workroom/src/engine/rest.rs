@@ -160,7 +160,7 @@ impl Engine {
     }
 
     /// Whether an account's rest has ended less than `AFTER_RESET_SECS` ago.
-    fn just_reset(&self, account: &str, now: i64) -> bool {
+    pub(in crate::engine) fn just_reset(&self, account: &str, now: i64) -> bool {
         self.db(|c| {
             db::rows(
                 c,
