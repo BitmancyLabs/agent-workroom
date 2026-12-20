@@ -20,10 +20,39 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # `make ci` split in four jobs that run at once; `checks`, the one the branch rules ask for, passes when all four did.
-  # Together they run every target of `make ci`, so a local `make ci` still checks what CI checks.
+  # In the merge queue (and on main after it), whether this exact tree already passed every job below in its pull
+  # request's own CI. If it did, the long jobs are not run again (scripts/ci_tested_tree.py says why). Pull requests
+  # always run in full, so this job does not run for them.
+  tested:
+    name: already tested?
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      skip: ${{ steps.look.outputs.skip }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Look for a passed run of the same tree
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_tested_tree.py
+
+  # `make ci` split in jobs that run at once (flow and page each in two shares); `checks`, the one the branch rules ask
+  # for, passes when all of them did. Together they run every target of `make ci`, so a local `make ci` still checks
+  # what CI checks.
   lint:
     name: lint, unit tests, licences
+    needs: tested
+    # On main it runs even when the tree was tested, since only this job on main keeps Rust's cache up to date.
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.event_name == 'push') }}
     # GitHub-hosted on purpose: a self-hosted runner would run code from any pull request on its own machine.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -68,7 +97,13 @@ jobs:
         run: make hooks public design test-checks test-web rust test-fence test-install licences
 
   flow:
-    name: flow
+    name: flow (${{ matrix.share }} of 2)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -83,10 +118,19 @@ jobs:
           shared-key: ci
           save-if: false
       - name: make test-flow
+        env:
+          # Half of the flow's later parts each, split by time (crates/workroom/tests/durations.json).
+          FLOW_SHARD: ${{ matrix.share }}/2
         run: make test-flow
 
   page:
-    name: page
+    name: page (${{ matrix.share }} of 2)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -101,10 +145,14 @@ jobs:
           shared-key: ci
           save-if: false
       - name: make test-page
+        env:
+          PAGE_SHARD: ${{ matrix.share }}/2
         run: make test-page
 
   phone:
     name: phone
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -132,6 +180,8 @@ jobs:
     # once broke merges and the check there while the newer git of the other jobs passed. The worktree crate holds the
     # git calls; its tests run here against that git.
     name: git of Ubuntu 22.04
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 20
@@ -156,18 +206,46 @@ jobs:
           cargo test -p worktree --locked
 
   checks:
-    # The check the branch rules require. It runs whatever the others did, and passes only when each of them passed.
-    needs: [lint, flow, page, phone, old-git]
+    # The check the branch rules require. It runs whatever the others did, and passes only when each of them passed,
+    # or, where `tested` found this tree already passed them all, when they were left out for that reason.
+    needs: [tested, lint, flow, page, phone, old-git]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - name: Every part of make ci passed
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          TESTED: ${{ needs.tested.result }}
+          SKIP: ${{ needs.tested.outputs.skip }}
+          RESULTS: ${{ needs.lint.result }} ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }}
         run: |
-          echo "lint, flow, page, phone, old-git: $RESULTS"
-          for r in $RESULTS; do [ "$r" = success ] || { echo "::error::a part of make ci did not pass ($r)"; exit 1; }; done
+          echo "already tested: ${TESTED} (skip: ${SKIP:-no}); lint, flow, page, phone, old-git: $RESULTS"
+          case "$TESTED" in success|skipped) ;; *) echo "::error::could not tell whether this tree was tested ($TESTED)"; exit 1;; esac
+          for r in $RESULTS; do
+            if [ "$r" = success ] || { [ "$SKIP" = true ] && [ "$r" = skipped ]; }; then continue; fi
+            echo "::error::a part of make ci did not pass ($r)"; exit 1
+          done
+      - name: Name the tree that passed
+        # So the merge queue need not test the same tree again (scripts/ci_tested_tree.py).
+        id: tree
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${GITHUB_SHA}" --jq .tree.sha)
+          echo "$tree" > passed-tree.txt
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+          echo "Every job passed on tree $tree"
+      - name: Keep the name for the merge queue
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: passed-tree-${{ steps.tree.outputs.tree }}
+          path: passed-tree.txt
+          retention-days: 7
+          overwrite: true
 
   secrets:
     runs-on: ubuntu-24.04
