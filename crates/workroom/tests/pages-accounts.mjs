@@ -127,6 +127,32 @@ try {
     "Switch anyway changes the program and tells the item its next turn starts a new conversation");
   await post("/api/accounts/llama-on-this-machine", { kind: "claude", fresh: true });
 
+  // Model only: the server's model itself, with no agent program around it.
+  await b.click("#account-add"); await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.wait("#account-form [data-name=server-kind][data-value=model]");
+  ok(!(await b.evaluate("!!document.querySelector('#account-model-only')")), "the words about Model only are not shown for an agent program");
+  await b.click("#account-form [data-name=server-kind][data-value=model]");
+  await b.wait("#account-model-only");
+  ok(/No agent program/.test(await b.text("#account-model-only")) && /reads and changes no files/.test(await b.text("#account-model-only")),
+    "choosing Model only says there is no agent program and nothing in the files is read or changed", await b.text("#account-model-only"));
+  await b.type("#account-form input[name=label]", "Just the model");
+  await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
+  await b.type("#account-form input[name=model]", "llama-3.3-70b");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the Model only account to be added");
+  await press("Done"); await noDialog();
+  const plain = (await get("/api/accounts")).accounts.find((a) => a.label === "Just the model");
+  ok(plain?.kind === "model" && plain.base_url === "http://127.0.0.1:8011" && plain.model === "llama-3.3-70b" && plain.signed_in === "none",
+    "a Model only account added through the page has the server and the model", JSON.stringify(plain));
+  await b.wait(`#account-list li[data-account=${plain?.id}]`);
+  // The agents here have no sign-in, so it became what new work runs as, as the server above did: that goes back first.
+  if ((await get("/api/accounts")).accounts.find((a) => a.id === plain?.id)?.new_work_default) {
+    await b.click("#account-default-claude");
+    await b.until("!!document.querySelector('#account-list li[data-account=claude] [data-new-work=yes]')", "Claude Code's own login to be what new work runs as again");
+  }
+  await post(`/api/accounts/${plain?.id}/remove`);
+
   // A sign-in: the page shows the command and asks for no password.
   await b.click("#account-add"); await b.wait("#account-form");
   ok(await b.evaluate("!document.querySelector('#account-form input[type=password]')"), "a sign-in asks for no password");

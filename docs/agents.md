@@ -1,7 +1,7 @@
 # Agent programs
 
 Workroom runs agent programs as their makers publish them, each signed in to the person's own account. It knows six
-kinds. Four are chosen with `agent.kind` for every project or for one:
+kinds, and a seventh that runs no agent program at all ([Model only](#model-only)). Four are chosen with `agent.kind` for every project or for one:
 
 | `agent.kind` | Program | How Workroom speaks to it | Started as |
 |---|---|---|---|
@@ -18,7 +18,8 @@ workroom config project /srv/work/site set agent.kind antigravity   # one projec
 ```
 
 Hermes Agent and Pi are the other two: they run only as an [account](#accounts) on a model server of your own, so
-each is named by that account in `agent.kinds`, not by `agent.kind`.
+each is named by that account in `agent.kinds`, not by `agent.kind`. So is [Model only](#model-only) (`model`), which is
+the server's model with no agent around it.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
 its network list, unless the project sets its own program, words or network list (`agent.program`, `agent.args`,
@@ -108,14 +109,14 @@ login_dir = "~/.claude-work"
 
 | Key | What it is |
 |---|---|
-| `kind` | `claude`, `copilot`, `antigravity`, `acp`, `hermes` or `pi` |
+| `kind` | `claude`, `copilot`, `antigravity`, `acp`, `hermes`, `pi` or `model` (Model only) |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only (`claude`, `copilot`) |
 | `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it: such an account is a named profile of a program Workroom does not know (below) |
 | `args` | For an `acp` account: the words after its program that start its ACP mode, split at spaces. Without it, none |
 | `egress` | For an `acp` account: the places it may reach, `host:port,...`, as `agent.egress`. Without it, no network at all |
 | `login_file` | For an `acp` account: the one file its program keeps its sign-in in, absolute or from your home folder (`~/NAME`), inside your home folder and outside Workroom's data folder and every project. Shown read-only as `agent.login_file` is, never opened by Workroom, and kept from every other agent's tool folders and binds. Without it, no sign-in is shown |
-| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code, Hermes Agent and Pi (which need it) only (`claude`, `hermes`, `pi`), and never with `login_dir` |
+| `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code, Hermes Agent, Pi and Model only (which need it) only (`claude`, `hermes`, `pi`, `model`), and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
@@ -966,6 +967,42 @@ Workroom's sandbox is around it. On Bun, `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` k
 **What it asks.** Pi itself asks nothing; a launcher's extension may ask before a call (a write outside the work
 folder, a dangerous command), and the adapter sends that to Workroom as a permission request, which your rules answer
 as for any ACP agent. Pi takes no MCP servers, so a task on it has no tools beyond its own.
+
+## Model only
+
+Model only (`kind = "model"`) is no agent program: it is the model on a server of your own, asked as a chat. Each
+message goes to the server with the conversation so far, and the answer, with the model's thinking when it sends any,
+comes back as it is written. There are no tools, so nothing in the work copy is read, run or changed, no permission
+is ever asked, and the task's rules do not come into it. It is for trying a model or a server, and for people who build
+a loop of their own and want to see what the model alone says.
+
+```
+[accounts.qwen-plain]
+kind = "model"
+label = "Qwen, just the model"
+base_url = "http://127.0.0.1:8010"
+model = "qwen4-35b-a3b"
+context_tokens = 131072
+```
+
+and `agent.kinds = "qwen-plain"` offers it for a task. On Accounts it is Add an account, then A model server, then
+Model only. An account of it without `base_url` and `model` is refused, as for Hermes Agent and Pi.
+
+**How it asks.** Workroom runs a small ACP agent of its own, `workroom chat-agent`, in the task's sandbox, where it
+reaches the server through the sandbox's bridge in plain HTTP. It asks in the OpenAI chat API (`POST
+/v1/chat/completions`, streamed), which llama.cpp, vLLM, Ollama, LM Studio and most gateways speak; a server that
+answers that path with 404 or 405 is asked in Anthropic's Messages API (`POST /v1/messages`) instead, and the
+conversation keeps to the one that answered. The server must be one the bridge reaches: an `http://` address, or an
+account with a [key](#api-keys), which the proxy adds outside the sandbox. An `https://` address with no key is refused
+before anything starts.
+
+**What it is told.** The project's instructions and a named agent's, when there are any, ahead of the first message;
+nothing about folders, commands or the network, which it has none of.
+
+**Its conversation** is kept in the session's own folder (`~/.workroom-chat/ID.json` there), so a follow-up goes on
+with it. When the account sets `context_tokens`, the oldest messages are left out of a request that would not fit
+(counted at about three characters a token, with a quarter of the size, at most 8192 tokens, kept for the answer),
+and the reply's thinking says how many; they stay in the file. A server's refusal is shown in its own words.
 
 ## How a turn goes
 

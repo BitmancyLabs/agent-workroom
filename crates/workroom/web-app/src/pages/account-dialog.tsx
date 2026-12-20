@@ -312,6 +312,11 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             <span className="text-sm font-semibold">Program</span>
             <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
               options={kindsFor(kinds, "server").map((k) => ({ value: k.kind, label: k.name }))} />
+            {f.kind === "model" && (
+              <p id="account-model-only" className="text-xs text-muted-foreground">
+                No agent program: each message goes straight to the model, with the conversation so far, and its answer comes back as it writes. It has no tools, so it reads and changes no files. For trying a model, or for building a loop of your own on top of it.
+              </p>
+            )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             {field("base_url", { label: "Server address", mono: true, placeholder: "http://127.0.0.1:8010", hint: "http:// or https://, a host and a port, no path." })}
