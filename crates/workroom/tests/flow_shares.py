@@ -98,9 +98,12 @@ def shares(base, others):
     turn(t, "wr ask_for_folder " + json.dumps({"what": "the fleet-tools repository again", "why": "to read it"}))
     sid = h.ok("GET", "/api/state")["shares"][0]["id"]
     n, turns_before = len(h.task(t)["events"]), len(h.task(t)["turns"])
-    h.prompt(t, "sleep 2\ncat README.md\nsay slept through")
+    h.prompt(t, "sleep 4\ncat README.md\nsay slept through")
     h.wait(t, lambda v: v["task"]["state"] == "working")
     h.ok("POST", f"/api/shares/{sid}/allow", {"folder": str(other), "for": "task"})
+    # The allow must land while the turn sleeps, before its next tool call ends (where a message would go in).
+    check(h.task(t)["task"]["state"] == "working" and not any("cat README.md" in x for x in says(h.task(t))),
+          "the folder is allowed while the turn runs, before its next tool call", str(says(h.task(t))[-2:]))
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= turns_before + 2, secs=60)
     told = [e["data"] for e in v["events"][n:] if e["kind"] == "prompt" and "I shared" in e["data"].get("text", "")]
     check(len(told) == 1 and not told[0].get("steered") and "slept through" in says(v),

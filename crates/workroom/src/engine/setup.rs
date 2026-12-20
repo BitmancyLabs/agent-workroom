@@ -95,6 +95,88 @@ pub(super) fn setup_command(body: &Value) -> Result<String, String> {
     Ok(command)
 }
 
+/// Told the agent after [`work_note`] when the setup of its sandbox did not end with 0 this turn.
+pub(super) const SETUP_FAILED_NOTE: &str = "\n- This time the setup did not end with 0, so what it installs may be missing or \
+half made in your work copy. If your work needs it, tell the person what failed instead of working around it.";
+
+/// What a take-back says of a link it left out.
+const LINK_LEFT_OUT: &str = "a link: links are not taken back";
+/// The most links kept from one setup.
+const MAX_LINKS: usize = 200_000;
+
+/// Where the link at `rel` (a path below the top of a copy) with the text `target` leads, as a path below the same top:
+/// `None` when its text is absolute or climbs above the top. Read as text: nothing on the way is looked at.
+fn link_inside(rel: &str, target: &Path) -> Option<()> {
+    if target.is_absolute() || target.as_os_str().is_empty() {
+        return None;
+    }
+    let mut depth: usize = rel.split('/').count().checked_sub(1)?;
+    for part in target.components() {
+        match part {
+            std::path::Component::Normal(_) => depth += 1,
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => depth = depth.checked_sub(1)?,
+            _ => return None,
+        }
+    }
+    Some(())
+}
+
+/// Make again in `to` (the agent's work copy) the links the setup made in `from` (its own copy, which nothing runs in
+/// now) that the take-back left out, each one only when it leads inside the copy, its name is free in `to` and every
+/// folder on the way there is a folder (no link followed). Workroom's own places at the top (`.git`, `.workroom`) get
+/// none. Says how many it made.
+fn keep_links(from: &Path, to: &Path, left_out: &[(String, String)]) -> usize {
+    let mut made = 0;
+    for (rel, _) in left_out.iter().filter(|(_, why)| why == LINK_LEFT_OUT) {
+        if made >= MAX_LINKS {
+            break;
+        }
+        let first = rel.split('/').next().unwrap_or("");
+        if first.starts_with(".git") || first == ".workroom" {
+            continue;
+        }
+        let Ok(target) = std::fs::read_link(from.join(rel)) else {
+            continue;
+        };
+        if link_inside(rel, &target).is_none() {
+            continue;
+        }
+        let parts: Vec<&str> = rel.split('/').collect();
+        let (name, folders) = parts.split_last().expect("a path has a last part");
+        let mut dir =
+            match fence::sys::open_dir_no_links(to).and_then(|p| fence::sys::open_pinned_dir(&p)) {
+                Ok(d) => d,
+                Err(_) => return made,
+            };
+        let mut reached = true;
+        for folder in folders {
+            let next = fence::sys::pin_at(&dir, std::ffi::OsStr::new(folder)).and_then(|pin| {
+                if fence::sys::meta_of(&pin)?.kind == fence::sys::Kind::Dir {
+                    fence::sys::open_pinned_dir(&pin)
+                } else {
+                    Err(std::io::Error::other("not a folder"))
+                }
+            });
+            match next {
+                Ok(d) => dir = d,
+                Err(_) => {
+                    reached = false;
+                    break;
+                }
+            }
+        }
+        let name = std::ffi::OsStr::new(name);
+        if reached
+            && matches!(fence::sys::meta_at(&dir, name), Ok(None))
+            && fence::sys::symlink_at(target.as_os_str(), &dir, name).is_ok()
+        {
+            made += 1;
+        }
+    }
+    made
+}
+
 impl Engine {
     /// Set or clear a project's setup. An empty command means none.
     pub fn set_task_setup(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -262,9 +344,23 @@ impl Engine {
         fence.stop();
         // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
         // agent's to see, as it would be had the agent run the command.
-        if let Err(e) = fence.take_back() {
-            end.ok = false;
-            end.why = format!("what it wrote could not be brought back into the work copy: {e}");
+        match fence.take_back() {
+            Err(e) => {
+                end.ok = false;
+                end.why =
+                    format!("what it wrote could not be brought back into the work copy: {e}");
+            }
+            // A take-back brings no link back (they are the agent's to make, never the host's), but an install is
+            // made of them (`node_modules/.bin`, pnpm's whole tree). Those that lead to a place inside the copy are
+            // made again in the agent's work copy, which only the agent's own sandbox reads.
+            Ok(receipt) => {
+                let kept = keep_links(fence.work_copy(), work, &receipt.report().left_out);
+                if kept > 0 {
+                    end.output.push_str(&format!(
+                        "\n[Workroom] {kept} links the setup made inside the work copy are kept there."
+                    ));
+                }
+            }
         }
         let _ = fence.discard();
         let _ = std::fs::remove_dir(&dir);
@@ -293,9 +389,8 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
     let mut lines = Vec::new();
     if !setup.is_empty() {
         lines.push(format!(
-            "- Before your first turn in a new sandbox, Workroom ran the project's setup on your work copy, with no \
-             network: `{setup}`. What it installed (ignored folders such as installed packages) is in your work copy; \
-             the conversation says when it failed."
+            "- Before your first turn in a new sandbox, Workroom runs the project's setup on your work copy, with no \
+             network: `{setup}`. What it installs (ignored folders such as installed packages) is in your work copy."
         ));
     }
     if !check.is_empty() {
@@ -336,7 +431,21 @@ impl Engine {
         if project["kind"].as_str() == Some(chats::CHATS) {
             return None;
         }
-        work_note(&project)
+        let mut note = work_note(&project)?;
+        // The setup of this turn's sandbox did not end with 0: what it installs may be missing or half there.
+        let unset = lock(&self.live)
+            .get(&ctx.sid)
+            .is_some_and(|live| !live.set_up.load(Ordering::SeqCst));
+        if unset
+            && !project["task_setup"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+        {
+            note.push_str(SETUP_FAILED_NOTE);
+        }
+        Some(note)
     }
 }
 
@@ -360,6 +469,67 @@ mod tests {
         assert!(setup_command(&json!({"command": long}))
             .unwrap_err()
             .contains("at most"));
+    }
+
+    #[test]
+    fn only_a_link_that_stays_inside_the_copy_is_kept() {
+        let inside = |rel: &str, t: &str| link_inside(rel, Path::new(t)).is_some();
+        assert!(inside("node_modules/.bin/vite", "../vite/bin/vite.js"));
+        assert!(inside("node_modules/x", ".pnpm/x@1/node_modules/x"));
+        assert!(inside("a/b/c", "../../d"));
+        assert!(!inside("a/b/c", "../../../d"), "one step above the top");
+        assert!(!inside("top", "../x"));
+        assert!(!inside("a/l", "/etc/hostname"));
+        assert!(!inside("a/l", ""));
+    }
+
+    #[test]
+    fn a_link_is_made_again_only_inside_the_agents_copy_and_never_through_a_link() {
+        let t = testdir::TestDir::new("wr-setup", "links");
+        let (from, to, away) = (
+            t.path().join("from"),
+            t.path().join("to"),
+            t.path().join("away"),
+        );
+        for d in [
+            &from.join("nm/.bin"),
+            &from.join("nm/vite"),
+            &to.join("nm/.bin"),
+            &to.join("nm/vite"),
+            &away,
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::os::unix::fs::symlink("../vite/v.js", from.join("nm/.bin/vite")).unwrap();
+        std::os::unix::fs::symlink("/etc/hostname", from.join("nm/.bin/out")).unwrap();
+        std::fs::create_dir_all(from.join("lnk")).unwrap();
+        std::os::unix::fs::symlink("x", from.join("lnk/l")).unwrap();
+        std::os::unix::fs::symlink("vite", from.join(".gitx")).unwrap();
+        // In the agent's copy a folder on the way is a link elsewhere: nothing is made through it.
+        std::os::unix::fs::symlink(&away, to.join("lnk")).unwrap();
+        let left: Vec<(String, String)> = [
+            "nm/.bin/vite",
+            "nm/.bin/out",
+            "lnk/l",
+            ".gitx",
+            "nm/vite/missing",
+        ]
+        .iter()
+        .map(|r| (r.to_string(), LINK_LEFT_OUT.to_string()))
+        .collect();
+        assert_eq!(keep_links(&from, &to, &left), 1);
+        assert_eq!(
+            std::fs::read_link(to.join("nm/.bin/vite")).unwrap(),
+            Path::new("../vite/v.js")
+        );
+        assert!(std::fs::symlink_metadata(to.join("nm/.bin/out")).is_err());
+        assert!(
+            std::fs::read_dir(&away).unwrap().next().is_none(),
+            "nothing made through a link"
+        );
+        assert!(std::fs::symlink_metadata(to.join(".gitx")).is_err());
+        // Made once: a name already there is left as it is.
+        assert_eq!(keep_links(&from, &to, &left), 0);
     }
 
     #[test]

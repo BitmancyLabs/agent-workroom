@@ -22,9 +22,10 @@ impl Engine {
         let mut sent = 0;
         for listed in rows {
             let id = listed["id"].as_i64().unwrap_or(0);
-            // One about the next sandbox (a folder just shared) waits for this turn to end: this sandbox lacks it.
+            // One about the next sandbox (a folder just shared) waits for this turn to end: this sandbox lacks it. So do
+            // those after it, which go in their order, after it.
             if composer::Extra::stored_in(&listed).after_turn {
-                continue;
+                break;
             }
             // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
             // it is when it leaves the line.

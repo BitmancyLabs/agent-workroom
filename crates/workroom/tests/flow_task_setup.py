@@ -20,20 +20,29 @@ def task_setup(base, others):
     check(bad == [400, 400, 400], "a setup is one shell command of a bounded length; anything else is refused", str(bad))
     net = f"(python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
     signin = "(ls /run/workroom-login >/dev/null 2>&1 && echo SIGN-IN-SEEN || echo no-sign-in)"
-    setup = f"mkdir -p deps && echo installed-by-setup > deps/lib.txt && {net} && {signin} && test -d /var/tmp && echo var-tmp-there"
+    proxy = "(env | grep -qi proxy && echo PROXY-SET || echo no-proxy)"
+    gitseen = '( (test -e .git || test -n "$GIT_DIR") && echo GIT-SEEN || echo no-git)'
+    links = "mkdir -p deps/real && echo linked > deps/real/x.txt && ln -s real/x.txt deps/link.txt && ln -s /etc/hostname deps/out.txt"
+    setup = (f"mkdir -p deps && echo installed-by-setup > deps/lib.txt && {links} && {net} && {signin} && {proxy} && {gitseen}"
+             " && test -d /var/tmp && echo var-tmp-there")
     got = h.ok("POST", f"/api/projects/{project}/setup", {"command": setup})
     set_by = h.entries("project.task_setup")
     check(got["task_setup"] == setup and len(set_by) == 1 and set_by[0]["actor"] == "person",
           "the setup is kept on the project, and the record says the person set it", str(got.get("task_setup")))
 
-    t = h.new_task(project, "cat deps/lib.txt\nwritenow made.txt by the agent", title="Set up", mode="accept-edits", start=True)
+    t = h.new_task(project, "cat deps/lib.txt\ncat deps/link.txt\ncat deps/out.txt\nwritenow made.txt by the agent", title="Set up", mode="accept-edits", start=True)
     v = h.wait(t, idle)
     ran = record_of(h, t, "task.setup")
     check(any("cat deps/lib.txt: installed-by-setup" in x for x in says(v)),
           "what the setup installed is in the agent's work copy on its first turn", str(says(v)))
     check(len(ran) == 1 and ran[0]["ok"] is True and ran[0]["command"] == setup and "no-net" in ran[0]["output"]
-          and "NET-REACHED" not in ran[0]["output"] and "no-sign-in" in ran[0]["output"] and "var-tmp-there" in ran[0]["output"],
-          "the setup ran once, ended with 0, with no network, no sign-in folder, and a /var/tmp", json.dumps(ran)[:600])
+          and "NET-REACHED" not in ran[0]["output"] and "no-sign-in" in ran[0]["output"] and "var-tmp-there" in ran[0]["output"]
+          and "no-proxy" in ran[0]["output"] and "no-git" in ran[0]["output"],
+          "the setup ran once, ended with 0, with no network or proxy, no sign-in folder, no git, and a /var/tmp", json.dumps(ran)[:800])
+    check(any("cat deps/link.txt: linked" in x for x in says(v)) and any("cat deps/out.txt: could not read" in x for x in says(v))
+          and "1 links the setup made" in ran[0]["output"],
+          "a link the setup made inside the work copy is kept there for the agent; one that leads out of it is not",
+          str(says(v)))
     notes = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("setup")]
     check([n["setup"] for n in notes] == ["started", "passed"], "the conversation says it started and how it ended", str(notes))
     files = git(repo, "ls-tree", "-r", "--name-only", v["task"]["branch"])
