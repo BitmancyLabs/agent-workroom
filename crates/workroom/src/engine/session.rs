@@ -747,6 +747,33 @@ impl Engine {
                 env.insert(name.to_string(), value);
             }
         }
+        // Model only: Workroom's own chat agent is told the server, the model and its size. It speaks plain HTTP,
+        // so it reaches only a server behind the bridge: one of plain HTTP, or one with a key the proxy adds.
+        if agent.kind == AgentKind::Model {
+            match &agent.server {
+                Some(server) if server.bridged() => {
+                    for (name, value) in crate::chat_agent::env_for(server, fence::bwrap::SANDBOX_PROXY_URL) {
+                        env.insert(name.to_string(), value);
+                    }
+                }
+                Some(server) => {
+                    return Err(no(
+                        409,
+                        format!(
+                            "Model only reaches a model server through Workroom's own bridge: one at an http:// \
+                             address, or one with a key. {} is an https:// address with no key",
+                            server.base_url()
+                        ),
+                    ))
+                }
+                None => {
+                    return Err(no(
+                        409,
+                        "Model only runs only as an account with a model server of your own",
+                    ))
+                }
+            }
+        }
         // Hermes is told its server in its managed settings, and Pi in its model list; for one behind the bridge it
         // speaks to the bridge itself, never through a proxy, which refuses a request that names a place.
         if let Some(server) = agent

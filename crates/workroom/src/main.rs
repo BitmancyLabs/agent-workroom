@@ -5,6 +5,7 @@ mod api;
 mod ask;
 mod backup;
 mod budgets;
+mod chat_agent;
 mod checks;
 mod cmdline;
 mod consent;
@@ -73,6 +74,8 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ),
     // The check the agent program asks before every tool call, inside the sandbox.
     ("wall-hook", None, wall_hook),
+    // Model only: the agent that is nothing but the model, inside the sandbox (docs/agents.md).
+    ("chat-agent", None, chat_agent::main),
 ];
 
 /// How `workroom` is used, as a wrong call prints it.

@@ -823,6 +823,7 @@ pub(super) fn agents_to_choose(
             let program = lookup("WORKROOM_AGENT_PROGRAM")
                 .filter(|p| !p.is_empty())
                 .or_else(|| kind.program().map(str::to_string))
+                .or_else(|| model_only_program(kind))
                 .unwrap_or_default();
             if !found(&program) {
                 let why = format!(
@@ -893,4 +894,15 @@ pub fn task_agents(
         &accounts,
         &|program| agent::entry::find_program(program).is_some(),
     )
+}
+
+/// Model only runs Workroom's own chat agent: this program, wherever it is.
+pub(crate) fn model_only_program(kind: AgentKind) -> Option<String> {
+    (kind == AgentKind::Model)
+        .then(|| {
+            std::env::current_exe()
+                .ok()
+                .map(|p| p.display().to_string())
+        })
+        .flatten()
 }
