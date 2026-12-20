@@ -64,6 +64,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         // Move the project's base forward to the remote branch it follows (a fast-forward only), and the task named.
         ("POST", ["api", "projects", id, "update-base"]) => engine.update_base(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "memory"]) => {
+            engine.save_memory_by_person(id_of(id)?, &body)
+        }
+        ("POST", ["api", "projects", id, "memory", "remove"]) => {
+            engine.remove_memory_by_person(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
@@ -76,6 +82,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "shares", id, "remove"]) => engine.remove_share(id_of(id)?),
         ("GET", ["api", "tasks", id, "shares"]) => engine.task_shares(id_of(id)?),
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
+        // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
+        ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
+        ("GET", ["api", "projects", id, "memory", name]) => {
+            engine.project_memory_file(id_of(id)?, name)
+        }
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),

@@ -329,6 +329,8 @@ pub const ACTIONS: &[Action] = &[
     a("proposal.accept", "started proposal #{proposal} as a task"),
     a("proposal.dismiss", "dismissed proposal #{proposal}: {title}"),
     a("project.instructions", "set the instructions of project {project}"),
+    a("memory.write", "saved {name} in the memory of project {project}"),
+    a("memory.remove", "took {name} out of the memory of project {project}"),
     // A project's coordinator (engine/leads.rs).
     a("lead.set", "set the coordinator of project {name}"),
     a("lead.wake", "gave the coordinator news of project {project}"),

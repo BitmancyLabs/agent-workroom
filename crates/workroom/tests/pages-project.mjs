@@ -74,6 +74,37 @@ try {
   ok(true, "Edit opens the project's settings with the instructions box in focus");
   await b.click("#ps-close");
 
+  // The project's memory: empty at first; the person writes the index and a note, opens one, changes it, takes it away.
+  ok(/Empty/.test(await b.text("#pp-memory")), "the memory is empty at first, and says what it is for", await b.text("#pp-memory"));
+  await b.click("#pp-memory-new");
+  await b.wait("#pp-memory-dialog #pp-memory-text", 10000);
+  ok(await b.evaluate("document.querySelector('#pp-memory-name').value") === "MEMORY.md", "the first note offered is the index");
+  await b.type("#pp-memory-text", "# Memory\n\n- [Pitfalls](pitfalls.md)\n");
+  await b.click("#pp-memory-dialog-save");
+  await b.wait('#pp-memory [data-memory="MEMORY.md"]', 10000);
+  await b.click("#pp-memory-new");
+  await b.wait("#pp-memory-dialog #pp-memory-name", 10000);
+  await b.type("#pp-memory-name", "pitfalls.md");
+  await b.type("#pp-memory-text", "# Pitfalls\n\nNever run the deploy twice.\n");
+  await b.click("#pp-memory-dialog-save");
+  await b.wait('#pp-memory [data-memory="pitfalls.md"]', 10000);
+  const mem = await get(`/api/projects/${pid}/memory`);
+  ok(mem.files.map((f) => f.name).join() === "MEMORY.md,pitfalls.md" && mem.files[1].about === "Pitfalls",
+    "the notes written on the page are in the project's memory, the index first", JSON.stringify(mem.files));
+  await w.shot("project-memory.png");
+  await b.click('#pp-memory [data-memory="pitfalls.md"]');
+  await b.until("/Never run the deploy twice/.test(document.querySelector('#pp-memory-text')?.value ?? '')", "the note to open whole", 10000);
+  await b.type("#pp-memory-text", "# Pitfalls\n\nNever run the deploy twice. Back up first.\n");
+  await b.click("#pp-memory-dialog-save");
+  await waitFor(async () => /Back up first/.test((await get(`/api/projects/${pid}/memory/pitfalls.md`)).text), "the change to be saved", 10000);
+  ok(true, "a note opened on the page is changed and saved");
+  await b.click('#pp-memory [data-memory="pitfalls.md"]');
+  await b.wait("#pp-memory-remove", 10000);
+  await b.click("#pp-memory-remove");
+  await w.answer("Take it away");
+  await b.until(`!document.querySelector('#pp-memory [data-memory="pitfalls.md"]')`, "the note to go", 10000);
+  ok((await get(`/api/projects/${pid}/memory`)).files.map((f) => f.name).join() === "MEMORY.md", "Take it away removes the note, and the index stays");
+
   // The jump box finds the project by its name.
   await w.open("overview");
   await b.type("#jump", w.project.name);

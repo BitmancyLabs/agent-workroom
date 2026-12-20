@@ -592,6 +592,11 @@ every task of the project. The agent is told them after its organization's and g
 agent's instructions, the folders shared with it ([shares.md](shares.md)) and the project's own `CLAUDE.md` and
 `AGENTS.md`, which are still read.
 
+**A project's memory.** Beside the instructions, which the person writes and agents follow, a project has a memory:
+notes its agents keep for later tasks, as a Claude project's memory is ([memory.md](memory.md)). Every agent of the
+project is told its index, `MEMORY.md`, after the instructions, and keeps it with `memory_write` and the other memory
+tools of Workroom's own server.
+
 **In the record.** From now on every entry about a task or a project carries the id of its organization as
 `detail.org` (`default` for the built-in one), and so does every entry that makes, changes or removes an
 organization or one of its named agents. Entries written before are not touched, and an entry about the machine

@@ -26,6 +26,8 @@ There are no dates. The order is what the next piece needs.
 - Goals: what work across an organization's projects is for, one file each; a task is in one, its agent is told
   the goal's notes, and agents of one goal may message across projects with `messages.reach` `goal`
   ([goals.md](goals.md)). Over the API and in files
+- Projects: a page of its own for each, with a box that starts a task or tells its coordinator, its tasks by where
+  they stand, its instructions, and its memory: notes its agents keep for later tasks ([memory.md](memory.md))
 - Workflow files: an organization's steps as one YAML file each, checked, listed and changed over the API and on
   the command line; a task knows its workflow, the version it was made with and its step; a board per project
   ([workflows.md](workflows.md)). On the page, the Workflows view shows each workflow as a graph whose boxes you

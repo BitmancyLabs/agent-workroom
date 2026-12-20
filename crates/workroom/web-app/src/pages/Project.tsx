@@ -25,6 +25,7 @@ import { stageOf } from "../lib/words";
 import { newTask, taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../views/Settings";
 import { Page } from "./Page";
+import { MemoryCard } from "./ProjectMemory";
 
 type Task = any;
 // The groups a project's tasks are shown in, in the order they are read: what waits on the person first, what is
@@ -233,6 +234,7 @@ export default function ProjectPage() {
               {p.instructions ? <p id="pp-instructions-text" className="line-clamp-6 whitespace-pre-wrap text-pretty text-xs">{p.instructions}</p>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}
             </Side>
+            <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
               <SharedList projectId={p.id} />
             </Side>
