@@ -552,8 +552,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 Messages between agents (`engine/messages/`, [messages.md](messages.md)) are tools Workroom serves itself, as an
 MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
-whether messages are on or off, and every agent given the server `propose_task`; "messages on" below means a
-session with that server. What is promised:
+whether messages are on or off, and every agent given the server `propose_task`, `ask_for_folder` and, on a
+project, the memory tools (`engine/memory.rs`, [memory.md](memory.md)), which read and write only that project's
+memory folder in Workroom's data folder, by plain file names it checks, never a path, and never in a sandbox;
+"messages on" below means a session with that server. What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
   a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program

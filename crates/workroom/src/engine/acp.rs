@@ -195,6 +195,9 @@ impl Engine {
         if let Some(text) = self.instructions_note(ctx) {
             preamble.push_str(&text);
         }
+        if let Some(text) = self.memory_note(ctx) {
+            preamble.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
         }

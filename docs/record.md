@@ -146,6 +146,9 @@ prints it as it is. Another document that names an action names one of these.
 | `proposal.accept` | started proposal #{proposal} as a task | Workroom |
 | `proposal.dismiss` | dismissed proposal #{proposal}: {title} | Workroom |
 | `project.instructions` | set the instructions of project {project} | Workroom |
+| `project.describe` | named project {project} {name} | Workroom |
+| `memory.write` | saved {name} in the memory of project {project} | Workroom |
+| `memory.remove` | took {name} out of the memory of project {project} | Workroom |
 | `lead.set` | set the coordinator of project {name} | Workroom |
 | `lead.wake` | gave the coordinator news of project {project} | Workroom |
 | `lead.skip` | kept news from the coordinator: nothing changed | Workroom |

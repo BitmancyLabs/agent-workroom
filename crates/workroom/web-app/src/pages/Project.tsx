@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowUp, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  AlertTriangle, ArrowUp, Pencil, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,6 +25,8 @@ import { stageOf } from "../lib/words";
 import { newTask, taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../views/Settings";
 import { Page } from "./Page";
+import { Field, FormDialog, TextInput } from "@/components/app/form";
+import { MemoryCard } from "./ProjectMemory";
 
 type Task = any;
 // The groups a project's tasks are shown in, in the order they are read: what waits on the person first, what is
@@ -155,6 +157,37 @@ function SayBox({ p, st, lead }: { p: any; st: any; lead: Task | null }) {
   );
 }
 
+// The project's name and the one line that says what it is for, changed in a small form: what the page and every
+// agent call it, and its goal, which every agent of the project is told. Its folder does not change.
+function DescribeDialog({ p, open, onOpenChange }: { p: any; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const [name, setName] = useState(p.name);
+  const [about, setAbout] = useState(p.about ?? "");
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (!name.trim()) { setWhy("A project needs a name."); return; }
+    setBusy(true);
+    try {
+      await api("POST", `/api/projects/${p.id}/about`, { name, about });
+      logAction("project.describe", { id: p.id });
+      await loadState().catch(() => {});
+      onOpenChange(false);
+    } catch (e) { setWhy((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <FormDialog open={open} onOpenChange={onOpenChange} id="pp-describe" title="Name and goal" submit="Save" busy={busy} onSubmit={() => void save()}
+      description="The name is how the page and its agents call the project; its folder stays where it is. The goal is one line on what the project is for, which every agent of the project is told.">
+      <Field label="Name" id="pp-describe-name" error={why && !name.trim() ? why : null}>
+        {(f) => <TextInput {...f} value={name} maxLength={80} autoComplete="off" onChange={(e) => { setName(e.target.value); setWhy(""); }} />}
+      </Field>
+      <Field label="What it is for" optional hint="One line, such as: Keep the shop's site fast and its prices right." id="pp-describe-about">
+        {(f) => <TextInput {...f} value={about} maxLength={300} autoComplete="off" onChange={(e) => { setAbout(e.target.value); setWhy(""); }} />}
+      </Field>
+      {why && name.trim() ? <p className="text-sm text-destructive" role="alert">{why}</p> : null}
+    </FormDialog>
+  );
+}
+
 // A card of the column beside the tasks: a title with its icon, what it holds, and the way to change it.
 function Side({ id, icon: Icon, title, edit, editWords = "Edit", children }: { id: string; icon: typeof Inbox; title: string; edit?: () => void; editWords?: string; children: ReactNode }) {
   return (
@@ -189,6 +222,7 @@ export default function ProjectPage() {
   const id = Number(route.path[0] ?? 0);
   const p = st?.projects?.find((x: any) => x.id === id && !isChatProject(st, x.id));
   const tasks: Task[] = useMemo(() => (st?.tasks ?? []).filter((t: Task) => t.project_id === id), [st, id]);
+  const [describing, setDescribing] = useState(false);
   const lead: Task | null = p ? (st?.tasks ?? []).find((t: Task) => t.id === p.lead_task && t.lead_of === p.id) ?? null : null;
   if (!st) return null;
   if (!p) {
@@ -204,11 +238,17 @@ export default function ProjectPage() {
   return (
     <div id="project-page" data-project={p.id} className="contents">
       <Page
-        title={<span className="flex min-w-0 items-center gap-3"><span className="grid size-9 flex-none place-items-center rounded-xl bg-primary/10 text-primary"><FolderGit2 className="size-5" /></span><span id="pp-name" className="truncate">{p.name}</span></span>}
-        purpose={<span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        title={<span className="flex min-w-0 items-center gap-3"><span className="grid size-9 flex-none place-items-center rounded-xl bg-primary/10 text-primary"><FolderGit2 className="size-5" /></span><span id="pp-name" className="truncate">{p.name}</span>
+          <button type="button" id="pp-rename" title="Rename the project, or say what it is for" aria-label="Rename the project, or say what it is for"
+            className="grid size-8 flex-none place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setDescribing(true)}><Pencil className="size-4" /></button></span>}
+        purpose={<span className="flex flex-col gap-1.5">
+          {p.about ? <span id="pp-about" className="text-pretty text-sm text-foreground">{p.about}</span>
+            : <button type="button" id="pp-about-add" className="self-start text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => setDescribing(true)}>Say what this project is for</button>}
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-mono text-xs" title="The project's folder">{p.path}</span>
           <span className="font-mono text-xs" title="The branch tasks start from and finish into">{`base ${p.base_branch}`}</span>
           {waiting ? <Pill tone="amber" icon={Hand} id="pp-waiting">{`${waiting} waiting on you`}</Pill> : null}
+          </span>
         </span>}
         actions={<>
           <Button id="pp-settings" variant="outline" className="wb-press rounded-full" onClick={() => void openProjectSettings(p.id)}><Settings2 />Settings</Button>
@@ -233,6 +273,7 @@ export default function ProjectPage() {
               {p.instructions ? <p id="pp-instructions-text" className="line-clamp-6 whitespace-pre-wrap text-pretty text-xs">{p.instructions}</p>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}
             </Side>
+            <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
               <SharedList projectId={p.id} />
             </Side>
@@ -242,6 +283,7 @@ export default function ProjectPage() {
           </aside>
         </div>
       </Page>
+      {describing ? <DescribeDialog p={p} open={describing} onOpenChange={setDescribing} /> : null}
     </div>
   );
 }

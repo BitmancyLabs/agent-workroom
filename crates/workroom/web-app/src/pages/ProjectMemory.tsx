@@ -1,0 +1,86 @@
+// A project's memory on its page: the notes its agents keep for later tasks (engine/memory.rs), each file with what it
+// says it is and when it changed. The person opens one to read it whole, changes it, or takes it away; and can write a
+// note of their own. Every agent of the project is told MEMORY.md at the start of each turn.
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Brain, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+import { useConfirm } from "@/components/workbench/confirm";
+import { logAction } from "@/components/workbench/log";
+import { Field, FormDialog, TextInput } from "@/components/app/form";
+import { act, api } from "../lib/api";
+import { queryClient } from "../lib/query";
+import { useLiveReread } from "../lib/soon";
+import { ago } from "../lib/time";
+
+const INDEX = "MEMORY.md";
+const key = (id: number) => ["memory", id];
+
+type Open = { name: string; text: string; made: boolean } | null;
+
+export function MemoryCard({ projectId }: { projectId: number }) {
+  const q = useQuery<any>({ queryKey: key(projectId), queryFn: () => api("GET", `/api/projects/${projectId}/memory`) });
+  useLiveReread([key(projectId)], (e) => e.kind === "state" && e.data?.memory === projectId, { ms: 300, mode: "throttle" });
+  const [open, setOpen] = useState<Open>(null);
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [confirmDialog, confirm] = useConfirm();
+  const files: any[] = q.data?.files ?? [];
+  const again = () => queryClient.invalidateQueries({ queryKey: key(projectId) });
+  const show = async (name: string) => {
+    const f = await act(() => api("GET", `/api/projects/${projectId}/memory/${encodeURIComponent(name)}`), null);
+    if (f) { setWhy(""); setOpen({ name, text: f.text, made: true }); }
+  };
+  const save = async () => {
+    if (!open) return;
+    if (!open.name.trim()) { setWhy("Name the note: a file name ending in .md, such as release-steps.md."); return; }
+    setBusy(true);
+    try {
+      await api("POST", `/api/projects/${projectId}/memory`, { name: open.name.trim(), text: open.text });
+      logAction("memory.save", { project: projectId });
+      setOpen(null); void again();
+    } catch (e) { setWhy((e as Error).message); } finally { setBusy(false); }
+  };
+  const remove = async () => {
+    if (!open) return;
+    if (!(await confirm({ name: "memory-remove", title: `Take ${open.name} out of the memory?`, body: "Later tasks of this project no longer see it. The record keeps that it was there.", yes: "Take it away", danger: true }))) return;
+    if (await act(() => api("POST", `/api/projects/${projectId}/memory/remove`, { name: open.name }), `${open.name} is out of the project's memory.`)) { setOpen(null); void again(); }
+  };
+  return (
+    <section id="pp-memory" className="flex min-w-0 flex-col gap-2 rounded-2xl border bg-card p-4">
+      <div className="flex items-center gap-2">
+        <Brain className="size-4 text-muted-foreground" /><h2 className="flex-1 text-sm font-semibold">Memory</h2>
+        <button type="button" id="pp-memory-new" className="rounded-md px-1.5 py-0.5 text-xs text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          onClick={() => { setWhy(""); setOpen({ name: files.some((f) => f.name === INDEX) ? "" : INDEX, text: "", made: false }); }}>Add a note</button>
+      </div>
+      {q.isPending ? <p className="text-xs text-muted-foreground" aria-busy>…</p>
+        : q.error ? <p className="text-xs text-destructive">{(q.error as Error).message} <button type="button" className="underline" onClick={() => void q.refetch()}>Try again</button></p>
+        : files.length ? (
+          <ul className="flex flex-col">{files.map((f) => (
+            <li key={f.name}>
+              <button type="button" data-memory={f.name} className="pp-memory-file flex w-full min-w-0 flex-col rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void show(f.name)}>
+                <span className="flex min-w-0 items-baseline gap-2"><span className="truncate font-mono text-xs font-semibold">{f.name}</span><span className="ml-auto flex-none font-mono text-[11px] text-muted-foreground wb-num">{ago(f.ts)}</span></span>
+                {f.about ? <span className="truncate text-xs text-muted-foreground">{f.about}</span> : null}
+              </button>
+            </li>
+          ))}</ul>
+        ) : <p className="text-xs text-muted-foreground">Empty. Agents of this project save what a later task should know here (a decision, a pitfall, how you like things done), and every agent is told MEMORY.md each turn. You can write a note too.</p>}
+      <FormDialog open={open !== null} onOpenChange={(o) => { if (!o) setOpen(null); }} id="pp-memory-dialog" wide busy={busy}
+        title={open?.made ? open.name : "A note in the project's memory"} submit="Save"
+        description={open?.name === INDEX ? "The index: every agent of this project is told it at the start of each turn. Keep it short, and point to the other notes." : "Agents read it when it bears on their work. Point to it from MEMORY.md so they know it is there."}
+        extra={open?.made && open.name !== INDEX ? <Button type="button" variant="ghost" id="pp-memory-remove" className="mr-auto h-10 rounded-full px-4 text-destructive" onClick={() => void remove()}><Trash2 />Take it away</Button> : null}
+        onSubmit={() => void save()}>
+        {open && !open.made ? (
+          <Field label="File name" hint="Ending in .md, such as release-steps.md" id="pp-memory-name">
+            {(p) => <TextInput {...p} mono value={open.name} autoComplete="off" spellCheck={false} onChange={(e) => { setOpen({ ...open, name: e.target.value }); setWhy(""); }} />}
+          </Field>
+        ) : null}
+        {open ? <Textarea id="pp-memory-text" aria-label="The note, in Markdown" className="min-h-64 font-mono text-sm" value={open.text} onChange={(e) => { setOpen({ ...open, text: e.target.value }); setWhy(""); }} /> : null}
+        {why ? <p className="text-sm text-destructive" role="alert">{why}</p> : null}
+      </FormDialog>
+      {confirmDialog}
+    </section>
+  );
+}

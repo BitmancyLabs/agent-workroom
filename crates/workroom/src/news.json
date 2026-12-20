@@ -1,5 +1,21 @@
 [
   {
+    "id": "2026-12-20-project-name-goal",
+    "date": "2026-12-20",
+    "title": "Rename a project, and say what it is for",
+    "body": "The pencil beside a project's name on its page renames it and sets one line on what the project is for. Its folder stays where it is, and every agent of the project is told that line.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-20-project-memory",
+    "date": "2026-12-20",
+    "title": "Projects remember",
+    "body": "A project's agents can now keep notes for its later tasks: a decision you made, a pitfall, how you like things done. Every agent of the project is told the index, MEMORY.md, each turn. The project's page shows the notes under Memory, where you read, change, add and remove them.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-20-project-page",
     "date": "2026-12-20",
     "title": "Each project has a page of its own",

@@ -33,3 +33,19 @@ def instructions(base, others):
     h.ok("POST", f"/api/projects/{pa}/instructions", {"text": ""})
     check("Keep pages fast" not in argv_of(t) and h.ok("GET", "/api/state")["projects"][0]["instructions"] == "",
           "cleared, they are told no more")
+
+    # A name and a one-line goal of the person's: the folder stays, and every agent of the project is told the goal.
+    described = h.ok("POST", f"/api/projects/{pa}/about", {"name": "  The   shop ", "about": "Keep the shop's site fast."})
+    told = argv_of(t)
+    st_empty, _ = h.call("POST", f"/api/projects/{pa}/about", {"name": "   "})
+    st_long, _ = h.call("POST", f"/api/projects/{pa}/about", {"about": "x" * 301})
+    st_none, _ = h.call("POST", f"/api/projects/{pa}/about", {})
+    kept = h.ok("POST", f"/api/projects/{pa}/about", {"about": ""})
+    rec = h.entries("project.describe")
+    check(described["name"] == "The shop" and described["about"] == "Keep the shop's site fast."
+          and described["path"] == h.ok("GET", "/api/state")["projects"][0]["path"]
+          and "What the project \"The shop\" is for, in the person's words: Keep the shop's site fast." in told
+          and st_empty == 400 and st_long == 400 and st_none == 400 and kept["name"] == "The shop" and kept["about"] == ""
+          and len(rec) == 2 and rec[0]["actor"] == "person" and rec[0]["detail"]["was"] == "repo-instr-a",
+          "a project is renamed and given a goal its agents are told; an empty name, a long goal and nothing sent are refused; "
+          "the record has each change", json.dumps([described, told[-400:], rec])[:1200])
