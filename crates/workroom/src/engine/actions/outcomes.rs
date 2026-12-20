@@ -131,7 +131,7 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE tasks SET step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
+                    "UPDATE tasks SET step_ts = CAST(strftime('%s', 'now') AS INTEGER), step = ?1, visits = ?2, flow = ?3 WHERE id = ?4",
                     params![to, visits.to_string(), flow, task_id],
                 )
             })?;

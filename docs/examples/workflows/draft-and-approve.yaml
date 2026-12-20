@@ -1,0 +1,64 @@
+# An agent writes a draft, you approve it or say what to change. For writing that is not code: a post, a letter, a
+# summary, a plan. The draft is a file in the item's work, and your reason for sending it back goes to the writer.
+# Nothing of this is built in. Copy it into an organization's folder and change it:
+#
+#   workflows/draft-and-approve.yaml   this file
+#   prompts/draft.md                   what the writer is told
+#   agents/writer.md                   the named agent that writes
+#
+# See docs/workflows.md for the format.
+schema: 1
+id: draft-and-approve
+name: Draft and approve
+about: An agent writes a draft, then I approve it or say what to change
+start: todo
+
+steps:
+  - id: todo
+    name: To do
+    about: Waiting for someone to pick it up
+    category: backlog
+
+  - id: draft
+    name: Drafting
+    about: An agent writes the draft, or changes it as you asked
+    category: active
+    agent: writer
+    prompt: prompts/draft.md
+    max_visits: 5                  # each time you send it back counts; then it waits for you
+    on_cap: needs-me
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]
+    outcomes:
+      done:    approval
+      blocked: needs-me
+
+  - id: approval
+    name: Waiting for my OK
+    about: You read the draft and approve it, or send it back with what to change
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      approve: approved
+      changes: draft
+
+  - id: needs-me
+    name: Needs me
+    about: The writer needs something from you
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      retry: draft
+      stop:  dropped
+
+  - id: approved
+    name: Approved
+    category: done
+
+  - id: dropped
+    name: Stopped
+    category: stopped

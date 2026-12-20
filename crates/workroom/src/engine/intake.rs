@@ -257,6 +257,9 @@ impl Engine {
                     seen.stamp(now());
                     // The daily backup, on the same clock (which the flow check can move).
                     engine.backup_tick(clock());
+                    seen.stamp(now());
+                    // Items that stayed in a step with a time limit longer than it allows.
+                    engine.stall_tick(clock());
                 }));
                 seen.end(now(), ran.is_ok());
                 if ran.is_err() {

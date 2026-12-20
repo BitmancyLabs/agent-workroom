@@ -216,7 +216,7 @@ try {
   // A move the program refuses is put back, with its words.
   const chat = await post("/api/tasks", { project_id: pid, title: "Tidy the readme", prompt: "say hello", workflow: "simple" });
   await w.open("board");
-  await press("1 on Simple", "#board-bar button");
+  await press("1 on Basic board", "#board-bar button");
   await b.wait(`[data-lane=todo] [data-card="${chat.id}"]`, 10000);
   await b.evaluate("document.querySelector('#toast').hidden = true");
   await b.drag(`[data-card="${chat.id}"]`, `[data-lane="done"]`);
@@ -273,9 +273,12 @@ try {
   // Both examples are offered, each with its steps and what it is.
   await b.until("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].length > 2", "the choices of Start from");
   const offered = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].map((o) => o.innerText)");
-  ok(offered.some((t) => t.startsWith("Example: Build and review")) && offered.some((t) => t.startsWith("Example: Bug review") && /6 steps/.test(t)),
-    "Start from offers both examples, Build and review and Bug review", JSON.stringify(offered));
-  await choose("Example: Build and review");
+  const firsts = offered.map((t) => t.split("\n")[0].trim());
+  const templates = ["Basic board", "Plan, build and review", "Build and review", "Bug review", "Draft and approve", "Research and decide"];
+  ok(JSON.stringify(firsts.filter((t) => templates.includes(t))) === JSON.stringify(templates) && offered.some((t) => t.startsWith("Bug review") && /6 steps/.test(t))
+    && await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [cmdk-group-heading]')].some((e) => e.innerText.trim() === 'Templates')"),
+    "Start from offers the templates under their own heading, the built-in board first, each with its steps and what it is", JSON.stringify(offered));
+  await choose("Build and review");
   await b.wait("#wf-new-example");
   const says = await b.text("#wf-new-example");
   ok(/Adds the agents Builder/.test(says) && /uses your Reviewer/.test(says) && says.includes("prompts/review.md"), "the dialog says what the example adds and what it uses of yours", says);
@@ -367,7 +370,7 @@ try {
   await b.wait("#wf-new-name");
   await b.type("#wf-new-name", "Checked fix");
   await b.click("[aria-label^='Start from:']");
-  await choose("Example: Build and review");
+  await choose("Build and review");
   await b.wait("#wf-new-check");
   ok(/shown no test results/.test(await b.text("#wf-new-form")), "with no check command the dialog says the reviewer is shown no test results", await b.text("#wf-new-form"));
   await b.type("#wf-new-check", "make test");
@@ -402,7 +405,7 @@ try {
     await b.wait("#wf-new-name");
     await b.type("#wf-new-name", name);
     await b.click("[aria-label^='Start from:']");
-    await choose("Example: Build and review");
+    await choose("Build and review");
     await b.wait("#wf-new-example");
   };
   const late = (await post("/api/orgs", { name: "Late logins" })).org?.id ?? "late-logins";

@@ -235,7 +235,7 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
       return {
         id: `${e.from}-${e.kind}-${e.word}-${i}`, source: e.from, target: e.to, type: "arrow",
         ...(back ? { sourceHandle: "back-out", targetHandle: "back-in" } : {}),
-        label: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : "moves on",
+        label: e.kind === "outcome" ? e.word : e.kind === "on_cap" ? "too many visits" : e.kind === "on_stall" ? "too long here" : "moves on",
         className: cn("wf-edge", e.kind !== "outcome" && "wf-edge-auto"),
         markerEnd: { type: MarkerType.ArrowClosed, color: "var(--muted-foreground)", width: 16, height: 16 },
         data: { from: e.from, back, offset: back ? 24 + 22 * backs++ : 0 },

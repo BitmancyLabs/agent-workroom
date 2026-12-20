@@ -444,7 +444,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
                 "    agent: builder",
                 "    agent: builder\n    show: [diff, secrets]",
             ),
-            "step build: show \"secrets\" is not one of diff, last_message, command_output",
+            "step build: show \"secrets\" is not one of diff, last_message, command_output, notes",
         ),
         (
             with(
@@ -958,5 +958,100 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert!(
         doc.contains(BUILTIN_TEXT.trim_end()),
         "docs/workflows.md prints the built-in workflow as it is"
+    );
+}
+
+#[test]
+fn a_step_may_have_a_time_limit_and_a_step_to_go_to_after_it() {
+    for (text, secs) in [
+        ("1m", 60),
+        ("45m", 2700),
+        ("2h", 7200),
+        ("3d", 259_200),
+        ("30d", MAX_STALL_SECS),
+    ] {
+        assert_eq!(parse::stall_secs(text), Some(secs), "{text}");
+    }
+    for text in [
+        "", "m", "0m", "59s", "2x", "1.5h", "-1h", "31d", "1 h", "h2", "9999999m",
+    ] {
+        assert_eq!(parse::stall_secs(text), None, "{text:?}");
+    }
+    let with = |lines: &str| {
+        PLAIN.replacen(
+            "    category: active\n",
+            &format!("    category: active\n{lines}"),
+            1,
+        )
+    };
+    let p = parse("plain", &with("    stall_after: 2h\n    on_stall: todo\n")).unwrap();
+    assert_eq!(p.warnings, []);
+    let doing = p.workflow.step("doing").unwrap();
+    assert_eq!(
+        (
+            doing.stall_after.as_str(),
+            doing.stall_secs,
+            doing.on_stall.as_str()
+        ),
+        ("2h", 7200, "todo")
+    );
+    let json = p.workflow.json();
+    assert_eq!(
+        (
+            &json["steps"][1]["stall_after"],
+            &json["steps"][1]["stall_secs"],
+            &json["steps"][1]["on_stall"]
+        ),
+        (&json!("2h"), &json!(7200), &json!("todo"))
+    );
+    assert!(
+        json["steps"][0].get("stall_secs").is_none(),
+        "a step without one says nothing of it"
+    );
+    assert!(p.workflow.edges().contains(&Edge {
+        from: "doing".into(),
+        to: "todo".into(),
+        word: String::new(),
+        kind: "on_stall"
+    }));
+    for (lines, said) in [
+        (
+            "    stall_after: 2h\n",
+            "stall_after and on_stall go together",
+        ),
+        (
+            "    on_stall: todo\n",
+            "stall_after and on_stall go together",
+        ),
+        (
+            "    stall_after: 2 hours\n    on_stall: todo\n",
+            "stall_after \"2 hours\" must be",
+        ),
+        (
+            "    stall_after: 2h\n    on_stall: doing\n",
+            "on_stall names the step itself",
+        ),
+        (
+            "    stall_after: 2h\n    on_stall: nowhere\n",
+            "on_stall names the step \"nowhere\", which is not there",
+        ),
+    ] {
+        let wrong = parse("plain", &with(lines)).unwrap_err();
+        assert!(
+            wrong.iter().any(|w| w.text.contains(said)),
+            "{lines}: {wrong:?}"
+        );
+    }
+    let last = PLAIN.replacen(
+        "    category: done\n",
+        "    category: done\n    stall_after: 1d\n    on_stall: todo\n",
+        1,
+    );
+    let wrong = parse("plain", &last).unwrap_err();
+    assert!(
+        wrong
+            .iter()
+            .any(|w| w.text.contains("a final step has no time limit")),
+        "{wrong:?}"
     );
 }

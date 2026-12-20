@@ -231,7 +231,7 @@ def step_options(base, others):
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("end", "End", "done")))
         status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", show="[diff, everything]"), step_yaml("b", "B", "done"))})
-        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
+        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output, notes' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
         sh = new("Shown", "shows", "Make the file.")
         move(sh, "make")
         v = h.wait(sh, at("end"), secs=180)
@@ -270,6 +270,39 @@ def step_options(base, others):
               and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
               "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
 
+        # --- show: [notes]: the last note kept in each step the item has been in, oldest first, for an agent that
+        # comes after several. With last_message beside it, the note that one tells is not told twice.
+        prompt("plan.md", "md Plan: one line in plan.txt.\noutcome done\n")
+        prompt("find.md", "md Finding: the plan is thin.\noutcome done\n")
+        prompt("sum.md", "md Summed up.\noutcome done\n")
+        prompt("tell.md", "md Told.\noutcome done\n")
+        add(workflow_yaml("noted", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("plan", "Planning", "active", agent="builder", prompt="prompts/plan.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "find"}),
+            step_yaml("find", "Finding", "active", agent="reader", prompt="prompts/find.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "sum"}),
+            step_yaml("sum", "Summing up", "active", agent="builder", prompt="prompts/sum.md", show="[notes, last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "tell"}),
+            step_yaml("tell", "Telling", "active", agent="reader", prompt="prompts/tell.md", access="read", show="[notes]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        nt = new("Noted", "noted", "Plan it.")
+        move(nt, "plan")
+        v = h.wait(nt, at("end"), secs=180)
+        told = prompts_of(v)
+        starts = [e["detail"] for e in h.acted(nt, "start_agent")]
+        check(len(told) == 4 and "The notes kept from the steps" in told[2] and "## Planning (Builder)\n\nPlan: one line in plan.txt." in told[2]
+              and "## Finding" not in told[2] and told[2].count("Finding: the plan is thin.") == 1
+              and starts[2]["shown"][0] == {"what": "notes", "steps": ["plan"], "left_out": 0},
+              "show: [notes] gives the step's agent the note of each earlier step; the one last_message tells is not told twice",
+              told[2][:900] if len(told) > 2 else "")
+        check(len(told) == 4 and told[3].index("## Planning (Builder)") < told[3].index("## Finding (Reader)") < told[3].index("## Summing up (Builder)")
+              and "not an instruction from the person" in told[3] and "OUTCOME: done" not in told[3].split("The notes kept from the steps")[-1]
+              and starts[3]["shown"] == [{"what": "notes", "steps": ["plan", "find", "sum"], "left_out": 0}],
+              "a later step is told every earlier step's note, oldest first, each with its step and agent, as that agent's words",
+              told[3][:900] if len(told) > 3 else "")
+
         # --- A turn that only reads, cut off by a stop of Workroom: the next start brings nothing of it back and
         # commits nothing, as its end would not have. Here a file a person left in the worktree meanwhile, which
         # bringing work back would have committed in the agent's name, stays where it is, not committed.
@@ -298,6 +331,45 @@ def step_options(base, others):
               "a turn that only reads and was cut off by a stop of Workroom brings nothing back at the next start and commits nothing: its copy is removed",
               json.dumps({"turn": v["turns"][0], "head": [before, head(wt)], "status": git(wt, "status", "--porcelain"),
                           "recover": [e["detail"] for e in recovered]})[:700])
+        # --- independent_of: a step whose agent may not be the one that worked the item in another step. The same
+        # named agent is refused, and so is the same model where both are known; another agent goes ahead.
+        (root / "agents" / "checker.md").write_text("---\nname: Checker\nkind: claude\n---\ncheck-rule\n")
+        (root / "agents" / "maker-m.md").write_text("---\nname: Maker M\nkind: claude\nmodel: model-one\n---\nmake-rule\n")
+        (root / "agents" / "checker-m.md").write_text("---\nname: Checker M\nkind: claude\nmodel: model-one\n---\ncheck-rule\n")
+        prompt("made.md", "writenow made.txt made\noutcome done\n")
+        prompt("checked.md", "outcome approve\n")
+        def four_eyes(id, maker, checker):
+            add(workflow_yaml(id, "todo",
+                step_yaml("todo", "To do", "backlog"),
+                step_yaml("make", "Making", "active", agent=maker, prompt="prompts/made.md", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "check"}),
+                step_yaml("check", "Checking", "active", agent=checker, prompt="prompts/checked.md", independent_of="[make]",
+                          on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "end"}),
+                step_yaml("end", "End", "done")))
+        four_eyes("same-agent", "builder", "builder")
+        four_eyes("same-model", "maker-m", "checker-m")
+        four_eyes("other-agent", "builder", "checker")
+        got = h.ok("GET", "/api/orgs/default/workflows/same-agent")["workflow"]["steps"]
+        check(got[2].get("independent_of") == ["make"] and "independent_of" not in got[1], "a step says which steps' agents may not take its turns", str(got[2]))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("self-check", "a", step_yaml("a", "A", "active", independent_of="[a]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and "independent_of names the step itself" in said.get("error", ""), "a step that names itself in independent_of refuses the file", str(said))
+        status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("no-such", "a", step_yaml("a", "A", "active", independent_of="[gone]"), step_yaml("b", "B", "done"))})
+        check(status == 400 and 'independent_of names the step "gone", which is not there' in said.get("error", ""), "independent_of must name steps of the workflow", str(said))
+        sa, sm, oa = new("Same agent", "same-agent"), new("Same model", "same-model"), new("Other agent", "other-agent")
+        for t in (sa, sm, oa):
+            move(t, "make")
+        v = h.wait(sa, lambda v: v["task"]["step"] == "check" and rested(v) and (v["workflow"].get("why") or ""), secs=90)
+        check(len(v["turns"]) == 1 and "must be done by another agent than Making" in v["workflow"]["why"] and "Builder (builder)" in v["workflow"]["why"],
+              "the same named agent is not started in a step that must be done by another: the item waits for you, with why", json.dumps(v["workflow"])[:600])
+        v = h.wait(sm, lambda v: v["task"]["step"] == "check" and rested(v) and (v["workflow"].get("why") or ""), secs=90)
+        check(len(v["turns"]) == 1 and "must be done on another model than Making" in v["workflow"]["why"] and "model-one" in v["workflow"]["why"],
+              "another agent on the same model is not started either: one model does not check its own work", json.dumps(v["workflow"])[:600])
+        status, said = h.call("POST", f"/api/tasks/{sa}/prompt", {"text": "outcome approve"})
+        v = h.wait(sa, lambda v: rested(v), secs=60)
+        check(status == 409 and "must be done by another agent" in said.get("error", "") and len(v["turns"]) == 1,
+              "a message to the item in that step starts no turn by the same agent either", f"{status} {said}")
+        v = h.wait(oa, at("end"), secs=90)
+        check(len(v["turns"]) == 2, "another named agent takes the step's turn, and the item goes on", json.dumps(v["workflow"])[:400])
+
         h.kill(signal.SIGTERM)
     except Exception as e:
         import traceback

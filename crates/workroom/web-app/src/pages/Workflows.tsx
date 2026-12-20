@@ -183,10 +183,15 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
   useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); setCheck(null); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
+  // Templates: the built-in board and the examples, each a starting point that writes ordinary files. Then the
+  // organization's own workflows, to copy.
+  const listed = (q.data?.workflows ?? []).filter((w) => w.ok);
+  const builtin = listed.find((w) => w.id === "simple");
   const options: PickOption[] = [
     { value: "", label: "Blank", description: "one step, nothing else" },
-    ...examples.map((x) => ({ value: `example:${x.id}`, label: `Example: ${x.name}`, description: `${x.steps} steps · ${x.about}` })),
-    ...(q.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps` })),
+    ...(builtin ? [{ value: builtin.id, label: builtin.name ?? builtin.id, description: `${builtin.steps} steps · ${builtin.about ?? ""}`, group: "Templates" }] : []),
+    ...examples.map((x) => ({ value: `example:${x.id}`, label: x.name, description: `${x.steps} steps · ${x.about}`, group: "Templates" })),
+    ...listed.filter((w) => w.id !== "simple").map((w) => ({ value: w.id, label: `Copy of ${w.name ?? w.id}`, description: `${w.steps} steps`, group: "Your workflows" })),
   ];
   const example = source.startsWith("example:") ? examples.find((x) => `example:${x.id}` === source) : undefined;
   // A copy keeps the schedules of the one it is copied from as comments (copyText): the dialog says so.

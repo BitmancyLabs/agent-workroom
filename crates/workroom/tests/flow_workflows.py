@@ -202,7 +202,7 @@ def workflows(base, others):
               "an organization's default.yaml, written by hand, is what its new tasks get where the project names none", json.dumps(listed)[:300])
         cli = subprocess.run([WORKROOM, "config", "workflows"], env=h.env, capture_output=True, text=True)
         got = subprocess.run([WORKROOM, "config", "project", str(base / "repo-wf-b"), "get", "workflow"], env=h.env, capture_output=True, text=True)
-        check(cli.returncode == 0 and "workflow simple   Simple (4 steps)   (built in)" in cli.stdout and "workflow build   Build then check (5 steps)" in cli.stdout
+        check(cli.returncode == 0 and "workflow simple   Basic board (4 steps)   (built in)" in cli.stdout and "workflow build   Build then check (5 steps)" in cli.stdout
               and "workflow default   Ours (2 steps)   (new tasks get this one)" in cli.stdout and got.stdout.strip() == "build",
               "workroom config workflows lists them from the files, and config project reads the project's", cli.stdout + cli.stderr)
 
