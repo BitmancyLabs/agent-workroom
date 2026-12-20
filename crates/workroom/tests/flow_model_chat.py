@@ -80,8 +80,9 @@ def model_chat(base, others):
         t = h.new_task(project, "hello there", title="Plain chat", kind="mo", start=True)
         v = answer_all(h, t, decision="deny")
         said, kinds = says(v), [e["kind"] for e in v["events"]]
-        posts = [a for a in chat.asked if a["path"] == "/v1/chat/completions"]
-        first = posts[0] if posts else {}
+        # Workroom also asks GET /v1/models now and then, to say whether the server answers: only the chats count.
+        posts = lambda: [a for a in chat.asked if a["path"] == "/v1/chat/completions"]
+        first = posts()[0] if posts() else {}
         sent = first.get("body", {})
         check(said[-1:] == ["echo: hello there"] and "think" in kinds,
               "the model's answer and its thinking are shown", json.dumps(v["events"][-8:])[:1200])
@@ -99,7 +100,7 @@ def model_chat(base, others):
 
         h.prompt(t, "and once more")
         v = answer_all(h, t, decision="deny")
-        again = chat.asked[-1]["body"]["messages"] if chat.asked else []
+        again = posts()[-1]["body"]["messages"] if posts() else []
         check(says(v)[-1:] == ["echo: and once more"] and [m["role"] for m in again] == ["user", "assistant", "user"]
               and again[1]["content"] == "echo: hello there" and again[2]["content"] == "and once more",
               "the next turn sends the whole conversation, the earlier answer included", json.dumps(again)[:900])
