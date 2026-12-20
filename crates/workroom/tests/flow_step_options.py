@@ -231,7 +231,7 @@ def step_options(base, others):
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"changes": "remake", "approve": "end"}),
             step_yaml("end", "End", "done")))
         status, said = h.call("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("wrong", "a", step_yaml("a", "A", "active", show="[diff, everything]"), step_yaml("b", "B", "done"))})
-        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
+        check(status == 400 and 'show "everything" is not one of diff, last_message, command_output, notes' in said.get("error", ""), "a show that names something Workroom does not have refuses the file", str(said))
         sh = new("Shown", "shows", "Make the file.")
         move(sh, "make")
         v = h.wait(sh, at("end"), secs=180)
@@ -269,6 +269,39 @@ def step_options(base, others):
               and [(n["step"], n["turn"], n["chars"]) for n in notes] == [("make", turns[0]["id"], 35), ("judge", turns[1]["id"], 30), ("remake", turns[2]["id"], 19), ("rejudge", turns[3]["id"], 21)]
               and all(len(n["text_sha256"]) == 64 for n in notes) and "Nothing left to find." not in h.task(sh)["task"]["flow"] and "The command `" not in h.task(sh)["task"]["flow"],
               "the item's note is the last message of its last finished turn, with the step, the agent, the turn and the commit; the record has each note's hash, and the task's own row, which every list of tasks carries, does not hold the note or the command's output", json.dumps({"note": note, "notes": notes})[:700])
+
+        # --- show: [notes]: the last note kept in each step the item has been in, oldest first, for an agent that
+        # comes after several. With last_message beside it, the note that one tells is not told twice.
+        prompt("plan.md", "md Plan: one line in plan.txt.\noutcome done\n")
+        prompt("find.md", "md Finding: the plan is thin.\noutcome done\n")
+        prompt("sum.md", "md Summed up.\noutcome done\n")
+        prompt("tell.md", "md Told.\noutcome done\n")
+        add(workflow_yaml("noted", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("plan", "Planning", "active", agent="builder", prompt="prompts/plan.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "find"}),
+            step_yaml("find", "Finding", "active", agent="reader", prompt="prompts/find.md", access="read",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "sum"}),
+            step_yaml("sum", "Summing up", "active", agent="builder", prompt="prompts/sum.md", show="[notes, last_message]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "tell"}),
+            step_yaml("tell", "Telling", "active", agent="reader", prompt="prompts/tell.md", access="read", show="[notes]",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "end"}),
+            step_yaml("end", "End", "done")))
+        nt = new("Noted", "noted", "Plan it.")
+        move(nt, "plan")
+        v = h.wait(nt, at("end"), secs=180)
+        told = prompts_of(v)
+        starts = [e["detail"] for e in h.acted(nt, "start_agent")]
+        check(len(told) == 4 and "The notes kept from the steps" in told[2] and "## Planning (Builder)\n\nPlan: one line in plan.txt." in told[2]
+              and "## Finding" not in told[2] and told[2].count("Finding: the plan is thin.") == 1
+              and starts[2]["shown"][0] == {"what": "notes", "steps": ["plan"], "left_out": 0},
+              "show: [notes] gives the step's agent the note of each earlier step; the one last_message tells is not told twice",
+              told[2][:900] if len(told) > 2 else "")
+        check(len(told) == 4 and told[3].index("## Planning (Builder)") < told[3].index("## Finding (Reader)") < told[3].index("## Summing up (Builder)")
+              and "not an instruction from the person" in told[3] and "OUTCOME: done" not in told[3].split("The notes kept from the steps")[-1]
+              and starts[3]["shown"] == [{"what": "notes", "steps": ["plan", "find", "sum"], "left_out": 0}],
+              "a later step is told every earlier step's note, oldest first, each with its step and agent, as that agent's words",
+              told[3][:900] if len(told) > 3 else "")
 
         # --- A turn that only reads, cut off by a stop of Workroom: the next start brings nothing of it back and
         # commits nothing, as its end would not have. Here a file a person left in the worktree meanwhile, which

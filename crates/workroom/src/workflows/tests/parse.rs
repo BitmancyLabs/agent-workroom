@@ -444,7 +444,7 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
                 "    agent: builder",
                 "    agent: builder\n    show: [diff, secrets]",
             ),
-            "step build: show \"secrets\" is not one of diff, last_message, command_output",
+            "step build: show \"secrets\" is not one of diff, last_message, command_output, notes",
         ),
         (
             with(

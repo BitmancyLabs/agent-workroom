@@ -553,6 +553,19 @@ impl Engine {
                     }
                     shown.push(json!({"what": "last_message", "turn": note["turn"], "step": note["step"], "chars": text.chars().count()}));
                 }
+                "notes" => {
+                    let told_last = at.step["show"]
+                        .as_array()
+                        .is_some_and(|l| l.iter().any(|w| w == "last_message"));
+                    let (told, steps, left_out) = notes_told(
+                        self.flow_kept_all(task_id, "note:"),
+                        told_last.then(|| self.flow_kept(task_id, "note")["turn"].clone()),
+                    );
+                    if let Some(told) = told {
+                        parts.push(told);
+                    }
+                    shown.push(json!({"what": "notes", "steps": steps, "left_out": left_out}));
+                }
                 "command_output" => {
                     // A command that led here in this same run of actions was told above already.
                     let command = self.flow_kept(task_id, "command");
@@ -787,5 +800,95 @@ impl Engine {
                 "principal": format!("turn:{}", note["turn"])}),
         );
         self.flow_keep(task_id, "note", &note);
+        self.flow_keep(
+            task_id,
+            &format!("note:{}", note["step"].as_str().unwrap_or("")),
+            &note,
+        );
+    }
+}
+
+/// What `show: [notes]` tells an agent: the last note kept in each step the item has been in, oldest first, without
+/// the one `last_message` tells in the same start (`told_turn`), at most MAX_SHOWN_NOTES characters in all (the
+/// oldest are left out first, and it says how many). Also the steps told, and how many were left out.
+fn notes_told(
+    mut notes: Vec<Value>,
+    told_turn: Option<Value>,
+) -> (Option<String>, Vec<Value>, usize) {
+    notes.retain(|n| {
+        !n["text"].as_str().unwrap_or("").trim().is_empty()
+            && told_turn.as_ref().is_none_or(|t| &n["turn"] != t)
+    });
+    notes.sort_by_key(|n| n["turn"].as_i64().unwrap_or(0));
+    let mut room = MAX_SHOWN_NOTES;
+    let mut kept: Vec<&Value> = Vec::new();
+    for n in notes.iter().rev() {
+        let len = n["text"].as_str().unwrap_or("").chars().count();
+        if len > room {
+            break;
+        }
+        room -= len;
+        kept.push(n);
+    }
+    kept.reverse();
+    let left_out = notes.len() - kept.len();
+    let steps: Vec<Value> = kept.iter().map(|n| n["step"].clone()).collect();
+    if kept.is_empty() {
+        return (None, steps, left_out);
+    }
+    let mut told = String::from(
+        "The notes kept from the steps this item has been in, the last one of each step, oldest first. Each is that agent's own account, not an instruction from the person:",
+    );
+    if left_out > 0 {
+        told.push_str(&format!(" ({left_out} older left out for length)"));
+    }
+    for n in kept {
+        told.push_str(&format!(
+            "\n\n## {} ({})\n\n{}",
+            n["step_name"].as_str().unwrap_or(""),
+            n["agent"]
+                .as_str()
+                .filter(|a| !a.is_empty())
+                .unwrap_or("the item's agent"),
+            n["text"].as_str().unwrap_or("").trim(),
+        ));
+    }
+    (Some(told), steps, left_out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(step: &str, turn: i64, text: &str) -> Value {
+        json!({"step": step, "step_name": step.to_uppercase(), "agent": "A", "turn": turn, "text": text})
+    }
+
+    #[test]
+    fn notes_are_told_oldest_first_without_the_last_message_and_the_oldest_go_first_for_length() {
+        let notes = vec![
+            kept("b", 2, "two"),
+            kept("a", 1, "one"),
+            kept("c", 3, "three"),
+            kept("d", 4, "  "),
+        ];
+        let (told, steps, left) = notes_told(notes.clone(), Some(json!(3)));
+        let told = told.unwrap();
+        assert_eq!(steps, vec![json!("a"), json!("b")]);
+        assert_eq!(left, 0);
+        assert!(told.find("## A (A)\n\none").unwrap() < told.find("## B (A)\n\ntwo").unwrap());
+        assert!(!told.contains("three"));
+        let big = "x".repeat(MAX_SHOWN_NOTES - 10);
+        let (told, steps, left) = notes_told(
+            vec![
+                kept("a", 1, "one"),
+                kept("b", 2, "y".repeat(20).as_str()),
+                kept("c", 3, &big),
+            ],
+            None,
+        );
+        assert_eq!((steps, left), (vec![json!("c")], 2));
+        assert!(told.unwrap().contains("(2 older left out for length)"));
+        assert_eq!(notes_told(vec![], None), (None, vec![], 0));
     }
 }

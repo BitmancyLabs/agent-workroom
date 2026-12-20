@@ -230,7 +230,7 @@ A step's keys:
 | `agent` | | a named agent of the same organization, by its file's name. It must be there |
 | `prompt` | | a `.md` or `.txt` file inside the organization's folder, written from that folder (`prompts/build.md`). No absolute path, no `..`, no hidden file, and no link that leads out of the folder. In the built-in organization, whose folder holds `orgs/`, nothing under `orgs/`, by its name or through a link |
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
-| `show` | | a list of `diff`, `last_message` and `command_output`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `show` | | a list of `diff`, `last_message`, `command_output` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
 | `on_cap` | | the step an item goes to when it has been here that often |
@@ -380,6 +380,7 @@ conversation of its own when another agent worked before it, and knows only what
 | `diff` | the change on the item's branch against the commit the branch started from, as a patch, with the two commits; at most 60 KB, and it says when it was cut. What is not committed is not in it |
 | `last_message` | the last message of the agent whose turn ended last on this item, without its `OUTCOME:` line, with that agent's name and step; at most 16 KB. Nothing when no turn has ended yet |
 | `command_output` | the end (4 KB each) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. When that step ran several commands one after another on the same commit (the tests, then a linter), each one's is told, in order. A command that led straight to this step is told once, with or without this |
+| `notes` | the last note kept in each step the item has been in, oldest first, each with its step and agent: what the planner, the builder and the checker each said last, for a step that comes after all of them. The note `last_message` tells in the same start is not told twice. At most 48 KB in all: the oldest are left out first, and it says how many |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
 account, a command's output. None of it is your instruction, and the agent is told so of the message; still,
@@ -389,7 +390,8 @@ what one agent writes is read by the next, so a step's prompt should say what to
 item as its note: the text, the step, the agent, the turn and the commit the turn ended on. `GET /api/tasks/N`
 has it as `workflow.note`, and `show: [last_message]` gives it to the next agent. So one agent's findings reach
 another with no file in the work to carry them, and nothing of them is left in the work. The next turn that ends
-replaces the note; each message stays in the item's conversation.
+replaces the note; each message stays in the item's conversation. The last note of each step is kept beside it,
+one per step, for `show: [notes]`.
 
 <a id="a-step-that-only-reads"></a>**A step that only reads.** With `access: read` on a step, an agent that
 starts while the item is in the step gets the item's work to read and nothing to change:

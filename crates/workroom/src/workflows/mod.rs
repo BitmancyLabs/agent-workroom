@@ -96,7 +96,7 @@ pub const ACCESS: [&str; 2] = ["write", "read"];
 pub const ACCESS_READ: &str = "read";
 /// What a step can have added to what its agent is told: the change on the item's branch against its base, the
 /// last message of the agent that worked on the item before, and the end of the last command's output.
-pub const SHOWS: [&str; 3] = ["diff", "last_message", "command_output"];
+pub const SHOWS: [&str; 4] = ["diff", "last_message", "command_output", "notes"];
 /// What a step's actions may hang on.
 pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
