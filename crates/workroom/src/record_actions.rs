@@ -332,6 +332,12 @@ pub const ACTIONS: &[Action] = &[
     a("project.describe", "named project {project} {name}"),
     a("memory.write", "saved {name} in the memory of project {project}"),
     a("memory.remove", "took {name} out of the memory of project {project}"),
+    // What a whole project's new tasks run as, and pausing or archiving it (engine/project_controls.rs).
+    a("project.new_tasks", "set what new tasks of project {project} run as"),
+    a("project.pause", "paused project {name}"),
+    a("project.resume", "resumed project {name}"),
+    a("project.archive", "archived project {name}"),
+    a("project.unarchive", "brought back project {name}"),
     // A project's coordinator (engine/leads.rs).
     a("lead.set", "set the coordinator of project {name}"),
     a("lead.wake", "gave the coordinator news of project {project}"),

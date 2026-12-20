@@ -149,6 +149,11 @@ prints it as it is. Another document that names an action names one of these.
 | `project.describe` | named project {project} {name} | Workroom |
 | `memory.write` | saved {name} in the memory of project {project} | Workroom |
 | `memory.remove` | took {name} out of the memory of project {project} | Workroom |
+| `project.new_tasks` | set what new tasks of project {project} run as | Workroom |
+| `project.pause` | paused project {name} | Workroom |
+| `project.resume` | resumed project {name} | Workroom |
+| `project.archive` | archived project {name} | Workroom |
+| `project.unarchive` | brought back project {name} | Workroom |
 | `lead.set` | set the coordinator of project {name} | Workroom |
 | `lead.wake` | gave the coordinator news of project {project} | Workroom |
 | `lead.skip` | kept news from the coordinator: nothing changed | Workroom |

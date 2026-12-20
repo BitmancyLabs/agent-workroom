@@ -27,6 +27,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { intakeReplaceAsk } from "../lib/workflows";
 import { SharedFolders } from "../task/Shares";
 import { useNamedAgents } from "./NewTask";
+import { ProjectNewTasks, ProjectPauseArchive } from "../pages/ProjectControls";
 import { go } from "../lib/route";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
@@ -405,7 +406,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 let projectQueued: any = null;
 const projectFns = new Set<() => void>();
 // `section`: the part to bring into view and focus (its first box), else the dialog's Done.
-export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares") {
+export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause") {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
     for (const fn of projectFns) fn();
@@ -444,6 +445,7 @@ export function ProjectSettingsDialog() {
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
         {project ? <ProjectInstructions key={project.id} p={project} /> : null}
+        {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
         {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
@@ -469,6 +471,7 @@ export function ProjectSettingsDialog() {
         </section>
         {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
         <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
+        {project ? <ProjectPauseArchive key={`pa${project.id}`} p={project} /> : null}
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
       <dl id="ps-file" className="facts small">

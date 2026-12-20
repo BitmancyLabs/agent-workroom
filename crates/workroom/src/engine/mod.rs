@@ -72,6 +72,7 @@ mod org_files;
 mod orgs;
 mod probe;
 mod program_runs;
+mod project_controls;
 mod prompts;
 mod proposals;
 mod publish;

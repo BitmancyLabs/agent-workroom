@@ -5,6 +5,7 @@ import { openProjectDialog } from "./AddProject";
 import { FolderGit2 } from "lucide-react";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { openProjectSettings } from "./Settings";
+import { go, place } from "../lib/route";
 
 // A project's check, in short: the command, or that there is none, and the way to its settings, where it is changed.
 function CheckSummary({ p }: { p: any }) {
@@ -29,7 +30,8 @@ export function ProjectTable({ st }: { st: any }) {
       <thead><tr>{["project", "folder", "base", "check command", "its own settings"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
       <tbody>{st.projects.map((p: any) => (
         <tr data-project={p.id} key={p.id}>
-          <td className="p-name">{p.name}</td><td className="mono dim p-path">{p.path}</td><td className="mono p-base" data-label="base">{p.base_branch}</td>
+          <td className="p-name"><button type="button" className="project-page-open link" title="The project's page" onClick={() => go(place("project", [String(p.id)]))}>{p.name}</button>
+            {p.archived_ts > 0 ? <span className="p-held dim small"> archived</span> : p.paused_ts > 0 ? <span className="p-held dim small"> paused</span> : null}</td><td className="mono dim p-path">{p.path}</td><td className="mono p-base" data-label="base">{p.base_branch}</td>
           <td className="p-check" data-label="check command"><CheckSummary p={p} /></td>
           <td className="p-own"><button className="project-settings-open" type="button" title="What this project's agents may reach and do, in place of what every project has" onClick={() => void openProjectSettings(p.id)}>
             {p.own_settings?.length ? `${p.own_settings.length} of its own` : "as every project"}</button></td>

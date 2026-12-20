@@ -150,6 +150,59 @@ try {
     "the project is renamed and has its goal; its folder stays", JSON.stringify(renamed));
   await w.shot("project-renamed.png");
 
+  // New tasks: the card opens the project's settings at its New tasks part; the model chosen there is what a task
+  // started from the box runs with, and the card says it.
+  ok(/Workroom's default/.test(await b.text("#pp-new-tasks")), "the New tasks card says new tasks run Workroom's default", await b.text("#pp-new-tasks"));
+  await b.click("#pp-new-tasks .pp-edit");
+  await b.wait("#ps-new-tasks #ps-new-model", 10000);
+  await w.pick("#ps-new-model", "Sonnet");
+  await b.click("#ps-new-save");
+  await waitFor(async () => (await project()).task_model === "sonnet", "the project's model for new tasks");
+  await b.click("#ps-close");
+  await b.until("/sonnet/.test(document.querySelector('#pp-new-tasks-runs')?.textContent ?? '')", "the card to name the model", 10000);
+  ok(true, "the card names the model the project's new tasks run with");
+  // With the coordinator off again, the box starts a task.
+  await post(`/api/projects/${pid}/coordinator`, { on: false });
+  await b.until("document.querySelector('#pp-say')?.dataset.to === 'task'", "the box to start a task again", 10000);
+  const before = new Set((await get("/api/state")).tasks.map((t) => t.id));
+  await b.type("#pp-say-text", "say started with the project's model");
+  await b.click("#pp-say-send");
+  const fresh = await waitFor(async () => (await get("/api/state")).tasks.find((t) => !before.has(t.id) && t.project_id === pid), "the new task");
+  ok((await view(fresh.id)).task.model === "sonnet", "a task started from the box runs with the project's model", (await view(fresh.id)).task.model);
+  await waitFor(async () => (await view(fresh.id)).task.state !== "working", "its turn to end");
+  await openPage();
+
+  // Pause, from the project's settings: the box gives way to a banner, Resume brings it back.
+  await b.click("#pp-settings");
+  await b.wait("#ps-pause #ps-pause-toggle", 10000);
+  await b.click("#ps-pause-toggle");
+  await w.answer("Pause");
+  await waitFor(async () => (await project()).paused_ts > 0, "the project to be paused");
+  await b.click("#ps-close");
+  await b.wait('#pp-held[data-held="paused"]', 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#pp-say')")) && !(await b.evaluate("!!document.querySelector('#pp-new')")),
+    "paused, the page has no box and no New task button, but a banner that says why");
+  ok(/paused/.test(await b.text(`#projects .project-open[data-project="${pid}"]`)), "the side column marks the project paused");
+  await w.shot("project-paused.png");
+  await b.click("#pp-resume");
+  await b.wait("#pp-say", 10000);
+  ok((await project()).paused_ts === 0, "Resume on the banner resumes the project");
+
+  // Archive: the project leaves the side column; its page offers Unarchive, which brings it back.
+  await b.click("#pp-settings");
+  await b.wait("#ps-pause #ps-archive-toggle", 10000);
+  await b.click("#ps-archive-toggle");
+  await w.answer("Archive");
+  await waitFor(async () => (await project()).archived_ts > 0, "the project to be archived");
+  await b.click("#ps-close");
+  await b.until(`!document.querySelector('#projects .project-open[data-project="${pid}"]')`, "the project to leave the side column", 10000);
+  await b.wait('#pp-held[data-held="archived"]', 10000);
+  ok((await get("/api/state")).tasks.filter((t) => t.project_id === pid).every((t) => t.archived_ts > 0), "archiving archived the project's tasks");
+  await w.shot("project-archived.png");
+  await b.click("#pp-unarchive");
+  await b.wait(`#projects .project-open[data-project="${pid}"]`, 10000);
+  ok((await project()).archived_ts === 0, "Unarchive on the banner brings the project back to the side column");
+
   // On a phone the page fits its width.
   await b.viewport(390, 844);
   await b.settle();

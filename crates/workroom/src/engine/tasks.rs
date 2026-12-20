@@ -159,6 +159,10 @@ impl Engine {
             }
             other => other,
         };
+        // A paused or archived project takes no new work, whoever makes it.
+        if let Some(why) = self.project_held(project_id, 0) {
+            return Err(no(409, why));
+        }
         let title = body["title"].as_str().unwrap_or("").trim().to_string();
         let prompt = body["prompt"].as_str().unwrap_or("").trim().to_string();
         if title.is_empty() || prompt.is_empty() {
@@ -232,8 +236,24 @@ impl Engine {
                 own.to_string()
             }
         };
-        let model = pick("model", named.as_ref().map(|a| a.model.as_str()));
-        let effort = pick("effort", named.as_ref().map(|a| a.effort.as_str()));
+        // What the project's new tasks run as, where the task chooses nothing and no named agent says (the project's
+        // settings card, `project_controls`).
+        let (project_kind, project_model, project_effort) =
+            Self::new_task_defaults(&project, body, named.is_some());
+        let model = pick(
+            "model",
+            named
+                .as_ref()
+                .map(|a| a.model.as_str())
+                .or(project_model.as_deref()),
+        );
+        let effort = pick(
+            "effort",
+            named
+                .as_ref()
+                .map(|a| a.effort.as_str())
+                .or(project_effort.as_deref()),
+        );
         if !composer::valid_choice(&model) || !composer::valid_choice(&effort) {
             return Err(no(
                 400,
@@ -274,6 +294,20 @@ impl Engine {
         // Nobody chose: the task runs as `agent.default` where the person set one (a model server of their own,
         // say), never a sign-in they did not pick. A webhook's, a schedule's and another item's new items too.
         // Where it is not offered now, the work is refused, and says why: it does not run as the project's own login.
+        // The project's own choice comes first, and is refused the same way when it is not offered now.
+        if kind.is_empty() && !project_kind.is_empty() {
+            if self.agent_of_kind(dir, &project_kind).is_none() {
+                return Err(no(
+                    409,
+                    format!(
+                        "this project's new tasks run as {project_kind} (its New tasks card), which is not offered \
+                         now (its program is not found, or agent.kinds leaves it out): choose who runs it, or change \
+                         the project's New tasks"
+                    ),
+                ));
+            }
+            kind = project_kind.clone();
+        }
         if kind.is_empty() {
             kind = self.agents().default_for(dir).map_err(|why| no(409, why))?;
         }

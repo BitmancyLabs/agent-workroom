@@ -239,6 +239,14 @@ impl Engine {
                 "a turn is running in this task; wait for it or stop it first",
             ));
         }
+        // A paused or archived project starts no turn: not the person's, its workflow's, its coordinator's, nor one
+        // Workroom starts again by itself.
+        if let Some(why) = self.project_held(
+            task["project_id"].as_i64().unwrap_or(0),
+            task["lead_of"].as_i64().unwrap_or(0),
+        ) {
+            return Err(no(409, why));
+        }
         // Every session is its task's own. One an earlier version made for its built-in review (role `reviewer`)
         // is kept as history and takes no turn.
         let role = s["role"].as_str().unwrap_or("author").to_string();

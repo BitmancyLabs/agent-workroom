@@ -169,6 +169,10 @@ impl Engine {
         if self.not_while_flowing(task_id).is_err() {
             return;
         }
+        // Its project is paused or archived: the message waits in the line, to send once it is written to again.
+        if self.task_held(task_id).is_some() {
+            return;
+        }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
         if self.resting(&self.agent_id(task_id)).is_some() && self.fallback_to(task_id).is_none() {
             return;
