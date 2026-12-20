@@ -12,6 +12,9 @@ use super::*;
 
 /// The longest a check may run before Workroom ends it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
+/// project's whole verification, page tests in a browser included.
+const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
@@ -665,7 +668,12 @@ impl Engine {
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
-                self.prepare_and_run(&mut fence, prepare, command)
+                let limit = if heavy {
+                    HEAVY_CHECK_TIMEOUT
+                } else {
+                    CHECK_TIMEOUT
+                };
+                self.prepare_and_run(&mut fence, prepare, command, limit)
             }
         };
         fence.stop();
@@ -695,11 +703,17 @@ impl Engine {
 
     /// The prepare step, when the project has one, then the check. A prepare step that does not end with 0 (an
     /// install or a build that failed) means the work was not checked: the check "could not run", which is not "failed".
-    fn prepare_and_run(&self, fence: &mut Session, prepare: &str, command: &str) -> CheckEnd {
+    fn prepare_and_run(
+        &self,
+        fence: &mut Session,
+        prepare: &str,
+        command: &str,
+        limit: Duration,
+    ) -> CheckEnd {
         if prepare.is_empty() {
-            return self.run_fenced(fence, command);
+            return self.run_fenced(fence, command, limit);
         }
-        let ready = self.run_fenced(fence, prepare);
+        let ready = self.run_fenced(fence, prepare, limit);
         let said = format!("$ {prepare}\n{}", ready.output);
         if ready.state != "passed" {
             return CheckEnd {
@@ -712,7 +726,7 @@ impl Engine {
                 ),
             };
         }
-        let mut end = self.run_fenced(fence, command);
+        let mut end = self.run_fenced(fence, command, limit);
         end.output = format!(
             "{}\n$ {command}\n{}",
             tail(&said, MAX_CHECK_OUTPUT / 4),
@@ -721,12 +735,12 @@ impl Engine {
         end
     }
 
-    fn run_fenced(&self, fence: &mut Session, command: &str) -> CheckEnd {
+    fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
         let argv: Vec<OsString> = ["/bin/sh", "-c", command]
             .iter()
             .map(OsString::from)
             .collect();
-        let ran = self.run_in_fence(fence, &argv, CHECK_TIMEOUT, MAX_CHECK_OUTPUT, None);
+        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None);
         let output = ran.output;
         let outcome = match ran.end {
             FencedEnd::NotStarted(why) => {
@@ -752,7 +766,7 @@ impl Engine {
                     output,
                     why: format!(
                         "it ran longer than {} minutes and was ended",
-                        CHECK_TIMEOUT.as_secs() / 60
+                        limit.as_secs() / 60
                     ),
                 }
             }

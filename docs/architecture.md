@@ -127,7 +127,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
    `--disable-userns` is left out of the check's sandbox only, which has no relay to the network; the agent's sandbox
    never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run
-   4096 processes and use 8 GiB, a plain one 512 and 4 GiB.
+   4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
