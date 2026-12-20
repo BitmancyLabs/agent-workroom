@@ -84,6 +84,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |
+| `task.archive` | archived (it left the sidebar's list) | Workroom |
+| `task.unarchive` | brought back from the archive | Workroom |
 | `task.update` | updated from the base | Workroom |
 | `task.update_waits` | asked for an update from the base when the turn ends | Workroom |
 | `task.base_behind` | saw the project's {base} behind {upstream} (commits behind: {behind}) | Workroom |

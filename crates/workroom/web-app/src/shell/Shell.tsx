@@ -5,12 +5,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
+  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
   LogOut, Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Target, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
+  SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
@@ -34,6 +34,7 @@ import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
 import { Toast, toast } from "./toast";
 import { api } from "../lib/api";
+import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
@@ -303,7 +304,8 @@ function matchTasks(st: any, raw: string, projectName: (id: number) => string, o
   const all: Task[] = st?.tasks ?? [];
   const filtered = q
     ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
-    : openOnly ? all.filter((t) => !["merged", "discarded"].includes(t.state)) : [];
+    // With nothing typed, the open tasks not archived; typed words find archived ones too.
+    : openOnly ? all.filter((t) => !["merged", "discarded"].includes(t.state) && !isArchived(t)) : [];
   return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id);
 }
 type Item = { task?: Task; cmd?: Cmd };
@@ -397,14 +399,44 @@ function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: V
 }
 function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   const { setOpenMobile } = useSidebar();
+  const archived = isArchived(t);
   return (
     <SidebarMenuItem>
-      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", t.id === openId && "open")} data-task={t.id}
+      <SidebarMenuButton size="sm" isActive={t.id === openId} className={cn("tnav pl-3", !t.chat && "pr-7", t.id === openId && "open", archived && "archived text-muted-foreground")} data-task={t.id}
         onClick={() => { logAction("nav.task", { id: t.id }); setOpenMobile(false); go(`task-${t.id}`); }}>
         <span className={cn("dot size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="t truncate">{t.title}</span>
         {t.messages_held ? <span className="held-mark ml-auto flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[10px] text-wb-s-amber wb-num" title="Messages between agents held for you">{`${t.messages_held} held`}</span> : null}
       </SidebarMenuButton>
+      {/* Archive, as in Claude Code: shown on hover or focus, it only takes the task out of this list. A quick chat is
+          in no project's list, and the server refuses to archive one. */}
+      {!t.chat && <SidebarMenuAction showOnHover className="tarchive" data-task={t.id} title={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`}
+        aria-label={archived ? `Unarchive ${t.title}` : `Archive ${t.title}`} onClick={() => void setArchived(t.id, !archived)}>
+        {archived ? <ArchiveRestore /> : <Archive />}
+      </SidebarMenuAction>}
     </SidebarMenuItem>
+  );
+}
+
+// A project's tasks in the side column: those not archived, then the three newest merged ones, then a line that shows
+// or hides the archived ones. The task that is open stays listed where it was, archived or not.
+function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: number; openId: number | null }) {
+  const [showArchived, setShowArchived] = useState(false);
+  const shown = (t: Task) => !isArchived(t) || t.id === openId;
+  const archived = tasks.filter((t) => !shown(t));
+  return (
+    <>
+      {tasks.filter((t) => t.state !== "merged" && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => t.state === "merged" && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {archived.length ? (
+        <SidebarMenuItem>
+          <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={projectId} aria-expanded={showArchived}
+            onClick={() => setShowArchived((v) => !v)}>
+            <Archive className="size-3.5" /><span>{showArchived ? "Hide archived" : `Archived (${archived.length})`}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ) : null}
+      {showArchived && archived.map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+    </>
   );
 }
 
@@ -532,8 +564,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                   </div>
                   <SidebarMenu>
                     {p.lead_on === 1 ? tasks.filter((t) => t.id === p.lead_task && t.lead_of === p.id).map((t) => <LeadLink key={t.id} t={t} openId={openId} />) : null}
-                    {tasks.filter((t) => t.project_id === p.id && t.state !== "merged").map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-                    {tasks.filter((t) => t.project_id === p.id && t.state === "merged").slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+                    <ProjectTasks tasks={tasks.filter((t) => t.project_id === p.id)} projectId={p.id} openId={openId} />
                   </SidebarMenu>
                 </div>
               )) : <div className="empty-note px-2 text-xs text-muted-foreground">No project yet. The + beside Projects adds one.</div>}

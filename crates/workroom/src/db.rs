@@ -322,6 +322,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "lead_of", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made
         ("tasks", "parent_id", "INTEGER NOT NULL DEFAULT 0"),
+        // when the person archived the task (it leaves its project's list in the sidebar, nothing else); 0 when not
+        ("tasks", "archived_ts", "INTEGER NOT NULL DEFAULT 0"),
         // 1 for a turn that only read the work (`access: read` on its step): nothing of it is brought back or
         // committed, also when Workroom stopped while it ran
         ("turns", "read_only", "INTEGER NOT NULL DEFAULT 0"),

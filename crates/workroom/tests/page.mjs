@@ -855,6 +855,36 @@ try {
   ok(/Task discarded/.test(await b.text("#toast-say [role=status]")) && await b.evaluate("location.hash") === "#overview",
     "Discard task discards it, opens the Overview, and the toast that says so is read out", await b.text("#toast-say"));
   await shot("toast.png");
+  // Archive, as in Claude Code: the button on a task's line in the side column takes it out of the list and changes
+  // nothing else; "Archived (N)" under the project shows it again, Unarchive in the task puts it back, and Undo on the
+  // note takes an archive back.
+  const arc = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Old idea", prompt: "say old" }) }).then((r) => r.json()).then((t) => t.id)`);
+  const arcLine = `#projects .tnav[data-task='${arc}']`;
+  await b.wait(arcLine, 10000);
+  await b.click(`#projects .tarchive[data-task='${arc}']`);
+  await b.gone(arcLine, 5000);
+  const arcState = () => b.evaluate(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => [v.task.state, v.task.archived_ts > 0])`);
+  await b.until("/Archived\\./.test(document.querySelector('#toast-say')?.textContent ?? '')", "the note that it is archived", 5000).catch(() => {});
+  const [arcWas, arcNow] = await arcState();
+  ok(arcNow && arcWas === "new" && /Archived\./.test(await b.text("#toast-say")), "Archive on a task's line takes it out of the list, changes nothing else, and says so", `${arcWas} ${arcNow}`);
+  await b.click("#projects .archived-toggle[data-project='1']");
+  await b.wait(`${arcLine}.archived`, 5000);
+  ok(/Hide archived/.test(await b.text("#projects .archived-toggle[data-project='1']")), "Archived (N) under the project lists the archived tasks again");
+  await b.click(arcLine); await b.until(`document.querySelector('#act-archive')?.textContent === 'Unarchive'`, "Unarchive in the task", 10000);
+  await b.click("#act-archive");
+  await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts === 0)`, "the task to be back", 10000);
+  await b.until(`!!document.querySelector("${arcLine}:not(.archived)")`, "its line back in the list", 5000);
+  ok(true, "Unarchive in the task puts it back in its project's list");
+  await b.click("#act-archive");
+  await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts > 0)`, "the task archived from its own page", 10000);
+  ok(!!(await b.evaluate(`!!document.querySelector("${arcLine}.archived")`)), "the task that is open stays listed while it is archived");
+  await b.until("document.querySelector('#toast-act')?.textContent === 'Undo'", "Undo on the note", 5000);
+  await b.click("#toast-act");
+  await b.until(`fetch("/api/tasks/${arc}").then((r) => r.json()).then((v) => v.task.archived_ts === 0)`, "Undo to bring it back", 10000);
+  ok(true, "Undo on the note takes the archive back");
+  const chatLines = await b.evaluate(`fetch("/api/state").then((r) => r.json()).then((s) => s.tasks.filter((t) => t.chat).map((t) => !!document.querySelector(".tarchive[data-task='" + t.id + "']")))`);
+  ok(chatLines.every((x) => !x), "a quick chat's line offers no Archive: it is in no project's list", JSON.stringify(chatLines));
+  await b.evaluate("location.hash = 'overview'");
   // A named agent from the Agents page starts a task: the form takes its program, model and mode, and the task says so.
   await b.evaluate(`fetch("/api/orgs/default/agents", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "Planner", kind: "claude", model: "opus", mode: "plan", instructions: "Plan, then wait." }) }).then((r) => r.status)`);
   await b.evaluate("location.hash = 'agents'"); await b.wait('[data-agent="planner"] .ag-task:not([disabled])', 10000);
