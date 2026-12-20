@@ -45,7 +45,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_tested_tree.py
 
-  # `make ci` split in jobs that run at once (flow and page each in two shares); `checks`, the one the branch rules ask
+  # `make ci` split in jobs that run at once (flow in two shares, page in three); `checks`, the one the branch rules ask
   # for, passes when all of them did. Together they run every target of `make ci`, so a local `make ci` still checks
   # what CI checks.
   lint:
@@ -124,13 +124,13 @@ jobs:
         run: make test-flow
 
   page:
-    name: page (${{ matrix.share }} of 2)
+    name: page (${{ matrix.share }} of 3)
     needs: tested
     if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        share: [1, 2]
+        share: [1, 2, 3]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -146,7 +146,10 @@ jobs:
           save-if: false
       - name: make test-page
         env:
-          PAGE_SHARD: ${{ matrix.share }}/2
+          # A third of the page files each, two browsers at a time: three at once on a runner's four cores, beside
+          # the longest files started together, made menus and drags miss their moment (two checks failed so).
+          PAGE_SHARD: ${{ matrix.share }}/3
+          PAGE_JOBS: 2
         run: make test-page
 
   phone:
