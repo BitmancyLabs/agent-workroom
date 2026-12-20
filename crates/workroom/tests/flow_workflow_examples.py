@@ -136,9 +136,9 @@ def workflow_examples(base, others):
               and steps["plan-ok"]["next_move"] == "person" and steps["plan"]["next_move"] == "agent" and all(x.get("about") for x in got["workflow"]["steps"] if x["category"] != "done" and x["category"] != "stopped"),
               "Plan, build and review is written with its planner, uses the builder and reviewer there are, checks between the build and the review, and says what each step is for",
               json.dumps({"made": made, "steps": list(steps)})[:900])
-        (root / "prompts" / "plan.md").write_text("md Done when: 1. work.txt exists.\noutcome ready\n")
-        (root / "prompts" / "build-to-plan.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
-        (root / "prompts" / "check-against-plan.md").write_text("say line 1 holds\noutcome approve\n")
+        (root / "prompts" / "outline.md").write_text("md Done when: 1. work.txt exists.\noutcome ready\n")
+        (root / "prompts" / "do-the-work.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
+        (root / "prompts" / "check-the-work.md").write_text("say line 1 holds\noutcome approve\n")
         t = h.new_task(pa, "Add the file.", title="Planned work", workflow="plan-build-review")
         h.ok("POST", f"/api/tasks/{t}/move", {"step": "plan"})
         h.wait(t, lambda v: v["task"]["step"] == "plan-ok" and rested(v), secs=120)

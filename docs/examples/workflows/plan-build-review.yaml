@@ -5,9 +5,9 @@
 # Nothing of this is built in. Copy it into an organization's folder and change it:
 #
 #   workflows/plan-build-review.yaml   this file
-#   prompts/plan.md                    what the planner is told
-#   prompts/build-to-plan.md           what the builder is told
-#   prompts/check-against-plan.md      what the checker is told
+#   prompts/outline.md                 what the planner is told
+#   prompts/do-the-work.md             what the builder is told
+#   prompts/check-the-work.md          what the checker is told
 #   agents/planner.md                  the named agent that plans
 #   agents/builder.md                  the named agent that builds
 #   agents/reviewer.md                 the named agent that checks
@@ -30,7 +30,7 @@ steps:
     about: An agent writes the plan and the list that says when it is done, before any work starts
     category: active
     agent: planner
-    prompt: prompts/plan.md
+    prompt: prompts/outline.md
     access: read                   # the planner reads the work and changes nothing: its plan is its reply
     on:
       enter:    [start_agent]
@@ -55,7 +55,7 @@ steps:
     about: An agent does what the plan says, until each line of the done-when list holds
     category: active
     agent: builder
-    prompt: prompts/build-to-plan.md
+    prompt: prompts/do-the-work.md
     show: [notes, command_output]  # the plan, and the checker's findings when the work comes back
     max_visits: 2                  # one redo by the workflow's own moves
     on_cap: needs-me               # after that the item comes to you
@@ -73,7 +73,7 @@ steps:
     category: active
     manual: false                  # only finished work leads here
     agent: reviewer
-    prompt: prompts/check-against-plan.md
+    prompt: prompts/check-the-work.md
     access: read                   # the checker reads the work and cannot change it
     independent_of: [build]        # another agent, on another model where both are known, than the one that built
     show: [notes, diff, command_output]

@@ -30,9 +30,9 @@ const EXAMPLES: &[Example] = &[
         about: "An agent plans with a done-when list you approve, an agent builds, another checks it against the plan, then you decide",
         workflow: include_str!("../../../../docs/examples/workflows/plan-build-review.yaml"),
         prompts: &[
-            ("prompts/plan.md", include_str!("../../../../docs/examples/workflows/prompts/plan.md")),
-            ("prompts/build-to-plan.md", include_str!("../../../../docs/examples/workflows/prompts/build-to-plan.md")),
-            ("prompts/check-against-plan.md", include_str!("../../../../docs/examples/workflows/prompts/check-against-plan.md")),
+            ("prompts/outline.md", include_str!("../../../../docs/examples/workflows/prompts/outline.md")),
+            ("prompts/do-the-work.md", include_str!("../../../../docs/examples/workflows/prompts/do-the-work.md")),
+            ("prompts/check-the-work.md", include_str!("../../../../docs/examples/workflows/prompts/check-the-work.md")),
         ],
         agents: &[
             ("planner", include_str!("../../../../docs/examples/workflows/agents/planner.md")),
