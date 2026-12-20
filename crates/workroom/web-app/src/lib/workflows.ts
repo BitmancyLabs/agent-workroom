@@ -64,6 +64,17 @@ export const saidLine = (s: Said) => [s.line ? `line ${s.line}` : "", s.step ? `
 export const CATEGORY_WORDS: Record<string, string> = {
   backlog: "Not started", active: "Being worked on", waiting: "Waiting", done: "Done (final)", stopped: "Stopped (final)",
 };
+// Who has the next move on an item in a step, as the program works it out from what the step does (docs/workflows.md,
+// Who has the next move). The agent's own name is put in where the step has one.
+export function nextMoveWords(next: string | undefined | null, agentName?: string): string {
+  switch (next) {
+    case "agent": return agentName ? `${agentName} works on it` : "Its agent works on it";
+    case "person": return "You move it on";
+    case "workroom": return "Workroom runs it on";
+    case "nobody": return "Nobody: it has ended";
+    default: return "";
+  }
+}
 // The dot that says a step's category, in the theme's roles.
 export const CATEGORY_DOT: Record<string, string> = {
   backlog: "bg-muted-foreground", active: "bg-primary", waiting: "bg-wb-s-amber", done: "bg-wb-s-green", stopped: "bg-wb-dim",

@@ -73,9 +73,10 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 13] = [
+pub const STEP_KEYS: [&str; 14] = [
     "id",
     "name",
+    "about",
     "category",
     "agent",
     "prompt",
@@ -258,6 +259,8 @@ impl Action {
 pub struct Step {
     pub id: String,
     pub name: String,
+    /// One line that says what the step is for: its definition, shown beside its name. Empty: not said.
+    pub about: String,
     pub category: String,
     /// A named agent of the same organization, by its id. Empty: none.
     pub agent: String,
@@ -286,7 +289,44 @@ impl Step {
     pub fn is_final(&self) -> bool {
         is_final(&self.category)
     }
+
+    /// Who has the next move when an item comes into this step, worked out from what the file says the step does,
+    /// never written in it (so there is no second list to fall out of step): `nobody` on a final step; else what
+    /// the first action of its `enter` list that does something leads to: `agent` for `start_agent`, `person` for
+    /// `wait_for_person`, `workroom` for a command, a move or made items; and `person` where `enter` has none of
+    /// these, because then the item stays until someone moves it, writes to it or chooses an outcome.
+    pub fn next_move(&self) -> &'static str {
+        if self.is_final() {
+            return NEXT_NOBODY;
+        }
+        let enter = self
+            .on
+            .iter()
+            .find(|(t, _)| t == "enter")
+            .map(|(_, acts)| acts.as_slice())
+            .unwrap_or(&[]);
+        for a in enter {
+            match a {
+                Action::StartAgent => return NEXT_AGENT,
+                Action::WaitForPerson => return NEXT_PERSON,
+                Action::RunCommand { .. } | Action::MoveTo(_) | Action::CreateItems(_) => {
+                    return NEXT_WORKROOM
+                }
+                Action::UseOutcome => {}
+            }
+        }
+        NEXT_PERSON
+    }
 }
+
+/// Who has the next move on an item in a step (`Step::next_move`): the step's agent, you, Workroom itself (a
+/// command, a move), or nobody (the item has ended).
+pub const NEXT_AGENT: &str = "agent";
+pub const NEXT_PERSON: &str = "person";
+pub const NEXT_WORKROOM: &str = "workroom";
+pub const NEXT_NOBODY: &str = "nobody";
+#[cfg(test)]
+pub const NEXT_MOVES: [&str; 4] = [NEXT_AGENT, NEXT_PERSON, NEXT_WORKROOM, NEXT_NOBODY];
 
 /// A step of these categories ends an item's way.
 pub fn is_final(category: &str) -> bool {
@@ -358,9 +398,10 @@ impl Workflow {
                 let mut v = json!({
                     "id": s.id, "name": s.name, "category": s.category, "final": s.is_final(),
                     "max_visits": s.max_visits, "ask_again": s.ask_again, "manual": s.manual, "line": s.line,
-                    "access": s.access, "show": s.show,
+                    "access": s.access, "show": s.show, "next_move": s.next_move(),
                 });
                 for (key, text) in [
+                    ("about", &s.about),
                     ("agent", &s.agent),
                     ("prompt", &s.prompt),
                     ("on_cap", &s.on_cap),

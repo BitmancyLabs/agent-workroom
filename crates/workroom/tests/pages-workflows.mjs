@@ -50,6 +50,21 @@ try {
   ok(step("drafting")?.outcomes?.next === "checking", "the outcome leads from Drafting to Checking", JSON.stringify(step("drafting")));
   ok(saved.text.startsWith(made.text.split("\nsteps:")[0]), "the lines the editor did not change are as they were", saved.text);
 
+  // What a step is for, in one line from its panel: written as the step's about, shown in its box; and who has the
+  // next move, worked out from what the step does (here nothing: you move it on).
+  await b.evaluate(`document.querySelector(${JSON.stringify(node("checking"))}).click()`);
+  await b.until(`document.querySelector('#wf-step-name')?.value === 'Checking'`, "the Checking step's panel");
+  ok((await b.text("#wf-next-move")).includes("You move it on"), "a step with no actions says you have the next move", await b.text("#wf-next-move"));
+  await b.type("#wf-step-about", "Someone reads the draft");
+  await b.evaluate("document.querySelector('#wf-step-about').blur()"); // leaving the field keeps it, as a person tabbing on does
+  await b.until(`document.querySelector(${JSON.stringify(node("checking"))})?.innerText.includes("Someone reads the draft")`, "the box to show what the step is for");
+  await b.click("#wf-save");
+  await b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save of the about");
+  const withAbout = await view("draft-and-check");
+  ok(withAbout.workflow.steps.find((s) => s.id === "checking")?.about === "Someone reads the draft" && withAbout.text.includes("    about: Someone reads the draft\n"),
+    "the step's about is written into the file", withAbout.text);
+  ok(withAbout.workflow.steps.every((s) => s.next_move === "person"), "steps with no actions are moved on by a person", JSON.stringify(withAbout.workflow.steps));
+
   // A box dragged: its place is kept in the layout side file.
   const before = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("todo"))}).getBoundingClientRect(); return [r.left, r.top]; })()`);
   await b.drag(node("todo"), { dx: 160, dy: 60 });

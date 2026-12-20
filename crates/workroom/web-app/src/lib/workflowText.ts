@@ -9,7 +9,7 @@
 export const CATEGORIES = ["backlog", "active", "waiting", "done", "stopped"] as const;
 
 export type Step = {
-  id: string; name: string; category: string; agent?: string; prompt?: string; access?: string; show?: string[];
+  id: string; name: string; about?: string; category: string; next_move?: string; agent?: string; prompt?: string; access?: string; show?: string[];
   max_visits?: number; on_cap?: string; manual?: boolean; on?: Record<string, unknown[]>; outcomes?: Record<string, string>;
 };
 export type Edge = { from: string; to: string; word: string; kind: "outcome" | "move_to" | "on_cap" };
