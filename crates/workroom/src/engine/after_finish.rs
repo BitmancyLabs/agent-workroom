@@ -236,17 +236,18 @@ impl Engine {
                 );
                 let first = if again {
                     format!(
-                        "Running the project's command for after Finish again, on the merge {}",
+                        "Running this project's own step after Finish again, on the merge {}",
                         &merged[..merged.len().min(10)]
                     )
                 } else {
-                    "Now running the project's command for after Finish".to_string()
+                    "Running this project's own step after Finish".to_string()
                 };
                 self.emit(
                     task_id,
                     0,
                     "note",
-                    json!({"text": format!("{first}, in the project folder, outside the sandbox: {command}. This conversation says how it ended; until then what it prints goes to {}.", run.join("log").display()), "after_finish": "started"}),
+                    json!({"text": format!("{first}: `{command}`. You set it in the project's settings (After Finish); it runs in the project folder on this machine, outside the sandbox, and this conversation says when it ends. Until then what it prints goes to {}.", run.join("log").display()),
+                        "after_finish": "started", "project": project["id"]}),
                 );
                 if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
                     let watched = run.clone();
@@ -325,31 +326,49 @@ impl Engine {
             .map(|b| String::from_utf8_lossy(&b).into_owned())
             .unwrap_or_default();
         let said = clip_ends(&redact(said.trim()), KEPT);
+        let took = took_words(seconds);
         let (result, text, warn) = match code {
             Some(0) => (
                 "done",
-                format!("The command for after Finish ended well (0), after {seconds} s: {command}"),
+                format!("This project's own step after Finish ended well (0), in {took}: `{command}`."),
                 false,
             ),
             Some(124) | Some(137) => (
                 "failed",
                 format!(
-                    "The command for after Finish ran longer than {} minutes and was ended: {command}",
+                    "This project's own step after Finish ran longer than {} minutes and was ended: `{command}`.",
                     LIMIT.as_secs() / 60
                 ),
                 true,
             ),
             Some(n) => (
                 "failed",
-                format!("The command for after Finish ended with {n}, after {seconds} s: {command}"),
+                format!("This project's own step after Finish stopped with an error (it ended with {n}) after {took}: `{command}`."),
                 true,
             ),
             None => (
                 "unknown",
-                format!("The command for after Finish wrote no ending (it was stopped, or the machine went down while it ran): {command}"),
+                format!("This project's own step after Finish wrote no ending (it was stopped, or the machine went down while it ran): `{command}`."),
                 true,
             ),
         };
+        // What a reader needs from what it printed: the pull requests it names, and its last line, which is where a
+        // command usually says why it stopped. The whole of it stays below, for the page to fold.
+        let pulls = pull_requests(&said);
+        let mut summary = text.clone();
+        if let Some(url) = pulls.last() {
+            summary.push_str(&format!(" It opened or named the pull request {url}."));
+        }
+        if result != "done" {
+            if let Some(last) = last_words(&said) {
+                summary.push_str(&format!(" Its last words: {last}."));
+            }
+            summary.push_str(if pulls.is_empty() {
+                " Read what it printed (below) to see what went wrong; once it is fixed, press Run it again. The step is set in the project's settings, under After Finish."
+            } else {
+                " Open the pull request to see which check failed; once it is fixed, press Run it again. The step is set in the project's settings, under After Finish."
+            });
+        }
         self.note(
             task_id,
             "person",
@@ -371,13 +390,61 @@ impl Engine {
             Some(h) => format!("{text}\n{h}"),
             None => text,
         };
+        let project_id = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| t["project_id"].as_i64());
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": text, "warn": warn, "after_finish": result, "hint": hint}),
+            json!({"text": text, "warn": warn, "after_finish": result, "hint": hint, "summary": summary, "output": said,
+                "pulls": pulls, "project": project_id}),
         );
     }
+}
+
+/// How long a run took, in words a reader takes in at once: seconds under two minutes, else minutes.
+fn took_words(seconds: i64) -> String {
+    if seconds < 120 {
+        format!("{seconds} s")
+    } else {
+        format!("{} minutes", (seconds + 30) / 60)
+    }
+}
+
+/// The pull requests' addresses in what a command printed, in order, each once.
+fn pull_requests(said: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in said.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | ';' | ',')
+    }) {
+        let word = word.trim_end_matches(['.', ':']);
+        let Some(rest) = word.strip_prefix("https://") else {
+            continue;
+        };
+        let parts: Vec<&str> = rest.split('/').collect();
+        let is_pull = parts.len() == 5
+            && parts[3] == "pull"
+            && !parts[4].is_empty()
+            && parts[4].bytes().all(|b| b.is_ascii_digit())
+            && parts[..3].iter().all(|p| !p.is_empty());
+        if is_pull && !out.iter().any(|o| o == word) {
+            out.push(word.to_string());
+        }
+    }
+    out
+}
+
+/// The last line of what a command printed that says something, shortened: `None` when it printed nothing.
+fn last_words(said: &str) -> Option<String> {
+    let line = said.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
+    let line = line.trim_end_matches('.');
+    Some(if line.chars().count() > 200 {
+        format!("{}…", line.chars().take(200).collect::<String>())
+    } else {
+        line.to_string()
+    })
 }
 
 /// Start the wrapper outside Workroom's own process tree, and say how: as a systemd unit of its own where the user
@@ -436,4 +503,29 @@ fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, Str
         let _ = child.wait();
     });
     Ok(format!("process group {pid}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pull_requests_and_last_words_of_what_it_printed_are_found() {
+        let said = "pushing the task's work\nopened https://github.com/acme/app/pull/351; waiting for green CI\n\
+                    see https://github.com/acme/app/pull/351.\nPR 351: checks failed: page\n\n";
+        assert_eq!(
+            pull_requests(said),
+            ["https://github.com/acme/app/pull/351"]
+        );
+        assert_eq!(
+            last_words(said).as_deref(),
+            Some("PR 351: checks failed: page")
+        );
+        assert!(
+            pull_requests("https://github.com/acme/app/pulls and https://x/y/z/pull/").is_empty()
+        );
+        assert_eq!(last_words("  \n"), None);
+        assert_eq!(took_words(45), "45 s");
+        assert_eq!(took_words(358), "6 minutes");
+    }
 }

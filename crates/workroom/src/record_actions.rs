@@ -105,6 +105,10 @@ pub const ACTIONS: &[Action] = &[
         "set the command for after Finish to {command}",
     ),
     a(
+        "project.task_setup",
+        "set the setup run before an agent starts to {command}",
+    ),
+    a(
         "project.check_prepare",
         "set the check's prepare step to {prepare}",
     ),
@@ -189,6 +193,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "task.after_finish",
         "the command for after Finish ended: {result}",
+    ),
+    a(
+        "task.setup",
+        "ran the project's setup before the agent started: {command}",
     ),
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),

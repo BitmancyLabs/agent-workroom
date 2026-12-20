@@ -72,7 +72,42 @@ pub fn checks(dir: &Path, track: &Result<(), String>) -> Vec<Check> {
         Ok(_) => repository(dir, &kinds),
     };
     out.extend(check_packages(&kinds));
+    out.extend(setup_offer(dir));
     out
+}
+
+/// Lock files at a project's top, and the install each one makes from what it pins, with no network when the
+/// package manager's cache that agents are shown holds the packages (`sandbox_tools`). Only installs whose packages
+/// run from any folder are offered: a Python virtual environment holds the path it was made at, and the setup runs in
+/// a folder of its own (`engine/setup.rs`).
+const SETUPS: [(&str, &str); 3] = [
+    ("package-lock.json", "npm ci --no-audit --no-fund"),
+    ("pnpm-lock.yaml", "pnpm install --frozen-lockfile --offline"),
+    ("yarn.lock", "yarn install --frozen-lockfile --offline"),
+];
+
+/// The setup a project's lock file says, when it has one of [`SETUPS`] at its top.
+pub fn setup_for(dir: &Path) -> Option<&'static str> {
+    SETUPS
+        .iter()
+        .find(|(file, _)| dir.join(file).is_file())
+        .map(|(_, command)| *command)
+}
+
+/// A project whose lock file names its packages: a setup installs them before each task's agent starts, so no agent
+/// has to ask for packages it cannot download. Said with the command, which the person sets; nothing is set here.
+fn setup_offer(dir: &Path) -> Vec<Check> {
+    let Some(command) = setup_for(dir) else {
+        return vec![];
+    };
+    vec![check(
+        "setup",
+        Status::Pass,
+        format!(
+            "Its packages can be installed before each task's agent starts, from the package cache it is shown and with no network: set `{command}` as the project's setup (its settings, Setup before the agent starts)"
+        ),
+        vec![command.to_string()],
+    )]
 }
 
 /// The kinds of project the folder looks like, by name ("Rust", "Node.js").
@@ -461,6 +496,35 @@ mod tests {
 
     fn find<'a>(checks: &'a [Check], name: &str) -> Option<&'a Check> {
         checks.iter().find(|c| c.name == name)
+    }
+
+    #[test]
+    fn a_project_with_a_lock_file_is_offered_the_setup_that_installs_from_it() {
+        let node = repo(
+            "node-lock",
+            &[("package.json", "{}\n"), ("package-lock.json", "{}\n")],
+        );
+        let node_checks = checks(node.path(), &Ok(()));
+        let offer = find(&node_checks, "setup").expect("a lock file gets a setup offer");
+        assert_eq!(offer.fix, ["npm ci --no-audit --no-fund"]);
+        assert!(
+            offer.words.contains("Setup before the agent starts"),
+            "{}",
+            offer.words
+        );
+        let pnpm = repo(
+            "pnpm-lock",
+            &[("package.json", "{}\n"), ("pnpm-lock.yaml", "x\n")],
+        );
+        assert_eq!(
+            setup_for(pnpm.path()),
+            Some("pnpm install --frozen-lockfile --offline")
+        );
+        // No lock file, or a kind whose install holds its own folder's path: nothing is offered.
+        let bare = repo("no-lock", &[("package.json", "{}\n")]);
+        assert!(find(&checks(bare.path(), &Ok(())), "setup").is_none());
+        let py = repo("py-lock", &[("pyproject.toml", "\n"), ("uv.lock", "\n")]);
+        assert!(find(&checks(py.path(), &Ok(())), "setup").is_none());
     }
 
     #[test]

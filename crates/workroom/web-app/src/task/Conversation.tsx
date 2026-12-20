@@ -7,6 +7,7 @@ import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
+import { openProjectSettings } from "../views/Settings";
 import { toast } from "../shell/toast";
 
 function StepRow({ s }: { s: Step }) {
@@ -107,6 +108,29 @@ function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
   </div>;
 }
 
+// How the project's own step after Finish ended (`afterEnd`): the server's plain words, the pull requests it named as
+// links, the settings where the step is set, and what it printed folded below.
+function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, {}));
+    setBusy(false);
+  };
+  return <div className={`event after-end${b.ok ? "" : " warn after-again"}`} data-kind="note">
+    <span>{b.summary}</span>
+    {b.hint ? <div>{b.hint}</div> : null}
+    <div className="row">
+      {b.pulls.map((url) => <a key={url} className="link after-pull" href={url} target="_blank" rel="noreferrer">{`Open ${url.replace(/^https:\/\/[^/]+\//, "")}`}</a>)}
+      {b.project ? <button type="button" className="link after-settings" onClick={() => void openProjectSettings(b.project, "after")}>Where it is set</button> : null}
+      {b.ok || b.done ? null : <button type="button" className="link after-finish-again" disabled={busy} onClick={() => void go()}
+        title="Runs the project's command for after Finish again, as it is set now, on the merge this task's Finish made">
+        {busy ? "Starting it…" : "Run it again"}</button>}
+    </div>
+    {b.output ? <details className="after-output"><summary>What it printed</summary><pre className="mono small">{b.output}</pre></details> : null}
+  </div>;
+}
+
 export function BlockView({ b }: { b: Block }) {
   switch (b.t) {
     case "msg": {
@@ -130,6 +154,7 @@ export function BlockView({ b }: { b: Block }) {
     </div>;
     case "behind": return <Behind b={b} />;
     case "afterAgain": return <AfterAgain b={b} />;
+    case "afterEnd": return <AfterEnd b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check":
       return <details className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check" open={(!b.passed && !!b.output) || undefined}>

@@ -40,7 +40,7 @@ def after_finish(base, others):
         h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"sleep 3; echo \"$WORKROOM_TASK $WORKROOM_BRANCH\" > {marker}; echo deployed"})
         t1 = finished("Deploy across a restart", "b.txt")
         branch = h.task(t1)["task"]["branch"]
-        until(lambda: any("Now running" in n for n in notes(t1)), "the start note")
+        until(lambda: any("Running this project's own step after Finish" in n for n in notes(t1)), "the start note")
         h.kill(signal.SIGTERM)
         until(lambda: marker.exists(), "the command to finish with no Workroom running", secs=20)
         check(marker.read_text().strip() == f"{t1} {branch}", "the command went on after Workroom stopped, told the task and its branch", marker.read_text())
@@ -87,7 +87,7 @@ def after_finish(base, others):
         check(status == 409 and "still running" in busy.get("error", ""), "while a run of it has not ended, another is refused", str(busy))
         until(lambda: any("ended well" in n for n in notes(t2)), "the run again to end", secs=20)
         check(again_file.read_text().strip() == f"{t2} {merged}"
-              and any(n.startswith("Running the project's command for after Finish again, on the merge") for n in notes(t2))
+              and any(n.startswith("Running this project's own step after Finish again, on the merge") for n in notes(t2))
               and any(e["detail"].get("again") for e in h.entries("task.after_finish_start", task=t2)),
               "the run again is said in the conversation and the record, with the merge commit of the Finish", again_file.read_text())
 

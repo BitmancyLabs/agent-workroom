@@ -67,6 +67,9 @@ pub(super) struct Extra {
     /// The turn is the start again of one its account's usage limit cut (`rest.rs`): it is not started again a
     /// second time, and it goes on along the cut turn's chain of messages.
     pub after_limit: Option<super::rest::AfterLimit>,
+    /// The message is about what the agent's next sandbox holds (a folder just shared): while a turn runs it waits for
+    /// that turn to end, and is never given to the running turn, whose sandbox does not hold it.
+    pub after_turn: bool,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work
@@ -119,6 +122,7 @@ impl Extra {
             "images": self.images.iter().map(|(t, d, n)| json!({"type": t, "data": d, "name": n})).collect::<Vec<_>>(),
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
             "docs": self.docs.iter().map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size})).collect::<Vec<_>>(),
+            "after_turn": self.after_turn,
         })
     }
 
@@ -185,6 +189,7 @@ impl Extra {
             woken: Vec::new(),
             queued: None,
             after_limit: None,
+            after_turn: v["after_turn"] == json!(true),
         }
     }
 
@@ -369,6 +374,7 @@ impl Engine {
             text
         };
         let mut extra = extra;
+        extra.after_turn = body["after_turn"] == json!(true);
         // A finished or discarded task takes more work: the message reopens it, and the agent is told how.
         if let Some(preface) = self.reopen(task_id, &text)? {
             extra.preface = preface;
