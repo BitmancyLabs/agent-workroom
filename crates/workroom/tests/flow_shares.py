@@ -37,6 +37,8 @@ def shares(base, others):
           json.dumps([said, asks])[:800])
     said = turn(t, "cat /opt/ref/fleet-tools/README.txt")
     check(any("could not read" in x for x in said), "before the person allows it, nothing is shown", str(said))
+    said = turn(t, "argv")
+    check(said and "--add-dir" not in " ".join(said), "with nothing shared, no folder is added to the program's working folders", str(said)[-300:])
 
     # What cannot be shared is refused on the card, and the ask still waits.
     sid = asks[0]["id"]
@@ -90,6 +92,25 @@ def shares(base, others):
     st, again = h.call("POST", f"/api/shares/{took['share']}/remove")
     check(any("could not read" in x for x in said) and st == 409 and h.entries("share.remove")[-1]["actor"] == "person",
           "a share the person takes back is gone from the task's next turn", str(said))
+
+    # Allowed while a turn runs: that turn's sandbox does not hold the folder, so the message that says where waits
+    # for the turn to end, is never given to it, and starts the next turn, which reads the folder.
+    turn(t, "wr ask_for_folder " + json.dumps({"what": "the fleet-tools repository again", "why": "to read it"}))
+    sid = h.ok("GET", "/api/state")["shares"][0]["id"]
+    n, turns_before = len(h.task(t)["events"]), len(h.task(t)["turns"])
+    h.prompt(t, "sleep 2\ncat README.md\nsay slept through")
+    h.wait(t, lambda v: v["task"]["state"] == "working")
+    h.ok("POST", f"/api/shares/{sid}/allow", {"folder": str(other), "for": "task"})
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= turns_before + 2, secs=60)
+    told = [e["data"] for e in v["events"][n:] if e["kind"] == "prompt" and "I shared" in e["data"].get("text", "")]
+    check(len(told) == 1 and not told[0].get("steered") and "slept through" in says(v),
+          "a folder allowed while a turn runs is said to the agent only after that turn, never into it", json.dumps(told)[:600])
+    said = turn(t, "cat /opt/ref/fleet-tools/README.txt")
+    check(any("words of the other project" in x for x in said), "and the next turn reads it", str(said))
+    said = turn(t, "argv")
+    check(any("--add-dir /opt/ref --" in x for x in said),
+          "and /opt/ref is one of the program's working folders, so its file tools may read there", str(said)[-300:])
+    h.ok("POST", f"/api/shares/{h.entries('share.allow')[-1]['detail']['share']}/remove")
 
     # Said no to: the ask goes, nothing is shown, and the agent is not sent anything.
     turn(t, "wr ask_for_folder " + json.dumps({"what": "the notes", "why": "to read the plan", "for": "project"}))

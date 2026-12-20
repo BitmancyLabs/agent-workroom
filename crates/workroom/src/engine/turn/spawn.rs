@@ -22,6 +22,10 @@ impl Engine {
         let mut sent = 0;
         for listed in rows {
             let id = listed["id"].as_i64().unwrap_or(0);
+            // One about the next sandbox (a folder just shared) waits for this turn to end: this sandbox lacks it.
+            if composer::Extra::stored_in(&listed).after_turn {
+                continue;
+            }
             // Taken out of the line first: a message is given to the agent once, whichever asks first. It goes as
             // it is when it leaves the line.
             let Ok(Some(row)) = self.db(|c| composer::take_queued(c, id)) else {
@@ -185,6 +189,13 @@ impl Engine {
         }
         system.push_str(&self.project_notes(ctx));
         add(&["--append-system-prompt", &system]);
+        // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
+        // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
+        // of them. Nothing there can be written: the binds are read-only. `--add-dir` takes every word up to the next
+        // flag, so a flag follows it.
+        if self.has_shares(ctx) {
+            add(&["--add-dir", super::super::shares::SHARE_ROOT]);
+        }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);

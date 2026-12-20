@@ -364,7 +364,9 @@ impl Engine {
             "I shared \u{201c}{what}\u{201d} with you, read-only, at {at}{}. Go on with what you asked it for.",
             if scope == "project" { " (for every task of this project)" } else { "" }
         );
-        match self.prompt_or_queue(task_id, &json!({"text": text})) {
+        // The folder is in the task's next sandbox, not in the one a running turn has: the message waits for that
+        // turn to end, and then starts the next one.
+        match self.prompt_or_queue(task_id, &json!({"text": text, "after_turn": true})) {
             Ok(_) => json!(true),
             Err(e) => json!(e.text),
         }
@@ -578,6 +580,14 @@ impl Engine {
     }
 
     /// What the agent is told of its shares at the start of each turn: where each is, and what it is.
+    /// Whether the task is shown any folder the person shared, now.
+    pub(in crate::engine) fn has_shares(&self, ctx: &TurnCtx) -> bool {
+        self.task(ctx.task_id)
+            .ok()
+            .and_then(|task| self.task_shares_rows(task.project_id, ctx.task_id).ok())
+            .is_some_and(|rows| !rows.is_empty())
+    }
+
     pub(in crate::engine) fn shares_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
         let rows = self.task_shares_rows(task.project_id, ctx.task_id).ok()?;
