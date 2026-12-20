@@ -70,3 +70,4 @@ d74b440627316bf1e2767244f88f9fc6cd53dd91c4f649b91814e0b89681cb0a crates/agent/sr
 5131660380ada04b990cee27942fe53a6bd748607de26f14dbf06d29c7e17ca6 crates/workroom/tests/flow_session_reading.py [credential] a made-up token a test plants to see it redacted, no secret
 9fef2aa1017608a43c43b8af415310b9f3237af6c0205a71cdaa930d337df58c crates/workroom/tests/pages-accounts.mjs [credential] a made-up token a page test plants, no secret
 c9fc2d8e603b50dcad959715bd08ce2de54c808c04c07201778c5cc30b1e1488 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+9238dd8364b56b1cce6b87e68d47bae563e75db043e5ecab516d0c416d7b5d50 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
