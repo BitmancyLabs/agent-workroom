@@ -10,7 +10,8 @@ def requests(base, others):
     answer: kept with the request, told in the asking task's conversation and given to its agent, which starts on it
     when idle. A discarded request is declined. What cannot be asked is refused. An agent never asks by itself: it
     proposes, and the person's Start makes the request. Every request made and answered is in the record."""
-    h = Workroom(base / "h-requests").start(); others.append(h)
+    # Each Start of a proposal waits a moment after reading it, so that Starts at once meet (the last check).
+    h = Workroom(base / "h-requests", {"WORKROOM_TEST_SLOW_ACCEPT": "300"}).start(); others.append(h)
     pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-req-a"))})["id"]
     pb = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-req-b"))})["id"]
     for name in ("Product", "Design system"):
@@ -101,3 +102,16 @@ def requests(base, others):
     check(took["request"] and h.task(took["task"])["task"]["goal"] == "design-system" and last["actor"] == "person"
           and last["detail"]["request"] == took["request"] and h.entries("proposal.accept")[-1]["detail"]["request"] == took["request"],
           "the person's Start makes the request, by the person, in the goal the agent named by its name", json.dumps([took, last])[:500])
+
+    # Two Starts of one proposal at once (two tabs, a retry after a timeout): one makes the task, the rest are told it
+    # was decided, and no second task is left behind.
+    import concurrent.futures
+    h.prompt(asker, "wr propose_task " + json.dumps({"title": "Started twice at once", "prompt": "say twice"}))
+    h.wait(asker, lambda v: idle(v) and sum(x.startswith("workroom said: Proposed as #") for x in says(v)) >= 2)
+    twice = next(p for p in h.ok("GET", "/api/state")["proposals"] if p["title"] == "Started twice at once")
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        codes = sorted(pool.map(lambda _: h.call("POST", f"/api/proposals/{twice['id']}/accept", {"start": False, "project_id": pa})[0], range(8)))
+    made = [t for t in h.ok("GET", "/api/state")["tasks"] if t["title"] == "Started twice at once"]
+    check(codes == [200] + [409] * 7 and len(made) == 1 and len([e for e in h.entries("proposal.accept") if e["detail"].get("proposal") == twice["id"]]) == 1,
+          "eight Starts of one proposal at once make one task and one record entry; the rest are told it was decided",
+          json.dumps([codes, [t["id"] for t in made]]))

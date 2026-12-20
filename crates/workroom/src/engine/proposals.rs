@@ -160,6 +160,7 @@ impl Engine {
     /// one, else the project the proposal names), and started unless the body says `"start": false`.
     pub fn accept_proposal(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
         let p = self.row("proposals", id)?;
+        test_slow_accept::wait();
         if p["state"] != "open" {
             return Err(no(
                 409,
@@ -176,13 +177,38 @@ impl Engine {
             .ok_or_else(|| no(400, "choose the project the task belongs in"))?;
         let from = p["from_task"].as_i64().unwrap_or(0);
         let asked = p["goal"].as_str().unwrap_or("").trim().to_string();
+        // Taken first, then made: of two Starts at once (two tabs, a retry after a timeout) only the one that takes it
+        // makes a task. Made the other way round, the loser was told "decided already" and left a task behind that
+        // nobody asked for, its workflow's first actions run. A task that cannot be made gives the proposal back.
+        let taken = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE proposals SET state = 'accepted', decided_ts = ?1 WHERE id = ?2 AND state = 'open'",
+                params![now(), id],
+            )
+        })?;
+        if taken != 1 {
+            return Err(no(409, format!("proposal {id} was decided already")));
+        }
+        let give_back = |e| {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE proposals SET state = 'open', decided_ts = 0 WHERE id = ?1 AND state = 'accepted' AND task_made = 0",
+                    params![id],
+                )
+            });
+            e
+        };
         // A proposal that names a goal is a request to it: made by the person's Start, answered back to the item.
         let (task_id, request) = if asked.is_empty() {
-            let made = self.create_task(&json!({
-                "project_id": project,
-                "title": p["title"],
-                "prompt": p["prompt"],
-            }))?;
+            let made = self
+                .create_task(&json!({
+                    "project_id": project,
+                    "title": p["title"],
+                    "prompt": p["prompt"],
+                }))
+                .map_err(give_back)?;
             (made["id"].as_i64().unwrap_or(0), Value::Null)
         } else {
             let goal = body["goal"]
@@ -190,19 +216,16 @@ impl Engine {
                 .map(str::to_string)
                 .unwrap_or_else(|| self.goal_named(from, &asked));
             let r = self.make_request(from, &json!({"goal": goal, "project_id": project, "title": p["title"], "prompt": p["prompt"],
-                "wait": p["wait"] == "1", "start": false}), "person")?;
+                "wait": p["wait"] == "1", "start": false}), "person").map_err(give_back)?;
             (r["task"].as_i64().unwrap_or(0), r["id"].clone())
         };
-        let taken = self.db(|c| {
+        self.db(|c| {
             db::exec(
                 c,
-                "UPDATE proposals SET state = 'accepted', task_made = ?1, decided_ts = ?2 WHERE id = ?3 AND state = 'open'",
-                params![task_id, now(), id],
+                "UPDATE proposals SET task_made = ?1 WHERE id = ?2",
+                params![task_id, id],
             )
         })?;
-        if taken != 1 {
-            return Err(no(409, format!("proposal {id} was decided already")));
-        }
         self.rec(
             "person",
             "proposal.accept",
@@ -284,4 +307,24 @@ mod tests {
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
         assert_eq!(tool["inputSchema"]["required"], json!(["title", "prompt"]));
     }
+}
+
+/// A flow check can hold a Start of a proposal a moment after it read the proposal, so that Starts at once meet:
+/// `WORKROOM_TEST_SLOW_ACCEPT` is the milliseconds it waits. In debug builds only, as the other test hooks are (`make
+/// dist` refuses a release program that holds the name).
+#[cfg(debug_assertions)]
+mod test_slow_accept {
+    pub(super) fn wait() {
+        if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_ACCEPT")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+        {
+            std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    }
+}
+
+#[cfg(not(debug_assertions))]
+mod test_slow_accept {
+    pub(super) fn wait() {}
 }
