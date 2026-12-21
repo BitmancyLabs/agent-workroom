@@ -268,10 +268,11 @@ impl Engine {
                     .running_turn(sid)
                     .and_then(|turn_id| self.check_call(task_id, turn_id, args));
                 match ran {
-                    // How it ended, for a client that acts on it (`run-check`'s exit code) and not on the words.
+                    // How it ended, for a client that acts on it (`run-check`'s exit code) and not on the words. In
+                    // `_meta`, not `structuredContent`, which some MCP clients show the model in place of the text.
                     Ok((text, state)) => {
                         let mut v = said(text, false);
-                        v["structuredContent"] = json!({ "state": state });
+                        v["_meta"] = json!({ "workroom/state": state });
                         (v, proxy::Sent::default())
                     }
                     Err(e) => (said(e.text, true), proxy::Sent::default()),

@@ -6,13 +6,13 @@
 //! run-check [COMMAND...]        COMMAND's words joined by spaces; none runs the project's whole check
 //! ```
 //!
-//! It asks the same tool the agent's MCP client would, on Workroom's own path behind the sandbox's second port
-//! (`proxy::LOCAL_AUTHORITY`), which the session's proxy answers as that session's agent and passes nowhere. So it can
-//! do nothing an agent with Workroom's tools cannot, and outside a task's sandbox it finds nothing to ask. It prints
-//! what the tool says and ends with 0 when the run passed, 1 when it failed, and 2 when it could not run or could not
-//! be asked.
+//! It asks the same tool the agent's MCP client would, on Workroom's own path (`proxy::LOCAL_PATH`) through the
+//! sandbox's relay socket ([`fence::bwrap::SANDBOX_EGRESS_SOCK`]), which the session's proxy answers as that session's
+//! agent and passes nowhere. So it can do nothing an agent with Workroom's tools cannot, and outside a task's sandbox
+//! there is no such socket and it sends nothing anywhere. It prints what the tool says and ends with 0 when the run
+//! passed, 1 when it failed, and 2 when it could not run or could not be asked.
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -22,8 +22,9 @@ use serde_json::{json, Value};
 pub const FENCED_RUN_CHECK: &str = "/opt/workroom/bin/run-check";
 /// The folder put first on the sandbox's PATH, so `run-check` is found by its name.
 pub const FENCED_BIN_DIR: &str = "/opt/workroom/bin";
-/// Longer than the longest run (`check_fix::RUN_CHECK_LIMIT`, 9 minutes) and the sandbox's making around it.
-const WAIT: Duration = Duration::from_secs(12 * 60);
+/// Longer than the longest run: the prepare step and the command may each take `check_fix::RUN_CHECK_LIMIT` (9
+/// minutes), with the sandbox's making around them. Given up sooner, the run would go on with no one waiting for it.
+const WAIT: Duration = Duration::from_secs(25 * 60);
 /// The most of an answer read: the tool's own text is at most some thousands of characters.
 const MOST: u64 = 4 * 1024 * 1024;
 const USAGE: &str = "usage: run-check [COMMAND...]   (no command: the project's whole check)";
@@ -47,7 +48,10 @@ pub fn main(args: &[String]) -> ExitCode {
     }
     let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {"name": "run_check", "arguments": arguments}});
-    let answer = ask(proxy::LOCAL_AUTHORITY, &call.to_string());
+    let answer = ask(
+        std::path::Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
+        &call.to_string(),
+    );
     let (text, code) = outcome(answer);
     // How the run ended, passed or failed, is the command's output; that it could not be asked is an error.
     if code < 2 {
@@ -110,7 +114,7 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
     if result["isError"].as_bool() == Some(true) {
         return (format!("run-check: {text}"), 2);
     }
-    let code = match result["structuredContent"]["state"].as_str() {
+    let code = match result["_meta"]["workroom/state"].as_str() {
         Some("passed") => 0,
         Some("failed") => 1,
         _ => 2,
@@ -118,9 +122,10 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
     (text, code)
 }
 
-/// One POST of `body` to Workroom's own path at `authority`, and the JSON it answered.
-fn ask(authority: &str, body: &str) -> Result<Value, String> {
-    let mut conn = TcpStream::connect(authority).map_err(|e| format!("{authority}: {e}"))?;
+/// One POST of `body` to Workroom's own path through the relay socket at `sock`, and the JSON it answered.
+fn ask(sock: &std::path::Path, body: &str) -> Result<Value, String> {
+    let mut conn = UnixStream::connect(sock).map_err(|e| format!("{}: {e}", sock.display()))?;
+    let authority = proxy::LOCAL_AUTHORITY;
     conn.set_read_timeout(Some(WAIT))
         .map_err(|e| e.to_string())?;
     let head = format!(
@@ -175,7 +180,7 @@ mod tests {
     fn its_exit_code_says_how_the_run_ended() {
         let said = |state: &str| {
             json!({"result": {"content": [{"type": "text", "text": "done"}], "isError": false,
-                "structuredContent": {"state": state}}})
+                "_meta": {"workroom/state": state}}})
         };
         assert_eq!(outcome(Ok(said("passed"))), ("done".into(), 0));
         assert_eq!(outcome(Ok(said("failed"))), ("done".into(), 1));
@@ -191,11 +196,14 @@ mod tests {
     }
 
     #[test]
-    fn nothing_listening_is_said_not_waited_on() {
-        // A port nothing listens on: the connection is refused at once.
-        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let at = free.local_addr().unwrap().to_string();
-        drop(free);
-        assert!(ask(&at, "{}").is_err());
+    fn outside_a_sandbox_it_sends_nothing() {
+        // No relay socket there: nothing is asked, and nothing waits.
+        let why = ask(
+            std::path::Path::new("/nonexistent/workroom/relay.sock"),
+            "{}",
+        )
+        .unwrap_err();
+        assert!(why.contains("relay.sock"), "{why}");
+        assert!(fence::bwrap::SANDBOX_EGRESS_SOCK.starts_with("/run/workroom/"));
     }
 }

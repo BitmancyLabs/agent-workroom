@@ -445,7 +445,7 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
             " To run it, or only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, \
              run `run-check COMMAND` in your shell (such as `run-check cargo test NAME`; with no command it runs the \
              whole check). It prints how the run ended, the tests that failed and the end of the output, and ends \
-             with 0 when it passed and 1 when it failed."
+             with 0 when it passed, 1 when it failed, and 2 when it could not run."
         };
         lines.push(format!(
             "- {when}, Workroom runs the project's check on {on}, in a sandbox of its \
