@@ -1,8 +1,11 @@
 //! `workroom chat-agent`: Model only, the agent that is nothing but the model. Workroom starts this program in the
 //! session's sandbox as it starts any ACP agent, and it speaks the Agent Client Protocol (version 1) on its standard
 //! input and output: each prompt is added to the conversation, the whole conversation is sent to the account's model
-//! server, and the answer comes back as it is written. It has no tools: nothing in the work copy is read, run or
-//! changed, and no permission is ever asked.
+//! server, and the answer comes back as it is written. Over the OpenAI chat API it gives the model tools (`tools.rs`):
+//! it reads, searches and changes the work copy's files and runs commands there, in the sandbox, asking Workroom
+//! before a change or a command as every ACP agent does. A server that does not take tools (llama.cpp started
+//! without `--jinja`, say), and one that speaks only Anthropic's Messages API, gets the conversation alone, and the
+//! answer's thinking says so once.
 //!
 //! The server is reached through the sandbox's bridge (`http://127.0.0.1:8080`), in plain HTTP; for an account with a
 //! key the proxy adds the key outside. It is asked in the OpenAI chat API (`POST /v1/chat/completions`), which
@@ -13,6 +16,10 @@
 //! later turn, which starts this program again, picks it up with `session/load`. When the account says how many
 //! tokens its model takes (`context_tokens`), the oldest messages are left out of a request that would not fit, and
 //! the answer's thinking says so; they stay in the file.
+//!
+//! An account with a key for a provider that speaks the OpenAI chat API at a path of its own (Google's Gemini at
+//! `/v1beta/openai/chat/completions`, OpenRouter at `/api/v1/chat/completions`) is told that path
+//! ([`PATH_VAR`]): it is asked there, in that API only. The key itself is never here; the proxy adds it outside.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -23,12 +30,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+mod tools;
+
 /// The server's address as the sandbox reaches it.
 pub const BASE_VAR: &str = "WORKROOM_CHAT_BASE_URL";
 /// The model the account names.
 pub const MODEL_VAR: &str = "WORKROOM_CHAT_MODEL";
 /// The most tokens the model takes, when the account says (`context_tokens`).
 pub const CONTEXT_VAR: &str = "WORKROOM_CHAT_CONTEXT";
+/// The path of the OpenAI chat API, when the account's provider has one of its own.
+pub const PATH_VAR: &str = "WORKROOM_CHAT_PATH";
 /// The folder in `HOME` where conversations are kept.
 const CHATS: &str = ".workroom-chat";
 /// The ACP version spoken.
@@ -48,6 +59,9 @@ pub fn env_for(server: &agent::server::ModelServer, bridge: &str) -> Vec<(&'stat
     ];
     if let Some(n) = server.context_tokens {
         out.push((CONTEXT_VAR, n.to_string()));
+    }
+    if let Some(api) = server.api().filter(|a| !a.chat_path.is_empty()) {
+        out.push((PATH_VAR, api.chat_path.to_string()));
     }
     out
 }
@@ -78,13 +92,18 @@ impl Style {
 #[derive(Debug, Clone, Default)]
 struct Chat {
     style: Option<Style>,
-    /// `{"role": "user" | "assistant", "content": TEXT}`, oldest first.
+    /// `{"role": "user" | "assistant", "content": TEXT}`, oldest first; with tools, also an assistant's
+    /// `tool_calls` and each call's `{"role": "tool", "tool_call_id": ID, "content": TEXT}`.
     messages: Vec<Value>,
+    /// The working folder the session was started in (`session/new`'s `cwd`): where the tools work.
+    cwd: Option<String>,
+    /// False once the server refused tools: it is not offered them again in this conversation.
+    no_tools: bool,
 }
 
 impl Chat {
     fn to_json(&self) -> Value {
-        json!({"style": self.style.map(Style::word), "messages": self.messages})
+        json!({"style": self.style.map(Style::word), "messages": self.messages, "cwd": self.cwd, "no_tools": self.no_tools})
     }
     fn of_json(v: &Value) -> Chat {
         Chat {
@@ -94,6 +113,8 @@ impl Chat {
                 _ => None,
             },
             messages: v["messages"].as_array().cloned().unwrap_or_default(),
+            cwd: v["cwd"].as_str().map(str::to_string),
+            no_tools: v["no_tools"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -111,6 +132,13 @@ enum Part {
     Thought(String),
     /// Tokens of the request and of the answer, as far as the server said.
     Usage(Option<u64>, Option<u64>),
+    /// A piece of a tool call: which call of the answer (`index`), and what this piece adds to it.
+    Call {
+        index: usize,
+        id: Option<String>,
+        name: Option<String>,
+        args: String,
+    },
     /// The answer ended: why (`end_turn`, `max_tokens`), or an error in words. A 404 or 405 says the path is not there.
     Done(Result<&'static str, Failed>),
 }
@@ -146,6 +174,8 @@ impl Out {
 /// The settings it was started with.
 struct Setup {
     base: (String, u16),
+    /// The OpenAI chat API's path, when the provider has one of its own: then it is the only API asked.
+    chat_path: Option<String>,
     model: String,
     context: Option<u64>,
     dir: PathBuf,
@@ -205,7 +235,11 @@ pub fn main(_args: &[String]) -> ExitCode {
             ),
             "session/new" => {
                 let sid = new_id();
-                match save(&setup.dir, &sid, &Chat::default()) {
+                let chat = Chat {
+                    cwd: params["cwd"].as_str().filter(|c| c.starts_with('/')).map(str::to_string),
+                    ..Chat::default()
+                };
+                match save(&setup.dir, &sid, &chat) {
                     Ok(()) => out.answer(&id, json!({"sessionId": sid})),
                     Err(why) => out.refuse(&id, -32603, &why),
                 }
@@ -215,9 +249,11 @@ pub fn main(_args: &[String]) -> ExitCode {
                 match load(&setup.dir, sid) {
                     Some(chat) => {
                         // What was said, again, as a program that loads a conversation sends it.
-                        for m in &chat.messages {
+                        // Only the words: a tool's call and result were shown when they ran.
+                        for m in chat.messages.iter().filter(|m| m["role"] != "tool") {
+                            let Some(text) = m["content"].as_str().filter(|t| !t.is_empty()) else { continue };
                             let kind = if m["role"] == "user" { "user_message_chunk" } else { "agent_message_chunk" };
-                            out.update(sid, json!({"sessionUpdate": kind, "content": {"type": "text", "text": m["content"]}}));
+                            out.update(sid, json!({"sessionUpdate": kind, "content": {"type": "text", "text": text}}));
                         }
                         out.answer(&id, json!({}));
                     }
@@ -280,8 +316,17 @@ fn setup_of(var: &dyn Fn(&str) -> Option<String>) -> Result<Setup, String> {
     let home = var("HOME")
         .filter(|h| !h.is_empty())
         .ok_or("HOME is not set")?;
+    let chat_path = var(PATH_VAR).filter(|p| !p.is_empty());
+    if let Some(p) = &chat_path {
+        if !p.starts_with('/') || p.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            return Err(format!(
+                "{PATH_VAR} is a path such as /v1/chat/completions (got {p:?})"
+            ));
+        }
+    }
     Ok(Setup {
         base: (host, port),
+        chat_path,
         model,
         context,
         dir: Path::new(&home).join(CHATS),
@@ -346,9 +391,11 @@ fn fitting(messages: &[Value], context: Option<u64>) -> (Vec<Value>, usize) {
     };
     let room = context.saturating_sub(answer_room(Some(context)));
     let cost = |m: &Value| {
-        m["content"]
+        (m["content"]
             .as_str()
             .map_or(0, |t| t.chars().count() as u64)
+            + m.get("tool_calls")
+                .map_or(0, |c| c.to_string().len() as u64))
             / 3
             + 4
     };
@@ -374,9 +421,18 @@ fn answer_room(context: Option<u64>) -> u64 {
     context.map_or(MOST_ANSWER, |c| (c / 4).clamp(256, MOST_ANSWER))
 }
 
-/// Ask the server for the answer to the conversation's newest message, sending its pieces to Workroom as they come.
-/// Gives the stop reason, or why there is no answer. Lines Workroom sends meanwhile wait in `waiting`, but a
-/// `session/cancel`, which ends the answer here.
+/// What one request to the server gave: why it stopped, its words, the tool calls it asked for, and whether the
+/// person cancelled it.
+struct Asked {
+    stop: &'static str,
+    text: String,
+    calls: Vec<tools::Call>,
+    cancelled: bool,
+}
+
+/// Answer the conversation's newest message: ask the server, run the tools it asks for (asking Workroom first where a
+/// change or a command needs it), give it what they gave back, and ask again, until it answers in words alone, the
+/// person cancels, or [`tools::MOST_STEPS`] requests were made. Everything said and done is added to `chat`.
 fn answer(
     setup: &Setup,
     chat: &mut Chat,
@@ -385,29 +441,269 @@ fn answer(
     rx: &mpsc::Receiver<Event>,
     waiting: &mut std::collections::VecDeque<String>,
 ) -> Result<&'static str, String> {
-    let (sent, left_out) = fitting(&chat.messages, setup.context);
+    for step in 0..tools::MOST_STEPS {
+        let asked = ask(setup, chat, sid, out, rx, waiting)?;
+        if !asked.text.is_empty() || !asked.calls.is_empty() {
+            let mut m = json!({"role": "assistant", "content": asked.text});
+            if !asked.calls.is_empty() {
+                m["tool_calls"] = json!(asked
+                    .calls
+                    .iter()
+                    .map(tools::Call::to_json)
+                    .collect::<Vec<_>>());
+                if asked.text.is_empty() {
+                    m["content"] = Value::Null;
+                }
+            }
+            chat.messages.push(m);
+        }
+        if asked.cancelled {
+            return Ok("cancelled");
+        }
+        if asked.calls.is_empty() {
+            return Ok(asked.stop);
+        }
+        let cwd = PathBuf::from(chat.cwd.clone().unwrap_or_else(|| ".".into()));
+        for (i, call) in asked.calls.iter().enumerate() {
+            let id = if call.id.is_empty() {
+                format!("call_{step}_{i}")
+            } else {
+                call.id.clone()
+            };
+            let (said, failed) = match use_tool(call, &id, &cwd, sid, out, rx, waiting) {
+                Used::Gave(text) => (text, false),
+                Used::Failed(why) => (why, true),
+                Used::Cancelled => {
+                    // Every call asked for gets an answer, so the conversation stays one the server takes.
+                    for (j, later) in asked.calls.iter().enumerate().skip(i) {
+                        let lid = if later.id.is_empty() {
+                            format!("call_{step}_{j}")
+                        } else {
+                            later.id.clone()
+                        };
+                        chat.messages.push(json!({"role": "tool", "tool_call_id": lid, "content": "Not run: the person stopped the turn."}));
+                    }
+                    return Ok("cancelled");
+                }
+            };
+            out.update(
+                sid,
+                json!({"sessionUpdate": "tool_call_update", "toolCallId": id,
+                "status": if failed { "failed" } else { "completed" },
+                "content": [{"type": "content", "content": {"type": "text", "text": said}}]}),
+            );
+            let back = if failed {
+                format!("Error: {said}")
+            } else {
+                said
+            };
+            chat.messages
+                .push(json!({"role": "tool", "tool_call_id": id, "content": back}));
+        }
+    }
+    out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!(
+        "\n\n(Stopped after {} steps with tools in one turn. Send a message to go on.)", tools::MOST_STEPS)}}));
+    Ok("max_turn_requests")
+}
+
+/// How a tool call ended.
+enum Used {
+    Gave(String),
+    Failed(String),
+    Cancelled,
+}
+
+/// Shows a call, asks about it when it is a change or a command, and runs it.
+#[allow(clippy::too_many_arguments)]
+fn use_tool(
+    call: &tools::Call,
+    id: &str,
+    cwd: &Path,
+    sid: &str,
+    out: &Out,
+    rx: &mpsc::Receiver<Event>,
+    waiting: &mut std::collections::VecDeque<String>,
+) -> Used {
+    let shown = match tools::shown(call, cwd) {
+        Ok(s) => s,
+        Err(why) => {
+            out.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": format!("{} (not run)", call.name),
+                "kind": "other", "status": "pending", "rawInput": {"arguments": tools::clip(&call.args, 2000)}}));
+            return Used::Failed(why);
+        }
+    };
+    let locations: Vec<Value> = shown.path.iter().map(|p| json!({"path": p})).collect();
+    let tool_call = json!({"toolCallId": id, "title": shown.title, "kind": shown.kind, "status": "pending",
+        "rawInput": shown.raw, "locations": locations});
+    let mut update = tool_call.clone();
+    update["sessionUpdate"] = json!("tool_call");
+    out.update(sid, update);
+    if shown.ask {
+        match permission(&tool_call, sid, out, rx, waiting) {
+            Some(true) => {}
+            Some(false) => {
+                return Used::Failed(
+                    "The person did not allow this. Do something else, or ask them.".into(),
+                )
+            }
+            None => return Used::Cancelled,
+        }
+    }
+    out.update(
+        sid,
+        json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "in_progress"}),
+    );
+    // A cancel while a command runs ends the command; other lines wait their turn.
+    let cancelled = std::cell::Cell::new(false);
+    let held = std::cell::RefCell::new(std::mem::take(waiting));
+    let stop = || {
+        if !cancelled.get() && poll(rx, &mut held.borrow_mut()) {
+            cancelled.set(true);
+        }
+        cancelled.get()
+    };
+    let ran = tools::run(call, cwd, &stop);
+    *waiting = held.into_inner();
+    if cancelled.get() {
+        return Used::Cancelled;
+    }
+    match ran {
+        Ok(text) => Used::Gave(text),
+        Err(why) => Used::Failed(why),
+    }
+}
+
+/// Reads what Workroom sent meanwhile, without waiting: true for a cancel (or the end of the input), and other
+/// lines are kept for later.
+fn poll(rx: &mpsc::Receiver<Event>, waiting: &mut std::collections::VecDeque<String>) -> bool {
+    while let Ok(e) = rx.try_recv() {
+        match e {
+            Event::Line(l) => {
+                if serde_json::from_str::<Value>(&l).is_ok_and(|v| v["method"] == "session/cancel")
+                {
+                    return true;
+                }
+                waiting.push_back(l);
+            }
+            Event::InputEnded => return true,
+        }
+    }
+    false
+}
+
+/// Asks Workroom about a call (`session/request_permission`) and waits for its answer: allowed, refused, or None
+/// when the person cancelled the turn meanwhile.
+fn permission(
+    tool_call: &Value,
+    sid: &str,
+    out: &Out,
+    rx: &mpsc::Receiver<Event>,
+    waiting: &mut std::collections::VecDeque<String>,
+) -> Option<bool> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let rid = format!("chat-agent-{}", NEXT.fetch_add(1, Ordering::SeqCst));
+    out.send(
+        &json!({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": {
+        "sessionId": sid, "toolCall": tool_call,
+        "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                    {"optionId": "always", "name": "Always allow", "kind": "allow_always"},
+                    {"optionId": "reject", "name": "Reject", "kind": "reject_once"}]}}),
+    );
+    loop {
+        let line = match rx.recv() {
+            Ok(Event::Line(l)) => l,
+            Ok(Event::InputEnded) | Err(_) => return None,
+        };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        if v["method"] == "session/cancel" {
+            return None;
+        }
+        if v["id"] == json!(rid) && v.get("method").is_none() {
+            let o = &v["result"]["outcome"];
+            return match o["outcome"].as_str() {
+                Some("selected") => {
+                    Some(matches!(o["optionId"].as_str(), Some("allow" | "always")))
+                }
+                Some("cancelled") => None,
+                _ => Some(false),
+            };
+        }
+        waiting.push_back(line);
+    }
+}
+
+/// One request to the server for the conversation as it is, its pieces sent to Workroom as they come. Lines Workroom
+/// sends meanwhile wait in `waiting`, but a `session/cancel`, which ends the answer here.
+fn ask(
+    setup: &Setup,
+    chat: &mut Chat,
+    sid: &str,
+    out: &Out,
+    rx: &mpsc::Receiver<Event>,
+    waiting: &mut std::collections::VecDeque<String>,
+) -> Result<Asked, String> {
+    let (mut sent, left_out) = fitting(&chat.messages, setup.context);
     if left_out > 0 {
         out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!(
             "(The oldest {left_out} message{} of this conversation {} left out of this request, to fit the model's {} tokens.)\n",
             if left_out == 1 { "" } else { "s" }, if left_out == 1 { "was" } else { "were" },
             setup.context.unwrap_or(0))}}));
     }
-    let styles: Vec<Style> = match chat.style {
-        Some(s) => vec![s],
-        None => vec![Style::OpenAi, Style::Anthropic],
+    let styles: Vec<Style> = match (chat.style, &setup.chat_path) {
+        (_, Some(_)) => vec![Style::OpenAi],
+        (Some(s), None) => vec![s],
+        (None, None) => vec![Style::OpenAi, Style::Anthropic],
     };
     let mut last_error = String::new();
-    for style in styles {
-        let body = request_body(style, &setup.model, &sent, setup.context);
+    // Usage is asked for with the answer (`stream_options`); a provider that refuses the field is asked again without.
+    let mut usage = true;
+    // Tools go with the OpenAI chat API, to a conversation with a working folder, until the server refuses them.
+    let mut with_tools = chat.cwd.is_some() && !chat.no_tools;
+    let mut tries = styles
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
+    while let Some(style) = tries.pop_front() {
+        let path = match (style, &setup.chat_path) {
+            (Style::OpenAi, Some(p)) => p.clone(),
+            _ => style.path().to_string(),
+        };
+        if with_tools && style == Style::Anthropic {
+            // Tools go with the OpenAI chat API only, for now.
+            with_tools = false;
+            chat.no_tools = true;
+            out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text":
+                "(This server speaks only Anthropic's Messages API, where Model only gives the model no tools yet: this conversation is the model's words alone, and it reads and changes no files.)\n"}}));
+        }
+        let tooled = with_tools && style == Style::OpenAi;
+        if tooled {
+            let cwd = Path::new(chat.cwd.as_deref().unwrap_or("."));
+            if sent.first().is_none_or(|m| m["role"] != "system") {
+                sent.insert(0, json!({"role": "system", "content": tools::guide(cwd)}));
+            }
+        } else if sent.first().is_some_and(|m| m["role"] == "system") {
+            sent.remove(0);
+        }
+        let body = request_body(
+            style,
+            &setup.model,
+            &plain_for(style, tooled, &sent),
+            setup.context,
+            usage,
+            tooled,
+        );
         let (tx, parts) = mpsc::channel::<Part>();
         let stop = Arc::new(AtomicBool::new(false));
         let conn: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
-        let (base, stopped, held) = (setup.base.clone(), stop.clone(), conn.clone());
+        let (base, stopped, held, at) =
+            (setup.base.clone(), stop.clone(), conn.clone(), path.clone());
         std::thread::spawn(move || {
-            let done = stream(&base, style, &body, &tx, &stopped, &held);
+            let done = stream(&base, style, &at, &body, &tx, &stopped, &held);
             let _ = tx.send(Part::Done(done));
         });
         let mut text = String::new();
+        let mut calls: Vec<tools::Call> = Vec::new();
         let mut cancelled = false;
         let ended = loop {
             // What the server sends, and in between what Workroom sends: a cancel ends the answer.
@@ -429,27 +725,32 @@ fn answer(
                         );
                     }
                 }
+                Ok(Part::Call {
+                    index,
+                    id,
+                    name,
+                    args,
+                }) => {
+                    while calls.len() <= index.min(63) {
+                        calls.push(tools::Call::default());
+                    }
+                    let c = &mut calls[index.min(63)];
+                    if let Some(id) = id.filter(|i| !i.is_empty()) {
+                        c.id = id;
+                    }
+                    if let Some(name) = name.filter(|n| !n.is_empty()) {
+                        c.name = name;
+                    }
+                    c.args.push_str(&args);
+                }
                 Ok(Part::Done(d)) => break d,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
                     break Err(Failed::Said("the answer ended".into()))
                 }
             }
-            while let Ok(e) = rx.try_recv() {
-                match e {
-                    Event::Line(l) => {
-                        if serde_json::from_str::<Value>(&l)
-                            .is_ok_and(|v| v["method"] == "session/cancel")
-                        {
-                            cancelled = true;
-                        } else {
-                            waiting.push_back(l);
-                        }
-                    }
-                    Event::InputEnded => cancelled = true,
-                }
-            }
-            if cancelled {
+            if poll(rx, waiting) {
+                cancelled = true;
                 stop.store(true, Ordering::SeqCst);
                 if let Some(c) = conn.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
                     let _ = c.shutdown(Shutdown::Both);
@@ -457,25 +758,45 @@ fn answer(
                 break Ok("cancelled");
             }
         };
+        calls.retain(|c| !c.name.is_empty());
         match ended {
-            Err(Failed::NoSuchPath) if chat.style.is_none() => {
-                last_error = format!("the model server has no {} (it answered 404)", style.path());
+            Err(Failed::NoSuchPath) if chat.style.is_none() && setup.chat_path.is_none() => {
+                last_error = format!("the model server has no {path} (it answered 404)");
                 continue;
             }
             Err(Failed::NoSuchPath) => {
-                return Err(format!(
-                    "the model server has no {} any more (it answered 404)",
-                    style.path()
-                ))
+                return Err(format!("the model server has no {path} (it answered 404)"))
+            }
+            Err(Failed::Said(why))
+                if usage
+                    && style == Style::OpenAi
+                    && text.is_empty()
+                    && why.contains("stream_options") =>
+            {
+                usage = false;
+                tries.push_front(style);
+                continue;
+            }
+            // A server that does not take tools (llama.cpp without --jinja: "tools param requires --jinja flag") is
+            // asked again without them, and not offered them again in this conversation.
+            Err(Failed::Said(why)) if tooled && text.is_empty() && refuses_tools(&why) => {
+                with_tools = false;
+                chat.no_tools = true;
+                out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!(
+                    "(The model server does not take tools, so this conversation is the model's words alone: it reads and changes no files. It said: {})\n",
+                    tools::clip(&why, 300))}}));
+                tries.push_front(style);
+                continue;
             }
             Err(Failed::Said(why)) => return Err(why),
             Ok(stop) => {
                 chat.style = Some(style);
-                if !text.is_empty() {
-                    chat.messages
-                        .push(json!({"role": "assistant", "content": text}));
-                }
-                return Ok(if cancelled { "cancelled" } else { stop });
+                return Ok(Asked {
+                    stop: if cancelled { "cancelled" } else { stop },
+                    text,
+                    calls,
+                    cancelled,
+                });
             }
         }
     }
@@ -484,10 +805,84 @@ fn answer(
     ))
 }
 
-fn request_body(style: Style, model: &str, messages: &[Value], context: Option<u64>) -> Value {
+/// Does a server's refusal say it takes no tools?
+fn refuses_tools(why: &str) -> bool {
+    let w = why.to_ascii_lowercase();
+    (w.contains("answered 400")
+        || w.contains("answered 422")
+        || w.contains("answered 500")
+        || w.contains("answered 501"))
+        && (w.contains("tool") || w.contains("jinja") || w.contains("function"))
+}
+
+/// The conversation as a request without tools takes it: a tool's result as words of the person, and an
+/// assistant's calls as words, since such a request may not hold either. With tools, as it is.
+fn plain_for(style: Style, tooled: bool, messages: &[Value]) -> Vec<Value> {
+    if tooled {
+        return messages.to_vec();
+    }
+    let mut out: Vec<Value> = Vec::new();
+    for m in messages {
+        let role = m["role"].as_str().unwrap_or("");
+        let text = m["content"].as_str().unwrap_or("").to_string();
+        let (role, text) = match role {
+            "system" => continue,
+            "tool" => ("user", format!("[What the tool gave back]\n{text}")),
+            "assistant" if m.get("tool_calls").is_some() => {
+                let calls = m["tool_calls"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| {
+                        format!(
+                            "[Called {} with {}]",
+                            c["function"]["name"].as_str().unwrap_or(""),
+                            c["function"]["arguments"].as_str().unwrap_or("")
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (
+                    "assistant",
+                    [text, calls]
+                        .into_iter()
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                )
+            }
+            r => (r, text),
+        };
+        // The Messages API wants the two sides in turn: words that follow words of the same side join them.
+        match out.last_mut() {
+            Some(last) if style == Style::Anthropic && last["role"] == role => {
+                let joined = format!("{}\n\n{text}", last["content"].as_str().unwrap_or(""));
+                last["content"] = json!(joined);
+            }
+            _ => out.push(json!({"role": role, "content": text})),
+        }
+    }
+    out
+}
+
+fn request_body(
+    style: Style,
+    model: &str,
+    messages: &[Value],
+    context: Option<u64>,
+    usage: bool,
+    tooled: bool,
+) -> Value {
     match style {
         Style::OpenAi => {
-            json!({"model": model, "messages": messages, "stream": true, "stream_options": {"include_usage": true}})
+            let mut body = json!({"model": model, "messages": messages, "stream": true});
+            if usage {
+                body["stream_options"] = json!({"include_usage": true});
+            }
+            if tooled {
+                body["tools"] = tools::definitions();
+            }
+            body
         }
         Style::Anthropic => {
             json!({"model": model, "messages": messages, "stream": true, "max_tokens": answer_room(context)})
@@ -499,6 +894,7 @@ fn request_body(style: Style, model: &str, messages: &[Value], context: Option<u
 fn stream(
     base: &(String, u16),
     style: Style,
+    path: &str,
     body: &Value,
     tx: &mpsc::Sender<Part>,
     stop: &AtomicBool,
@@ -511,7 +907,7 @@ fn stream(
     let mut head = format!(
         "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\n\
          Content-Length: {}\r\nConnection: close\r\nUser-Agent: workroom-chat-agent\r\n",
-        style.path(),
+        path,
         base.0,
         base.1,
         data.len()
@@ -690,6 +1086,30 @@ impl<R: BufRead> Read for Chunked<R> {
     }
 }
 
+/// The pieces of tool calls in an answer's `tool_calls` (a streamed delta's, or a whole message's): each with the
+/// call it belongs to, by `index` (by its place when a whole message has none).
+fn call_parts(calls: &Value) -> Vec<Part> {
+    calls
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .map(|(i, c)| {
+            let args = match &c["function"]["arguments"] {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                other => other.to_string(),
+            };
+            Part::Call {
+                index: c["index"].as_u64().map_or(i, |n| n as usize),
+                id: c["id"].as_str().map(str::to_string),
+                name: c["function"]["name"].as_str().map(str::to_string),
+                args,
+            }
+        })
+        .collect()
+}
+
 /// The pieces of one streamed event, and the stop reason it gives, if any.
 fn event_parts(style: Style, v: &Value) -> (Vec<Part>, Option<&'static str>) {
     let mut parts = vec![];
@@ -716,6 +1136,7 @@ fn event_parts(style: Style, v: &Value) -> (Vec<Part>, Option<&'static str>) {
                 if let Some(t) = d["content"].as_str().filter(|t| !t.is_empty()) {
                     parts.push(Part::Text(t.to_string()));
                 }
+                parts.extend(call_parts(&d["tool_calls"]));
                 stop = match c["finish_reason"].as_str() {
                     Some("length") => Some("max_tokens"),
                     Some(_) => Some("end_turn"),
@@ -786,6 +1207,7 @@ fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str) {
             if let Some(t) = m["content"].as_str().filter(|t| !t.is_empty()) {
                 parts.push(Part::Text(t.to_string()));
             }
+            parts.extend(call_parts(&m["tool_calls"]));
             if v["usage"].is_object() {
                 parts.push(Part::Usage(
                     v["usage"]["prompt_tokens"].as_u64(),
@@ -956,5 +1378,48 @@ mod tests {
         ]))
         .is_err());
         assert!(setup_of(&vars(&[(BASE_VAR, "http://x:1"), ("HOME", "/h")])).is_err());
+    }
+
+    #[test]
+    fn a_provider_with_a_path_of_its_own_is_asked_there_and_a_local_server_is_not_told_one() {
+        let gemini = agent::server::ModelServer::keyed("gemini", "", "", "m").unwrap();
+        let env = env_for(&gemini, "http://127.0.0.1:8080");
+        assert!(env.contains(&(PATH_VAR, "/v1beta/openai/chat/completions".to_string())));
+        let local = agent::server::ModelServer::parse("http://127.0.0.1:8010", "q").unwrap();
+        assert!(!env_for(&local, "http://127.0.0.1:8080")
+            .iter()
+            .any(|(n, _)| *n == PATH_VAR));
+        let gate =
+            agent::server::ModelServer::keyed("", "https://llm.example.org", "authorization", "m")
+                .unwrap();
+        assert!(!env_for(&gate, "http://127.0.0.1:8080")
+            .iter()
+            .any(|(n, _)| *n == PATH_VAR));
+        let base = [
+            (BASE_VAR, "http://127.0.0.1:8080"),
+            (MODEL_VAR, "m"),
+            ("HOME", "/h"),
+        ];
+        let vars = |pairs: Vec<(&str, &str)>| {
+            let owned: Vec<(String, String)> = pairs
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            move |n: &str| owned.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone())
+        };
+        let with = |path: &str| {
+            let mut all = base.to_vec();
+            all.push((PATH_VAR, path));
+            setup_of(&vars(all))
+        };
+        assert_eq!(
+            with("/api/v1/chat/completions")
+                .unwrap()
+                .chat_path
+                .as_deref(),
+            Some("/api/v1/chat/completions")
+        );
+        assert!(with("v1/chat").is_err() && with("/v1/chat completions").is_err());
+        assert_eq!(setup_of(&vars(base.to_vec())).unwrap().chat_path, None);
     }
 }

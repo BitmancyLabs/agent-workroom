@@ -296,21 +296,20 @@ try {
     "on a phone the record is one card an entry, its detail the width of the screen");
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#task-table table.tasks .t-title", 10000);
   ok(await b.evaluate("[...document.querySelectorAll('#task-table .t-title')].every((e) => e.getBoundingClientRect().width > 250)"), "on a phone a task's title has the width of the screen");
-  // Starting a task and answering one: New task is in the tab bar, a task's next steps sit under its title, and the
-  // reply box stays in view above the tab bar.
+  // Starting a task and answering one: New task is in the tab bar, and the reply box stays in view above the tab bar.
   ok(await b.visible("#tab-new"), "on a phone the tab bar offers New task");
   await b.click("#tab-new"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
   ok(true, "New task in the tab bar opens the new-task dialog");
   await b.click("#task-cancel");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task on a phone");
-  await b.until("document.querySelectorAll('#t-actions button').length > 0 || document.querySelector('#act-stop').hidden === false", "the task's buttons");
-  ok(await b.evaluate("(() => { const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge'].filter((id) => !document.getElementById(id).hidden); const here = [...document.querySelectorAll('#t-actions button')].map((x) => x.dataset.for); return here.length === shown.length && shown.every((id) => here.includes(id)) && document.querySelector('#t-actions').getBoundingClientRect().bottom < innerHeight; })()"),
-    "on a phone a task's next steps are under its title, in view", await b.text("#t-actions"));
+  await b.until("!!document.querySelector('#t-key')?.dataset.id", "the task's head");
   ok(await b.evaluate("(() => { const r = document.querySelector('#followup').getBoundingClientRect(), t = document.querySelector('#tabbar').getBoundingClientRect(); return r.top > 0 && r.bottom <= t.top; })()"), "on a phone the reply box is in view above the tab bar");
-  // The task's details: a sheet behind Info, not a long scroll below the conversation.
-  ok(await b.evaluate("document.querySelector('#details').offsetParent === null") && await b.visible("#t-info"), "on a phone a task's details are behind an Info button");
-  await b.click("#t-info");
-  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Where it stands/i.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
+  // The task's panel: the same panel as on a computer, behind the same button in the task's head, over the conversation.
+  ok(await b.evaluate("document.querySelector('#details').offsetParent === null") && await b.visible("#t-panel"), "on a phone a task's panel is behind the same button as on a computer");
+  await b.click("#t-panel");
+  await b.until("document.querySelector('#task').classList.contains('info-open')", "the panel to open");
+  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); const shown = ['act-start', 'act-retry', 'act-stop', 'act-merge'].filter((id) => !document.getElementById(id).hidden); return d.height > innerHeight - 140 && d.right >= innerWidth - 1 && /Where it stands/i.test(document.querySelector('#details').innerText) && /^Overview/.test(document.querySelector('#details #tabs').innerText) && shown.every((id) => document.getElementById(id).closest('#details')); })()"),
+    "the button opens the panel from the right, with the same tabs and the task's next steps at its top", await b.text("#details"));
   await shot("phone-info.png");
   await b.click("#details-close");
   // More: the side column as a sheet, with a box to find a task, Settings at its bottom left, and the record and the
@@ -694,13 +693,13 @@ try {
     const out = [...document.querySelectorAll("body *")].filter(shown).filter((e) => { const x = e.getBoundingClientRect(); return x.width > 0 && x.height > 0 && (x.left < -1 || x.right > W + 1) && !held(e); }).map(name);
     return { page: document.scrollingElement.scrollWidth > W || document.scrollingElement.scrollTop !== 0, wider: [...new Set(wider)], out: [...new Set(out)].slice(0, 8) };
   })()`);
-  const closeAll = "document.querySelectorAll('.overlay').forEach((o) => (o.hidden = true)); document.querySelector('#task')?.classList.remove('info-open'); document.querySelector('#toast').hidden = true; document.activeElement?.blur()";
+  const closeAll = "document.querySelectorAll('.overlay').forEach((o) => (o.hidden = true)); document.querySelector('#task.info-open #details-close')?.click(); document.querySelector('#toast').hidden = true; document.activeElement?.blur()";
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h);
     const places = [["needs", "location.hash = 'needs'"], ["overview", "location.hash = 'overview'"], ["tasks", "location.hash = 'tasks'"],
       ["record", "location.hash = 'record'"], ["sandbox", "location.hash = 'sandbox'"],
       ["the task's conversation", `location.hash = 'task-${wide}'`], ["the task's review", "document.querySelector('#tabs [data-tab=changes]').click()"],
-      ["the task's record", "document.querySelector('#tabs [data-tab=record]').click()"], ["the task's details", "document.querySelector('#tabs [data-tab=session]').click(); document.querySelector('#t-info').click()"],
+      ["the task's record", "document.querySelector('#tabs [data-tab=record]').click()"], ["the task's details", "document.querySelector('#tabs [data-tab=session]').click()"],
       ["More", "document.querySelector('#tab-more').click()"], ["New task", "document.querySelector('#tab-new').click()"], ["Settings", "document.querySelector('#settings-open').click()"]];
     for (const [where, go] of places) {
       if (!where.startsWith("the task's") || where === "the task's conversation") await b.evaluate(closeAll);
@@ -716,7 +715,8 @@ try {
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h); await b.evaluate(closeAll); await b.evaluate(`location.hash = 'task-${wide}'`);
     await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the wide task"); await b.settle();
-    for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#pane-session"]]) {
+    await b.tap("#t-panel"); await b.until("document.querySelector('#task').classList.contains('info-open')", "the task's panel");
+    for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#d-now"]]) {
       await b.tap(`#tabs [data-tab=${tab}]`);
       const st = await b.evaluate(`({ shown: !document.querySelector(${JSON.stringify(pane)}).hidden, on: document.querySelector("#tabs [data-tab=${tab}]").classList.contains("on") })`);
       ok(st.shown && st.on, `at ${w}x${h} tapping the task's ${tab} tab opens it`, JSON.stringify(st));
@@ -975,7 +975,7 @@ try {
   const chatId = await b.evaluate("document.querySelector('#t-key').dataset.id");
   ok(/Here is the answer/.test(await b.text("#stream")) && await b.evaluate("['act-merge', 'act-update', 'act-check'].every((id) => document.getElementById(id).hidden)")
     && /Files/.test(await b.text("#tabs")) && !!(await b.evaluate(`!!document.querySelector('#chats [data-task="${chatId}"]')`)),
-    "a chat starts at once, answers, offers nothing to finish, and is listed under Quick chats", await b.text("#t-actions"));
+    "a chat starts at once, answers, offers nothing to finish, and is listed under Quick chats", await b.text("#tabs"));
   await shot("quick-chat.png");
   await b.click("#act-carry"); await b.wait("#task-dialog:not([hidden]) #task-prompt", 5000);
   ok(/Make a task from this chat/.test(await b.text("#task-dialog-title")) && /Here is the answer/.test(await b.evaluate("document.querySelector('#task-prompt').value"))

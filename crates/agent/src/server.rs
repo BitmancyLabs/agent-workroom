@@ -11,8 +11,11 @@
 //!   listed place is, by a tunnel the program's own TLS runs in, and is the only place on the list.
 //! - Such an account has no sign-in: no sign-in file is shown to it, and the token it is given is a placeholder
 //!   ([`PLACEHOLDER_TOKEN`]) that says so, not a secret. No key is held here.
-//! - An account can instead have a key ([`KeyHeader`]): a provider from the table [`APIS`] (`api = "anthropic"`), or
-//!   a gateway of the person's own that speaks the same API (`base_url`, HTTPS only, with `key_header`). The key is
+//! - An account can instead have a key ([`KeyHeader`]): a provider from the table [`APIS`] (`api = "anthropic"`,
+//!   `api = "openai"`, ...), or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`). A provider
+//!   that speaks Anthropic's Messages API is run by Claude Code; one that speaks the OpenAI chat API (most do, also
+//!   Google's Gemini and the gateways such as OpenRouter) by Model only, Workroom's own agent, at the path its row
+//!   names. The key is
 //!   not here, not in the settings file and not in the sandbox. Such a place is always reached through the bridge,
 //!   never by a tunnel: the proxy outside opens the TLS connection itself and writes the key's header into each
 //!   request (`proxy`), so the fenced program holds a placeholder ([`PLACEHOLDER_KEYED`]) and speaks plain HTTP to
@@ -34,24 +37,110 @@ pub const PLACEHOLDER_KEYED: &str = "workroom-placeholder-the-key-is-added-outsi
 pub struct Api {
     /// The word in the settings file.
     pub word: &'static str,
+    /// Its name in a sentence, as the page says it ("the OpenAI API").
     pub name: &'static str,
+    /// Its name on a button or in a list ("OpenAI").
+    pub short: &'static str,
     pub host: &'static str,
     pub port: u16,
     /// The header that takes the key, in lower case.
     pub header: &'static str,
     /// The kind of agent program that speaks this API.
     pub kind: crate::kinds::AgentKind,
+    /// The path of its OpenAI-style chat API (`POST`), for Model only; empty for a provider Claude Code speaks.
+    pub chat_path: &'static str,
+    /// The page where a person makes a key, for the form's link.
+    pub keys_page: &'static str,
 }
 
-/// The providers known by name.
-pub const APIS: [Api; 1] = [Api {
-    word: "anthropic",
-    name: "the Claude API",
-    host: "api.anthropic.com",
-    port: 443,
-    header: "x-api-key",
-    kind: crate::kinds::AgentKind::Claude,
-}];
+/// The providers known by name. The OpenAI-style ones run as Model only, which asks `chat_path` (December 2026).
+pub const APIS: [Api; 7] = [
+    Api {
+        word: "anthropic",
+        name: "the Claude API",
+        short: "Claude API",
+        host: "api.anthropic.com",
+        port: 443,
+        header: "x-api-key",
+        kind: crate::kinds::AgentKind::Claude,
+        chat_path: "",
+        keys_page: "https://console.anthropic.com/settings/keys",
+    },
+    Api {
+        word: "openai",
+        name: "the OpenAI API",
+        short: "OpenAI",
+        host: "api.openai.com",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/v1/chat/completions",
+        keys_page: "https://platform.openai.com/api-keys",
+    },
+    Api {
+        word: "gemini",
+        name: "the Gemini API",
+        short: "Google Gemini",
+        host: "generativelanguage.googleapis.com",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/v1beta/openai/chat/completions",
+        keys_page: "https://aistudio.google.com/apikey",
+    },
+    Api {
+        word: "openrouter",
+        name: "OpenRouter",
+        short: "OpenRouter",
+        host: "openrouter.ai",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/api/v1/chat/completions",
+        keys_page: "https://openrouter.ai/settings/keys",
+    },
+    Api {
+        word: "groq",
+        name: "the Groq API",
+        short: "Groq",
+        host: "api.groq.com",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/openai/v1/chat/completions",
+        keys_page: "https://console.groq.com/keys",
+    },
+    Api {
+        word: "mistral",
+        name: "the Mistral API",
+        short: "Mistral",
+        host: "api.mistral.ai",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/v1/chat/completions",
+        keys_page: "https://console.mistral.ai/api-keys",
+    },
+    Api {
+        word: "deepseek",
+        name: "the DeepSeek API",
+        short: "DeepSeek",
+        host: "api.deepseek.com",
+        port: 443,
+        header: "authorization",
+        kind: crate::kinds::AgentKind::Model,
+        chat_path: "/v1/chat/completions",
+        keys_page: "https://platform.deepseek.com/api_keys",
+    },
+];
+
+/// The provider a word names.
+pub fn api_named(word: &str) -> Option<&'static Api> {
+    APIS.iter().find(|a| a.word == word)
+}
+
+/// The path of the OpenAI chat API on a gateway of the person's own, which is asked as a local server is.
+pub const GATEWAY_CHAT_PATH: &str = "/v1/chat/completions";
 
 /// The longest name of a header.
 const MAX_HEADER: usize = 64;
@@ -300,7 +389,7 @@ impl ModelServer {
             model_ok(model)?;
         }
         let (host, port, key) = if !api.is_empty() {
-            let Some(known) = APIS.iter().find(|a| a.word == api) else {
+            let Some(known) = api_named(api) else {
                 return Err(format!(
                     "api {api:?}: the providers known by name are: {}. For another place that speaks the same API, \
                      give base_url and key_header instead",
@@ -353,6 +442,11 @@ impl ModelServer {
     /// The server's place, `host:port`, as the proxy counts it.
     pub fn place(&self) -> String {
         format!("{}:{}", self.host, self.port)
+    }
+
+    /// The provider its key is for, when the account names one (`api`).
+    pub fn api(&self) -> Option<&'static Api> {
+        self.key.as_ref().and_then(|k| k.api).and_then(api_named)
     }
 
     /// The address written out in full, port included.
@@ -706,7 +800,7 @@ mod tests {
         assert_eq!(header.value("k1"), "Bearer k1");
         assert_eq!(api.key.as_ref().unwrap().value("k1"), "k1");
         for (api, url, header, model, why) in [
-            ("openai", "", "", "", "known by name"),
+            ("nowhere", "", "", "", "known by name"),
             (
                 "anthropic",
                 "https://llm.example.org",
@@ -766,6 +860,33 @@ mod tests {
             let said = ModelServer::keyed(api, url, header, model).unwrap_err();
             assert!(said.contains(why), "{api} {url} {header}: {said}");
         }
+    }
+
+    #[test]
+    fn each_provider_is_one_https_place_with_its_header_and_the_program_that_speaks_its_api() {
+        for api in APIS {
+            let server = ModelServer::keyed(api.word, "", "", "").unwrap();
+            assert_eq!(server.base_url(), format!("https://{}:443", api.host));
+            assert_eq!(server.api(), Some(&api));
+            assert!(
+                server.bridged() && server.tunnels().is_empty(),
+                "{}",
+                api.word
+            );
+            // Claude Code speaks Anthropic's Messages API itself; every other row is an OpenAI chat API at its path.
+            assert_eq!(
+                api.chat_path.is_empty(),
+                api.kind == crate::kinds::AgentKind::Claude,
+                "{}",
+                api.word
+            );
+            assert!(api.chat_path.is_empty() || api.chat_path.ends_with("/chat/completions"));
+            assert!(api.keys_page.starts_with("https://"), "{}", api.word);
+        }
+        let words: Vec<_> = APIS.iter().map(|a| a.word).collect();
+        let mut unique = words.clone();
+        unique.dedup();
+        assert_eq!(words, unique);
     }
 
     #[test]

@@ -264,7 +264,11 @@ fn a_key_account_names_where_its_key_goes_and_never_the_key() {
         ("kind = \"claude\"\napi = \"anthropic\"\nkey = \"made-up\"\n", "never written in the settings file"),
         ("kind = \"claude\"\napi = \"anthropic\"\napi_key = \"made-up\"\n", "never written in the settings file"),
         ("kind = \"claude\"\napi = \"anthropic\"\nToken = \"made-up\"\n", "never written in the settings file"),
-        ("kind = \"claude\"\napi = \"openai\"\n", "known by name"),
+        ("kind = \"claude\"\napi = \"nowhere\"\n", "known by name"),
+        ("kind = \"claude\"\napi = \"openai\"\n", "an account of Model only"),
+        ("kind = \"model\"\napi = \"anthropic\"\n", "an account of Claude Code"),
+        ("kind = \"model\"\napi = \"openai\"\n", "names its model"),
+        ("kind = \"model\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"authorization\"\n", "names its model"),
         ("kind = \"copilot\"\napi = \"anthropic\"\n", "an account of Claude Code"),
         ("kind = \"claude\"\napi = \"anthropic\"\nlogin_dir = \"~/logins/x\"\n", "not both"),
         ("kind = \"claude\"\napi = \"anthropic\"\nbase_url = \"https://llm.example.org\"\n", "in place of api"),
@@ -279,6 +283,17 @@ fn a_key_account_names_where_its_key_goes_and_never_the_key() {
         assert!(said.contains(why), "{table}: {said}");
         assert!(!said.contains("made-up"), "what was written as a key is not said back: {said}");
     }
+    // A provider of the OpenAI chat API, and a gateway, are Model only's with a model named.
+    let openai = read("kind = \"model\"\napi = \"gemini\"\nmodel = \"m1\"\n")
+        .unwrap()
+        .remove(0);
+    let server = openai.server.unwrap();
+    assert_eq!(server.api().map(|a| a.word), Some("gemini"));
+    assert_eq!(server.key.unwrap().header, "authorization");
+    let gate = read("kind = \"model\"\nbase_url = \"https://llm.example.org\"\nkey_header = \"authorization\"\nmodel = \"m\"\n")
+        .unwrap()
+        .remove(0);
+    assert_eq!(gate.kind, AgentKind::Model);
     // Two keys for one provider are two accounts.
     let two = read("kind = \"claude\"\napi = \"anthropic\"\n\n[accounts.second]\nkind = \"claude\"\napi = \"anthropic\"\n");
     assert_eq!(two.unwrap().len(), 2);
