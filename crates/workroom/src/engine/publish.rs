@@ -64,6 +64,13 @@ impl Engine {
         self.not_for_a_chat(task_id, "push")?;
         let task = self.task(task_id)?;
         let project = self.row("projects", task.project_id)?;
+        // A plain folder Workroom keeps the history of has nowhere to send work to: Keep is how its work lands.
+        if kept::is_kept(&project) {
+            return Err(no(
+                409,
+                "this folder's work goes in with Keep the work: there is nowhere else to send it",
+            ));
+        }
         let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
         let base = project["base_branch"].as_str().unwrap_or("").to_string();
         let branch = task.branch.clone();
