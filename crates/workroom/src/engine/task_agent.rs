@@ -121,6 +121,15 @@ impl Engine {
     /// does not run with another's sign-in and network list instead. Whatever builds a sandbox or a turn takes
     /// [`Engine::task_agent`], which adds the tools; a tool that is gone does not change who the agent is, the
     /// record's actor, or its rules.
+    /// Refused, before anything is set up, when the task runs as the default login of a machine with no agent
+    /// program: the person reads at once what to install or add. A fault in the task's agent is said by the turn.
+    pub(crate) fn has_a_program(&self, task_id: i64) -> R<()> {
+        match self.agent_of_task(task_id) {
+            Ok(agent) if !agent.program_found() => Err(no(409, no_program_said())),
+            _ => Ok(()),
+        }
+    }
+
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.task(task_id)?;
         let project = self.row("projects", task.project_id)?;
@@ -451,12 +460,12 @@ impl Engine {
 /// of the person's own, which has no sign-in.
 pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<Value> {
     let default = agents.default_word(dir);
+    let own_id = agents.for_dir(dir).id.clone();
     let mut all: Vec<Value> = agents
         .offered(dir)
         .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let first = if default.is_empty() { i == 0 } else { o.id == default };
+        .map(|o| {
+            let first = if default.is_empty() { o.id == own_id } else { o.id == default };
             // How it reaches its model, for the words of a choice: a model server of the person's own (no sign-in),
             // an API key, or the program's own sign-in.
             let way = match o.server.as_ref() {
@@ -466,7 +475,7 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             };
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
-            json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": i == 0,
+            json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
                 "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": composer::fixed_model(o)})
         })
         .collect();
@@ -508,4 +517,13 @@ pub(super) fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bo
     (host.as_str(), port)
         .to_socket_addrs()
         .is_ok_and(|mut addrs| addrs.any(|a| page(a.ip())))
+}
+
+/// Why a turn on the default login of a machine with no agent program did not start, and the ways out, in a person's
+/// words: no command, since the page has the steps.
+pub(crate) fn no_program_said() -> String {
+    "No agent program is on this machine yet, so this task has nothing to run as. Install one you have a plan for \
+     (Claude Code, GitHub Copilot CLI or Antigravity CLI), or add a model server of your own or an API key on \
+     Accounts and choose it for this task. Then send again."
+        .into()
 }

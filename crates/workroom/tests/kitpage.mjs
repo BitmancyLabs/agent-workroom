@@ -20,7 +20,9 @@ export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], {
 // program (argv[2]) started on a free port with a data folder and a settings file of its own, and, unless `accept` is
 // false, "Before you start" accepted and the repository added as a project. page.mjs and phone.mjs start from here;
 // startWorkroom adds the browser.
-export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
+// `env` changes the program's environment: each name with its value, or with undefined to leave the name out (a
+// machine with no agent program, say).
+export async function bootWorkroom(name, { files = {}, accept = true, env: more = {} } = {}) {
   const bin = process.argv[2];
   // Not under /tmp, which the sandbox replaces.
   const base = fs.mkdtempSync(`/var/tmp/workroom-${name}-`);
@@ -30,6 +32,7 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first");
   const env = { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none",
     WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` };
+  for (const [k, v] of Object.entries(typeof more === "function" ? more(base) : more)) { if (v === undefined) delete env[k]; else env[k] = v; }
   let server, out = "", checks = 0, bad = 0;
   // However the check ends (a start that timed out, a refused call, an error nothing caught), the program is stopped
   // and its folder removed: nothing is left running or behind in /var/tmp. `stop` does the same on the way out.
@@ -151,13 +154,13 @@ export function kit(b) {
 
 // `browserArgs`: more switches for the browser (openBrowser), or a function of the program's folder that gives them,
 // for switches that name what the program made at its start.
-export async function startWorkroom(name, { browserArgs = [] } = {}) {
+export async function startWorkroom(name, { browserArgs = [], env = {} } = {}) {
   if (!browser()) {
     console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
     process.exit(process.env.CI ? 1 : 0);
   }
   const pictures = process.argv[3];
-  const w = await bootWorkroom(name);
+  const w = await bootWorkroom(name, { env });
   const { url, base, ok } = w;
   let b;
   try {

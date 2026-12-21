@@ -181,7 +181,11 @@ impl Settings {
             let kind =
                 |v: Option<String>| v.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
             let mine = kind(self.project_value(dir, "agent.kind"));
-            let every = kind(fallback("WORKROOM_AGENT_KIND")).unwrap_or_else(|| "claude".into());
+            let every = kind(fallback("WORKROOM_AGENT_KIND")).unwrap_or_else(|| {
+                agent::entry::default_kind(crate::paths::user_home().as_deref(), fallback)
+                    .map(|k| k.word().to_string())
+                    .unwrap_or_else(|_| "claude".into())
+            });
             if mine.is_some_and(|m| m != every) {
                 return None;
             }

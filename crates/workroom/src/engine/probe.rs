@@ -450,6 +450,10 @@ impl Engine {
                 .chain(now.projects.values())
                 .chain(now.choices.values())
             {
+                // No program to ask: a machine with no agent program yet.
+                if !a.program_found() {
+                    continue;
+                }
                 if offers.asked.insert(offer_key(a)) {
                     agents.push(a.clone());
                 }

@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
-  server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
+  server: { words: "Model server on this machine", icon: Server, about: "Your own model server, such as llama.cpp’s, Ollama’s or LM Studio’s." },
 };
 /** What a change to an account makes the page ask again. */
 export const KEYS = [["accounts"], ["agent-programs"]];
@@ -99,12 +99,27 @@ const signinKinds = (kinds: KindFacts[], programs: Program[]): PickOption[] => k
   return programOption(k.kind, p?.name ?? k.name, p);
 });
 
+// Is a kind's program on this machine? One with no program of its own (Model only) always is; one the page has not
+// heard of yet is taken to be, so nothing is hidden while the programs are still being asked.
+const isHere = (k: KindFacts, programs: Program[]) => !k.program || (programs.find((p) => p.kind === k.kind)?.found ?? true);
+// The kinds a way offers, those on this machine first: a person with no Claude Code is not handed it first.
+const kindsHere = (kinds: KindFacts[], way: Way, programs: Program[]) => {
+  const all = kindsFor(kinds, way);
+  return [...all.filter((k) => isHere(k, programs)), ...all.filter((k) => !isHere(k, programs))];
+};
+
 export function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   useSettingWords();
   // What Workroom knows of each kind: which take a sign-in, a login folder of their own, a key or a model server.
   const kinds: KindFacts[] = useAccounts({ staleTime: 10_000 }).data?.kinds ?? [];
   const editing = account !== null;
-  const start = useMemo(() => (account ? formOf(account) : blank), [account]);
+  // A new account starts as a login of a program that is on this machine; with none here, as a model server.
+  const start = useMemo(() => {
+    if (account) return formOf(account);
+    const login = kindsHere(kinds, "signin", programs).find((k) => k.program && isHere(k, programs));
+    if (login || !programs.length) return { ...blank, kind: login?.kind ?? blank.kind };
+    return { ...blank, way: "server" as Way, kind: kindsHere(kinds, "server", programs)[0]?.kind ?? "model" };
+  }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<Form>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -241,7 +256,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             const I = WAY[w].icon;
             return (
               <button key={w} type="button" role="radio" aria-checked={f.way === w} data-slot="choice" data-way={w}
-                onClick={() => setF((s) => ({ ...s, way: w, kind: kindsFor(kinds, w).some((k) => k.kind === s.kind) ? s.kind : kindsFor(kinds, w)[0]?.kind ?? s.kind }))}
+                onClick={() => setF((s) => ({ ...s, way: w, kind: kindsHere(kinds, w, programs).some((k) => k.kind === s.kind && isHere(k, programs)) ? s.kind : kindsHere(kinds, w, programs)[0]?.kind ?? s.kind }))}
                 className={cn("wb-press flex items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-col sm:gap-1.5",
                   f.way === w ? "border-primary bg-primary/5" : "bg-transparent hover:bg-muted")}>
                 <I className={cn("mt-0.5 size-4 shrink-0 sm:mt-0", f.way === w ? "text-primary" : "text-muted-foreground")} />
@@ -311,7 +326,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           <div className="grid gap-1.5">
             <span className="text-sm font-semibold">Program</span>
             <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
-              options={kindsFor(kinds, "server").map((k) => ({ value: k.kind, label: k.name }))} />
+              options={kindsHere(kinds, "server", programs).map((k) => ({ value: k.kind, label: isHere(k, programs) ? k.name : `${k.name} (not on this machine)` }))} />
             {f.kind === "model" && (
               <p id="account-model-only" className="text-xs text-muted-foreground">
                 No agent program: each message goes straight to the model, with the conversation so far, and its answer comes back as it writes. It has no tools, so it reads and changes no files. For trying a model, or for building a loop of your own on top of it.
