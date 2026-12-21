@@ -428,12 +428,20 @@ impl Engine {
             );
         }
         // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
+        // conversation is new. A fallback in the same turn tells it already.
+        let moved_by_person = if moved.is_none() {
+            self.moved_told(task_id)
+        } else {
+            None
+        };
         extra.preface = preface_of(
             given_preface,
             switch.as_ref().map(|sw| sw.told.as_str()),
             moved
                 .as_ref()
-                .map(|(from, to, _)| Self::fallback_told(from, to)),
+                .map(|(from, to, _)| Self::fallback_told(from, to))
+                .or(moved_by_person),
             tokens,
         );
         // And the agent that takes it over from another is said, on the item and in the record, as is a move to
@@ -444,6 +452,7 @@ impl Engine {
         if let Some(m) = &moved {
             self.fallback_said(task_id, sid, m, other_kind);
         }
+        self.moved_said(task_id);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
         // what started the turn. They are the turn's, with their chain, before it can run; that they were given is

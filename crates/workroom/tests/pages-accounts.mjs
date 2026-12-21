@@ -283,8 +283,8 @@ try {
   await b.reload();
   await b.wait("#agent-off", 20000);
   const offText = await b.text("#agent-off");
-  ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\. Turn it back on in Settings, under More agents to choose for a task, to send it work\. A task never runs as another agent instead\./.test(offText),
-    "a task whose agent was turned off says so above its box: who, when, and where it is turned back on", offText);
+  ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\.\s+Run this task as\b[\s\S]*Run it as this[\s\S]*Or turn Off plan back on: Open Settings/.test(offText),
+    "a task whose agent was turned off says so above its box: who, when, the fix in place, and where it is turned back on", offText);
   const agentCell = await b.evaluate("[...document.querySelectorAll('dt')].find((d) => d.textContent === 'Agent')?.nextElementSibling?.textContent ?? 'no Agent row'");
   ok(agentCell === "Off plan (turned off in Settings)", "the task's details name its agent as turned off, not as the default login", agentCell);
   await b.click("#agent-off-settings");
@@ -297,6 +297,15 @@ try {
     "Settings lists the change that turned it off first, by the setting's label and who made it", first);
   ok(/You set More agents to choose for a task to .*off-plan/.test(second), "and the change that turned it on, below it", second);
   await press("Done").catch(() => b.click("#settings-close"));
+  // The fix in place: the person picks another agent the project offers, and the task runs as it from its next turn.
+  await b.goto(`${w.url}#task-${offTask.id}`);
+  await b.wait("#agent-off-fix", 20000);
+  ok(await b.evaluate("document.querySelector('#agent-off-pick')?.dataset.value") !== "off-plan", "the picker does not offer the agent that is off");
+  await b.click("#agent-off-move");
+  await b.until("!document.querySelector('#agent-off')", "the task to run as the agent picked", 15000);
+  const moved = (await get(`/api/tasks/${offTask.id}`));
+  ok(moved.task.kind !== "off-plan" && moved.agent_off === null, "the task runs as the agent picked, and says nothing more of the one that is off", JSON.stringify(moved.task.kind));
+  await b.until("/You moved this task to/.test(document.body.innerText)", "the conversation to say the person moved it", 10000);
   await post("/api/accounts/off-plan/remove");
 
   // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch
@@ -460,6 +469,36 @@ esac
   ok(/it offers qwen3-coder/.test(await b.text("#account-list li[data-account=qwen-typo]")), "its row says the server does not list its model, and what it offers", await b.text("#account-list li[data-account=qwen-typo]"));
   await post("/api/accounts/qwen-typo/remove");
   models.close();
+
+  // A server that answers one agent at a time (llama.cpp's --parallel 1) says so on its row, with the room each agent
+  // gets; an account that says its model takes more than that room is told to make it smaller.
+  const slots = http.createServer((req, res) => {
+    const body = req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen-4" }] }
+      : req.url.startsWith("/props") ? { total_slots: 1, default_generation_settings: { n_ctx: 32768 } } : null;
+    res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise((r) => slots.listen(0, "127.0.0.1", r));
+  await b.click("#account-add");
+  await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "One at a time");
+  await b.type("#account-form input[name=base_url]", `http://127.0.0.1:${slots.address().port}`);
+  await b.type("#account-form input[name=model]", "qwen-4");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  await press("Done"); await noDialog();
+  const oneRow = "#account-list li[data-account=one-at-a-time]";
+  await b.until(`/one agent at a time/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say how many it answers at once");
+  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. Each gets room for 32,768 tokens\./.test(await b.text(oneRow)),
+    "a model server's row says it answers one agent at a time, and the room each gets", await b.text(oneRow));
+  await post("/api/accounts/one-at-a-time", { context_tokens: 131072 });
+  await b.reload();
+  await b.until(`/gives each agent room for 32,768/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say the context size is too large");
+  ok(/says its model takes 131,072 tokens, but the server gives each agent room for 32,768: set its context size to 32,768/.test(await b.text(oneRow)),
+    "an account whose context size is more than the server gives each agent is told to make it smaller", await b.text(oneRow));
+  await post("/api/accounts/one-at-a-time/remove");
+  slots.close();
 
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");

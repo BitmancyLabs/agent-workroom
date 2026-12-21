@@ -111,6 +111,10 @@ pub const ACTIONS: &[Action] = &[
         "set the setup run before an agent starts to {command}",
     ),
     a(
+        "project.packages",
+        "downloaded the project's Python packages ({count} files)",
+    ),
+    a(
         "project.check_prepare",
         "set the check's prepare step to {prepare}",
     ),
@@ -244,6 +248,7 @@ pub const ACTIONS: &[Action] = &[
         "task.account_fallback",
         "moved the task to the account {to} while {from} rests",
     ),
+    a("task.runs_as", "moved the task from {from} to {to}"),
     // Turns: what an agent was sent, its sandbox, and its work.
     a("prompt.send", "prompt: {text}"),
     a("prompt.steer", "sent while it worked: {text}"),

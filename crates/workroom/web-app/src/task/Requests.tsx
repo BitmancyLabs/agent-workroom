@@ -67,7 +67,7 @@ export function Requests({ task, st }: { task: any; st: any }) {
             </div>
           );
         })}
-        {!list.length ? <div className="dim small">{q.isPending ? "…" : "No requests. Ask another goal for work its projects do; the answer comes back here."}</div> : null}
+        {!list.length ? <div className="dim small" title="Ask another goal for work its projects do; the answer comes back here.">{q.isPending ? "…" : "No requests yet."}</div> : null}
         {!ended ? (
           <div className="mt-1">
             <Button id="request-new" size="sm" variant="outline" className="wb-press h-8 rounded-full px-3" type="button" onClick={() => setAsking(true)}>

@@ -1,5 +1,37 @@
 [
   {
+    "id": "2026-12-21-task-panel-cards",
+    "date": "2026-12-21",
+    "title": "A clearer panel beside each task",
+    "body": "The panel beside a task now starts with where it stands and its next step, so Finish is never below the fold. Below that are short cards for its changes, the task, safety and connected work. The branch and work folder are under Details for developers.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-task-runs-as",
+    "date": "2026-12-21",
+    "title": "Move a task to another agent where it stopped",
+    "body": "When a task's agent is turned off or its account is removed, the red line above the reply box now lets you pick another agent for that task and go on, instead of sending you to Settings.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-model-server-at-once",
+    "date": "2026-12-21",
+    "title": "See how many agents your model server runs at once",
+    "body": "Accounts now says how many agents your own model server answers at once. A task that has to wait for other tasks on it tells you it will be slower, and why. Its agent learns that helpers it starts take turns.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-python-packages",
+    "date": "2026-12-21",
+    "title": "Download a project's Python packages once",
+    "body": "A project that lists the Python packages it needs has a Download packages button in its settings. Workroom fetches exactly those versions once, and agents and checks, which have no network, install them from there, so the project's tests can run.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-agent-runs-as",
     "date": "2026-12-21",
     "title": "Pick what an agent runs as in one menu",

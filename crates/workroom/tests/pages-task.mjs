@@ -107,10 +107,12 @@ try {
   const wt = (await get(`/api/tasks/${t}`)).task.worktree;
   await b.click(`.tnav[data-task="${t}"]`);
   await b.wait(`#t-key[data-id="${t}"]`, 10000);
+  // The work copy's folder is a developer's fact: under Details for developers, opened as a person opens it.
+  await b.click("#d-dev > summary");
   await b.wait("#d-worktree", 10000);
   ok(await b.text("#d-worktree") === wt && wt.length > 0, "the details show the task's work copy folder", `${await b.text("#d-worktree")} | ${wt}`);
   await b.evaluate("window.__copied = null; navigator.clipboard.writeText = async (t) => { window.__copied = t; }");
-  await b.click("#d-facts [aria-label=\"Copy the work copy's folder\"]");
+  await b.click("#d-dev [aria-label=\"Copy the work copy's folder\"]");
   ok(await b.evaluate("window.__copied") === wt, "its Copy button copies the folder's path", await b.evaluate("window.__copied"));
 
   // Edited by hand in the work copy after the turn: Finish says that file is not part of it.

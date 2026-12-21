@@ -39,6 +39,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
+| `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
 | `project.check_when` | set when the check runs to {when} | Workroom |
@@ -108,6 +109,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.referred` | sent a message with the summary of task {from_task} | Workroom |
 | `task.agent` | put the agent {name} on the task | Workroom |
 | `task.account_fallback` | moved the task to the account {to} while {from} rests | Workroom |
+| `task.runs_as` | moved the task from {from} to {to} | Workroom |
 | `prompt.send` | prompt: {text} | Workroom |
 | `prompt.steer` | sent while it worked: {text} | Workroom |
 | `prompt.queue` | queued a message: {text} | Workroom |
