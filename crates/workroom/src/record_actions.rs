@@ -301,6 +301,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
     a(
+        "agent.cut_off",
+        "the agent's reply was cut off at its model's length limit",
+    ),
+    a(
         "agent.kept_ready",
         "went on in the agent program kept ready since the last turn",
     ),

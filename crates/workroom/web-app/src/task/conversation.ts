@@ -78,7 +78,21 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
   if (name === "mcp__workroom__run_check" || name === "MCP Tool run_check") {
     return { done: "Ran tests in the check's sandbox", doing: "running tests in the check's sandbox", cat: "run" };
   }
-  if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", same: name };
+  if (kind?.startsWith("acp:")) {
+    // An agent that titles a call with the tool's bare name (Pi's adapter: "read", "edit"), or a command with the
+    // command itself, is shown as Workroom shows those: the file, or the program that ran.
+    const bare = /^[a-z_]+$/.test(name ?? "");
+    const file = local(i.path ?? i.file_path ?? "");
+    if (kind === "acp:execute" && typeof i.command === "string" && (bare || name === i.command)) {
+      const [done, doing] = commandWords(i.command);
+      return { done, doing, cat: "run" };
+    }
+    if (bare && file && (kind === "acp:read" || kind === "acp:edit")) {
+      return kind === "acp:read" ? { done: `Read ${file}`, doing: `reading ${file}`, cat: "read", same: file }
+        : { done: `Edited ${file}`, doing: `editing ${file}`, cat: "edit", same: file };
+    }
+    return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", same: name };
+  }
   if (["Write", "Edit", "MultiEdit"].includes(name ?? "") && PLAN_FILE.test(String(i.file_path ?? ""))) {
     return name === "Write" ? { done: "Wrote its plan", doing: "writing its plan", cat: "plan" } : { done: "Updated its plan", doing: "updating its plan", cat: "plan" };
   }

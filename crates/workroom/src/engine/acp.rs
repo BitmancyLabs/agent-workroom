@@ -56,6 +56,14 @@ pub(super) struct AcpTurn {
     tools: HashSet<String>,
     /// The tool calls begun and not yet ended, in the order they began.
     open_calls: Vec<String>,
+    /// Tool calls announced before the agent knew what they do: Pi's adapter, for one, names a call `bash` or
+    /// `read` as the model starts writing it, and sends the command or the file in updates. Such a call is kept,
+    /// with what its updates add, and shown once it runs (or a question about it comes, or the turn ends), so that
+    /// the person sees the command and the file rather than the tool's bare name.
+    unshown: HashMap<String, Value>,
+    /// What each command has printed so far, from the terminal output an agent sends in a call's updates (the
+    /// `terminal_output` of `_meta`, as Zed's terminals take it): the call's answer when its last update has no text.
+    printed: HashMap<String, String>,
     /// A Pi extension's question waiting for the person (its request's id), with the tool call it holds: when that
     /// call ends, the extension stopped waiting for the answer (it gives up after a while and goes on as if refused).
     held: Vec<(Value, String)>,
@@ -214,6 +222,57 @@ impl Engine {
         json!({"subtype": "error", "is_error": true, "result": "stopped after a refusal"})
     }
 
+    /// The agent's reply reached its model's length limit (`stopReason` `max_tokens`): what it wrote stops mid-way,
+    /// or, when its thinking used the room up, there is no reply at all. That is never the answer the person asked
+    /// for, so it is not shown as finished. As Claude Code does on its own output limit, the agent is asked to go on
+    /// from where it stopped, in a turn Workroom starts at once, up to [`CUT_OFF_GOES_ON`] times in a row; then, or
+    /// when a person's message waits to go to it, the conversation says so plainly and the person decides.
+    fn after_cut_off(&self, ctx: &TurnCtx, end: &mut TurnEnd, name: &str) -> Value {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        end.cut_off = true;
+        let waits = self.queued(task_id).map(|q| !q.is_empty()).unwrap_or(false);
+        let (goes_on, times) = {
+            let mut told = lock(&self.cut_off_told);
+            let n = told.entry(sid).or_insert(0);
+            let goes_on = !waits && *n < CUT_OFF_GOES_ON;
+            if goes_on {
+                *n += 1;
+            }
+            (goes_on, *n)
+        };
+        self.note(
+            task_id,
+            "workroom",
+            "agent.cut_off",
+            json!({"session": sid, "said": end.said.trim().len(), "goes_on": goes_on, "times": times}),
+        );
+        let what = if end.said.trim().is_empty() {
+            format!("{name} used up its model's room for one reply before it wrote anything")
+        } else {
+            format!("{name}'s reply reached its model's length limit and was cut off")
+        };
+        if goes_on {
+            self.emit(task_id, sid, "note", json!({"text": format!("{what}. Workroom asks it to go on from where it stopped."), "cut_off": true}));
+            end.follow_up = Some(CUT_OFF_FOLLOW_UP.to_string());
+            return json!({"subtype": "end_turn", "is_error": false, "result": end.said});
+        }
+        if waits {
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("{what}. Your message goes to it now."), "cut_off": true}),
+            );
+            return json!({"subtype": "end_turn", "is_error": false, "result": end.said});
+        }
+        lock(&self.cut_off_told).remove(&sid);
+        end.error = Some(format!(
+            "{what}, again after it was asked to go on. Send a follow-up to ask for a smaller part of the work, or give \
+             its model more room for a reply in the model's settings"
+        ));
+        json!({"subtype": "error", "is_error": true, "result": "cut off at the length limit"})
+    }
+
     /// Did the person say no to a request of the agent's in this turn?
     fn person_said_no_in(&self, turn_id: i64) -> bool {
         self.db(|c| {
@@ -227,6 +286,37 @@ impl Engine {
         .flatten()
         .is_some()
     }
+}
+
+/// How many times in a row Workroom asks an agent whose reply was cut off at its model's length limit to go on.
+const CUT_OFF_GOES_ON: u32 = 2;
+
+/// What an agent whose reply was cut off at its model's length limit is told, in a turn Workroom starts for it.
+const CUT_OFF_FOLLOW_UP: &str =
+    "Your last reply reached your model's length limit and was cut off. Go on from \
+    where you stopped, without repeating what you already wrote, and do the rest in smaller steps.";
+
+/// The most of a command's printed output kept while it runs; the start and the end of it are kept past that.
+const PRINTED_KEPT: usize = 16_000;
+
+/// A tool call's update laid over what was known of the call: the fields it sends replace those it was sent with.
+fn merge_call(call: &mut Value, update: &Value) {
+    for key in ["title", "kind", "rawInput", "locations", "status"] {
+        if !update[key].is_null() {
+            call[key] = update[key].clone();
+        }
+    }
+}
+
+/// The call does not yet say what it does: it has no input, or only the part the model has written so far (Pi's
+/// adapter sends that as `partialArgs`), and it has not started.
+fn input_unknown(call: &Value) -> bool {
+    let started = matches!(
+        call["status"].as_str(),
+        Some("in_progress" | "completed" | "failed")
+    );
+    let partial = call["rawInput"].is_null() || !call["rawInput"]["partialArgs"].is_null();
+    partial && !started
 }
 
 fn request(id: i64, method: &str, params: Value) -> Value {
@@ -609,10 +699,14 @@ impl Engine {
             }
             Some(PROMPT) => {
                 self.flush_acp(ctx, end);
+                self.show_unshown(ctx, end);
                 let result = match error {
                     Some(e) => json!({"subtype": "error", "is_error": true, "result": said(e)}),
                     None => {
                         let stop = v["result"]["stopReason"].as_str().unwrap_or("end_turn");
+                        if stop != "max_tokens" {
+                            lock(&self.cut_off_told).remove(&ctx.sid);
+                        }
                         let kind = self.agent_of_task(task_id).map(|a| a.kind).ok();
                         if kind
                             .is_some_and(|k| k.reply_is_error(&end.said, !end.acp.tools.is_empty()))
@@ -674,6 +768,9 @@ impl Engine {
                                 json!({"session": sid, "tools": tools}),
                             );
                             json!({"subtype": "error", "is_error": true, "result": "no reply"})
+                        } else if stop == "max_tokens" {
+                            let name = kind.map_or("The agent", |k| k.name());
+                            self.after_cut_off(ctx, end, name)
                         } else {
                             json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
                         }
@@ -977,33 +1074,52 @@ impl Engine {
             "tool_call" => {
                 self.flush_acp(ctx, end);
                 let id = u["toolCallId"].as_str().unwrap_or("").to_string();
-                if end.acp.tools.insert(id.clone()) {
-                    end.parts.saw("tool_use");
-                    let input = if u["rawInput"].is_null() {
-                        json!({"title": u["title"], "locations": u["locations"]})
-                    } else {
-                        u["rawInput"].clone()
+                let done = matches!(u["status"].as_str(), Some("completed" | "failed"));
+                if !end.acp.tools.contains(&id) {
+                    let known = end.acp.unshown.remove(&id);
+                    let call = match known {
+                        Some(mut was) => {
+                            merge_call(&mut was, u);
+                            was
+                        }
+                        None => u.clone(),
                     };
-                    self.emit(
-                        task_id,
-                        sid,
-                        "tool",
-                        json!({"id": id, "name": u["title"].as_str().unwrap_or("a tool"),
-                            "kind": rules::acp_tool(u["kind"].as_str()), "input": clip_value(&input, 3000)}),
-                    );
+                    if done || !input_unknown(&call) {
+                        self.show_call(ctx, end, &id, &call);
+                    } else {
+                        end.parts.saw("tool_use");
+                        end.acp.unshown.insert(id.clone(), call);
+                    }
                 }
-                if matches!(u["status"].as_str(), Some("completed" | "failed")) {
-                    self.acp_tool_done(ctx, u);
+                if done {
+                    self.acp_tool_done(ctx, end, u);
                     self.acp_call_ended(live, ctx, &id, end);
                 } else if !end.acp.open_calls.contains(&id) {
                     end.acp.open_calls.push(id);
                 }
             }
             "tool_call_update" => {
-                if matches!(u["status"].as_str(), Some("completed" | "failed")) {
+                let id = u["toolCallId"].as_str().unwrap_or("").to_string();
+                if let Some(data) = u["_meta"]["terminal_output"]["data"].as_str() {
+                    let printed = end.acp.printed.entry(id.clone()).or_default();
+                    printed.push_str(data);
+                    if printed.len() > PRINTED_KEPT {
+                        *printed = clip_ends(printed, PRINTED_KEPT / 2);
+                    }
+                }
+                let done = matches!(u["status"].as_str(), Some("completed" | "failed"));
+                if let Some(mut call) = end.acp.unshown.remove(&id) {
+                    merge_call(&mut call, u);
+                    if done || u["status"] == "in_progress" || !input_unknown(&call) {
+                        self.flush_acp(ctx, end);
+                        self.show_call(ctx, end, &id, &call);
+                    } else {
+                        end.acp.unshown.insert(id.clone(), call);
+                    }
+                }
+                if done {
                     self.flush_acp(ctx, end);
-                    self.acp_tool_done(ctx, u);
-                    let id = u["toolCallId"].as_str().unwrap_or("").to_string();
+                    self.acp_tool_done(ctx, end, u);
                     self.acp_call_ended(live, ctx, &id, end);
                 }
             }
@@ -1034,8 +1150,61 @@ impl Engine {
         }
     }
 
-    fn acp_tool_done(&self, ctx: &TurnCtx, u: &Value) {
+    /// A tool call is shown: its name and what it was given, or, where the agent sent no input, its title (for a
+    /// command, the command itself) and the places it names.
+    fn show_call(&self, ctx: &TurnCtx, end: &mut TurnEnd, id: &str, call: &Value) {
+        if !end.acp.tools.insert(id.to_string()) {
+            return;
+        }
+        end.parts.saw("tool_use");
+        let input = if call["rawInput"].is_null() {
+            let mut shown = json!({"title": call["title"], "locations": call["locations"]});
+            if call["kind"] == "execute" && call["title"].is_string() {
+                shown["command"] = call["title"].clone();
+            }
+            shown
+        } else {
+            call["rawInput"].clone()
+        };
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "tool",
+            json!({"id": id, "name": call["title"].as_str().unwrap_or("a tool"),
+                "kind": rules::acp_tool(call["kind"].as_str()), "input": clip_value(&input, 3000)}),
+        );
+    }
+
+    /// The tool calls still waiting to be shown are shown now: a question about one is coming, or the turn ended.
+    fn show_unshown(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
+        let mut calls: Vec<(String, Value)> = end.acp.unshown.drain().collect();
+        // In the order they began, where known.
+        calls.sort_by_key(|(id, _)| {
+            end.acp
+                .open_calls
+                .iter()
+                .position(|c| c == id)
+                .unwrap_or(usize::MAX)
+        });
+        for (id, call) in calls {
+            self.show_call(ctx, end, &id, &call);
+        }
+    }
+
+    fn acp_tool_done(&self, ctx: &TurnCtx, end: &mut TurnEnd, u: &Value) {
+        let id = u["toolCallId"].as_str().unwrap_or("");
+        let printed = end.acp.printed.remove(id).unwrap_or_default();
         let mut text = text_of(&u["content"]);
+        if text.is_empty() && !printed.trim().is_empty() {
+            // A command's answer is what it printed: the end of it, where its errors and its summary are.
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "tool_result",
+                json!({"id": u["toolCallId"], "text": clip_ends(&printed, 3000), "is_error": u["status"] == "failed"}),
+            );
+            return;
+        }
         if text.is_empty() && !u["rawOutput"].is_null() {
             text = match &u["rawOutput"] {
                 Value::String(s) => s.clone(),
@@ -1052,6 +1221,8 @@ impl Engine {
 
     /// The agent asks before a tool call. A rule or the role answers at once; otherwise a person is asked in the page.
     fn on_acp_permission(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
+        // The question is about a call the person must be able to see.
+        self.show_unshown(ctx, end);
         let id = v["id"].clone();
         let options: Vec<Value> = v["params"]["options"]
             .as_array()

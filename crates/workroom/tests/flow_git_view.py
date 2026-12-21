@@ -26,7 +26,9 @@ def git_view(base, others):
             "bash git diff --name-only main && echo FILES=$(git ls-files | wc -l)",
             "bash git config --get remote.origin.url; echo REMOTE=$?",
             "bash git add new.txt; echo ADD=$?; git -c user.name=a -c user.email=a@example.invalid commit -qm sneaky; echo COMMIT=$?",
-            "bash git config core.fsmonitor 'touch /tmp/x'; echo CONFIG=$?; printf 'x' > \"$GIT_DIR/HEAD\"; echo HEADWRITE=$?",
+            "bash git config core.fsmonitor 'touch /tmp/x'; echo CONFIG=$?; printf 'x' > \"$(git rev-parse --absolute-git-dir)/HEAD\"; echo HEADWRITE=$?",
+            "bash echo GITDIR=${GIT_DIR-unset}; cd /tmp && git init -q own && cd own && git -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m mine && git log --format=OWN:%s",
+            "bash rm -f .git && git init -q && echo AGENTREPO=$?",
         ]), title="Git view", start=True)
         v = answer_all(h, t)
         said = "\n".join(says(v)) + "\n" + "\n".join(str(e["data"]) for e in v["events"] if e["kind"] in ("tool_result", "tool"))
@@ -38,6 +40,9 @@ def git_view(base, others):
         check("REMOTE=1" in said and "hunter2" not in said, "the repository's own settings (its remote and the sign-in in it) are not shown", said[-600:])
         check("ADD=128" in said and "COMMIT=128" in said and "CONFIG=255" in said and "HEADWRITE=0" not in said,
               "nothing in the view can be written: no add, no commit, no setting, no file", said[-800:])
+        check("GITDIR=unset" in said and "OWN:mine" in said,
+              "nothing names the view in the environment: a repository a test makes in /tmp is its own", said[-800:])
+        check("AGENTREPO=0" in said, "an agent may make a repository of its own in the work copy", said[-400:])
         wt = pathlib.Path(v["task"]["worktree"])
         log = git(wt, "log", "--format=%s")
         check("sneaky" not in log, "the repository has no commit the agent tried to make", log)
@@ -51,7 +56,9 @@ def git_view(base, others):
         v = answer_all(h, t)
         said = "\n".join(says(v)) + "\n" + "\n".join(str(e["data"]) for e in v["events"] if e["kind"] in ("tool_result", "tool"))
         last = git(wt, "log", "-1", "--format=%s").strip()
-        check(f"LAST:{last}" in said.split("CLEAN=0")[-1], "the next turn's view is at the commit Workroom made after the last turn", said[-600:])
+        check(f"LAST:{last}" in said.split("CLEAN=0")[-1],
+              "the next turn's view is at the commit Workroom made after the last turn, in place of the agent's own repository",
+              said[-600:])
 
         # A check gets the view through a `.git` file, at the commit it checks.
         h.ok("POST", f"/api/projects/{project}/check-command",
@@ -66,10 +73,14 @@ def git_view(base, others):
               "the check's .git file stays in its sandbox")
 
         # A quick chat has no view: its repository holds the other chats.
-        c = h.ok("POST", "/api/chats", {"prompt": "bash git log --format=%s; echo CHATGIT=$?"})["id"]
+        c = h.ok("POST", "/api/chats", {"prompt": "\n".join([
+            "bash git log --format=%s; echo CHATGIT=$?",
+            "bash cd /tmp && git init -q mine && git -C mine -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m chatown && git -C mine log --format=CHATOWN:%s",
+        ])})["id"]
         v = answer_all(h, c)
         said = "\n".join(says(v)) + "\n" + "\n".join(str(e["data"]) for e in v["events"] if e["kind"] in ("tool_result", "tool"))
         check("CHATGIT=128" in said, "a quick chat's sandbox has no repository to read", said[-400:])
+        check("CHATOWN:chatown" in said, "and a repository a command makes in /tmp works there too", said[-400:])
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the git view checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

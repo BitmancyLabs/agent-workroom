@@ -144,8 +144,8 @@ const MAX_VIEW_EVENTS: usize = 3000;
 
 /// What the agent is told about where it runs, added to its own system prompt.
 const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the task's git \
-worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), so run a \
-command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
+worktree. Git there reads the project's history read-only (git status, diff and log work); a repository that a \
+command or test makes elsewhere, such as in /tmp, is its own. Do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
 diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and then runs the \
 project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
@@ -154,8 +154,8 @@ shell command that writes them (a heredoc script, sed -i, a redirect): the perso
 rule for edits applies to it, while shell commands follow their rule for commands.";
 /// What both notes say of git and of Finish, for a project that is a git repository of the person's own.
 const GIT_PLACE: &str = "Your working folder is a copy of the task's git worktree. Git there reads the project's history \
-read-only through GIT_DIR (git status, diff and log work), so run a command or test that makes a git repository of its \
-own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files \
+read-only (git status, diff and log work); a repository that a command or test makes elsewhere, such as in /tmp, is \
+its own. Do not commit, branch or push: when your turn ends Workroom brings your files \
 back, commits them on the task's branch and shows the person the diff. Finishing is the person's step: Finish merges the \
 task's branch into the project's base branch and then runs the project's own command for after Finish, if it has one; \
 Finish runs no check of its own.";
@@ -163,8 +163,8 @@ Finish runs no check of its own.";
 /// sight (`kept.rs`), so the person may never have heard of a commit or a branch, and an agent told of them used
 /// those words with the person.
 const KEPT_PLACE: &str = "Your working folder is a copy of the person's folder, made for this task. Workroom keeps \
-that folder's history for them, out of sight: git there reads it read-only (git status, diff and log work), so run a \
-command that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit or set up version \
+that folder's history for them, out of sight: git there reads it read-only (git status, diff and log work); a \
+repository that a command or test makes elsewhere, such as in /tmp, is its own. Do not commit or set up version \
 control in the folder. When your turn ends Workroom brings your files back and shows the person what changed. They may \
 never have used git: tell them about files and what changed in them, not commits, branches or diffs. Keeping the work \
 is the person's step: Keep the work puts your changes into their folder, beside any changes of their own.";
@@ -208,9 +208,8 @@ refused, and so is every command that does more than read. Read what you need, a
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
-task's git worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), \
-so run a command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, \
-branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
+task's git worktree. Git there reads the project's history read-only (git status, diff and log work); a repository \
+that a command or test makes elsewhere, such as in /tmp, is its own. Do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
 person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
 then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
@@ -812,9 +811,11 @@ struct TurnEnd {
     limit: Option<rest::Limit>,
     /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
     parked: bool,
-    /// The agent stopped without a word after a rule refused one of its requests: what Workroom tells it in a turn
-    /// of its own, which starts at once after this one.
+    /// The agent stopped without a word after a rule refused one of its requests, or its reply was cut off at its
+    /// model's length limit: what Workroom tells it in a turn of its own, which starts at once after this one.
     follow_up: Option<String>,
+    /// The reply was cut off at the model's length limit (the follow-up, if any, asks the agent to go on).
+    cut_off: bool,
 }
 
 /// Shared state and locks for the running Workroom server.
@@ -826,7 +827,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `refusal_told`, `consent_word`, `agents`, `commands`, `intake`,
+/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `intake`,
 ///   `backup_next`, and `tidied` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
@@ -842,6 +843,9 @@ pub struct Engine {
     /// Sessions whose agent Workroom has told, in a turn it started by itself, why a rule refused a request the
     /// agent stopped on. Once in a row: an agent that stops again on a refusal is left to the person.
     refusal_told: Mutex<HashSet<i64>>,
+    /// Sessions whose agent's reply reached its model's length limit, with how many times in a row Workroom asked it
+    /// to go on (`acp.rs`, `after_cut_off`).
+    cut_off_told: Mutex<HashMap<i64, u32>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
     /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
@@ -999,6 +1003,7 @@ impl Engine {
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
+            cut_off_told: Mutex::new(HashMap::new()),
             verified: Mutex::new(None),
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),

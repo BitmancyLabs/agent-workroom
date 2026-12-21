@@ -43,6 +43,8 @@ def packages(base, others):
     # Its list names the index it is downloaded from: a folder here, so the check needs no network of its own.
     (repo / "requirements-ci.txt").write_text(
         f"--find-links {index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:{sha}\n")
+    # Its build tool is one the list pins already, written with a comma inside its version.
+    (repo / "pyproject.toml").write_text('[project]\nname = "x"\n\n[build-system]\nrequires = ["Demo_Pkg >=0.1,<1"]\n')
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "pinned packages")
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
@@ -66,9 +68,10 @@ def packages(base, others):
     rec = [e["detail"] for e in h.entries("project.packages")]
     folder = h.home.with_name(h.home.name + "-packages") / f"p{p}" / "python"
     check(got["downloaded"]["count"] == 1 and (folder / "demo_pkg-0.1-py3-none-any.whl").is_file()
-          and got["downloaded"]["about"]["lists"] == ["requirements-ci.txt"]
+          and got["downloaded"]["about"]["lists"] == ["requirements-ci.txt"] and got["downloaded"]["about"]["left_out"] == []
           and len(rec) == 1 and rec[0]["ok"] is True and rec[0]["count"] == 1,
-          "the button downloads what the list pins into Workroom's folder for the project, in the record",
+          "the button downloads what the list pins into Workroom's folder for the project, in the record, with no "
+          "build tool left out when the list pins it already",
           json.dumps([got, rec])[:1200])
 
     # A list whose hash is wrong downloads nothing and keeps what was there.

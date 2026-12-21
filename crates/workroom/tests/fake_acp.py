@@ -15,6 +15,14 @@ What it does is written in the prompt, one command a line; other lines are ignor
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
   bash COMMAND             ask to execute, and run it if allowed
   read PATH                ask to read, and say the first line if allowed
+  pibash COMMAND           run COMMAND without asking, sent as Pi's adapter (pi-acp 0.0.36) sends it: the call first
+                           named `bash` with no input and a terminal, the command only in its title in later updates,
+                           and what it printed only in the updates' `_meta.terminal_output`, ending with no text
+  piread PATH              read PATH without asking, sent as Pi's adapter sends it: named `read` with no input, the
+                           input in updates (first a part of it, `partialArgs`), the first line as the answer
+  cutoff TEXT              say TEXT and end the turn as an agent whose reply reached its model's length limit does
+                           (stopReason max_tokens), and every later turn of the conversation the same way; with
+                           `cutoff once TEXT`, the next turn says "went on after the cut" and goes on as asked
   plan A|B                 send a plan with two entries
   argv                     say the arguments it was started with and what Workroom offered at `initialize`
   preamble                 say, on one line, what the prompt's text holds ahead of the person's request (Workroom's
@@ -254,6 +262,16 @@ def run_prompt(msg):
         return
     last = f"turn {conversation['turns']} of this conversation" + (" (loaded)" if conversation.get("loaded") else "")
     say(sid, last)
+    # A conversation whose reply was cut off (`cutoff`): asked to go on, it is cut again, or goes on once.
+    cutting = conversation.get("cutting")
+    if cutting and not any(l.strip().startswith("cutoff") for l in prompt.split("\n")):
+        if cutting == "always":
+            say(sid, "cut again")
+            out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "max_tokens"}})
+            return
+        conversation["cutting"] = None
+        save()
+        say(sid, "went on after the cut")
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -352,6 +370,42 @@ def run_prompt(msg):
             else:
                 done(sid, tid, "refused", True); last = "not allowed to read it"
             say(sid, last)
+        elif verb == "pibash":
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": "bash", "kind": "execute", "status": "pending",
+                         "content": [{"type": "terminal", "terminalId": tid}], "_meta": {"terminal_info": {"terminal_id": tid, "cwd": os.getcwd()}}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "title": rest[: len(rest) // 2], "kind": "execute", "status": "pending"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "title": rest, "kind": "execute", "status": "pending"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "title": rest, "kind": "execute", "status": "in_progress"})
+            r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
+            printed = r.stdout + r.stderr
+            for part in (printed[: len(printed) // 2], printed[len(printed) // 2:]):
+                if part:
+                    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "in_progress",
+                                 "_meta": {"terminal_output": {"terminal_id": tid, "data": part}}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed" if r.returncode else "completed",
+                         "_meta": {"terminal_exit": {"terminal_id": tid, "exit_code": r.returncode, "signal": None}}})
+            last = f"pi ran: {rest}"; say(sid, last)
+        elif verb == "piread":
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": "read", "kind": "read", "status": "pending"})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "pending", "rawInput": {"partialArgs": '{"path": "' + rest[:2]}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "pending", "rawInput": {"path": rest},
+                         "locations": [{"path": os.path.join(os.getcwd(), rest)}]})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "in_progress", "rawInput": {"path": rest}})
+            try:
+                first = open(rest).readline().strip()
+                done(sid, tid, first); last = f"pi read: {first}"
+            except OSError as e:
+                done(sid, tid, str(e), True); last = f"could not read: {e}"
+            say(sid, last)
+        elif verb == "cutoff":
+            once, _, text = rest.partition(" ")
+            conversation["cutting"] = "once" if once == "once" else "always"
+            save()
+            say(sid, text if once == "once" else rest)
+            out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "max_tokens"}})
+            return
         elif verb == "selfmode":
             config["mode"] = rest
             update(sid, {"sessionUpdate": "current_mode_update", "currentModeId": rest})

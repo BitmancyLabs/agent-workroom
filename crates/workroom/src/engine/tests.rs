@@ -305,7 +305,9 @@ fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
             note.contains("Git there reads the project's history read-only"),
             "{note}"
         );
-        assert!(note.contains("do not commit, branch or push"), "{note}");
+        assert!(note.contains("Do not commit, branch or push"), "{note}");
+        // Nothing names the view in the environment, so the agent is not told to work around a variable.
+        assert!(!note.contains("GIT_DIR"), "{note}");
         assert!(
             note.contains("Finish merges the task's branch into the project's base branch")
                 && note.contains("command for after Finish")

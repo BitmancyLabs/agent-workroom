@@ -38,13 +38,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the commit the work copy holds, an index of that commit, and settings written by Workroom alone (the work tree is
    the work copy; no hook, monitor or other program; none of the repository's own settings, so not its remotes or a
    sign-in written in one). The sandbox is shown the view and the object folder read-only at their own paths, and
-   `GIT_DIR` names the view, so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
+   a `.git` file at the top of the work copy names the view (written again before each turn, replacing whatever the
+   agent left at that name, and never taken back), so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
    `commit` or `config` fails with "Read-only file system". The view leaves out of `git status` the empty files the
    agent program's command sandbox puts over `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like at the top
    of the work copy while a command runs (only files git does not track). The view is brought to the task's commit before each
-   turn, in place. A check gets the same view of the commit it checks, named by a `.git` file at the top of its work
-   copy (written before anything runs there, and never taken back), so a test that makes a repository of its own is
-   not sent to it. A quick chat gets none: its repository holds every other chat. The view shows the repository's
+   turn, in place. Nothing names it in the sandbox's environment, so a project's own test that makes a repository
+   elsewhere (`git init` in /tmp) works as on any computer. A check gets the same view of the commit it checks, named
+   the same way. A quick chat gets none: its repository holds every other chat, and its `.git` file names a place that
+   is not there. The view shows the repository's
    whole history, as `git log` in the project folder would; "Before you start" says so. A test in
    `crates/workroom/tests/flow_git_view.py` holds it.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
@@ -105,7 +107,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    that stops on a refusal again fails the turn with words that name the refusal, and a message of yours that waits
    goes to it instead of Workroom's.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
-   output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
+   output such as `__pycache__` that the project does not track. A new link comes back only where its text shows it
+   stays put (`fence`, `copy.rs`): inside the work copy, or into `/usr` or a tool folder, which every sandbox shows at
+   the same place. So a Python `.venv` or a `node_modules/.bin` the agent made is whole when a later sandbox is handed
+   the worktree; a link that leads anywhere else stays out and is named. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
    own with no network and no sign-in, and shows you the result (or only when you ask, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and

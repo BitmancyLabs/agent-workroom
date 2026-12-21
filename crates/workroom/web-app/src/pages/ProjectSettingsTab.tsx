@@ -1,6 +1,6 @@
-// A project's Settings tab, beside Tasks and Files: every part of its settings in one list, each opening the project's
-// settings at that part, the Python packages to download when the project lists some, and where each of its values
-// comes from (views/Levels.tsx). The project's settings window itself is the one place they are changed.
+// A project's Settings tab, beside Tasks and Files: first where its values come from (views/Levels.tsx: what is changed
+// from Workroom's defaults, and by whom), then every part of its settings in one list, each opening the project's
+// settings at that part, and the Python packages to download when the project lists some. The project's settings window itself is the one place they are changed.
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,6 @@ import { WhereFrom } from "../views/Levels";
 
 // The parts of a project's settings, in the order its window shows them.
 const PARTS: [string, string, string][] = [
-  ["levels", "Where these settings come from", "What is changed from Workroom's defaults, and by whom"],
   ["instructions", "Instructions", "Told to every agent of this project each turn, after its organization's notes: they add to them"],
   ["new-tasks", "New tasks", "Which agent and model new tasks start with"],
   ["coordinator", "Coordinator", "An agent that turns what you say into tasks"],
@@ -37,6 +36,11 @@ export function ProjectSettingsTab({ p }: { p: any }) {
         <p className="text-pretty text-sm text-muted-foreground">Everything this project's agents start with. Each part opens the project's settings there.</p>
         <Button id="pp-settings-all" variant="outline" className="wb-press rounded-full" onClick={() => void openProjectSettings(p.id)}><Settings2 />Open project settings</Button>
       </div>
+      {q.data ? <WhereFrom lv={q.data.levels} prefix="pp" open={(level, row) => {
+        if (level === "computer") void openSettings(row?.section ?? "agent");
+        else if (level === "org") go(place("orgs"));
+        else void openProjectSettings(p.id, row ? undefined : "new-tasks", row?.key);
+      }} /> : null}
       <ul id="pp-settings-parts" className="grid gap-2 @2xl/main:grid-cols-2">
         {parts.map(([id, name, what]) => (
           <li key={id}>
@@ -49,11 +53,6 @@ export function ProjectSettingsTab({ p }: { p: any }) {
         ))}
       </ul>
       <div className="settings-body"><ProjectPackages p={p} /></div>
-      {q.data ? <div className="settings-body"><WhereFrom lv={q.data.levels} prefix="pp" open={(level, row) => {
-        if (level === "computer") void openSettings(row?.section ?? "agent");
-        else if (level === "org") go(place("orgs"));
-        else void openProjectSettings(p.id, row ? undefined : "new-tasks", row?.key);
-      }} /></div> : null}
     </div>
   );
 }

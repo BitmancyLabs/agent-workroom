@@ -717,12 +717,13 @@ fn cmd_copy_out(args: &[OsString]) -> Result<u8, Fail> {
         }
     }
     println!(
-        "{{\"changed\": {}, \"written\": {}, \"removed\": {}, \"made_dirs\": {}, \"removed_dirs\": {}, \"unchanged\": {}, \"kept_host\": {}, \"left_out\": {}, \"bytes\": {}{list_note}}}",
+        "{{\"changed\": {}, \"written\": {}, \"removed\": {}, \"made_dirs\": {}, \"removed_dirs\": {}, \"linked\": {}, \"unchanged\": {}, \"kept_host\": {}, \"left_out\": {}, \"bytes\": {}{list_note}}}",
         report.changed(),
         json_list(&report.written),
         json_list(&report.removed),
         json_list(&report.made_dirs),
         json_list(&report.removed_dirs),
+        json_list(&report.linked),
         report.unchanged,
         json_list(&report.kept_host),
         json_left_out(&report.left_out),
