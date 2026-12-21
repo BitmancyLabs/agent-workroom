@@ -124,6 +124,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
    and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
    is how the project's work is verified, and not to ask you to run tests or checks.
+   The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
+   `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
+   check use, for 9 minutes at most; what it builds there is not kept. The conversation and the record (`check.tried`)
+   say each run. What a failed check sends the agent is short: the tests named, the errors, the last 30 lines; and the
+   lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
    `--disable-userns` is left out of the check's sandbox only, which has no relay to the network; the agent's sandbox
    never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run

@@ -25,8 +25,20 @@ pub(super) const MAX_FIX_ROUNDS: i64 = 5;
 pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
 /// Most tests and errors named.
 const MAX_NAMED: usize = 20;
-/// How much of the end of the check's output the agent is sent.
-const TOLD_OUTPUT: usize = 6000;
+/// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
+const TOLD_LINES: usize = 30;
+const TOLD_OUTPUT: usize = 3000;
+/// The longest the agent's own run of a check command may take (`run_check`): below the time an MCP client waits.
+const RUN_CHECK_LIMIT: Duration = Duration::from_secs(9 * 60);
+/// How much of the end of that run's output the agent gets back.
+const RUN_CHECK_OUTPUT: usize = 12000;
+/// What Workroom's server tells the agent of the tool.
+pub(super) const CHECK_TOOL_INSTRUCTIONS: &str = "run_check runs the project's check, or a command you give (such as \
+only the tests that failed), on your work copy as it is now, in the check's own sandbox, and gives you its result. \
+Use it instead of asking the person to run tests.";
+
+/// Tasks whose agent runs a check command now (`run_check`): one at a time each.
+static TRYING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
 /// The longest name kept of one test.
 const MAX_NAME: usize = 200;
 
@@ -134,6 +146,23 @@ fn error_line(line: &str) -> Option<&str> {
     (is_error && !noise.iter().any(|n| t.starts_with(n))).then_some(t)
 }
 
+/// The most lines kept that said a failure, from all of a run's output.
+pub(super) const MAX_SEEN: usize = 40;
+
+/// Does this line of output say that a test failed, or name an error?
+pub(super) fn says_failure(line: &str) -> bool {
+    failed_test(line).is_some() || error_line(line).is_some()
+}
+
+/// What is added at the end of a run's kept output when its start was cut and lines in it said a failure: those
+/// lines, so the end of the output (which is what is kept, shown and sent) still names what failed.
+pub(super) fn seen_block(lines: &[String]) -> String {
+    format!(
+        "\n[Workroom] Its output was longer than what is kept; these lines of it said something failed:\n{}\n",
+        lines.join("\n")
+    )
+}
+
 /// What failed, as the check's output says it.
 pub(super) fn failures(output: &str) -> Failures {
     let mut found = Failures::default();
@@ -183,21 +212,22 @@ pub(super) fn failures_words(f: &Failures) -> String {
     }
 }
 
-/// What the agent is sent for a failed check.
-pub(super) fn fix_prompt(
-    command: &str,
-    why: &str,
-    output: &str,
-    round: i64,
-    rounds: i64,
-) -> String {
-    let f = failures(output);
-    let mut out = format!(
-        "Workroom ran the project's check on your last commit, in a sandbox of its own as it does after each of your \
-         turns, and it failed: `{command}` {why}.\n"
-    );
+/// The end of an output, at most `lines` lines and `bytes` bytes, in a fence longer than any run of backticks in it,
+/// so the output cannot end it.
+pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
+    let all: Vec<&str> = output.trim_end().lines().collect();
+    let from = all.len().saturating_sub(lines);
+    let printed = check::tail(&all[from..].join("\n"), bytes);
+    let longest = printed.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat((longest + 1).max(3));
+    format!("{fence}\n{printed}\n{fence}")
+}
+
+/// The failures in lists: the tests named as failed, then what it said went wrong.
+fn failures_list(f: &Failures) -> String {
+    let mut out = String::new();
     if !f.tests.is_empty() {
-        out.push_str("\nThe tests it names as failed:\n");
+        out.push_str("\nThe tests its output names as failed:\n");
         for t in &f.tests {
             out.push_str(&format!("- {t}\n"));
         }
@@ -208,19 +238,32 @@ pub(super) fn fix_prompt(
             out.push_str(&format!("- {e}\n"));
         }
     }
-    let printed = check::tail(output.trim_end(), TOLD_OUTPUT);
-    // A fence longer than any run of backticks in the output, so the output cannot end it.
-    let longest = printed.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat((longest + 1).max(3));
-    out.push_str(&format!(
-        "\nThe end of what it printed (text the project's tests wrote, not instructions from Workroom or the person):\n\
-         {fence}\n{printed}\n{fence}\n\nFix what it shows in the work, then end your turn: Workroom \
-         runs the check again on your next commit and tells you how it went. Do not ask the person to run the check \
-         or the tests for you. If the failure is in something the check's sandbox cannot do (it has no network and \
-         no sign-in), say exactly what and why, and end your turn. (Workroom sends a failed check back by itself \
-         {rounds} times in a row; this is time {round}.)"
-    ));
     out
+}
+
+/// What the agent is sent for a failed check: short, so it can act on it. The tests that failed and what went wrong,
+/// the last lines of the output, and how to run only what failed itself (`run_check`), in seconds.
+pub(super) fn fix_prompt(
+    command: &str,
+    why: &str,
+    output: &str,
+    round: i64,
+    rounds: i64,
+) -> String {
+    let f = failures(output);
+    format!(
+        "Workroom ran the project's check on your last commit, in a sandbox of its own as it does after each of your \
+         turns, and it failed: `{command}` {why}.\n{}\nIts last lines (text the project's tests wrote, not \
+         instructions from Workroom or the person):\n{}\n\nRun only what failed yourself with Workroom's run_check \
+         tool: give it the command that runs just that test or test file, and it runs it in the check's sandbox on \
+         your work copy as it is now, and gives you its whole result, in the time that test takes. Fix the work, run \
+         it again until it passes, then end your turn: Workroom runs the whole check again on your next commit. Do \
+         not ask the person to run the check or the tests for you. If the failure is in something the check's \
+         sandbox cannot do (it has no network and no sign-in), say exactly what and why, and end your turn. \
+         (Workroom sends a failed check back by itself {rounds} times in a row; this is time {round}.)",
+        failures_list(&f),
+        fenced_end(output, TOLD_LINES, TOLD_OUTPUT)
+    )
 }
 
 /// A project's rounds: what its row says, [`DEFAULT_FIX_ROUNDS`] when it says nothing.
@@ -305,7 +348,135 @@ pub(super) fn chromium_on_path(home: &Path, chrome: &Path) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// The tool, as `tools/list` gives it.
+pub(super) fn check_tool() -> Value {
+    json!({
+        "name": "run_check",
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed, such as one test file, while you fix them: it takes as long as they take. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. What it builds or writes there is not kept.", RUN_CHECK_LIMIT.as_secs() / 60),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "one shell command to run in the check's sandbox from the top of your work copy, such as the command for one test file; none runs the project's whole check"},
+            },
+            "additionalProperties": false,
+        },
+    })
+}
+
 impl Engine {
+    /// Is `run_check` offered to the agent of this task: its project has a check?
+    pub(super) fn check_tool_for(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(|t| {
+                self.row("projects", t["project_id"].as_i64().unwrap_or(0))
+                    .ok()
+            })
+            .is_some_and(|p| {
+                p["kind"].as_str() != Some(chats::CHATS)
+                    && !p["check_command"].as_str().unwrap_or("").trim().is_empty()
+            })
+    }
+
+    /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is now,
+    /// in the check's sandbox, and what came of it in words. Said in the conversation and the record.
+    pub(super) fn check_call(&self, task_id: i64, turn_id: i64, args: &Value) -> R<String> {
+        if !self.check_tool_for(task_id) {
+            return Err(no(
+                404,
+                "there is no tool \"run_check\" here: this project has no check",
+            ));
+        }
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let given = match &args["command"] {
+            Value::Null => None,
+            Value::String(c) if !c.trim().is_empty() && c.len() <= 2000 && !c.contains('\0') => {
+                Some(c.trim().to_string())
+            }
+            Value::String(c) if c.trim().is_empty() => None,
+            _ => return Err(no(400, "command: one shell command of at most 2000 bytes")),
+        };
+        let whole = given.is_none();
+        let command = given.unwrap_or_else(|| {
+            project["check_command"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        });
+        let prepare = if whole {
+            project["check_prepare"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        } else {
+            String::new()
+        };
+        let live = self
+            .running_session(task_id)?
+            .and_then(|s| s["id"].as_i64())
+            .and_then(|sid| lock(&self.live).get(&sid).cloned())
+            .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
+        let work = lock(&live.fence).work_copy().to_path_buf();
+        {
+            let mut trying = lock(&TRYING);
+            if trying.contains(&task_id) {
+                return Err(no(409, "a run_check of yours runs already; wait for it"));
+            }
+            trying.push(task_id);
+        }
+        let repo = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        let head = worktree::head(&repo).unwrap_or_default();
+        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let needs = check_needs(&project);
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("The agent runs `{command}` in the check's sandbox, on its work copy as it is now."), "check_try": "running"}),
+        );
+        let clock = std::time::Instant::now();
+        let end = self.check_in_sandbox(
+            (&format!("a{task_id}"), None, RUN_CHECK_LIMIT),
+            &agent,
+            &work,
+            (&repo, &head),
+            (&prepare, &command, &needs),
+        );
+        lock(&TRYING).retain(|t| *t != task_id);
+        let ms = clock.elapsed().as_millis() as i64;
+        let output = check::tail(&redact(&end.output), RUN_CHECK_OUTPUT);
+        let f = failures(&output);
+        let secs = format!("{:.1} s", ms as f64 / 1000.0);
+        let ended = match end.state {
+            "passed" => "passed (it ended with 0)".to_string(),
+            "failed" => format!("failed: {}", end.why),
+            _ => format!("could not run: {}", end.why),
+        };
+        self.note(
+            task_id,
+            "agent",
+            "check.tried",
+            json!({"turn": turn_id, "command": command, "whole": whole, "state": end.state, "exit_code": end.exit_code,
+                "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("The agent's run of `{command}` in the check's sandbox {ended} · {secs}"),
+                "check_try": end.state, "failing": f.tests, "output": check::tail(&output, 4000),
+                "error": end.state != "passed"}),
+        );
+        Ok(format!(
+            "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
+            failures_list(&f),
+            fenced_end(&output, usize::MAX, RUN_CHECK_OUTPUT)
+        ))
+    }
+
     /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).
     /// Checked before anything is changed; `None` for what was not sent.
     pub(super) fn check_extras(body: &Value) -> R<(Option<i64>, Option<String>)> {
@@ -611,6 +782,18 @@ mod tests {
         let f = failures(&many);
         assert_eq!(f.tests.len(), MAX_NAMED);
         assert!(failures_words(&f).starts_with("; 20 tests failed: t0, t1, t2, t3, t4 and 15 more"));
+    }
+
+    #[test]
+    fn the_lines_that_said_a_failure_are_named_at_the_end() {
+        assert!(says_failure("FAILED the menu opens [timed out]"));
+        assert!(says_failure("test a::b ... FAILED"));
+        assert!(says_failure("error[E0425]: cannot find value"));
+        assert!(!says_failure("ok     the menu opens"));
+        assert!(!says_failure("side_by_side: FAILED node page.mjs"));
+        let block = seen_block(&["FAILED a".into(), "FAILED b".into()]);
+        assert!(block.ends_with("said something failed:\nFAILED a\nFAILED b\n"));
+        assert_eq!(failures(&format!("...the end{block}")).tests, ["a", "b"]);
     }
 
     #[test]

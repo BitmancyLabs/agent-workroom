@@ -14,6 +14,7 @@
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
+//! - `check_fix`: `run_check` (the project's check, or a command of the agent's, in the check's sandbox)
 
 use super::*;
 use proxy::{LocalAnswer, LocalRequest};
@@ -93,6 +94,7 @@ impl Engine {
             || self.asks_here(task_id)
             || self.reading_for(task_id)
             || self.is_lead(task_id)
+            || self.check_tool_for(task_id)
     }
 
     /// What answers the proxy's own path for one session: Workroom's own MCP tools, as that session's agent.
@@ -191,6 +193,9 @@ impl Engine {
             if self.files_for(task_id) {
                 l.extend(project_files::file_tools());
             }
+            if self.check_tool_for(task_id) {
+                l.push(check_fix::check_tool());
+            }
         }
         json!({"tools": list})
     }
@@ -258,6 +263,15 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
+            "run_check" => {
+                let ran = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.check_call(task_id, turn_id, args));
+                match ran {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
             "ask_for_folder" => {
                 let asked = self
                     .running_turn(sid)
@@ -313,13 +327,18 @@ impl Engine {
 
     /// What the server says of itself at `initialize`, for the tools this task's agent has.
     fn instructions(&self, task_id: i64) -> String {
-        instructions_for(
+        let mut said = instructions_for(
             self.messaging_for(task_id),
             self.reading_for(task_id),
             self.asks_here(task_id),
             self.lead_project(task_id).is_some(),
             self.memory_for(task_id),
-        )
+        );
+        if self.check_tool_for(task_id) {
+            said.push(' ');
+            said.push_str(check_fix::CHECK_TOOL_INSTRUCTIONS);
+        }
+        said
     }
 }
 

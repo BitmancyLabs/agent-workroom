@@ -123,6 +123,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.check_needs", "let the check use {needs}"),
     a(
+        "check.tried",
+        "ran {command} in the check's sandbox, on its work copy",
+    ),
+    a(
         "project.rule_removed",
         "took back an \"always allow\" of {tool} in a project",
     ),

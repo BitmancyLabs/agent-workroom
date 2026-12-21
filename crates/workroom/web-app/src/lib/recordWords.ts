@@ -50,6 +50,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
   "project.check_fix": (d) => (String(d.rounds) === "0" ? "let a failed check go back to the agent never" : `let a failed check go back to the agent ${d.rounds} times in a row`),
   "project.check_needs": (d) => `let the check use ${d.needs}`,
+  "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"}`,
   "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`,

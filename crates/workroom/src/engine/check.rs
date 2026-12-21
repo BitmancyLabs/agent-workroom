@@ -198,11 +198,11 @@ pub(super) enum FencedEnd {
     Ended(Outcome),
 }
 
-struct CheckEnd {
-    state: &'static str,
-    exit_code: Option<i32>,
-    output: String,
-    why: String,
+pub(super) struct CheckEnd {
+    pub state: &'static str,
+    pub exit_code: Option<i32>,
+    pub output: String,
+    pub why: String,
 }
 
 impl Engine {
@@ -562,8 +562,7 @@ impl Engine {
             Ok(copy) => {
                 let carried = carry_in(repo, &copy, &carry);
                 let mut end = self.check_in_sandbox(
-                    cid,
-                    key,
+                    (&format!("c{cid}"), Some(key), HEAVY_CHECK_TIMEOUT),
                     &agent,
                     &copy,
                     (repo, head),
@@ -591,10 +590,12 @@ impl Engine {
         end
     }
 
-    fn check_in_sandbox(
+    /// `run` names the run's own folders (`c12` for check 12); `back`, the check copy that what the check built is
+    /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
+    /// the longest it may run, below the check's own limit.
+    pub(super) fn check_in_sandbox(
         &self,
-        cid: i64,
-        key: &str,
+        (run, back, most): (&str, Option<&str>, Duration),
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
@@ -606,7 +607,7 @@ impl Engine {
             output: String::new(),
             why,
         };
-        let dir = self.home.join("checks").join(format!("c{cid}"));
+        let dir = self.home.join("checks").join(run);
         if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
@@ -621,7 +622,7 @@ impl Engine {
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         // The repository, read-only (`worktree::view`), at the commit checked: its folder and the repository's objects
         // at their own paths. The work copy gets a `.git` file that names it, below.
-        let view_dir = self.home.join("git-views").join(format!("c{cid}"));
+        let view_dir = self.home.join("git-views").join(run);
         let objects = worktree::objects_of(repo).ok();
         if let Some(objects) = &objects {
             if crate::fsutil::private_dir(&view_dir).is_ok() {
@@ -690,15 +691,18 @@ impl Engine {
                     HEAVY_CHECK_TIMEOUT
                 } else {
                     CHECK_TIMEOUT
-                };
+                }
+                .min(most);
                 self.prepare_and_run(&mut fence, prepare, command, limit)
             }
         };
         fence.stop();
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
-        if fence.take_back().is_err() {
-            self.drop_check_copy(key);
+        if let Some(key) = back {
+            if fence.take_back().is_err() {
+                self.drop_check_copy(key);
+            }
         }
         let _ = fence.discard();
         let _ = std::fs::remove_dir(&dir);
@@ -878,6 +882,9 @@ impl Engine {
             Err(e) => return not_started(format!("the sandbox program could not be started: {e}")),
         };
         let output = Arc::new(Mutex::new(String::new()));
+        // The lines that said something failed, read from all of the output as it came: only its end is kept, and
+        // in a long run (a suite of suites) the failures are often said before it (`check_fix::says_failure`).
+        let seen: Arc<Mutex<(Vec<String>, bool)>> = Arc::new(Mutex::new((Vec::new(), false)));
         let readers: Vec<_> = [
             child
                 .stdout
@@ -892,17 +899,35 @@ impl Engine {
         .flatten()
         .map(|mut stream| {
             let output = output.clone();
+            let seen = seen.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
+                let mut line = String::new();
                 while let Ok(n) = stream.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    for part in text.split_inclusive('\n') {
+                        if line.len() < 4096 {
+                            line.push_str(part);
+                        }
+                        if part.ends_with('\n') {
+                            if check_fix::says_failure(&line) {
+                                let mut s = lock(&seen);
+                                if s.0.len() < check_fix::MAX_SEEN {
+                                    s.0.push(clip(line.trim(), 300));
+                                }
+                            }
+                            line.clear();
+                        }
+                    }
                     let mut out = lock(&output);
-                    out.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    out.push_str(&text);
                     if out.len() > 2 * keep {
                         let cut = tail(&out, keep);
                         *out = cut;
+                        lock(&seen).1 = true;
                     }
                 }
             })
@@ -921,7 +946,11 @@ impl Engine {
         for r in readers {
             let _ = r.join();
         }
-        let output = std::mem::take(&mut *lock(&output));
+        let mut output = std::mem::take(&mut *lock(&output));
+        let (said, cut) = std::mem::take(&mut *lock(&seen));
+        if cut && !said.is_empty() {
+            output.push_str(&check_fix::seen_block(&said));
+        }
         let end = match waited {
             Err(_) => FencedEnd::Unread,
             // A stop that a person asked for comes before the clock: it was their word that ended it.
