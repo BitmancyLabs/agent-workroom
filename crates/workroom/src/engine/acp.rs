@@ -70,6 +70,9 @@ pub(super) struct AcpTurn {
     sent_choices: i64,
     /// The task's tools as `mcpServers` of `session/new` and `session/load`: those the agent said it takes.
     mcp: Vec<Value>,
+    /// The agent is given Workroom's own tools (its server), as far as is known: from the settings until the agent
+    /// answers `initialize`, then from whether it takes remote tools.
+    workroom_tools: bool,
     /// The agent's mode when the turn's choices were made, before any was sent. With the modes Workroom itself
     /// chooses (plan and `default`), the modes the agent may be in during the turn.
     mode_start: Option<String>,
@@ -83,6 +86,7 @@ pub(super) struct AcpKept {
     cwd: String,
     images: bool,
     mcp: Vec<Value>,
+    workroom_tools: bool,
     mode_start: Option<String>,
 }
 
@@ -95,6 +99,7 @@ impl AcpTurn {
             cwd: self.cwd.clone(),
             images: self.images,
             mcp: self.mcp.clone(),
+            workroom_tools: self.workroom_tools,
             mode_start: self.mode_start.clone(),
         }
     }
@@ -281,13 +286,24 @@ impl Engine {
             };
             return argv;
         }
-        // The same note and project instructions Claude Code is given as its system prompt; ACP has no such place,
-        // so they go ahead of the first prompt of a conversation.
+        // Workroom's own tools are given only to an agent that says it takes remote tools, which is known once it
+        // answers `initialize`: until then the notes are written as if it does, and written again there if not.
+        end.acp.workroom_tools = self.workroom_server_for(ctx.task_id);
+        self.acp_preamble(ctx, &agent.reaches(), end);
+        argv
+    }
+
+    /// The note and project instructions Claude Code is given as its system prompt; ACP has no such place, so they go
+    /// ahead of the first prompt of a conversation. What it is told of Workroom's own tools (memory, project files,
+    /// `run_check`) is said only when it has them (`end.acp.workroom_tools`): an agent promised a tool it lacks plans around it.
+    fn acp_preamble(&self, ctx: &TurnCtx, reaches: &[String], end: &mut TurnEnd) {
+        let tools = end.acp.workroom_tools;
         let note = format!(
-            "{}{}{}",
-            with_network(AUTHOR_NOTE_ACP, &agent.reaches()),
+            "{}{}{}{}",
+            with_network(AUTHOR_NOTE_ACP, reaches),
             if ctx.read_only { READER_NOTE } else { "" },
-            self.chat_note(ctx.task_id)
+            self.chat_note(ctx.task_id),
+            self.guidance_note(ctx)
         );
         let mut preamble = format!("[Workroom] {note}");
         if let Some(text) = self.org_note(ctx) {
@@ -299,11 +315,13 @@ impl Engine {
         if let Some(text) = self.instructions_note(ctx) {
             preamble.push_str(&text);
         }
-        if let Some(text) = self.memory_note(ctx) {
+        if let Some(text) = self.memory_note_with(ctx, tools && self.memory_for(ctx.task_id)) {
             preamble.push_str(&text);
         }
-        if let Some(text) = self.files_note(ctx) {
-            preamble.push_str(&text);
+        if tools {
+            if let Some(text) = self.files_note(ctx) {
+                preamble.push_str(&text);
+            }
         }
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
@@ -312,14 +330,13 @@ impl Engine {
             preamble.push_str(&text);
         }
         end.acp.tells_work = true;
-        end.acp.work_note = self.work_note_for(ctx);
+        end.acp.work_note = self.work_note_for(ctx, tools);
         if let Some(text) = &end.acp.work_note {
             preamble.push_str(text);
             end.acp.told = Some(ledger::hex::sha256_hex(text.as_bytes()));
         }
         preamble.push_str(&self.project_notes(ctx));
         end.acp.preamble = preamble;
-        argv
     }
 
     /// The first message: `initialize`, with no file system and no terminal offered.
@@ -482,6 +499,12 @@ impl Engine {
                     );
                     self.note(task_id, "workroom", "session.network_opened", json!({"session": sid, "places": places,
                         "why": "the task's remote tools, which the agent program said it takes (mcpCapabilities.http)"}));
+                }
+                // An agent that takes no remote tools is not given Workroom's: what it is told is written again
+                // without them, before it is sent with the first prompt.
+                if end.acp.workroom_tools && !(messages && takes_http) {
+                    end.acp.workroom_tools = false;
+                    self.acp_preamble(ctx, &entry.reaches(), end);
                 }
                 if messages && !takes_http {
                     self.emit(task_id, sid, "note", json!({"text": format!(
@@ -832,13 +855,14 @@ impl Engine {
         end.acp.cwd = kept.cwd;
         end.acp.images = kept.images;
         end.acp.mcp = kept.mcp;
+        end.acp.workroom_tools = kept.workroom_tools;
         end.acp.mode_start = kept.mode_start;
         // The note and the project's instructions go ahead of a conversation's first prompt only; the project's note
         // on its work again when it changed since the conversation was last told it.
         end.acp.preamble.clear();
         end.acp.tells_work = kept.tells_work;
         end.acp.work_note = if kept.tells_work {
-            self.work_note_for(ctx)
+            self.work_note_for(ctx, kept.workroom_tools)
         } else {
             None
         };
