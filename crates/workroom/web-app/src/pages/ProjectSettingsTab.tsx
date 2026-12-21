@@ -5,31 +5,16 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "../lib/api";
+import { PROJECT_PARTS } from "../lib/projectParts";
 import { go, place } from "../lib/route";
 import { openProjectSettings, openSettings, ProjectPackages } from "../views/Settings";
 import { WhereFrom } from "../views/Levels";
-
-// The parts of a project's settings, in the order its window shows them.
-const PARTS: [string, string, string][] = [
-  ["instructions", "Instructions", "Told to every agent of this project each turn, after its organization's notes: they add to them"],
-  ["new-tasks", "New tasks", "Which agent and model new tasks start with"],
-  ["coordinator", "Coordinator", "An agent that turns what you say into tasks"],
-  ["rules", "What agents may do", "Changing files, running commands, other tools"],
-  ["network", "Internet", "The places agents may reach"],
-  ["agent", "Tools and folders", "Tool folders and more read-only folders"],
-  ["setup", "Setup before the agent starts", "A command run in each task's copy first"],
-  ["packages", "Python packages", "Download what the project lists, once, for agents and checks"],
-  ["check", "Check after each turn", "A command run on the work after each turn"],
-  ["shares", "Shared folders", "Folders every task of this project may read"],
-  ["after", "After Finish", "A command run once a task is finished"],
-  ["pause", "Pause or archive", "Stop new work, or put the project away"],
-];
 
 export function ProjectSettingsTab({ p }: { p: any }) {
   const q = useQuery({ queryKey: ["project-settings", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/settings`) });
   // Python packages is a part only for a project that lists some, as its window shows it only then.
   const pk = useQuery({ queryKey: ["project-packages", p.id], queryFn: () => api("GET", `/api/projects/${p.id}/packages`) });
-  const parts = PARTS.filter(([id]) => id !== "packages" || pk.data?.lists?.length);
+  const parts = PROJECT_PARTS.filter(([id]) => id !== "packages" || pk.data?.lists?.length);
   return (
     <div id="pp-settings-tab" className="flex min-w-0 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">

@@ -8,6 +8,22 @@
     "moved": []
   },
   {
+    "id": "2026-12-21-settings-search",
+    "date": "2026-12-21",
+    "title": "Search in Settings",
+    "body": "Settings, and each project's settings, have a search box. Type a word or two, such as notifications or network, and every setting it matches shows, whichever section holds it. You can change it right there.",
+    "open": "settings",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-take-back-in-a-task",
+    "date": "2026-12-21",
+    "title": "Take back an \"always allow\" in a task",
+    "body": "What you always allowed for one task is now listed in that task's details, each with a Take back button. Once taken back, the agent asks you again.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-own-git-repos-in-tests",
     "date": "2026-12-21",
     "title": "Tests that make their own git repository work in a task",

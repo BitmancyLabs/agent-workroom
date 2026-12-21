@@ -7,6 +7,7 @@
 // the row that caused them.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useRef, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ConsentNote } from "@/components/app/consent";
 import { act, api } from "../lib/api";
 import { loadConsent } from "../lib/consent";
@@ -32,6 +33,9 @@ import { SharedFolders } from "../task/Shares";
 import { useNamedAgents } from "./NewTask";
 import { ProjectNewTasks, ProjectPauseArchive } from "../pages/ProjectControls";
 import { go, place } from "../lib/route";
+import { PROJECT_PARTS } from "../lib/projectParts";
+import { finds, rowsFound, wordsOf } from "../lib/settingsFind";
+import { NothingFound, SettingsSearch } from "@/components/app/settings-search";
 import { SettingsChanges } from "./SettingsChanges";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
@@ -202,7 +206,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
       <div className="setting-text">
         <div className="setting-label">{label}{saved ? <span className="saved">{`✓ Saved${savedWhen(r)}`}</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start of Workroom">after restart</span> : null}</div>
         <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
-        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}<span className="setting-source rounded-full border px-2 py-0.5" data-source={scope.source ?? ""}>{scope.from}</span>
+        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}<span className="setting-source rounded-full border border-border px-2 py-0.5" data-source={scope.source ?? ""}>{scope.from}</span>
           {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
         {scope.note ? <div className="setting-note">{scope.note}</div> : null}
         {error ? <div className="setting-error" role="alert">{error}</div> : null}
@@ -285,23 +289,31 @@ export function reachLines(st: any): { word: string; text: string }[] {
   const kinds: any[] = st?.kinds ?? [];
   return kinds.map((k) => ({ word: k.word, text: k.default ? `New work runs as ${k.name}, which reaches ${placesOf(k)}.` : `${k.name}, in a task you choose it for, reaches ${placesOf(k)}.` }));
 }
+const REACH_WORDS = "What each account reaches now";
 function ReachRows() {
   const st = useAppState();
   const lines = reachLines(st);
   if (!lines.length) return null;
   return (
     <div className="setting-extra" id="settings-reach">
-      <div className="setting-label">What each account reaches now</div>
+      <div className="setting-label">{REACH_WORDS}</div>
       <div className="setting-help">The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div>
       {lines.map((l) => <div key={l.word} className="setting-note" data-word={l.word}>{l.text}</div>)}
     </div>
   );
 }
 
-function BrowserRows() {
+// The settings kept in this browser, as BrowserRows shows them: key, label and help, which the search reads too.
+const BROWSER_SETTINGS: Record<string, [string, string]> = {
+  "browser.theme": ["Look", "Light or dark, or as this device is set."],
+  "browser.notify": ["Notifications", "A browser notification when an agent waits on you and this page is not in view."],
+};
+const browserKeys = () => Object.keys(BROWSER_SETTINGS).filter((k) => k !== "browser.notify" || typeof Notification !== "undefined");
+
+function BrowserRows({ keys }: { keys: string[] }) {
   const [theme, setThemeNow] = useState<Theme>(themeChoice());
   const [notify, setNotify] = useState(notifyOn());
-  const seg = (key: string, label: string, help: string, choices: [string, string][], current: string, pick: (v: string) => void, note?: string | null) => (
+  const seg = (key: string, choices: [string, string][], current: string, pick: (v: string) => void, note?: string | null) => { const [label, help] = BROWSER_SETTINGS[key]; return !keys.includes(key) ? null : (
     <div className="setting" data-key={key}>
       <div className="setting-text"><div className="setting-label">{label}</div><div className="setting-help">{help}</div>
         <div className="setting-key">kept in this browser</div>{note ? <div className="setting-note">{note}</div> : null}</div>
@@ -309,13 +321,14 @@ function BrowserRows() {
         {choices.map(([v, words]) => <button key={v} type="button" data-value={v} data-fid={`browser:${key}:${v}`} aria-pressed={String(current === v) as "true" | "false"} className={current === v ? "on" : undefined}
           onClick={() => { if (current !== v) pick(v); }}>{words}</button>)}</div></div>
     </div>
-  );
+  ); };
+  if (!keys.length) return null;
   return (
     <>
       <h3 className="settings-sub text-balance">This browser</h3>
-      {seg("browser.theme", "Look", "Light or dark, or as this device is set.", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
+      {seg("browser.theme", [["system", "As the system"], ["light", "Light"], ["dark", "Dark"]], theme,
         (v) => { setTheme(v as Theme); setThemeNow(v as Theme); })}
-      {typeof Notification !== "undefined" ? seg("browser.notify", "Notifications", "A browser notification when an agent waits on you and this page is not in view.", [["off", "Off"], ["on", "On"]], notify ? "on" : "off",
+      {keys.includes("browser.notify") ? seg("browser.notify", [["off", "Off"], ["on", "On"]], notify ? "on" : "off",
         (v) => { (v === "on" ? turnNotifyOn() : Promise.resolve(turnNotifyOff())).catch((e) => toast(e.message, true)).finally(() => setNotify(notifyOn())); },
         Notification.permission === "denied" ? "This browser blocks notifications from this page: allow them in its site settings." : null) : null}
     </>
@@ -344,10 +357,11 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [v, setV] = useState<any>(queueSettings);
   const [section, setSection] = useState(queueSection);
   const [n, setN] = useState(settingsN);
+  const [typed, setTyped] = useState("");
   const { marks, save } = useSaver();
   const st = useAppState();
   useEffect(() => {
-    const fn = () => { setV(queueSettings); setN(settingsN); setSection(queueSection); };
+    const fn = () => { setV(queueSettings); setN(settingsN); setSection(queueSection); setTyped(""); };
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
@@ -356,7 +370,16 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   // two rows do not read as two answers to one question.
   const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);
   const kindNote = newWork ? `New work runs as ${newWork.name} (New work runs as, below). A task runs this login only when it is chosen for it.` : null;
-  const rows = (k: string) => v.settings.filter((r: any) => r.section === k).map((r: any) => {
+  // While words are typed in the search, every section with something they find shows, with only that; else the one
+  // picked on the left, whole.
+  const words = wordsOf(typed), finding = words.length > 0;
+  const titleOf = (k: string) => (k === "changes" ? "Changes" : v.sections.find((x: [string, string]) => x[0] === k)?.[1] ?? k);
+  const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
+  const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
+  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment");
+  const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length : 0)
+    + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
+  const rows = (k: string) => found(k).map((r: any) => {
     const def = defaultOf(r);
     const wins = ["environment", "flag"].includes(r.by);
     const rule = RULE_WORDS[r.key]?.[1];
@@ -378,34 +401,38 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const sections: [string, string][] = [...v.sections, ["changes", "Changes"]];
   const labelOf = (k: string) => v.settings.find((r: any) => r.key === k)?.label ?? k;
   const waiting = v.settings.filter((r: any) => r.restart);
+  const total = finding ? sections.reduce((sum, [k]) => sum + foundIn(k), 0) : null;
+  const shows = (k: string) => (finding ? foundIn(k) > 0 : section === k);
   return (
     <div className="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
       <div className="settings-head"><h2 className="text-balance" id="settings-title">Settings</h2><span className="grow"></span>
         <button id="setup-open" className="link" type="button" onClick={openSetup}>Run setup again</button>
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
+      <SettingsSearch id="settings-find" label="Search settings" value={typed} onChange={setTyped} found={total} />
       <RestartBar id="settings-restart" waiting={waiting.length} />
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
-      <div id="settings-levels-note" className="dim small">
+      <div id="settings-levels-note" className="dim small" hidden={finding}>
         <p>{"These are this computer's settings, for every project. A project's own settings, and each value's level, are in that project's settings."}</p>
         <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>
       <Unusable problem={v.problem} />
-      <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
+      <p className="dim small settings-scope" hidden={finding}>These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
-          {sections.map(([k, words]) => {
+          {sections.map(([k, title]) => {
             const count = k === "advanced" ? advanced.length : 0;
-            return <button key={k} type="button" data-section={k} aria-current={String(section === k) as "true" | "false"} className={section === k ? "on" : undefined} onClick={() => setSection(k)}>
-              {words}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
+            return <button key={k} type="button" data-section={k} aria-current={String(!finding && section === k) as "true" | "false"} className={!finding && section === k ? "on" : undefined} onClick={() => { setTyped(""); setSection(k); }}>
+              {title}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
               {count ? <span className="count" title="settings decided by the environment">{String(count)}</span> : null}</button>;
           })}
         </nav>
         <div id="settings-body" className="settings-body">
-          {sections.map(([k, words]) => (
-            <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
-              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
-              {k === "changes" && section === k ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
-              {k === "advanced" ? <div className="setting-extra">
+          {total === 0 ? <NothingFound id="settings-none" typed={typed} clear={() => setTyped("")} body="Try another word. What one project does its own way is in that project's settings." /> : null}
+          {sections.map(([k, title]) => (
+            <section key={k} className="settings-sec" data-section={k} hidden={!shows(k)}>
+              <h3 className="text-balance">{title}</h3>{rows(k)}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
+              {k === "changes" && shows(k) ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
+              {k === "advanced" && extraFound ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>
                 <div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
@@ -451,24 +478,42 @@ const words = (x: string | null | undefined) => (x === null || x === undefined ?
 export function ProjectSettingsDialog() {
   const st = useAppState();
   const [v, setV] = useState<any>(projectQueued);
+  const [typed, setTyped] = useState("");
   const { marks, save } = useSaver();
+  // Python packages is a part only where the project lists some: the search counts it only then.
+  const pk = useQuery({ queryKey: ["project-packages", v?.project], queryFn: () => api("GET", `/api/projects/${v.project}/packages`), enabled: !!v });
   useEffect(() => {
-    const fn = () => setV(projectQueued);
+    const fn = () => { setV(projectQueued); setTyped(""); };
     projectFns.add(fn);
     return () => { projectFns.delete(fn); };
   }, []);
   if (!v) return null;
   const project = st?.projects?.find((p: any) => p.id === v.project);
   const name = project?.name ?? v.path;
-  const groups: [string, string][] = v.sections.filter(([k]: [string, string]) => v.settings.some((r: any) => r.section === k));
+  // While words are typed in the search, only the parts and the rows they find show. A part is hidden, not taken away,
+  // so what is typed in its boxes and not yet saved is kept.
+  const look = wordsOf(typed), finding = look.length > 0;
+  const partFound = (id: string, ...more: string[]) => finds(look, ...(PROJECT_PARTS.find(([k]) => k === id)?.slice(1) ?? []), ...more);
+  const parts: Record<string, boolean> = {
+    instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
+    setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
+    shares: partFound("shares"), after: !!project && partFound("after"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
+  };
+  const found = (k: string): any[] => rowsFound(look, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key],
+    [...(PROJECT_PARTS.find(([id]) => id === k)?.slice(1) ?? []), v.sections.find((x: [string, string]) => x[0] === k)?.[1]]);
+  const total = finding ? v.sections.reduce((sum: number, [k]: [string, string]) => sum + found(k).length, 0) + Object.values(parts).filter(Boolean).length : null;
+  const groups: [string, string][] = v.sections.filter(([k]: [string, string]) => found(k).length > 0);
   return (
     <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
       <div className="settings-head"><h2 className="text-balance" id="ps-title">{`Settings of ${name}`}</h2><span className="grow"></span><button id="ps-close" className="primary" type="button" onClick={() => hide("project-settings")}>Done</button></div>
-      <p className="dim small">An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
+      <SettingsSearch id="ps-find" label="Search this project's settings" value={typed} onChange={setTyped} found={total} />
+      <p className="dim small" hidden={finding}>An agent that works on this project runs with what is set here. What this project does not set, it takes from every project's settings. A change is used without a restart: a rule at once, the rest from the agent's next turn.</p>
       <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
-        <WhereFrom lv={v.levels} bare open={(level, row) => {
+        {total === 0 ? <NothingFound id="ps-none" typed={typed} clear={() => setTyped("")} body="Try another word. What holds for every project is in Settings." /> : null}
+        <div hidden={finding}><WhereFrom lv={v.levels} bare open={(level, row) => {
           // Each level opens where its value is changed: Settings for this computer, Organizations, or the row below.
           if (level === "computer") { hide("project-settings"); void openSettings(row?.section ?? "agent"); }
           else if (level === "org") { hide("project-settings"); go(place("orgs")); }
@@ -476,13 +521,13 @@ export function ProjectSettingsDialog() {
             const at = row ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${row.key}"]`) : byId("ps-new-tasks");
             at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
           }
-        }} />
-        {project ? <ProjectInstructions key={project.id} p={project} /> : null}
-        {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
-        {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
+        }} /></div>
+        {project ? <div hidden={!parts.instructions}><ProjectInstructions key={project.id} p={project} /></div> : null}
+        {project ? <div hidden={!parts["new-tasks"]}><ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /></div> : null}
+        {project ? <div hidden={!parts.coordinator}><ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /></div> : null}
         {groups.map(([k, title]) => (
           <section key={k} className="settings-sec" data-section={k}><h3 className="text-balance">{title}</h3>
-            {v.settings.filter((r: any) => r.section === k).map((r: any) => {
+            {found(k).map((r: any) => {
               const every = r.every_project ?? defaultOf(r);
               const rule = RULE_WORDS[r.key]?.[1];
               const shown = r.value ?? every;
@@ -502,19 +547,19 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
-        {project ? <ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /> : null}
-        {project ? <ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { setV(nv); afterSave(); }} /> : null}
-        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}`} p={project} /> : null}
-        <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
+        {project ? <div hidden={!parts.setup}><ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { setV(nv); afterSave(); }} /></div> : null}
+        {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}`} p={project} /></div> : null}
+        <section className="settings-sec" data-section="shares" id="ps-shares" hidden={!parts.shares}><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
         </section>
-        {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
-        <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
-        {project ? <ProjectPauseArchive key={`pa${project.id}`} p={project} /> : null}
-        <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
+        {project ? <div hidden={!parts.after}><ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /></div> : null}
+        <div hidden={!parts.intake}><ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} /></div>
+        {project ? <div hidden={!parts.pause}><ProjectPauseArchive key={`pa${project.id}`} p={project} /></div> : null}
+        <div hidden={!parts.allowed}><ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} /></div>
       </div>
-      <dl id="ps-file" className="facts small">
+      <dl id="ps-file" className="facts small" hidden={finding}>
         <dt>The project</dt><dd className="mono">{v.path}</dd>
         <dt>Its own settings</dt><dd>{v.file ? <>in the settings file, <span className="mono">{v.file}</span>, under <span className="mono">{`[projects."${v.path}"]`}</span></> : "nowhere yet"}</dd>
         <dt>Its tasks' copies</dt><dd>{v.worktrees ? <>in Workroom's data folder, <span className="mono">{v.worktrees}</span>, one folder per task</> : ""}</dd>

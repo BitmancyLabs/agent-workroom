@@ -48,6 +48,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
+| `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |
@@ -130,6 +131,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
+| `agent.step_limit` | the agent stopped at the most steps it takes in one turn | Workroom |
 | `agent.cut_off` | the agent's reply was cut off at its model's length limit | Workroom |
 | `agent.kept_ready` | went on in the agent program kept ready since the last turn | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |

@@ -365,7 +365,8 @@ def intake(base, others):
         before_next_minute()
         clock = until(lambda: by(tick), "the every-minute schedule's item", 75, 0.5)
         c1 = clock[0]["id"]
-        fire = [e for e in h.entries("schedule.fire") if e["actor"] == tick]
+        # The item is there a moment before the record's entry of the fire that made it.
+        fire = until(lambda: [e for e in h.entries("schedule.fire") if e["actor"] == tick], "the record's entry of the fire", 10)
         v = h.wait(c1, lambda v: v["workflow"]["waiting"] and rested(v))
         check(len(clock) == 1 and len(fire) == 1 and fire[0]["detail"]["principal"] == tick and fire[0]["detail"]["task"] == c1 and fire[0]["detail"]["due"] % 60 == 0
               and on_at - 1 < fire[0]["detail"]["due"] <= schedules_now() and v["task"]["title"] == "Minute look" and v["task"]["prompt"] == "Look at the minute."
