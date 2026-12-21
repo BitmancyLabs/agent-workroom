@@ -507,7 +507,7 @@ impl Engine {
         }
         let repo = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
         let head = worktree::head(&repo).unwrap_or_default();
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let agent = self.project_agent(&project);
         let needs = check_needs(&project);
         self.emit(
             task_id,

@@ -238,6 +238,8 @@ impl Engine {
         // The folders the person shared with the task or its project, read-only, as `agent.extra_ro` binds are.
         let shared = self.shared_binds(task_id, &agent);
         agent.extra_ro.extend(shared);
+        // The project's Python packages, when the person had them downloaded (`packages.rs`), read-only.
+        agent.extra_ro.extend(self.packages_bind(task.project_id));
         Ok(agent)
     }
 

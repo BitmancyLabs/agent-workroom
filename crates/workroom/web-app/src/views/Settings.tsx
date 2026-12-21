@@ -470,6 +470,7 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         {project ? <ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /> : null}
+        {project ? <ProjectPackages key={`packages:${project.id}`} p={project} /> : null}
         {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}`} p={project} /> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
@@ -592,6 +593,35 @@ function ProjectSetup({ p }: { p: any }) {
           onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
       </div>
       <div className="row"><span className="grow" /><button id="ps-setup-save" type="button" disabled={same} onClick={() => void save()}>Save the setup</button></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
+  );
+}
+
+// The Python packages the project's lists pin, downloaded once by Workroom so that agents and checks, which have no
+// network, install them from there (`engine/packages.rs`). Shown only for a project with such a list.
+function ProjectPackages({ p }: { p: any }) {
+  const [got, setGot] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  const [why, setWhy] = useState("");
+  useEffect(() => { void api("GET", `/api/projects/${p.id}/packages`).then(setGot).catch(() => setGot(null)); }, [p.id]);
+  if (!got || !got.lists?.length) return null;
+  const d = got.downloaded;
+  const get = async () => {
+    setWhy(""); setBusy(true);
+    try {
+      const r = await api("POST", `/api/projects/${p.id}/packages`, {});
+      setGot(r);
+      toast("Downloaded: agents and checks install them from there, from the next turn.");
+    } catch (e) { setWhy((e as Error).message); }
+    setBusy(false);
+  };
+  const size = d ? (d.bytes >= 1048576 ? `${(d.bytes / 1048576).toFixed(1)} MB` : `${Math.ceil(d.bytes / 1024)} KB`) : "";
+  return (
+    <section className="settings-sec" data-section="packages" id="ps-packages"><h3 className="text-balance">Python packages</h3>
+      <p className="dim small">{`This project lists the packages it needs (${got.lists.join(", ")}). Agents and checks have no network to download them, so Workroom can download them once, on this machine: exactly the versions the lists name, as ready-made files, checked against the lists. Nothing of the project runs. Agents and checks then install them from there.`}</p>
+      <div className="row spaced"><span className="grow small" id="ps-packages-said">{d ? `${d.count} ${d.count === 1 ? "file" : "files"}, ${size}${d.about?.python ? `, for Python ${d.about.python}` : ""}${d.about?.when ? `, ${ago(d.about.when)}` : ""}.${d.about?.left_out?.length ? ` Left out: ${d.about.left_out.join("; ")}.` : ""}` : "Not downloaded yet."}</span>
+        <button id="ps-packages-get" type="button" disabled={busy} onClick={() => void get()}>{busy ? "Downloading…" : d ? "Download again" : "Download packages"}</button></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
   );

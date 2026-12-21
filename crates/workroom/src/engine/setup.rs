@@ -232,7 +232,7 @@ impl Engine {
             live.set_up.store(true, Ordering::SeqCst);
             return;
         }
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let agent = self.project_agent(&project);
         let work = lock(&live.fence).work_copy().to_path_buf();
         self.emit(
             ctx.task_id,
@@ -309,6 +309,11 @@ impl Engine {
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
         if let Some(path) = agent.fenced_path() {
             start.env.insert("PATH".into(), path);
+        }
+        if let Some(dir) = self.packages_shown(agent) {
+            for (name, value) in super::packages::env_for(&dir, true) {
+                start.env.insert(name.into(), value);
+            }
         }
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
@@ -518,6 +523,19 @@ impl Engine {
         for gap in self.runtime_gaps(ctx) {
             note.push('\n');
             note.push_str(&gap.agent_line());
+        }
+        // The project's Python packages, downloaded by the person (`packages.rs`).
+        if let Some(dir) = self.task_agent(ctx.task_id).ok().and_then(|a| {
+            self.packages_shown(&a)
+                .map(|d| (d, super::packages::reaches_index(&a)))
+        }) {
+            let (dir, index) = dir;
+            note.push_str(&format!(
+                "\n- The Python packages this project's lists pin are downloaded in {dir}, read-only: pip and uv find \
+                 them there (PIP_FIND_LINKS, UV_FIND_LINKS){}, so the project's own install of them works in your work \
+                 copy.",
+                if index { "" } else { " without asking the package index, which the sandbox cannot reach" }
+            ));
         }
         // The setup of this turn's sandbox did not end with 0: what it installs may be missing or half there.
         let unset = lock(&self.live)
