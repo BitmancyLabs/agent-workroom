@@ -88,15 +88,15 @@ impl Engine {
         let Ok(task) = self.task(task_id) else {
             return;
         };
-        let Ok(project) = self.row("projects", task.project_id) else {
+        let Ok(project) = self.project(task.project_id) else {
             return;
         };
         // A plain folder has no remote: its history is Workroom's own, kept out of sight.
-        if project["kind"] == chats::CHATS || super::kept::is_kept(&project) {
+        if project.is_chats() || project.is_kept() {
             return;
         }
-        let dir = project["path"].as_str().unwrap_or("").to_string();
-        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        let dir = project.path.clone();
+        let base = project.base_branch.clone();
         if dir.is_empty() || base.is_empty() {
             return;
         }
@@ -301,14 +301,14 @@ impl Engine {
     /// is at rest; else its conversation says how. With `set_aside` (the commit the base is at, from the refusal's
     /// `api.clash.head`), the base takes the remote branch as it is and its own commits stay on a branch beside it.
     pub fn update_base(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"] == chats::CHATS {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(
                 400,
                 "a quick chat has no project copy to bring up to date",
             ));
         }
-        if super::kept::is_kept(&project) {
+        if project.is_kept() {
             return Err(no(
                 400,
                 "this project is a plain folder, so it follows no remote to update from",
@@ -318,8 +318,8 @@ impl Engine {
         if task_id > 0 && self.task(task_id)?.project_id != project_id {
             return Err(no(400, "that task is not in this project"));
         }
-        let dir = project["path"].as_str().unwrap_or("");
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let dir = project.path.as_str();
+        let base = project.base_branch.as_str();
         let repo = Path::new(dir);
         let up = worktree::upstream_of(repo, base).ok_or_else(|| {
             no(

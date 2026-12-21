@@ -410,11 +410,11 @@ impl Engine {
     /// Put a project in an organization (`org = "ID"` in the project's table of the settings file), or back in
     /// the built-in one. Tasks made before keep the organization they were made in.
     pub fn set_project_org(self: &Arc<Self>, project_id: i64, org: &str) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"] == chats::CHATS {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(400, "quick chats are not a project of an organization"));
         }
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.path.clone();
         let org = if org.trim().is_empty() {
             DEFAULT
         } else {

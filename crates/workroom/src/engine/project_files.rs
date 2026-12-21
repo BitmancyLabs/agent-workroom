@@ -109,12 +109,12 @@ impl Engine {
         self.memory_for(task_id)
     }
 
-    fn files_owner(&self, project_id: i64) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+    fn files_owner(&self, project_id: i64) -> R<()> {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "quick chats have no project files"));
         }
-        Ok(project)
+        Ok(())
     }
 
     /// The files of a project, by name: each a plain file of its folder with its row (a link, a folder or a file with

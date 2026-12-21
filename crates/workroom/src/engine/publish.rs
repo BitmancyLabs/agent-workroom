@@ -70,16 +70,16 @@ impl Engine {
     fn publish_plan(&self, task_id: i64) -> R<Plan> {
         self.not_for_a_chat(task_id, "push")?;
         let task = self.task(task_id)?;
-        let project = self.row("projects", task.project_id)?;
+        let project = self.project(task.project_id)?;
         // A plain folder Workroom keeps the history of has nowhere to send work to: Keep is how its work lands.
-        if kept::is_kept(&project) {
+        if project.is_kept() {
             return Err(no(
                 409,
                 "this folder's work goes in with Keep the work: there is nowhere else to send it",
             ));
         }
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        let dir = PathBuf::from(&project.path);
+        let base = project.base_branch.clone();
         let branch = task.branch.clone();
         if branch.is_empty() || !worktree::branch_exists(&dir, &branch) {
             return Err(no(

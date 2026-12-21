@@ -10,8 +10,8 @@
 
 use super::*;
 
-/// The `kind` of the project that holds the quick chats.
-pub(super) const CHATS: &str = "chats";
+pub(super) use crate::rows::CHATS;
+
 /// How much of a chat a task carried from it is given, and how much of each message.
 const MAX_CARRY: usize = 16_000;
 const MAX_CARRY_MESSAGE: usize = 3_000;
@@ -208,8 +208,8 @@ impl Engine {
     /// A task was made from a chat: the chat says where it went, and so does the record.
     pub(super) fn carried_from_chat(&self, chat_id: i64, task: &Value) {
         let project = self
-            .row("projects", task["project_id"].as_i64().unwrap_or(0))
-            .map(|p| p["name"].as_str().unwrap_or("").to_string())
+            .project(task["project_id"].as_i64().unwrap_or(0))
+            .map(|p| p.name)
             .unwrap_or_default();
         self.note(
             chat_id,
