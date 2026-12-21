@@ -24,6 +24,37 @@ struct Example {
 }
 
 const EXAMPLES: &[Example] = &[
+    // Those that suit any kind of work first, then those for changing a project's files (code, most often).
+    Example {
+        id: "draft-and-approve",
+        name: "Draft and approve",
+        about: "An agent writes a draft, then you approve it or say what to change",
+        workflow: include_str!("../../../../docs/examples/workflows/draft-and-approve.yaml"),
+        prompts: &[
+            ("prompts/draft.md", include_str!("../../../../docs/examples/workflows/prompts/draft.md")),
+        ],
+        agents: &[
+            ("writer", include_str!("../../../../docs/examples/workflows/agents/writer.md")),
+        ],
+        // Writing, not code: nothing to check before you read it.
+        takes_check: false,
+    },
+    Example {
+        id: "research-and-decide",
+        name: "Research and decide",
+        about: "An agent researches and recommends, another looks for what it missed, then you decide",
+        workflow: include_str!("../../../../docs/examples/workflows/research-and-decide.yaml"),
+        prompts: &[
+            ("prompts/research.md", include_str!("../../../../docs/examples/workflows/prompts/research.md")),
+            ("prompts/challenge.md", include_str!("../../../../docs/examples/workflows/prompts/challenge.md")),
+        ],
+        agents: &[
+            ("researcher", include_str!("../../../../docs/examples/workflows/agents/researcher.md")),
+            ("challenger", include_str!("../../../../docs/examples/workflows/agents/challenger.md")),
+        ],
+        // It changes nothing in the work: nothing for a check to run on.
+        takes_check: false,
+    },
     Example {
         id: "plan-build-review",
         name: "Plan, build and review",
@@ -83,36 +114,6 @@ const EXAMPLES: &[Example] = &[
             include_str!("../../../../docs/examples/workflows/agents/bug-reviewer.md"),
         )],
         // It has no build: nothing for a check to run on before its review.
-        takes_check: false,
-    },
-    Example {
-        id: "draft-and-approve",
-        name: "Draft and approve",
-        about: "An agent writes a draft, then you approve it or say what to change",
-        workflow: include_str!("../../../../docs/examples/workflows/draft-and-approve.yaml"),
-        prompts: &[
-            ("prompts/draft.md", include_str!("../../../../docs/examples/workflows/prompts/draft.md")),
-        ],
-        agents: &[
-            ("writer", include_str!("../../../../docs/examples/workflows/agents/writer.md")),
-        ],
-        // Writing, not code: nothing to check before you read it.
-        takes_check: false,
-    },
-    Example {
-        id: "research-and-decide",
-        name: "Research and decide",
-        about: "An agent researches and recommends, another looks for what it missed, then you decide",
-        workflow: include_str!("../../../../docs/examples/workflows/research-and-decide.yaml"),
-        prompts: &[
-            ("prompts/research.md", include_str!("../../../../docs/examples/workflows/prompts/research.md")),
-            ("prompts/challenge.md", include_str!("../../../../docs/examples/workflows/prompts/challenge.md")),
-        ],
-        agents: &[
-            ("researcher", include_str!("../../../../docs/examples/workflows/agents/researcher.md")),
-            ("challenger", include_str!("../../../../docs/examples/workflows/agents/challenger.md")),
-        ],
-        // It changes nothing in the work: nothing for a check to run on.
         takes_check: false,
     },
 ];
@@ -293,14 +294,25 @@ impl Engine {
             ));
         }
         // Which login the agents it makes run as (`account`: a kind's word for that kind's own login, or an
-        // account's id), as the person chose it: an example decides no provider. Left out, its files say Claude
-        // Code's own login, as before.
+        // account's id), as the person chose it: an example decides no provider. Left out, they run as what new work
+        // runs as when nobody chooses (`agent.default`, else the default login), never a program the example's files
+        // happen to name.
         let runs_as = match body["account"]
             .as_str()
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            None => None,
+            None => {
+                let word = {
+                    let now = self.agents();
+                    if now.default.is_empty() {
+                        now.every.id.clone()
+                    } else {
+                        now.default.clone()
+                    }
+                };
+                self.login_for_agents(org, &word).ok()
+            }
             Some(word) => Some(self.login_for_agents(org, word)?),
         };
         let mut text = renamed(e.workflow, e, id, name);
@@ -511,11 +523,11 @@ mod tests {
         assert_eq!(
             offered,
             [
+                ("draft-and-approve", "Draft and approve", false),
+                ("research-and-decide", "Research and decide", false),
                 ("plan-build-review", "Plan, build and review", true),
                 ("build-and-review", "Build and review", true),
                 ("bug-review", "Bug review", false),
-                ("draft-and-approve", "Draft and approve", false),
-                ("research-and-decide", "Research and decide", false),
             ]
         );
         // Bug review: one agent, which only reads, and its list waits for the person.

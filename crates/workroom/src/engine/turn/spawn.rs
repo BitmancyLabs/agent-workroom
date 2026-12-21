@@ -164,7 +164,10 @@ impl Engine {
         // followed, its settings are not.
         let mut system = format!(
             "{}{}",
-            with_network(AUTHOR_NOTE, &agent.reaches()),
+            with_network(
+                &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
+                &agent.reaches()
+            ),
             self.chat_note(ctx.task_id)
         );
         if ctx.read_only {

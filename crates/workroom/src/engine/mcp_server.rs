@@ -185,7 +185,7 @@ impl Engine {
                 l.push(shares::share_tool());
             }
             if let Some(p) = self.lead_project(task_id) {
-                l.extend(leads::lead_tools(p["lead_may"] != "propose"));
+                l.extend(leads::lead_tools(leads::may_make(&p)));
             }
             if self.memory_for(task_id) {
                 l.extend(memory::memory_tools());
