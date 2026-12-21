@@ -208,6 +208,7 @@ function HandOn({ id, task }: { id: number; task: any }) {
       title: action === "push" ? `Push ${p.branch} to ${p.remote}?` : `Open a draft pull request of ${p.branch} into ${p.base}?`,
       body: <span className="grid gap-2">
         <span>{`These run on this machine, in ${p.dir}, as you would type them, with your own git${action === "push" ? "" : " and gh"} sign-in and your git hooks. Nothing is merged here. ${p.remote} is ${p.url}.`}</span>
+        {p.as_person ? <span id="publish-as">{`The agent's commits go out in your name, ${p.as_person}, with the agent named in each one's message. Your branch here stays as it is.`}</span> : null}
         <span id="publish-commands" className="grid gap-1">{lines.map((l) => <code key={l} className="block whitespace-pre-wrap break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-foreground">{l}</code>)}</span>
         <span>The record keeps what ran and how it ended; the conversation says it too.</span>
       </span>,
