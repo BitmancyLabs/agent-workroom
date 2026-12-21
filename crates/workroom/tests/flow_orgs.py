@@ -131,6 +131,16 @@ def orgs(base, others):
         check(held["org"]["limits"] == {"rules.commands": "ask", "sessions.reach": "family"} and "rules.commands: ask\n" in text and "sessions.reach: family\n" in text
               and "org-note-two" in text and rules_of(pb)["commands"] == "ask" and rules_of(pa)["commands"] == "ask",
               "an organization's limit is a line of its org.md, and holds its project's own allow to ask at once, with no restart", text + json.dumps(rules_of(pb)))
+        lv = h.ok("GET", f"/api/projects/{pb}/settings")["levels"]
+        rows = {r["key"]: r for r in lv["rows"]}
+        cmd, reach, edits = rows["rules.commands"], rows["sessions.reach"], rows["rules.edits"]
+        check(lv["order"] == ["builtin", "computer", "org", "project"] and lv["org"] == {"id": "newsroom", "name": "Newsroom"}
+              and cmd["levels"]["project"] == "allow" and cmd["levels"]["org"] == "ask" and cmd["in_use"] == "ask" and cmd["from"] == "org" and cmd["held"] is True
+              and reach["levels"]["org"] == "family" and reach["project_can"] is False and reach["in_use"] == "family" and reach["from"] == "org"
+              and edits["levels"]["org"] is None and edits["held"] is False and edits["from"] in ("builtin", "computer") and edits["in_use"] == edits["levels"][edits["from"]]
+              and lv["new_work"]["in_use"] and lv["new_work"]["levels"]["org"] is None,
+              "the project's settings say each value at each level, the one in use, and that the organization held it back",
+              json.dumps({k: rows[k] for k in ("rules.commands", "sessions.reach", "rules.edits")} | {"new_work": lv["new_work"]})[:900])
         listed = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
         check(listed["newsroom"]["limits"] == {"rules.commands": "ask", "sessions.reach": "family"} and listed["default"]["limits"] == {},
               "the organizations list says each one's limits", json.dumps({k: o.get("limits") for k, o in listed.items()}))

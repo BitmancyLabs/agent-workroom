@@ -14,6 +14,8 @@ import { getRoute, replace, useRoute, type View } from "./route";
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
   agents: string[]; projects: number[]; notes: string;
+  // What it holds its projects' rules and reach to, by key (docs/agents.md, "Limits only narrow").
+  limits?: Record<string, string>;
 };
 export type Orgs = { folder: string; orgs: Org[] };
 

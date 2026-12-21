@@ -15,6 +15,8 @@ import { byId, hide, show } from "../lib/overlay";
 import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
+import { valueWords, type LevelRow } from "../lib/levels";
+import { WhereFrom } from "./Levels";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago, dateTime } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
@@ -168,7 +170,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     // The default ("none") is no name of the list.
     const listed = own === null && shown === defaultOf(r) ? "" : shown;
     const items = (listed ?? "").split(",").map((x: string) => x.trim()).filter(Boolean);
-    control = <KindsControl items={items} options={r.options} own={r.own_kind ?? "claude"} label={label} fid={fid} busy={busy} save={(list) => scope.save(list.length ? list.join(",") : null)} />;
+    control = <KindsControl items={items} options={r.options} own={r.own_kind ?? ""} label={label} fid={fid} busy={busy} save={(list) => scope.save(list.length ? list.join(",") : null)} />;
   } else if (LISTS[r.key]) {
     const [sep, hint] = LISTS[r.key];
     // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
@@ -313,7 +315,7 @@ function BrowserRows() {
 
 // ------------------------------------------------------------------ every project's settings
 
-const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set in the settings file", default: () => "default" };
+const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set on this computer, in the settings file", default: () => "Workroom's default" };
 let settingsN = 0;
 let queueSettings: any = null;
 let queueSection = "rules";
@@ -358,7 +360,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
     // agent.kinds is shown as switches, with what is installed: the server lists what it can name.
-    const row = r.key === "agent.kinds" && !wins ? { ...r, options: v.agent_choices, own_kind: v.settings.find((x: any) => x.key === "agent.kind")?.value || "claude" } : r;
+    const row = r.key === "agent.kinds" && !wins ? { ...r, options: v.agent_choices, own_kind: v.settings.find((x: any) => x.key === "agent.kind")?.value || v.settings.find((x: any) => x.key === "agent.kind")?.default || "" } : r;
     return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
   });
   const advanced = v.settings.filter((r: any) => r.by === "environment");
@@ -373,6 +375,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
       <RestartBar id="settings-restart" waiting={waiting.length} />
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
+      <p id="settings-levels-note" className="dim small">{"This computer's settings, for every project. Each value passes through the same levels: Workroom's default, then this computer (here), then a project's organization, which can only make it stricter, then the project itself. A project's settings show where each of its values comes from."}</p>
       <Unusable problem={v.problem} />
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
@@ -449,6 +452,7 @@ export function ProjectSettingsDialog() {
       <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
+        <WhereFrom lv={v.levels} />
         {project ? <ProjectInstructions key={project.id} p={project} /> : null}
         {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
         {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
@@ -458,9 +462,11 @@ export function ProjectSettingsDialog() {
               const every = r.every_project ?? defaultOf(r);
               const rule = RULE_WORDS[r.key]?.[1];
               const shown = r.value ?? every;
+              const lr: LevelRow | undefined = v.levels?.rows?.find((x: LevelRow) => x.key === r.key);
               const scope: Scope = {
                 id: `p${v.project}`, own: r.value, inherited: every,
                 from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
+                note: lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.` : null,
                 resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
                 save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),

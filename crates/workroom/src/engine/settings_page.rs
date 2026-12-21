@@ -31,7 +31,7 @@ fn at_start(key: &str) -> bool {
 
 /// A setting's words on the page, as the table has them: its section, label and help, the value it has when nothing
 /// sets it (where that is one value), the words it offers and each one's label and help.
-fn page_words(s: &Setting) -> Value {
+pub(super) fn page_words(s: &Setting) -> Value {
     let labels: serde_json::Map<String, Value> = s
         .choice_labels()
         .into_iter()
@@ -409,6 +409,8 @@ impl Engine {
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),
             "settings": rows,
+            // Where each value comes from: Workroom's default, this computer, the organization, the project.
+            "levels": self.project_levels(&project, &s),
         }))
     }
 

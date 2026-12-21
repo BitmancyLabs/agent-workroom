@@ -219,6 +219,28 @@ impl Org {
         }
     }
 
+    /// The word a setting's value (`word`) keeps in this organization: the stricter of it and the limit, for a key
+    /// the organization limits; the word itself for any other key. The page's "where each value comes from" says
+    /// it, and it is what [`Org::rules_cap`] and [`Org::reach_cap`] hold agents to.
+    pub fn held<'a>(&'a self, key: &str, word: &'a str) -> &'a str {
+        let Some(cap) = self.limit(key) else {
+            return word;
+        };
+        if key.ends_with(".reach") {
+            return stricter_reach(word, cap);
+        }
+        let rank = |w: &str| match w {
+            "allow" => 2,
+            "ask" => 1,
+            _ => 0,
+        };
+        if rank(cap) < rank(word) {
+            cap
+        } else {
+            word
+        }
+    }
+
     /// Read an `org.md`. `id` is its folder's name.
     pub fn parse(id: &str, text: &str) -> Result<Org, String> {
         let (head, notes) = agent_files::header(text, &KEYS, "an organization")?;
@@ -488,6 +510,9 @@ mod tests {
         assert_eq!(org.reach_cap("sessions.reach", "off"), "off");
         assert_eq!(org.reach_cap("messages.reach", "goal"), "goal");
         assert_eq!(org.json()["limits"]["rules.commands"], "ask");
+        assert_eq!(org.held("rules.commands", "allow"), "ask");
+        assert_eq!(org.held("rules.commands", "deny"), "deny");
+        assert_eq!(org.held("rules.edits", "allow"), "allow");
     }
 
     #[test]
