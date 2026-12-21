@@ -835,6 +835,19 @@ fn a_long_api_answer_goes_gzipped_to_a_browser_that_takes_it_and_a_short_one_as_
 }
 
 #[test]
+fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
+    assert_eq!(
+        asset("/ui-graph.js"),
+        Some(("text/javascript; charset=utf-8", UI_GRAPH_JS))
+    );
+    // ui.js asks for it beside itself, and it takes what it shares from ui.js.
+    assert!(UI_JS.contains("import(`./ui-graph.js`)"));
+    assert!(UI_GRAPH_JS.contains("from\"./ui.js\""));
+    assert!(UI_GRAPH_JS.contains("ReactFlow") || UI_GRAPH_JS.contains("react-flow"));
+    assert!(!UI_JS.contains("react-flow__renderer"));
+}
+
+#[test]
 fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
     let r = |h: &[(&str, &str)]| req("GET", h);
     let (status, more, body) = kept_reply(&r(&[]), UI_JS);

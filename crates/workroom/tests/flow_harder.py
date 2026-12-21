@@ -947,7 +947,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         c = w.ok("GET", "/api/consent")
         rows = {r["label"]: r["value"] for r in c["text"]["rules"]}
         check(rows.get("Change files") == "Goes ahead" and rows.get("Run commands") == "Refused"
-              and rows.get("Finish a task") == "Only when you press Finish", "\"Before you start\" says the person's rules", str(rows))
+              and rows.get("Put a task's work into your project") == "Only when you press Finish or Keep the work", "\"Before you start\" says the person's rules", str(rows))
         w.ok("POST", "/api/consent", {"hash": c["hash"]})
         check(w.ok("GET", "/api/state")["agent"]["rules"] == {"edits": "allow", "commands": "deny", "other_tools": "ask", "read_commands": "ask"},
               "the page is told the rules")

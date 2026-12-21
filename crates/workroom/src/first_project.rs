@@ -63,13 +63,22 @@ const KINDS: [Kind; 5] = [
 /// Above this, the size of a task's copy is worth a warning.
 const LARGE: u64 = 1 << 30;
 
-/// Every check of `dir`, the repository's first. `track` says whether Workroom would start tracking it, were it no
-/// repository yet, and why not.
-pub fn checks(dir: &Path, track: &Result<(), String>) -> Vec<Check> {
+/// Every check of `dir`, the repository's first. `keep` says whether Workroom would keep its history itself, were it
+/// a plain folder, and why not.
+pub fn checks(dir: &Path, keep: &Result<(), String>) -> Vec<Check> {
     let kinds = kinds(dir);
-    let mut out = match worktree::inspect(dir) {
-        Err(e) => untracked(dir, e, track),
-        Ok(_) => repository(dir, &kinds),
+    let mut out = if worktree::is_kept(dir) {
+        vec![check(
+            "folder",
+            Status::Pass,
+            "Workroom keeps this folder's history itself. Your newest files are saved before each task starts, and only work you keep comes back here",
+            vec![],
+        )]
+    } else {
+        match worktree::inspect(dir) {
+            Err(e) => untracked(dir, e, keep),
+            Ok(_) => repository(dir, &kinds),
+        }
     };
     out.extend(check_packages(&kinds));
     out.extend(setup_offer(dir));
@@ -136,23 +145,26 @@ fn kinds(dir: &Path) -> Vec<&'static Kind> {
 
 use crate::words::and_list as list;
 
-/// A folder that is not a repository with a commit. Adding it can start tracking it, so say what a first commit would
-/// hold: every file but build output, secrets included unless they are moved out or ignored first.
-fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> {
-    if let Err(not) = track {
-        let fix = if not.contains("already") {
-            vec![]
-        } else {
-            vec![format!(
-                "Workroom does not start tracking this folder: {not}."
-            )]
-        };
-        return vec![check("repository", Status::Fail, why, fix)];
+/// A folder that is not a repository with a commit. Adding it has Workroom keep its history in Workroom's own data
+/// folder, with nothing written here, so say what each task's copy would hold: every file but build output, secrets
+/// included unless they are moved out first. The words are for someone who has never heard of git.
+fn untracked(dir: &Path, why: String, keep: &Result<(), String>) -> Vec<Check> {
+    if let Err(not) = keep {
+        // In a git repository already: git's own reason (no commit yet, not its top folder) is the one to fix.
+        if not.contains("already") {
+            return vec![check("folder", Status::Fail, why, vec![])];
+        }
+        return vec![check(
+            "folder",
+            Status::Fail,
+            format!("this folder cannot be a project: {not}"),
+            vec![format!("Workroom does not take this folder on: {not}.")],
+        )];
     }
     let mut out = vec![check(
-        "repository",
-        Status::Warn,
-        "not tracked with git yet. Workroom makes each task's copy with git, so adding this folder starts tracking it: git init here and a first commit of the files as they are. Nothing leaves this machine",
+        "folder",
+        Status::Pass,
+        "a plain folder. Workroom keeps its history itself, in Workroom's own data folder, and puts nothing in this folder: each task works on a copy, and only work you keep comes back here. Nothing leaves this machine",
         vec![],
     )];
     let c = crate::folders::contents(dir, 200_000, std::time::Duration::from_secs(3));
@@ -170,32 +182,30 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
         } else {
             Status::Pass
         },
-        format!("{counted} go into the first commit, and each task copies them once. Build output such as node_modules/ is left out, and so is what the system and office programs leave beside your files (.DS_Store, Thumbs.db, ~$ lock files of open documents)"),
+        format!("{counted} go into each task's copy. Build output such as node_modules/ is left out, and so is what the system and office programs leave beside your files (.DS_Store, Thumbs.db, ~$ lock files of open documents)"),
         vec![],
     ));
     if !c.large.is_empty() {
         let mut fix = vec![
-            "Move them out, or list them in a .gitignore here, before you add the folder, unless the agents need them:".to_string(),
+            "Move them out of the folder before you add it, unless the agents need them:"
+                .to_string(),
         ];
         fix.extend(c.large.iter().map(|(p, n)| format!("{p} ({})", size(*n))));
         out.push(check(
             "large files",
             Status::Warn,
-            format!("these files are {} or more. Each task's copy holds them, and git keeps every version of them for good, so the folder's .git grows by their size each time one changes", size(crate::folders::BIG_FILE)),
+            format!("these files are {} or more. Each task's copy holds them, and Workroom's history of the folder keeps every version of them, so it grows by their size each time one changes", size(crate::folders::BIG_FILE)),
             fix,
         ));
     }
-    out.extend(synced(dir, true));
+    // A folder a sync program keeps in step is no risk here: the history is in Workroom's data folder, not in it.
     if !c.secrets.is_empty() {
-        let mut fix = vec![
-            "Move them out, or list them in a .gitignore here, before you add the folder:"
-                .to_string(),
-        ];
+        let mut fix = vec!["Move them out of the folder before you add it:".to_string()];
         fix.extend(c.secrets.iter().cloned());
         out.push(check(
             "secrets",
             Status::Warn,
-            "these names usually hold a password, key or token. The first commit would take them, and every task's copy would have them",
+            "these names usually hold a password, key or token. Every task's copy would have them, and so would the agent working in it",
             fix,
         ));
     }
@@ -346,7 +356,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         ),
         Err(e) => check("size", Status::Warn, e, vec![]),
     });
-    out.extend(synced(dir, false));
+    out.extend(synced(dir));
     // Workroom passes the project's instruction files to the agent as the task's copy has them: only committed ones.
     for name in crate::engine::PROJECT_NOTE_FILES {
         let committed = worktree::file_at(dir, "HEAD", name, 1 << 20);
@@ -405,15 +415,11 @@ fn synced_by(dir: &Path) -> Option<&'static str> {
         .or_else(|| after_cloud.map(|p| named(&p).unwrap_or("a cloud storage program")))
 }
 
-/// A folder a sync program keeps in step with other machines: git's own folder (.git) in it is synced too. Said before
-/// git starts tracking it (`first`), and for a repository already there.
-fn synced(dir: &Path, first: bool) -> Option<Check> {
+/// A repository a sync program keeps in step with other machines: git's own folder (.git) in it is synced too. A plain
+/// folder has no such risk: Workroom keeps its history outside it.
+fn synced(dir: &Path) -> Option<Check> {
     let by = synced_by(dir)?;
-    let words = if first {
-        format!("this folder is kept in sync by {by}. Starting to track it puts git's own folder, .git, in it, which {by} syncs too: a sync while git writes can damage it, and your other machines get it as well. Tasks work in copies outside it (in Workroom's data folder); only a first commit and each Finish write here")
-    } else {
-        format!("this repository is kept in sync by {by}, its .git folder too: a sync while git writes (a Finish here, say) can damage it. Tasks work in copies outside it, in Workroom's data folder")
-    };
+    let words = format!("this repository is kept in sync by {by}, its .git folder too: a sync while git writes (a Finish here, say) can damage it. Tasks work in copies outside it, in Workroom's data folder");
     Some(check(
         "sync",
         Status::Warn,
@@ -702,14 +708,25 @@ mod tests {
     }
 
     #[test]
-    fn a_plain_folder_is_offered_tracking_with_what_its_first_commit_would_take() {
+    fn a_plain_folder_is_kept_by_workroom_and_told_in_words_without_git() {
         let t = Temp::new("workroom-first-project", "plain");
         std::fs::write(t.join("chapter1.md"), "It was a dark night.\n").unwrap();
         std::fs::write(t.join(".env"), "KEY=1\n").unwrap();
         let checks = checks(t.path(), &Ok(()));
-        let repo = find(&checks, "repository").unwrap();
-        assert_eq!(repo.status, Status::Warn);
-        assert!(repo.words.contains("starts tracking"), "{}", repo.words);
+        let folder = find(&checks, "folder").unwrap();
+        assert_eq!(folder.status, Status::Pass);
+        assert!(
+            folder.words.contains("puts nothing in this folder"),
+            "{}",
+            folder.words
+        );
+        // Someone who has never heard of git reads these: no git word in any of them.
+        for c in &checks {
+            let all = format!("{} {}", c.words, c.fix.join(" ")).to_lowercase();
+            for word in ["git", "commit", "branch", "repository"] {
+                assert!(!all.contains(word), "{word} in {}: {all}", c.name);
+            }
+        }
         let files = find(&checks, "files").unwrap();
         assert!(files.words.starts_with("2 files"), "{}", files.words);
         assert_eq!(find(&checks, "secrets").unwrap().fix[1], ".env");
@@ -719,14 +736,14 @@ mod tests {
         assert!(!t.join(".git").exists(), "checking changes nothing");
         // Where Workroom will not start tracking, it cannot be added, and the reason is the fix.
         let refused = super::checks(t.path(), &Err("it is your home folder".into()));
-        let repo = find(&refused, "repository").unwrap();
-        assert_eq!(repo.status, Status::Fail);
-        assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
+        let folder = find(&refused, "folder").unwrap();
+        assert_eq!(folder.status, Status::Fail);
+        assert!(folder.fix[0].contains("home folder"), "{:?}", folder.fix);
         assert!(find(&refused, "files").is_none());
     }
 
     #[test]
-    fn a_synced_folder_is_named_before_git_starts_tracking_it_and_large_files_are_listed() {
+    fn a_plain_folder_in_a_synced_place_is_no_risk_and_large_files_are_listed() {
         let t = Temp::new("workroom-first-project", "synced");
         let notes = t.join("Dropbox (Personal)/notes");
         std::fs::create_dir_all(&notes).unwrap();
@@ -736,13 +753,8 @@ mod tests {
         let big = std::fs::File::create(notes.join("interview.mov")).unwrap();
         big.set_len(crate::folders::BIG_FILE).unwrap();
         let checks = checks(&notes, &Ok(()));
-        let sync = find(&checks, "sync").expect("a folder in Dropbox is named");
-        assert_eq!(sync.status, Status::Warn);
-        assert!(
-            sync.words.contains("kept in sync by Dropbox") && sync.words.contains(".git"),
-            "{}",
-            sync.words
-        );
+        // Workroom keeps the history in its own data folder, so nothing of it is synced.
+        assert!(find(&checks, "sync").is_none());
         let files = find(&checks, "files").unwrap();
         assert!(
             files.words.starts_with("2 files"),

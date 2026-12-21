@@ -87,7 +87,9 @@ pub const ACTIONS: &[Action] = &[
     a("project.add", "added a project {name}"),
     a("project.clone", "cloned {url}"),
     a("project.new_folder", "made a new folder {path}"),
+    a("project.keep", "began keeping a plain folder's history, in Workroom's own data folder: {path}"),
     a("project.track", "started tracking a folder with git"),
+    a("folder.save", "saved the person's own changes to {path} before {before}"),
     a(
         "project.base_update",
         "moved the project's {base} forward to {upstream} ({commits} commits)",
@@ -200,6 +202,7 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a("task.unkeep", "took the task's kept work back out of {path}"),
     a(
         "task.after_finish_start",
         "started the command for after Finish: {command}",

@@ -95,21 +95,21 @@ the page (and printed at the end in the terminal). With the default settings (ve
 
 > **Before you start**
 >
-> Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what that means on this machine.
+> Workroom runs AI agents for you. Each works shut in a sandbox, a closed-off space on this computer, on a copy of your project. Here is what that means on this machine.
 > You only need to read this once.
 >
 > | Agents can | Agents can't |
 > | --- | --- |
 > | Work on a copy of a project you add, never on the original | See your home folder, your keys or your other projects |
 > | Use your Claude sign-in: their work counts against your Claude plan or API account | Reach the network from a command they run |
-> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task |
+> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task or keep its work |
 > | | Push or send your work anywhere |
 > | | Change your rules, or answer a question for you |
 >
 > **Your rules.** Change files: asks you first. Run commands: asks you first. Use other tools: asks you first. Finish
 > a task: only when you press Finish. You can change these in Settings at any time; agents can't.
 >
-> **Good to know.** The sandbox shares this machine's kernel: a strong fence, not a virtual machine. Agents can read
+> **Good to know.** The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this machine's kernel, the core of its system. Agents can read
 > your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
 > tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
 > sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
@@ -203,9 +203,9 @@ Adding a project checks that it is a git repository with a commit, and says what
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
 | A `CLAUDE.md`, an `AGENTS.md` | For each: "committed: it is in the copy, and the agent is given it" when committed; a warning when it is there but not committed; nothing when absent |
-| A folder git does not track yet | That adding it starts tracking it, and how many files the first commit takes. Build output and what the system and office programs leave beside the files (`.DS_Store`, `._` files, `Thumbs.db`, `desktop.ini`, `~$` and `.~lock.` lock files of open documents, iCloud's `.icloud` stand-ins, Dropbox's own files) are left out of it and of every later commit, through the repository's own exclude file, which is never committed |
-| Files of 50 MB or more (a folder not tracked yet) | Names them with their sizes: each task's copy holds them, and git keeps every version for good. Nothing is left out by size: move them out or list them in a `.gitignore` first |
-| A folder in Dropbox, iCloud Drive, OneDrive, Google Drive or under `Library/CloudStorage` (by its path) | A warning, before git starts tracking it: git's own `.git` folder would be synced too, and a sync while git writes can damage it. Tasks work in copies in Workroom's data folder; only the first commit and each Finish write there. Adding it still works |
+| A plain folder (not a git repository) | In words without git: Workroom keeps its history itself, in its own data folder, and writes nothing into the folder; each task works on a copy, and only work you keep comes back. How many files each task's copy holds. Build output and what the system and office programs leave beside the files (`.DS_Store`, `._` files, `Thumbs.db`, `desktop.ini`, `~$` and `.~lock.` lock files of open documents, iCloud's `.icloud` stand-ins, Dropbox's own files) are left out, through the kept repository's own exclude file. Added over the API with `keep_history`; `start_tracking` still makes it a git repository of your own instead |
+| Files of 50 MB or more (a plain folder) | Names them with their sizes: each task's copy holds them, and the folder's history keeps every version. Nothing is left out by size: move them out first |
+| A git repository in Dropbox, iCloud Drive, OneDrive, Google Drive or under `Library/CloudStorage` (by its path) | A warning: its `.git` folder is synced too, and a sync while git writes can damage it. Adding it still works. A plain folder there gets no warning: its history is outside it |
 
 It does not say which programs or packages the project's work needs, or whether an agent can reach them: what an
 agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).

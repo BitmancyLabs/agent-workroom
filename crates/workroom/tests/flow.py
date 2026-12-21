@@ -35,6 +35,7 @@ from flow_orgs import orgs
 from flow_workflows import blank_endings, workflows
 from flow_stall import stall
 from flow_allow_lapse import allow_lapse
+from flow_guidance import guidance
 from flow_workflow_actions import workflow_actions
 from flow_restart_sweeps import restart_sweeps
 from flow_intake import intake
@@ -58,6 +59,7 @@ from flow_agent_switch import agent_switch
 from flow_notices import notices
 from flow_news import news
 from flow_tidy import tidy
+from flow_kept import kept
 from flow_archive import archive
 from flow_task_setup import task_setup
 from flow_check_fix import check_fix
@@ -134,9 +136,9 @@ def main():
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "model_chat", "messages", "prompt_files",
-         "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
+         "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "kept", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading", "check_fix", "check_ci",
-         "shares", "task_setup", "instructions", "leads", "memory", "project_controls", "project_files", "stall", "allow_lapse"]
+         "shares", "task_setup", "instructions", "leads", "memory", "project_controls", "project_files", "stall", "allow_lapse", "guidance"]
 # How long each part took in CI, so the slowest start first and the shares of --shard take about the same time.
 DURATIONS = json.loads((HERE / "durations.json").read_text())["flow"]
 

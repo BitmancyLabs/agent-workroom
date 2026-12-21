@@ -55,6 +55,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
   const fence: string[] = [...v.events].reverse().find((e: any) => e.kind === "note" && /^Sandbox ready/.test(e.data?.text ?? ""))?.data?.lines ?? [];
   const sees = fence.find((l) => /sees/.test(l));
   const chat = !!v.chat;
+  // A plain folder Workroom keeps the history of: no branch or base is shown, and the copy is said in plain words.
+  const kept = !!project.history;
   const pill = <TaskStatePill task={ended} base={project.base_branch} />;
   const c = v.check;
   return (
@@ -66,13 +68,14 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
         ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
         // The goal it counts toward, as it was when the task was put in it.
         !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
-        !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
+        !chat && !kept && task.branch ? ["Branch", task.branch, "mono small"] : null,
         // Where the task's work is on this machine, to open in an editor or a terminal: its git worktree. Gone once the
         // task is finished or discarded.
         !chat && task.worktree && !["merged", "discarded"].includes(task.state) ? ["Work copy",
           <span className="grid gap-1"><CopyText id="d-worktree" text={task.worktree} what="work copy's folder" className="mt-0.5" />
-            <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span></span>] : null,
-        !chat && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
+            {kept ? <span className="dim small">The task's copy of your folder.</span>
+              : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null,
+        !chat && !kept && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
         ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
         task.agent_name ? ["Started as", task.agent_name] : null,
         // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.

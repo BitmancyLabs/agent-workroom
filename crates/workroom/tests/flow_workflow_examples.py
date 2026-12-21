@@ -167,6 +167,22 @@ def workflow_examples(base, others):
               and there[0] == 200,
               "an example's agents run only as a login a task of its organization may choose, not one a project of another organization runs",
               json.dumps([set_kind, kinds[:1], here, there[0]])[:700])
+
+        # An example organization for someone new to all of it: a household, made in one step with its notes and two
+        # example workflows and their agents, each file in the record. The person's own name wins over the example's.
+        listed = h.ok("GET", "/api/workflow-examples")["orgs"]
+        home = h.ok("POST", "/api/orgs", {"example": "household", "name": "Our family"})
+        wfs = {w["id"]: w.get("name") for w in h.ok("GET", f"/api/orgs/{home['org']['id']}/workflows")["workflows"]}
+        org_dir = root / "orgs" / home["org"]["id"]
+        check({x["id"] for x in listed} == {"household", "small-business", "research"}
+              and home["org"]["name"] == "Our family" and "Never send" in home["org"]["notes"]
+              and all(w["added"] for w in home["workflows"]) and {"draft-and-approve", "research-and-decide"} <= set(wfs)
+              and (org_dir / "agents" / "writer.md").is_file() and (org_dir / "agents" / "researcher.md").is_file(),
+              "an example organization is made in one step with its notes, two example workflows and their agents, the person's name kept",
+              json.dumps([home, wfs])[:900])
+        s_bad, bad = h.call("POST", "/api/orgs", {"example": "castle", "name": "Castle"})
+        check(s_bad == 404 and not (root / "orgs" / "castle").exists(),
+              "an example organization that is not there is refused, and nothing is made", json.dumps([s_bad, bad])[:400])
     except Exception as e:
         import traceback
         check(False, "the example workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

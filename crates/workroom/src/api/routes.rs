@@ -155,7 +155,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
         ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
-        ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
+        ("POST", ["api", "tasks", id, "merge"]) => {
+            engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
+        }
+        ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
         ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),
@@ -191,9 +194,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
-        ("POST", ["api", "orgs"]) => engine.add_org(&body),
+        ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
         ("POST", ["api", "orgs", org, "remove"]) => engine.remove_org(org),
+        ("POST", ["api", "orgs", org, "initiative"]) => engine.set_initiative(org, &body),
         ("GET", ["api", "orgs", org, "agents"]) => engine.named_agents(org),
         ("POST", ["api", "orgs", org, "agents"]) => engine.add_named_agent(org, &body),
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),
@@ -391,6 +395,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui-graph.js" => Some(("text/javascript; charset=utf-8", UI_GRAPH_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),

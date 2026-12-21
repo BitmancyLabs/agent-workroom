@@ -253,5 +253,22 @@ try {
   await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => !v.orgs.some((o) => o.id === '${ORG}'))`, "the organization to go");
   await b.until(`!document.querySelector('[data-org=${ORG}]')`, "its card to go");
   ok(await b.evaluate("/Default/.test(document.querySelector('#org-switch').innerText)"), "removing the open organization goes back to the built-in one", await b.text("#org-switch"));
+
+  // Someone new to all of it starts from an example: Household fills the form in plain words, and the organization
+  // comes with example workflows and their agents, which they can change or remove.
+  await b.click("#org-new"); await b.wait("#org-start [data-start=household]", 5000);
+  await b.click("#org-start [data-start=household]");
+  ok(await b.evaluate("document.querySelector('#org-name').value === 'Household' && /Never send/.test(document.querySelector('#org-notes').value)"),
+    "choosing Household fills in its name and standing notes, which the person can change", await b.evaluate("document.querySelector('#org-notes').value"));
+  await w.shot("org-from-example.png");
+  await b.click("#org-start [data-start=none]");
+  ok(await b.evaluate("document.querySelector('#org-name').value === ''"), "choosing Nothing empties the form again");
+  await b.click("#org-start [data-start=household]");
+  await b.type("#org-name", "Our family");
+  await b.click("#org-save");
+  await b.wait("[data-org=our-family]", 10000);
+  const wfs = (await get("/api/orgs/our-family/workflows")).workflows.map((x) => x.id);
+  ok(wfs.includes("draft-and-approve") && wfs.includes("research-and-decide") && /Never send/.test((await orgOf("our-family"))?.notes ?? ""),
+    "made from the example, the organization has its notes and two example workflows to start from", JSON.stringify(wfs));
 } catch (e) { await w.done(e); }
 await w.done();

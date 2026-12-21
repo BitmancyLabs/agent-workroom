@@ -3,6 +3,7 @@ use super::*;
 mod changes;
 mod clone;
 mod commit;
+mod history;
 mod merge;
 mod remote;
 mod tracking;

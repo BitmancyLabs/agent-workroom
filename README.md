@@ -2,8 +2,10 @@
 
 Run coding agents from a page in your browser, on your own machine. It is for someone with several logins,
 subscriptions and local models: you set them up as accounts, gather named agents into organizations, give each task to
-one of them, and pick its model. Each task gets its own git worktree and sandbox; you watch the agent, answer what it
-asks, read the diff, and merge it or discard it.
+one of them, and pick its model. Each task gets its own copy of the project's folder and a sandbox; you watch the
+agent, answer what it asks, read what changed, and keep it or discard it. A project is a git repository of yours, or
+any plain folder: then Workroom keeps the folder's history in its own data folder, writes nothing into it, and never
+talks about git.
 
 The steps work goes through are yours: a workflow is a YAML file you write, or draw on the page as a graph, and
 Workroom adds no step of its own. A review by a second agent is a step you put in a workflow, if you want one. Agents

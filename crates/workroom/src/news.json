@@ -1,5 +1,37 @@
 [
   {
+    "id": "2026-12-21-agents-initiative",
+    "date": "2026-12-21",
+    "title": "Say how much agents decide on their own",
+    "body": "Setup's rules step asks whether agents finish the work and tell you, or check with you first. Your answer goes into your organization's notes, in words you can change. A task also says at the start when nothing checks the project's work.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-example-orgs",
+    "date": "2026-12-21",
+    "title": "Start an organization from an example",
+    "body": "New organization now offers Household, Small business and Research desk as starting points. Each fills in plain standing notes for its agents and comes with ready workflows for drafting and for research, all yours to change.",
+    "open": "orgs",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-keep-choices",
+    "date": "2026-12-21",
+    "title": "Choose which version to keep, and undo a keep",
+    "body": "In a folder Workroom keeps, when you and an agent both changed a file, you choose to keep yours, the agent's, or both (the agent's is saved beside yours). Changed your mind? Undo keeping on the task's page takes the agent's work back out and leaves your later changes alone.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-plain-folders",
+    "date": "2026-12-21",
+    "title": "Any folder can be a project, no git needed",
+    "body": "Add a folder of documents, plans or notes and Workroom keeps its history for you, without putting anything in the folder. Your own edits are saved before each task starts and are never overwritten when you keep an agent's work. Those projects say Keep the work and Bring in my newest files.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-instant-send",
     "date": "2026-12-21",
     "title": "Your messages show the moment you send them",

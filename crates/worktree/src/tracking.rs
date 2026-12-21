@@ -48,6 +48,15 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
     if one_line(dir, &["rev-parse", "--show-toplevel"]).is_err() {
         git(dir, &["init", "-q", "-b", "main"])?;
     }
+    leave_out_build_output(dir)?;
+    git(dir, &["add", "-A"])?;
+    commit_as_person(dir, message, true)?;
+    inspect(dir)
+}
+
+/// Put the lines of [`tracking_excludes`] in the repository's own exclude file (`info/exclude` in its git folder,
+/// which is never committed), those it does not hold yet.
+pub(crate) fn leave_out_build_output(dir: &Path) -> Result<(), String> {
     let exclude = one_line(dir, &["rev-parse", "--git-path", "info/exclude"])?;
     let exclude = dir.join(exclude);
     if let Some(parent) = exclude.parent() {
@@ -70,22 +79,17 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
         }
         std::fs::write(&exclude, text).map_err(|e| format!("{}: {e}", exclude.display()))?;
     }
-    git(dir, &["add", "-A"])?;
+    Ok(())
+}
+
+/// Commit what is staged, with the person's own name: the folder is theirs, and so are its changes.
+pub(crate) fn commit_as_person(dir: &Path, message: &str, allow_empty: bool) -> Result<(), String> {
     let (name, email) = person_identity(dir);
-    git(
-        dir,
-        &[
-            "-c",
-            &format!("user.name={name}"),
-            "-c",
-            &format!("user.email={email}"),
-            "commit",
-            "-q",
-            "--no-verify",
-            "--allow-empty",
-            "-m",
-            message,
-        ],
-    )?;
-    inspect(dir)
+    let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
+    let mut args = vec!["-c", &user, "-c", &mail, "commit", "-q", "--no-verify"];
+    if allow_empty {
+        args.push("--allow-empty");
+    }
+    args.extend(["-m", message]);
+    git(dir, &args).map(|_| ())
 }

@@ -297,6 +297,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("proposals", "wait"),
         // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
         ("projects", "kind"),
+        // a plain folder whose history Workroom keeps itself: the repository in Workroom's data folder that keeps it
+        // (`worktree::keep_history`); empty for a git repository of the person's own
+        ("projects", "history"),
         // the workflow the task is on, by its id, and the SHA-256 of its file as it was when the task was made:
         // the version the task follows, kept in workflow_versions
         ("tasks", "workflow"),

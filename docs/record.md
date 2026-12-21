@@ -31,7 +31,9 @@ prints it as it is. Another document that names an action names one of these.
 | `project.add` | added a project {name} | Workroom |
 | `project.clone` | cloned {url} | Workroom |
 | `project.new_folder` | made a new folder {path} | Workroom |
+| `project.keep` | began keeping a plain folder's history, in Workroom's own data folder: {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
+| `folder.save` | saved the person's own changes to {path} before {before} | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
@@ -85,6 +87,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
+| `task.unkeep` | took the task's kept work back out of {path} | Workroom |
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |
 | `task.setup` | ran the project's setup before the agent started: {command} | Workroom |

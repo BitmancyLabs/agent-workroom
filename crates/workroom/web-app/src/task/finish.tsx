@@ -3,11 +3,13 @@
 // the commit, the base branch and how many commits and files it brings. And the words for an item whose own workflow
 // has ended in a final step with its work not merged yet: Finish is what is left, and it is the person's.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { GitMerge } from "lucide-react";
 import { useConfirm } from "@/components/workbench/confirm";
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/app/pill";
-import { act, api } from "../lib/api";
+import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../shell/toast";
 import { doneNothingLeft, finishLeft, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
@@ -15,6 +17,15 @@ import { StatePill } from "./pills";
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
   const files = diff?.files?.length ?? 0;
+  // A plain folder Workroom keeps the history of: said without git, to someone who need not know it is there.
+  if (diff?.kept) {
+    return {
+      title: "Keep this task's work?",
+      body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
+        + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in your folder, outside the sandbox: ${diff.after_finish}` : ""),
+      yes: "Keep the work",
+    };
+  }
   const commits = typeof diff?.commits === "number" ? `${plural(diff.commits, "commit")}, ` : "";
   return {
     title: `Add this task's work to ${base}?`,
@@ -29,10 +40,52 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   };
 }
 
+type Pick = "mine" | "agent" | "both";
+const PICKS: [Pick, string][] = [["mine", "Mine"], ["agent", "The agent's"], ["both", "Both"]];
+
+// A plain folder where the person and the agent both changed files: which version of each to keep. Both, at first,
+// loses nothing: theirs stays where it is and the agent's is saved beside it.
+function useChooseVersions(): [ReactNode, (files: string[]) => Promise<Record<string, Pick> | null>] {
+  const [files, setFiles] = useState<string[] | null>(null);
+  const [picks, setPicks] = useState<Record<string, Pick>>({});
+  const done = useRef<(p: Record<string, Pick> | null) => void>(() => undefined);
+  const choose = useCallback((f: string[]) => new Promise<Record<string, Pick> | null>((r) => {
+    done.current = r; setPicks(Object.fromEntries(f.map((x) => [x, "both" as Pick]))); setFiles(f);
+  }), []);
+  const end = (p: Record<string, Pick> | null) => { setFiles(null); done.current(p); };
+  const dialog = (
+    <AlertDialog open={files !== null} onOpenChange={(open: boolean) => { if (!open && files) end(null); }}>
+      <AlertDialogContent id="choose-versions">
+        <AlertDialogHeader>
+          <AlertDialogTitle>You and the agent both changed {files?.length === 1 ? "this file" : "these files"}</AlertDialogTitle>
+          <AlertDialogDescription>Choose which version to keep. Both keeps yours where it is and saves the agent's beside it.</AlertDialogDescription>
+        </AlertDialogHeader>
+        {files?.map((f) => (
+          <div key={f} className="flex flex-wrap items-center justify-between gap-2" data-file={f}>
+            <span className="min-w-0 truncate font-medium">{f}</span>
+            <div role="group" aria-label={`Which version of ${f} to keep`} className="flex gap-1">
+              {PICKS.map(([k, label]) => (
+                <Button key={k} size="sm" variant={picks[f] === k ? "default" : "outline"} data-pick={k} aria-pressed={picks[f] === k}
+                  onClick={() => setPicks((p) => ({ ...p, [f]: k }))}>{label}</Button>
+              ))}
+            </div>
+          </div>
+        ))}
+        <AlertDialogFooter>
+          <Button variant="outline" onClick={() => end(null)}>Not yet</Button>
+          <Button onClick={() => end(picks)}>Keep the work</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+  return [dialog, choose];
+}
+
 // The Finish of one task: `[dialog, finish]`; render the dialog, call `finish(id, base, head?)`. `head` is the commit
 // the person read; without it the diff's own head is merged, as the confirm names it. True when merged.
 export function useFinish(): [ReactNode, (id: number, base: string, head?: string | null) => Promise<boolean>] {
   const [dialog, confirm] = useConfirm();
+  const [chooser, choose] = useChooseVersions();
   const finish = useCallback(async (id: number, base: string, head?: string | null) => {
     let diff: any;
     try { diff = await api("GET", `/api/tasks/${id}/diff`); } catch (e) { toast((e as Error).message, true); return false; }
@@ -40,9 +93,21 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     const at = head || diff?.head;
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
-    return !!(await act(() => api("POST", `/api/tasks/${id}/merge`, { head: at }), `Added to ${base}.`));
-  }, [confirm]);
-  return [dialog, finish];
+    const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
+    const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices });
+    // Both changed some files of a plain folder: the answer names them, and the person chooses before anything changes.
+    const asked: { files?: string[] } = {};
+    const merged = await act(() => merge().catch((e: ApiError) => {
+      asked.files = e.api?.both_changed as string[] | undefined;
+      if (asked.files) return null;
+      throw e;
+    }), null);
+    if (merged) toast(ok);
+    if (merged || !asked.files) return !!merged;
+    const picks = await choose(asked.files);
+    return !!picks && !!(await act(() => merge(picks), ok));
+  }, [confirm, choose]);
+  return [<>{dialog}{chooser}</>, finish];
 }
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.

@@ -28,10 +28,10 @@ def adding(h, base, home, repo):
     (plain / "node_modules").mkdir()
     (plain / "node_modules" / "big.js").write_text("x\n")
     seen = h.ok("POST", "/api/projects/check", {"path": str(plain)})
-    check(seen["ok"] and seen["track"] and seen["checks"][0]["status"] == "warn" and not (plain / ".git").exists(),
-          "a folder git does not track passes the check, offered tracking, and checking changes nothing", seen)
+    check(seen["ok"] and seen["track"] and seen["keep"] and seen["checks"][0]["name"] == "folder" and not (plain / ".git").exists(),
+          "a folder git does not track passes the check, offered keeping (or tracking), and checking changes nothing", seen)
     status, d = h.call("POST", "/api/projects", {"path": str(plain)})
-    check(status == 400 and not (plain / ".git").exists(), "without start_tracking, such a folder is refused and left alone", d)
+    check(status == 400 and not (plain / ".git").exists(), "without keep_history or start_tracking, such a folder is refused and left alone", d)
     p = h.ok("POST", "/api/projects", {"path": str(plain), "start_tracking": True})
     tracked = git(plain, "ls-files").split()
     check(p["base_branch"] == "main" and tracked == ["notes.md"], "with start_tracking it is tracked, its build output left out, and added", tracked)
@@ -52,10 +52,10 @@ def adding(h, base, home, repo):
     else:
         print("  (this machine has no cargo packages: the offer is not looked for)")
     seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
-    check(not seen["ok"] and not seen["track"], "Workroom's own data folder is never offered tracking", seen)
+    check(not seen["ok"] and not seen["track"] and not seen["keep"], "Workroom's own data folder is never offered keeping or tracking", seen)
     # A typed path is read as the folder pickers read one: from the home folder too.
     seen = h.ok("POST", "/api/projects/check", {"path": "~"})
-    check(seen["path"] == str(pathlib.Path.home().resolve()) and not seen["track"],
+    check(seen["path"] == str(pathlib.Path.home().resolve()) and not seen["track"] and not seen["keep"],
           "a project's folder can be typed from the home folder (~), as the folder list takes it; the home folder itself is not offered tracking", seen)
     status, d = h.call("POST", "/api/projects/check", {"path": "relative/folder"})
     check(status == 400, "a relative path is not a project's folder", d)
@@ -63,9 +63,12 @@ def adding(h, base, home, repo):
     check(status == 400 and "own data" in d.get("error", "") and not (home / ".git").exists(), "nor tracked when asked", d)
     status, d = h.call("POST", "/api/projects", {"path": str(base), "start_tracking": True})
     check(status == 400 and not (base / ".git").exists(), "nor is a folder that holds Workroom's data", d)
+    status, d = h.call("POST", "/api/projects", {"path": str(home), "keep_history": True})
+    check(status == 400 and "own data" in d.get("error", ""), "nor is Workroom's own data folder kept when asked", d)
 
     made = h.ok("POST", "/api/projects/new-folder", {"parent": str(base), "name": "field notes"})
-    check((pathlib.Path(made["path"]) / ".git").is_dir() and made["branch"] == "main", "a new folder is made and tracked from the start", made)
+    check(pathlib.Path(made["path"]).is_dir() and not (pathlib.Path(made["path"]) / ".git").exists(),
+          "a new folder is made, plain: added, Workroom keeps its history itself", made)
     for bad in ["../out", ".hidden", "a/b", ""]:
         status, d = h.call("POST", "/api/projects/new-folder", {"parent": str(base), "name": bad})
         check(status == 400, f"a new folder named {bad!r} is refused", d)

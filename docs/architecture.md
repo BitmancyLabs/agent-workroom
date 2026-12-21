@@ -7,7 +7,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
 
 0. Once, before any agent starts: `workroom doctor` has found what the sandbox needs on this machine, and you have
    accepted "Before you start", which says what an agent can reach. Both are in [first-run.md](first-run.md).
-1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
+1. You describe a task for one of your projects: a git repository of yours, or a plain folder whose history Workroom
+   keeps itself (below). It gets a branch and a git worktree.
    The worktree starts from the base branch as your repository has it, which may be older than its remote. So once
    the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
    follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
@@ -126,8 +127,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; what it builds there is not kept. The conversation and the record (`check.tried`)
-   say each run. What a failed check sends the agent is short: the tests named, the errors, the last 30 lines; and the
+   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
+   (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
+   named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
@@ -148,6 +151,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent can drive a page itself; its browser reaches no more of the network than the agent does. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
    on its work again when it changed since the conversation was last told it (`sessions.told_work`), so an agent
    whose conversation began before the project had a check, or before `run_check`, learns of them.
+   Besides where it runs, every author agent of a project is told what to do before it judges the work
+   (`engine/guidance.rs`): find out why a thing is there (what uses it, its history in a git project, signs it is kept
+   on purpose) before calling it unused, and name every difference before calling two things the same. It hears the
+   project's last finished tasks by title, and that what it could not test goes in its reply's first lines. How much an
+   agent does on its own before asking is never Workroom's to say: its notes take no stance. The person says it in their
+   standing notes, a named agent's "Decides alone / Asks you about / Never", or a workflow's step; setup's rules step
+   asks it once in plain words (`POST /api/orgs/ID/initiative`) and writes the answer as one paragraph of the
+   organization's notes, which they change on the Organization page like any other. A git project with no check tells
+   you once, when its first task starts, that nothing checks its work; a plain folder never does.
+   An agent is told of Workroom's own tools (`run_check`, the memory's, the project files') only when it has them: an
+   ACP agent that takes no remote tools is not given Workroom's server, so its first prompt does not name them.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
@@ -224,7 +238,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents) |
-| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
