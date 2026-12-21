@@ -314,7 +314,7 @@ export function Overview({ el }: { el: HTMLElement }) {
       </div>
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
         <h2 className="text-balance">Your agents work, you decide</h2>
-        <p className="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
+        <p className="dim">Add a project, make a task in it, and start the agent. Each task works on a copy of the project of its own, so nothing in your folder changes until you keep the work. The agent runs in a sandbox: it sees only that copy, and reaches the network only where the Sandbox page says.</p>
         <div className="tiles">
           <div className="tile"><b>Agents work behind a wall</b><span className="dim">Each task runs in a sandbox on a copy of your project. Its only network is a proxy you control.</span></div>
           <div className="tile"><b>You decide</b><span className="dim">Permission asks, questions and finishing come to you. Your rules say what passes without asking.</span></div>
