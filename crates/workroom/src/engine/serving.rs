@@ -8,14 +8,14 @@
 //! again, and none ran beside another. Nothing said so, to the agent that started them or to the person watching.
 //!
 //! - **Asked of the server**: llama.cpp's `GET /props` says how many requests it answers at once (`total_slots`) and
-//!   the room each gets (`n_ctx`, [`usage::share_of`]). Kept a while ([`KEPT`]); another kind of server says
+//!   the room each gets (`n_ctx`, [`model_server::share_of`]). Kept a while ([`KEPT`]); another kind of server says
 //!   nothing, and nothing is said.
 //! - **The agent is told** the fact, beside where it runs ([`agent_note`]): that helpers it starts, and other tasks'
 //!   agents on the same server, take turns with it. What it does with that is its own judgment and the person's
 //!   notes: Workroom does not forbid helpers.
 //! - **The person is told**, once a task, when its turn starts while other tasks' turns already use all the
 //!   server answers at once ([`busy_words`]): the task will be slower than usual, and why.
-//! - **Accounts** shows it on the server's row (`usage::server_answers`'s `at_once` and `room`).
+//! - **Accounts** shows it on the server's row (`model_server::server_answers`'s `at_once` and `room`).
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -56,9 +56,9 @@ pub(in crate::engine) fn serving(server: &ModelServer) -> Option<Serving> {
             return *seen;
         }
     }
-    let seen = usage::server_props(server)
+    let seen = model_server::server_props(server)
         .as_ref()
-        .and_then(usage::share_of)
+        .and_then(model_server::share_of)
         .map(|(at_once, room)| Serving { at_once, room });
     lock(&KNOWN).insert(key(server), (Instant::now(), seen));
     seen

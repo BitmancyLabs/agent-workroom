@@ -98,8 +98,10 @@ export function againAgents(org?: string) {
 
 // ------------------------------------------------------------------ this machine's settings
 
+/** Read again soon while a program is asked how much of its plan is used: what is shown meanwhile is its last answer. */
 export const useAccounts = (eager: Eager = {}) =>
-  useQuery<Accounts>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts"), ...eager });
+  useQuery<Accounts>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts"),
+    refetchInterval: (q) => (q.state.data?.accounts.some((a) => a.usage.asking) ? 3000 : false), ...eager });
 
 /** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
  *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. */

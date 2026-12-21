@@ -5,13 +5,13 @@ import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { useOrgs } from "@/lib/org";
 import { checkAgain, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
-import { modelNotListed, readiness, roomTooSmall, servingWords, runNewWorkAs, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
+import { readiness, runNewWorkAs, wayOf, type Account, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { AccountDialog, KEYS, KeyDialog, RemoveDialog, WAY, type AccountUser } from "./account-dialog";
+import { Reported } from "./account-reported";
 import { ConsentNote } from "@/components/app/consent";
-import { resetWords } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
@@ -78,7 +78,7 @@ export default function AccountsPage() {
       <ListCard id="account-list" title="Your accounts" count={q.data ? shown.length : undefined}
         actions={q.data ? (
           <Button id="account-check" variant="outline" className="wb-press h-9 rounded-full" disabled={checking}
-            title="Ask every program and server again now: what is shown is what each said up to a minute ago"
+            title="Ask every program and server again now: what is shown is what each said a few minutes ago at most, or says when it is from"
             onClick={() => void again()}>
             <RotateCw className={cn(checking && "motion-safe:animate-spin")} />{checking ? "Checking…" : "Check again"}
           </Button>
@@ -323,51 +323,6 @@ function Detail({ a, way, shared }: { a: Account; way: Way; shared?: Shared }) {
 function StateBadge({ a }: { a: Account }) {
   const r = readiness(a);
   return <Pill tone={r.tone} icon={r.icon} title={r.why || undefined}>{r.words}</Pill>;
-}
-
-/** What the account says of its own use: a plan's quotas, a sign-in's expiry, or why nothing is known. */
-function Reported({ a, way }: { a: Account; way: Way }) {
-  const u = a.usage;
-  let body: React.ReactNode;
-  if (u.quotas?.length) {
-    body = (
-      <ul className="space-y-1.5">
-        {u.quotas.slice(0, 3).map((qt, i) => <QuotaLine key={i} q={qt} />)}
-      </ul>
-    );
-  } else if (way === "key" && a.key?.set && !a.key.usable && a.key.why) {
-    body = <span className="text-destructive">{a.key.why}</span>;
-  } else if (way === "key") {
-    body = <span title={u.why}>Not asked: what is left of a key is on the provider’s own page. What its turns used is under Usage.</span>;
-  } else if (way === "server") {
-    body = u.server_answers && u.ok && u.model_listed === false ? <span className="acc-model-missing text-wb-s-amber">{modelNotListed(a.model, u.models)}</span>
-      : u.server_answers && roomTooSmall(a.context_tokens, u) ? <span className="acc-room-small text-wb-s-amber">{roomTooSmall(a.context_tokens, u)}</span>
-      : u.server_answers && servingWords(u) ? <span className="acc-serving">{servingWords(u)}</span>
-      : u.server_answers ? <>Asked <span className="font-mono">/v1/models</span>: it answered {u.status}.</> : <span className="line-clamp-2" title={u.why}>{u.why}</span>;
-  } else if (u.known && way === "signin") {
-    body = <>{a.sign_in_method ? <>Signed in with {a.sign_in_method}. </> : null}{a.expires ? <>Until {new Date(a.expires).toLocaleDateString()}. </> : null}It does not say how much of its plan is used.</>;
-  } else {
-    body = <span className="line-clamp-2" title={u.why}>{u.why ?? "Nothing reported."}</span>;
-  }
-  return <div className="min-w-0 text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[62rem]/main:hidden">Reports: </span>{body}</div>;
-}
-
-function QuotaLine({ q }: { q: Quota }) {
-  const pct = q.used_percent ?? (q.used !== undefined && q.limit ? (q.used / q.limit) * 100
-    : q.remaining_fraction !== undefined ? (1 - q.remaining_fraction) * 100 : undefined);
-  const words = q.used !== undefined && q.limit !== undefined ? `${whole(q.used)} of ${whole(q.limit)}`
-    : pct !== undefined ? `${Math.round(pct)}% used` : q.remaining !== undefined ? `${whole(q.remaining)} left` : "";
-  return (
-    <li>
-      <div className="flex justify-between gap-2"><span className="truncate">{q.name ?? "Quota"}</span><span className="wb-num shrink-0 text-foreground">{words}</span></div>
-      {pct !== undefined && (
-        <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-          <div className={cn("h-full rounded-full", pct >= 100 ? "bg-wb-s-red" : pct >= 80 ? "bg-wb-s-amber" : "bg-primary")} style={{ width: `${Math.min(100, pct)}%` }} />
-        </div>
-      )}
-      {q.resets !== undefined && <div className="mt-0.5">Starts again {resetWords(q.resets)}</div>}
-    </li>
-  );
 }
 
 function UsedBy({ users }: { users: NamedAgent[] }) {
