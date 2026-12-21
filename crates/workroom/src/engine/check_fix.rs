@@ -298,6 +298,8 @@ pub(super) fn playwright_browsers() -> Option<PathBuf> {
         .into_iter()
         .flatten()
         .find(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir()))
+        // As a sandbox binds it: whole, with no `.`, `..` or `/` at its end, which it refuses.
+        .and_then(|p| std::fs::canonicalize(p).ok())
 }
 
 /// The newest Chromium Playwright put in `browsers` (`chromium-N/chrome-linux*/chrome`), by its whole path.
@@ -351,7 +353,8 @@ pub(super) fn chromium_on_path(home: &Path, chrome: &Path) -> Option<PathBuf> {
 /// What a sandbox is given for a project whose check uses a browser (`check_needs` browsers): this machine's
 /// Playwright browsers and the fonts they draw with, read-only, the folder in `PLAYWRIGHT_BROWSERS_PATH`, and a folder
 /// of links to its newest Chromium for the front of the `PATH`. The check's sandbox gets it, and so does the agent's,
-/// so the agent can drive a page itself; neither gets a network for it.
+/// so the agent can drive a page itself; neither gets more network for it than it had (the check has none; the
+/// agent's browser reaches what its network list lets the agent reach).
 #[derive(Default)]
 pub(super) struct BrowserParts {
     pub binds: Vec<(String, String)>,

@@ -61,6 +61,8 @@ pub(super) struct AcpTurn {
     /// (`sessions.told_work`).
     work_note: Option<String>,
     told: Option<String>,
+    /// The agent is told the project's note on its work at all (every kind but Model only, which has no tools).
+    tells_work: bool,
     /// The agent takes images in a prompt.
     images: bool,
     /// Requests that set the task's choices, still to be sent before the prompt, and how many were sent.
@@ -76,6 +78,7 @@ pub(super) struct AcpTurn {
 /// Where an ACP agent's conversation stands after a turn whose program is kept ready (`warm.rs`): what the next turn
 /// in it goes on from, in place of `initialize` and `session/load`.
 pub(super) struct AcpKept {
+    tells_work: bool,
     session: String,
     cwd: String,
     images: bool,
@@ -87,6 +90,7 @@ impl AcpTurn {
     /// What a kept program's next turn goes on from.
     pub(super) fn kept(&self) -> AcpKept {
         AcpKept {
+            tells_work: self.tells_work,
             session: self.session.clone(),
             cwd: self.cwd.clone(),
             images: self.images,
@@ -307,6 +311,7 @@ impl Engine {
         if let Some(text) = self.shares_note(ctx) {
             preamble.push_str(&text);
         }
+        end.acp.tells_work = true;
         end.acp.work_note = self.work_note_for(ctx);
         if let Some(text) = &end.acp.work_note {
             preamble.push_str(text);
@@ -831,7 +836,12 @@ impl Engine {
         // The note and the project's instructions go ahead of a conversation's first prompt only; the project's note
         // on its work again when it changed since the conversation was last told it.
         end.acp.preamble.clear();
-        end.acp.work_note = self.work_note_for(ctx);
+        end.acp.tells_work = kept.tells_work;
+        end.acp.work_note = if kept.tells_work {
+            self.work_note_for(ctx)
+        } else {
+            None
+        };
         self.work_note_again(ctx, end);
         end.acp.choices.clear();
         end.acp.sent_choices = 0;

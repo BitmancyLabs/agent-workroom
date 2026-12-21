@@ -833,8 +833,9 @@ impl Engine {
         if scoped {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
-                tasks_max: 512,
+                // A browser runs many processes and threads: the agent's sandbox then gets what a check with one gets.
+                memory_max: if browsers { "8G" } else { "4G" }.to_string(),
+                tasks_max: if browsers { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
         }
@@ -929,7 +930,8 @@ impl Engine {
         match (&shown_browsers.browsers, &shown_browsers.path_front) {
             (Some(b), front) => lines.push(format!(
                 "browsers: this machine's Playwright browsers, read-only at {b} (PLAYWRIGHT_BROWSERS_PATH){}, and \
-                 /etc/fonts, since the project's check uses a browser; no network for them",
+                 /etc/fonts, since the project's check uses a browser; they reach no more of the network than the agent \
+                 does",
                 front.as_ref().map_or(String::new(), |f| format!(", with its Chromium first on the PATH ({f})"))
             )),
             (None, _) if browsers => lines.push(

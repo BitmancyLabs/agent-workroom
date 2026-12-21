@@ -634,6 +634,25 @@ def acp_flow(base, others):
               "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
+    def warm_note():
+        """a conversation kept open between turns (agent.warm_minutes) is told the project's note again when it changed"""
+        w = Workroom(base / "h-acp-warm", {**env, "WORKROOM_CONFIG": str(base / "acp-warm-settings" / "config.toml"),
+                                           "WORKROOM_TEST_MINUTE_SECS": "20"}).start(); others.append(w)
+        w.ok("POST", "/api/settings", {"key": "agent.warm_minutes", "value": "1"})
+        pw = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-warm"))})["id"]
+        w.ok("POST", f"/api/projects/{pw}/check-command", {"command": "sh first-check.sh", "when": "asked"})
+        t = w.new_task(pw, "preamble", title="Warm note", start=True)
+        w.wait(t, idle)
+        w.ok("POST", f"/api/projects/{pw}/check-command", {"command": "sh second-check.sh", "when": "asked"})
+        w.prompt(t, "pid\npreamble")
+        said = "\n".join(says(w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2))).splitlines()
+        run = next((x for x in said if x.startswith("process ")), "")
+        told = [x for x in said if x.startswith("preamble: ")]
+        check("prompt 2 of this run" in run and len(told) == 2 and "`sh first-check.sh`" in told[0]
+              and "changed since this conversation began" in told[1] and "`sh second-check.sh`" in told[1],
+              "a program kept between turns is told the project's note again when the person changed its check", f"{run} | {told[-1][-300:]}")
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note):
         part(fn)
     h.kill(signal.SIGTERM)

@@ -144,8 +144,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run
    4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
    agent's own sandbox gets them as well (`check_fix::BrowserParts`: the folder in `PLAYWRIGHT_BROWSERS_PATH`, links
-   to its newest Chromium first on the `PATH`, `/etc/fonts`), so the agent can drive a page itself; it gets no
-   network for them. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
+   to its newest Chromium first on the `PATH`, `/etc/fonts`) and a check's limits (4096 processes, 8 GiB), so the
+   agent can drive a page itself; its browser reaches no more of the network than the agent does. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
    on its work again when it changed since the conversation was last told it (`sessions.told_work`), so an agent
    whose conversation began before the project had a check, or before `run_check`, learns of them.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
