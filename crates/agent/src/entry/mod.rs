@@ -878,8 +878,8 @@ pub fn agent_from_lookup(
     };
     if kind == AgentKind::Model && var(MODEL_SERVER_VAR).is_none() {
         return Err(format!(
-            "{} asks a model server of your own: add an account with kind = \"model\", base_url and model, and \
-             name that account in agent.kinds",
+            "{} asks a model server of your own or a provider you have a key for: add an account with kind = \
+             \"model\" and base_url and model, or api and model, and name that account in agent.kinds",
             kind.name()
         ));
     }
@@ -929,8 +929,9 @@ pub const HERMES_INSTALL_PROBLEM: &str = "Hermes Agent's install cannot be used:
 /// The same for Pi's install (`pi::find`): the launcher, the pi-acp adapter or the runtime that runs them.
 pub const PI_INSTALL_PROBLEM: &str = "Pi's install cannot be used: ";
 
-/// Set, by the settings, for an agent that runs as a local-model account: Hermes Agent runs only as one
-/// ([`AgentKind::needs_model_server`]). Never read from the environment of the program itself.
+/// Set, by the settings, for an agent that runs as a local-model account, or as a Model only account with a key:
+/// Hermes Agent, Pi and Model only run only as one ([`AgentKind::needs_model_server`]). Never read from the
+/// environment of the program itself.
 pub const MODEL_SERVER_VAR: &str = "WORKROOM_AGENT_MODEL_SERVER";
 
 #[cfg(test)]

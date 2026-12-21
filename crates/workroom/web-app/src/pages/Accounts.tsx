@@ -313,7 +313,7 @@ function Detail({ a, way, shared }: { a: Account; way: Way; shared?: Shared }) {
   const bits: string[] = [];
   if (way === "signin" && a.login_dir) bits.push(a.login_dir);
   if (way === "server" && a.base_url && !shared?.server) bits.push(a.base_url);
-  if (way === "key") bits.push(a.api === "anthropic" ? "Claude API" : (a.base_url ?? ""));
+  if (way === "key") bits.push(a.api_name ?? a.base_url ?? "");
   if (a.model && !shared?.model) bits.push(a.model);
   if (a.context_tokens && !shared?.model) bits.push(`${whole(a.context_tokens)}-token context`);
   if (!bits.length) return null;

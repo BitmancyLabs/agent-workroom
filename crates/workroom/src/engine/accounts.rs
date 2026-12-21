@@ -364,6 +364,7 @@ impl Engine {
                             "base_url": row.server.as_ref().map(|s| s.base_url()),
                             "model": row.server.as_ref().map(|s| s.model.clone()).filter(|m| !m.is_empty()),
                             "api": row.server.as_ref().and_then(|s| s.key.as_ref()).and_then(|k| k.api),
+                            "api_name": row.server.as_ref().and_then(|s| s.api()).map(|a| a.short),
                             "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
                             // How many tokens the model takes, when a local-model account says so.
                             "context_tokens": row.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
@@ -419,6 +420,11 @@ impl Engine {
             // What each kind is: the ways an account of it reaches its model, whether a second login of it has a
             // folder of its own (and the variable that names it), and the rest of `agents_page::kind_facts`.
             "kinds": kinds_facts(),
+            // The providers a key account can name (`api`): the program that speaks each, and where a key is made.
+            "apis": agent::server::APIS.iter().map(|a| json!({
+                "word": a.word, "name": a.name, "short": a.short, "host": a.host, "kind": a.kind.word(),
+                "keys_page": a.keys_page,
+            })).collect::<Vec<_>>(),
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),
         }))
