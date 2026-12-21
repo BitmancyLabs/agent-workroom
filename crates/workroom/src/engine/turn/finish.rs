@@ -297,7 +297,7 @@ impl Engine {
                 }
                 match done.map(|c| c.commit) {
                     Ok(Some(sha)) => {
-                        self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
+                        self.emit(task_id, sid, "note", json!({"text": if self.is_chat(task_id) { format!("Kept the chat's files: {}.", &sha[..sha.len().min(10)]) } else if self.task_is_kept(task_id) { "Saved this turn's work in the task's copy of your folder.".to_string() } else { format!("Committed on the task's branch: {}.", &sha[..sha.len().min(10)]) }}));
                         self.note(
                             task_id,
                             "workroom",
@@ -684,7 +684,7 @@ impl Engine {
             task_id,
             sid,
             "note",
-            json!({"text": format!("Not committed, as build output: {list}. The files stay in the task's worktree. Add them to the project's .gitignore to make this the project's own rule.")}),
+            json!({"text": if self.task_is_kept(task_id) { format!("Not saved with the work, as files a program made: {list}. They stay in the task's copy of your folder.") } else { format!("Not committed, as build output: {list}. The files stay in the task's worktree. Add them to the project's .gitignore to make this the project's own rule.") }}),
         );
         self.note(
             task_id,
