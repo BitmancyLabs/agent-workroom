@@ -128,6 +128,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_from_person(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "runs-as"]) => engine.set_runs_as(id_of(id)?, &body),
+        ("GET", ["api", "tasks", id, "levels"]) => engine.task_levels(id_of(id)?),
         ("GET", ["api", "tasks", id, "files"]) => {
             engine.task_files(id_of(id)?, req.query.get("q").map_or("", |q| q.as_str()))
         }

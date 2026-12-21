@@ -37,6 +37,7 @@ import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MemoryCard } from "./ProjectMemory";
 import { heldOf, setProjectHeld } from "./ProjectControls";
 import { ProjectFiles } from "./ProjectFiles";
+import { ProjectSettingsTab } from "./ProjectSettingsTab";
 
 type Task = any;
 // The groups a project's tasks are shown in, in the order they are read: what waits on the person first, what is
@@ -257,7 +258,7 @@ export default function ProjectPage() {
   const st = useAppState();
   const route = useRoute();
   const id = Number(route.path[0] ?? 0);
-  const tab = route.path[1] === "files" ? "files" : "tasks";
+  const tab = route.path[1] === "files" ? "files" : route.path[1] === "settings" ? "settings" : "tasks";
   const p = st?.projects?.find((x: any) => x.id === id && !isChatProject(st, x.id));
   const tasks: Task[] = useMemo(() => (st?.tasks ?? []).filter((t: Task) => t.project_id === id), [st, id]);
   const [describing, setDescribing] = useState(false);
@@ -291,21 +292,22 @@ export default function ProjectPage() {
           </span>
         </span>}
         actions={<>
-          <Button id="pp-settings" variant="outline" className="wb-press rounded-full" onClick={() => void openProjectSettings(p.id)}><Settings2 />Settings</Button>
+          <Button id="pp-settings" variant="outline" className="wb-press rounded-full" onClick={() => void openProjectSettings(p.id)}><Settings2 />Project settings</Button>
           {!held ? <Button id="pp-new" className="wb-glow wb-press rounded-full" onClick={() => newTask(p.id)}><Plus />New task</Button> : null}
         </>}>
         <div className="grid min-w-0 gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_19rem]">
           <div className="flex min-w-0 flex-col gap-5">
             {held ? <HeldBanner p={p} held={held} /> : <SayBox key={`${p.id}:${leadOn}`} p={p} st={st} lead={lead} />}
-            {/* Tasks and Files side by side, as a Claude project's Threads and Context tabs are: #project/ID/files opens Files. */}
+            {/* Tasks, Files and Settings side by side, as a Claude project's Threads and Context tabs are: #project/ID/files
+                opens Files, #project/ID/settings every part of its settings. */}
             <div role="tablist" aria-label="The project's tasks or files" className="flex gap-1 self-start rounded-full border bg-card p-1">
-              {([["tasks", "Tasks"], ["files", "Files"]] as const).map(([k, words]) => (
-                <button key={k} type="button" role="tab" id={`pp-tab-${k}`} aria-selected={tab === k} aria-controls={k === "tasks" ? "pp-threads" : "pp-files"}
+              {([["tasks", "Tasks"], ["files", "Files"], ["settings", "Settings"]] as const).map(([k, words]) => (
+                <button key={k} type="button" role="tab" id={`pp-tab-${k}`} aria-selected={tab === k} aria-controls={k === "tasks" ? "pp-threads" : k === "files" ? "pp-files" : "pp-settings-tab"}
                   className={cn("wb-press rounded-full px-4 py-1.5 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", tab === k ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}
-                  onClick={() => go(place("project", k === "files" ? [String(p.id), "files"] : [String(p.id)]))}>{words}</button>
+                  onClick={() => go(place("project", k === "tasks" ? [String(p.id)] : [String(p.id), k]))}>{words}</button>
               ))}
             </div>
-            {tab === "files" ? <ProjectFiles projectId={p.id} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
+            {tab === "files" ? <ProjectFiles projectId={p.id} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
           </div>
           <aside className="flex min-w-0 flex-col gap-4" aria-label="What every task of this project starts with">
             <Side id="pp-coordinator" icon={Bot} title="Coordinator" edit={() => void openProjectSettings(p.id, "coordinator")} editWords={leadOn ? "Change" : "Turn on"}>

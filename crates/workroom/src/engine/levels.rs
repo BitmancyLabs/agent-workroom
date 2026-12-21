@@ -7,6 +7,7 @@
 //! its word counts only when it is stricter than the value that would win without it. A task then runs with what
 //! its project has here; its own choices (agent, model, mode) are on its page.
 
+use super::settings_page::unusable;
 use super::*;
 use crate::settings::{self, Settings, PROJECT_KEYS};
 use serde_json::{json, Value};
@@ -76,6 +77,8 @@ impl Engine {
                     "from": if held { "org" } else { from },
                     "held": held,
                     "project_can": one.project,
+                    // A list a project sets takes the place of this computer's list; it does not add to it.
+                    "list": matches!(one.shape, settings::Shape::List(_)),
                     "org_can": crate::orgs::LIMIT_KEYS.contains(&key),
                 })
             })
@@ -129,6 +132,77 @@ impl Engine {
             "in_use": in_use,
             "from": from,
         })
+    }
+}
+
+impl Engine {
+    /// Why a task works as it does: each of its choices and rules with the value in use and the level it comes from.
+    /// The task's own choices (its agent, model, thinking and mode) are the nearest level; its rules and network come
+    /// from its project's levels, held to the organization the task was made in. `GET /api/tasks/N/levels`.
+    pub fn task_levels(&self, task_id: i64) -> R<Value> {
+        let task = self.task(task_id)?;
+        let project = self.row("projects", task.project_id)?;
+        let s = Settings::load().map_err(unusable)?;
+        let mut lv = self.project_levels(&project, &s);
+        let agent = self.agent_of_task(task_id).ok();
+        let agents = self.agents();
+        // Who it runs as: a named agent, or a login chosen when it was made (or moved since), or the default login.
+        let runs_as = agent.as_ref().map(|a| agents.name_of(a));
+        let (who, who_from) = if !task.named_agent.is_empty() {
+            let name = if task.agent_name.is_empty() {
+                task.named_agent.clone()
+            } else {
+                task.agent_name.clone()
+            };
+            (
+                Some(match &runs_as {
+                    Some(r) => format!("{name}, runs as {r}"),
+                    None => name,
+                }),
+                "task",
+            )
+        } else if !task.kind.is_empty() {
+            (runs_as.clone(), "task")
+        } else {
+            (runs_as.clone(), "builtin")
+        };
+        let own = |v: &str, what: &str| {
+            if v.is_empty() {
+                json!({"in_use": what, "from": "builtin"})
+            } else {
+                json!({"in_use": v, "from": "task"})
+            }
+        };
+        // The rules it runs with now, as its own organization holds them; the levels say where each came from.
+        if let (Some(a), Some(rows)) = (&agent, lv["rows"].as_array_mut()) {
+            for row in rows.iter_mut() {
+                let word = match row["key"].as_str().unwrap_or("") {
+                    "rules.edits" => a.rules.edits.word(),
+                    "rules.commands" => a.rules.commands.word(),
+                    "rules.other_tools" => a.rules.other_tools.word(),
+                    "rules.read_commands" if a.rules.read_commands => "allow",
+                    "rules.read_commands" => "ask",
+                    _ => continue,
+                };
+                if row["in_use"] != json!(word) {
+                    row["in_use"] = json!(word);
+                    row["from"] = json!("org");
+                    row["held"] = json!(true);
+                }
+            }
+        }
+        lv["task"] = json!({
+            "id": task_id,
+            "org": if task.org.is_empty() { crate::orgs::DEFAULT } else { task.org.as_str() },
+            "org_name": task.org_name,
+            "agent": {"in_use": who, "from": who_from},
+            "model": own(&task.model, "the program's own choice"),
+            "effort": own(&task.effort, "the program's own choice"),
+            "mode": own(&task.mode, "asks as the rules say"),
+            "network": agent.as_ref().map(|a| a.reaches()),
+        });
+        lv["problem"] = json!(self.agents_problem());
+        Ok(lv)
     }
 }
 

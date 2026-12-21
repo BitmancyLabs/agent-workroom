@@ -65,6 +65,9 @@ try {
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
   ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
     && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");
+  ok(await b.evaluate("document.querySelector('#settings-levels-picture [aria-current=step]')?.dataset.step === 'computer' && document.querySelectorAll('#settings-levels-picture [data-step]').length === 5")
+    && await b.evaluate("[...document.querySelectorAll('#settings .setting-source')].every((c) => ['builtin', 'computer'].includes(c.dataset.source))"),
+    "Settings shows the levels as a picture with this computer marked, and each setting's source as a chip");
   ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
   await b.click('#settings-nav [data-section="agent"]');
@@ -259,8 +262,11 @@ try {
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>"); await b.click("#task-create");
   await b.until("document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the second task to open");
-  // Commands are refused by the rules set above, so nothing goes ahead, not even a command that only reads.
-  ok(/Goes ahead\s*nothing: it asks first/.test(await b.text("#d-facts")), "a task's details say what goes ahead without asking", await b.text("#d-facts"));
+  // Every project's rule refuses commands, but this project's own rule (set above) allows them: the details go by the
+  // task's project, so commands go ahead, and nothing else does.
+  await b.until("/Goes ahead\\s*commands \\(your rules\\)/.test(document.querySelector('#d-facts')?.textContent ?? '')", "the details to read the project's rules").catch(() => {});
+  ok(/Goes ahead\s*commands \(your rules\)/.test(await b.text("#d-facts")) && !/file edits|only read/.test(await b.text("#d-facts")),
+    "a task's details say what goes ahead without asking, by its own project's rules", await b.text("#d-facts"));
   // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
   await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
   await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
