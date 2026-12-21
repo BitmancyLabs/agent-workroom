@@ -479,7 +479,7 @@ impl Engine {
 
     /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).
     /// Checked before anything is changed; `None` for what was not sent.
-    pub(super) fn check_extras(body: &Value) -> R<(Option<i64>, Option<String>)> {
+    pub(super) fn check_extras(body: &Value) -> R<(Option<i64>, Option<String>, Option<String>)> {
         let rounds = match &body["fix_rounds"] {
             Value::Null => None,
             v => match v.as_i64() {
@@ -523,14 +523,25 @@ impl Engine {
             }
             _ => return Err(no(400, "needs is a list")),
         };
-        Ok((rounds, needs))
+        let ci = match &body["in_ci"] {
+            Value::Null => None,
+            Value::Bool(true) => Some("github".to_string()),
+            Value::Bool(false) => Some(String::new()),
+            _ => {
+                return Err(no(
+                    400,
+                    "in_ci is true (the project's CI on GitHub runs the check) or false",
+                ))
+            }
+        };
+        Ok((rounds, needs, ci))
     }
 
     /// Save what [`Engine::check_extras`] read, each only when it changed, and record it.
     pub(super) fn set_check_extras(
         &self,
         project: &Value,
-        (rounds, needs): (Option<i64>, Option<String>),
+        (rounds, needs, ci): (Option<i64>, Option<String>, Option<String>),
     ) -> R<()> {
         let project_id = project["id"].as_i64().unwrap_or(0);
         let rounds = rounds
@@ -540,6 +551,7 @@ impl Engine {
             .map(|n| n.to_string())
             .filter(|n| project["check_fix"].as_str() != Some(n.as_str()));
         let needs = needs.filter(|n| project["check_needs"].as_str().unwrap_or("") != n);
+        let ci = ci.filter(|c| project["check_ci"].as_str().unwrap_or("") != c);
         let recorded = |e: String| {
             no(
                 500,
@@ -566,6 +578,16 @@ impl Engine {
             )
             .map_err(recorded)?;
         }
+        if let Some(ci) = ci {
+            self.save_project_word(project_id, "check_ci", &ci)?;
+            self.rec(
+                "person",
+                "project.check_ci",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "where": if ci.is_empty() { "this machine" } else { "the project's CI on GitHub" }}),
+            )
+            .map_err(recorded)?;
+        }
         Ok(())
     }
 
@@ -573,6 +595,7 @@ impl Engine {
     fn save_project_word(&self, project_id: i64, column: &str, value: &str) -> R<()> {
         let sql = match column {
             "check_fix" => "UPDATE projects SET check_fix = ?1 WHERE id = ?2",
+            "check_ci" => "UPDATE projects SET check_ci = ?1 WHERE id = ?2",
             _ => "UPDATE projects SET check_needs = ?1 WHERE id = ?2",
         };
         self.db(|c| db::exec(c, sql, params![value, project_id]))?;
@@ -872,7 +895,7 @@ mod tests {
                 &json!({"fix_rounds": 0, "needs": ["browsers", "nested", "nested"]})
             )
             .unwrap(),
-            (Some(0), Some("nested,browsers".to_string()))
+            (Some(0), Some("nested,browsers".to_string()), None)
         );
     }
 }

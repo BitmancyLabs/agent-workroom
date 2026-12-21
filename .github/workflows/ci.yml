@@ -3,7 +3,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # workroom-check/*: a Workroom task's commit, pushed by Workroom for the project's check (docs/finding-bugs.md, 8).
+    # That commit is an agent's own code, and CI runs it: no step gives it a secret or a token (each use below is
+    # empty on those branches; tests/checks/test_ci_speed.py fails on one that is not), the "already tested?" job does
+    # not run for it (its script would come from the agent's commit), and Workroom refuses a task commit that changes
+    # .github/. It is tested in full.
+    branches: [main, "workroom-check/**"]
   pull_request:
     types: [opened, edited, synchronize, reopened]
   # The merge queue tests each pull request together with the ones queued ahead of it, on a branch GitHub makes
@@ -17,7 +22,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
 
 jobs:
   # In the merge queue (and on main after it), whether this exact tree already passed every job below in its pull
@@ -25,7 +30,9 @@ jobs:
   # always run in full, so this job does not run for them.
   tested:
     name: already tested?
-    if: github.event_name != 'pull_request'
+    # Only where a passed run could vouch: the merge queue, and main after it. Not on a workroom-check/ push, whose
+    # copy of the script is the agent's.
+    if: github.event_name == 'merge_group' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -42,7 +49,7 @@ jobs:
       - name: Look for a passed run of the same tree
         id: look
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && github.token || '' }}
         run: python3 scripts/ci_tested_tree.py
 
   # `make ci` split in jobs that run at once (flow in two shares, page in three); `checks`, the one the branch rules ask
@@ -52,7 +59,7 @@ jobs:
     name: lint, unit tests, licences
     needs: tested
     # On main it runs even when the tree was tested, since only this job on main keeps Rust's cache up to date.
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.event_name == 'push') }}
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.ref == 'refs/heads/main') }}
     # GitHub-hosted on purpose: a self-hosted runner would run code from any pull request on its own machine.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -63,7 +70,7 @@ jobs:
           fetch-depth: 0
       - name: Say whether the private-name list is here
         env:
-          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+          PRIVATE_NAMES: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && secrets.PRIVATE_NAMES || '' }}
         run: |
           # GitHub gives no secrets to a pull request from a fork; the other rules still run.
           if [ -z "$PRIVATE_NAMES" ]; then
@@ -74,7 +81,7 @@ jobs:
         # First, so a word the text check refuses is said in seconds, not after the long checks.
         if: github.event_name == 'pull_request'
         env:
-          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+          PRIVATE_NAMES: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && secrets.PRIVATE_NAMES || '' }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | python3 scripts/check_public_text.py . --text -
@@ -91,7 +98,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: make hooks public design test-checks test-web rust test-fence test-install licences
         env:
-          PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
+          PRIVATE_NAMES: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && secrets.PRIVATE_NAMES || '' }}
           # The runner has a systemd user manager, so the service is installed and judged for real.
           WORKROOM_SERVICE_TEST: required
         run: make hooks public design test-checks test-web rust test-fence test-install licences
@@ -235,7 +242,7 @@ jobs:
         id: tree
         if: github.event_name == 'pull_request'
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && github.token || '' }}
         run: |
           tree=$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${GITHUB_SHA}" --jq .tree.sha)
           echo "$tree" > passed-tree.txt

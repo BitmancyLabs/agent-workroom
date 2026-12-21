@@ -151,6 +151,10 @@ class TestedTreeTest(unittest.TestCase):
         env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
         self.assertTrue(tested_tree.decide(env, api_with([]))[0])
 
+    def test_a_push_to_another_branch_runs_in_full(self):
+        env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/workroom-check/t12")
+        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+
     def test_the_pull_request_number_is_read_from_the_queue_branch(self):
         self.assertEqual(tested_tree.pull_number("refs/heads/gh-readonly-queue/main/pr-343-5258d67051e24017b12a42c76faa370e3b975be8"), 343)
         self.assertIsNone(tested_tree.pull_number("refs/heads/main"))
@@ -164,5 +168,56 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs: [tested, lint, flow, page, phone, old-git]", checks)
 
 
-if __name__ == "__main__":
-    unittest.main()
+class CheckBranchSecretsTest(unittest.TestCase):
+    """A workroom-check/ branch holds an agent's commit, and CI runs its code: no secret or token may reach it."""
+    GUARD = "!startsWith(github.ref, 'refs/heads/workroom-check/') && "
+
+    @staticmethod
+    def fires_on_check_branches(text):
+        """Whether a workflow's `on: push` runs for a workroom-check/ branch (read from the text, the way it is written
+        here: `branches: [...]` on one line)."""
+        import fnmatch
+        lines = text.splitlines()
+        if "on:" not in lines:
+            return False
+        block = []
+        for line in lines[lines.index("on:") + 1:]:
+            if line and not line.startswith(" "):
+                break
+            block.append(line)
+        push, inside = None, False
+        for line in block:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if not line.startswith("   "):  # a key of `on:` itself
+                inside = line.strip() == "push:"
+                if inside:
+                    push = []
+            elif inside:
+                push.append(line.strip())
+        if push is None:
+            return False
+        branches = next((x for x in push if x.startswith("branches:")), None)
+        if branches is None:
+            return not any(x.startswith("tags:") for x in push)  # a push with no filter runs for every branch
+        names = [n.strip().strip("\"'") for n in branches.split("[", 1)[1].rstrip("]").split(",")]
+        return any(fnmatch.fnmatch("workroom-check/t1", n.replace("**", "*")) for n in names)
+
+    def test_no_secret_or_token_reaches_a_check_branch(self):
+        uses = re.compile(r"\$\{\{([^}]*)\}\}")
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = path.read_text()
+            if not self.fires_on_check_branches(text):
+                continue
+            for expression in uses.findall(text):
+                if "secrets." in expression or "github.token" in expression:
+                    self.assertIn(self.GUARD, expression, f"{path.name}: ${{{{{expression}}}}} reaches workroom-check/ pushes")
+            self.assertNotIn("secrets: inherit", text, path.name)
+
+    def test_which_workflows_run_on_check_branches_is_read_right(self):
+        self.assertTrue(self.fires_on_check_branches("on:\n  push:\n    branches: [main, \"workroom-check/**\"]\n"))
+        self.assertTrue(self.fires_on_check_branches("on:\n  push:\n  pull_request:\n"))
+        self.assertFalse(self.fires_on_check_branches("on:\n  push:\n    tags: [\"v*\"]\n  pull_request:\n"))
+        self.assertFalse(self.fires_on_check_branches("on:\n  pull_request:\n    types: [opened]\n"))
+        self.assertFalse(self.fires_on_check_branches("on:\n  push:\n    branches: [main]\n"))
+        self.assertTrue(self.fires_on_check_branches((ROOT / ".github/workflows/ci.yml").read_text()))

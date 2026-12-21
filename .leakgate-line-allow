@@ -72,3 +72,8 @@ d74b440627316bf1e2767244f88f9fc6cd53dd91c4f649b91814e0b89681cb0a crates/agent/sr
 c9fc2d8e603b50dcad959715bd08ce2de54c808c04c07201778c5cc30b1e1488 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 9238dd8364b56b1cce6b87e68d47bae563e75db043e5ecab516d0c416d7b5d50 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 f0cf9f1f7493253548a73126fa91b353eda07022171652a0e0eda741e77df0ed crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+00e471d196fbb904510dd0f61cbffc99b1c68635bd3f9577b1fdd6c0ab54cd1b crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
+469cdc83654ff81350274450f903d04e31e9143c92353b31cfac4b6b6c038061 crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
+98d3102dc883e7216e65e65181377e172c24bfff9b61381694ed31a8cc19dafc crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
+fed4b6a9ba030dfe3ced1d20d702bfd11160613f568a7665f2a2d67280f52051 crates/workroom/src/engine/check_ci.rs [user-at-host] a test of reading GitHub's own ssh and https address forms, no person's address
+c044b44fbc476c89a7786948fb1bef6dda1d1e8b9f5099094e9d3aaf9fdd6feb crates/workroom/src/engine/check_ci.rs [user-at-host] a doc comment naming GitHub's ssh address forms, in an earlier commit of this branch, no person's address

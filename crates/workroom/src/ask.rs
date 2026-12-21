@@ -26,6 +26,19 @@ pub fn ask(
     env: &[(&str, String)],
     dir: Option<&Path>,
 ) -> Result<Printed, String> {
+    ask_up_to(program, args, wait, env, dir, MAX_ANSWER)
+}
+
+/// [`ask`], keeping up to `max` bytes of each output instead of [`MAX_ANSWER`]: for an answer known to be long (a CI
+/// job's log), whose end matters.
+pub fn ask_up_to(
+    program: &Path,
+    args: &[&str],
+    wait: Duration,
+    env: &[(&str, String)],
+    dir: Option<&Path>,
+    max: u64,
+) -> Result<Printed, String> {
     let mut cmd = Command::new(program);
     cmd.args(args)
         .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
@@ -37,8 +50,8 @@ pub fn ask(
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // Read while it runs: a program that prints more than a pipe holds would otherwise wait for a reader.
-    let stdout = Drain::start(child.stdout.take(), MAX_ANSWER);
-    let stderr = Drain::start(child.stderr.take(), MAX_ANSWER);
+    let stdout = Drain::start(child.stdout.take(), max);
+    let stderr = Drain::start(child.stderr.take(), max);
     let started = Instant::now();
     let status = match wait_bounded(&mut child, wait, None, |_| {}).map_err(|e| e.to_string())? {
         Waited::Ended(status) => status,

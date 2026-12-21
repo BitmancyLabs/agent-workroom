@@ -122,6 +122,7 @@ pub const ACTIONS: &[Action] = &[
         "set how many times in a row a failed check goes back to the agent to {rounds}",
     ),
     a("project.check_needs", "let the check use {needs}"),
+    a("project.check_ci", "set where the check runs to {where}"),
     a(
         "check.tried",
         "ran {command} in the check's sandbox, on its work copy",
