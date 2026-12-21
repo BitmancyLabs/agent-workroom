@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-example-orgs",
+    "date": "2026-12-21",
+    "title": "Start an organization from an example",
+    "body": "New organization now offers Household, Small business and Research desk as starting points. Each fills in plain standing notes for its agents and comes with ready workflows for drafting and for research, all yours to change.",
+    "open": "orgs",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-keep-choices",
     "date": "2026-12-21",
     "title": "Choose which version to keep, and undo a keep",

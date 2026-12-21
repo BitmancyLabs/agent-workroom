@@ -117,6 +117,12 @@ const EXAMPLES: &[Example] = &[
     },
 ];
 
+/// The example workflows' ids.
+#[cfg(test)]
+pub(super) fn example_ids() -> Vec<String> {
+    EXAMPLES.iter().map(|e| e.id.to_string()).collect()
+}
+
 fn example_of(id: &str) -> R<&'static Example> {
     EXAMPLES
         .iter()
@@ -255,7 +261,7 @@ impl Engine {
                 })
             })
             .collect();
-        Ok(json!({"examples": list}))
+        Ok(json!({"examples": list, "orgs": self.org_examples()}))
     }
 
     /// An example written into an organization: its named agents and prompt files where the organization has none
