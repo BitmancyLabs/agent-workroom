@@ -835,7 +835,15 @@ impl Engine {
                 "`choices` is only for a plain folder whose history Workroom keeps",
             ));
         } else {
-            self.merge_repo(folder, base, &head, &message)?
+            let sha = self.merge_repo(folder, base, &head, &message)?;
+            // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
+            let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
+            if let Err(e) = worktree::keep_finished(folder, &name, &head) {
+                self.emit(task_id, 0, "note", json!({"text": format!(
+                    "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
+                )}));
+            }
+            sha
         };
         self.db(|c| {
             db::exec(

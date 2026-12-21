@@ -209,8 +209,23 @@ pub fn checked_out_at(repo: &Path, branch: &str) -> Result<Option<PathBuf>, Stri
     Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 
-/// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, and no
-/// worktree has it checked out. Says whether it was deleted. A branch that is not there is not deleted again.
+/// Where a finished task's own commits are kept ([`keep_finished`]): never a branch, so no push of a branch or of
+/// the base takes them along.
+pub const FINISHED: &str = "refs/workroom/finished";
+
+/// Keep a finished task's last commit, and with it each commit of its turns, under [`FINISHED`]`/NAME`: the base
+/// holds the task's work as one commit ([`crate::merge`]), and the task's change, turn by turn, still reads from
+/// here once its branch is gone.
+pub fn keep_finished(repo: &Path, name: &str, commit: &str) -> Result<(), String> {
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(format!("{name:?} is not a name for a finished task"));
+    }
+    git(repo, &["update-ref", &format!("{FINISHED}/{name}"), commit]).map(|_| ())
+}
+
+/// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, or it is kept
+/// as a finished task's ([`keep_finished`]), and no worktree has it checked out. Says whether it was deleted. A
+/// branch that is not there is not deleted again.
 pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bool, String> {
     let name = format!("refs/heads/{branch}");
     let Ok(tip) = one_line(repo, &["rev-parse", "--verify", "--quiet", &name]) else {
@@ -228,7 +243,19 @@ pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bo
             &format!("refs/heads/{base}"),
         ],
     )?
-    .0 == 0;
+    .0 == 0
+        || !git(
+            repo,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "--contains",
+                &tip,
+                FINISHED,
+            ],
+        )?
+        .trim()
+        .is_empty();
     if !held {
         return Ok(false);
     }

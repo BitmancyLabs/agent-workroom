@@ -25,6 +25,47 @@ fn a_worktree_a_commit_a_diff_and_a_merge() {
 }
 
 #[test]
+fn a_task_lands_as_one_commit_and_what_a_turn_wrote_and_a_later_one_took_away_is_not_in_the_history(
+) {
+    let (_temp, dir, wt) = repo("squash");
+    let before = head(&dir).unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::create_dir_all(wt.join("scratch")).unwrap();
+    std::fs::write(wt.join("scratch/secret.env"), "TOKEN=x\n").unwrap();
+    std::fs::write(wt.join("b.txt"), "one\n").unwrap();
+    commit_all(&wt, "turn 1", "agent").unwrap().unwrap();
+    std::fs::remove_dir_all(wt.join("scratch")).unwrap();
+    std::fs::write(wt.join("b.txt"), "two\n").unwrap();
+    let tip = commit_all(&wt, "turn 2", "agent").unwrap().unwrap();
+    let merged = merge(&dir, "main", &tip, "Merge task T1: the work (Workroom)").unwrap();
+    assert_eq!(
+        git(&dir, &["rev-list", "--parents", "-n", "1", &merged])
+            .unwrap()
+            .split_whitespace()
+            .count(),
+        2,
+        "one commit, on the base alone"
+    );
+    assert_eq!(parent(&dir, &merged).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "two\n");
+    let history = git(&dir, &["log", "--all", "--format=%H", "--", "scratch"]).unwrap();
+    let on_main = git(&dir, &["log", "main", "--format=%H", "--", "scratch"]).unwrap();
+    assert!(
+        !history.trim().is_empty() && on_main.trim().is_empty(),
+        "the scratch folder is in the task's commits, never main's"
+    );
+    let message = git(&dir, &["log", "-1", "--format=%B", &merged]).unwrap();
+    assert!(
+        message.starts_with("Merge task T1: the work (Workroom)"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Co-Authored-By: "),
+        "the agent is named beside the person: {message}"
+    );
+}
+
+#[test]
 fn a_merge_that_conflicts_is_taken_back() {
     let (_temp, dir, wt) = repo("conflict");
     worktree_add(&dir, &wt, "task/t1", "main").unwrap();
@@ -204,7 +245,9 @@ fn a_merged_task_branch_starts_again_from_the_base_and_a_removed_worktree_comes_
     std::fs::write(wt.join("b.txt"), "task\n").unwrap();
     let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
     let merged = merge(&dir, "main", &work, "Merge task").unwrap();
-    // The branch is held by the base: it moves forward with no commit of its own.
+    keep_finished(&dir, "T1-0", &work).unwrap();
+    // The branch's work is on the base as one commit, and its own commits are kept apart: it starts again at the
+    // base's tip, with no commit of its own.
     assert_eq!(
         restart_from_base(&wt, "main", "Restart").unwrap(),
         Updated::Merged(merged.clone())
