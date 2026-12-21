@@ -101,7 +101,7 @@ jobs:
             printf '%s\n%s\n' "$PR_TITLE" "$PR_BODY" | check "$GITHUB_WORKSPACE/tree" --text -
           fi
 
-  # `make ci` split in jobs that run at once (flow in two shares, page in three); `checks`, the one the branch rules ask
+  # `make ci` split in jobs that run at once (flow in three shares, page in four); `checks`, the one the branch rules ask
   # for, passes when all of them did. Together they run every target of `make ci`, so a local `make ci` still checks
   # what CI checks.
   lint:
@@ -147,34 +147,7 @@ jobs:
         run: make hooks public design test-checks test-web rust test-fence test-install licences
 
   flow:
-    name: flow (${{ matrix.share }} of 2)
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        share: [1, 2]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install the sandbox and let it make user namespaces
-        run: scripts/ci_install_sandbox.sh
-      - name: Read Rust's build output from the cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
-        with:
-          shared-key: ci
-          save-if: false
-      - name: make test-flow
-        env:
-          # Half of the flow's later parts each, split by time (crates/workroom/tests/durations.json).
-          FLOW_SHARD: ${{ matrix.share }}/2
-        run: make test-flow
-
-  page:
-    name: page (${{ matrix.share }} of 3)
+    name: flow (${{ matrix.share }} of 3)
     needs: tested
     if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
     strategy:
@@ -194,11 +167,38 @@ jobs:
         with:
           shared-key: ci
           save-if: false
+      - name: make test-flow
+        env:
+          # A third of the flow's later parts each, split by time (crates/workroom/tests/durations.json).
+          FLOW_SHARD: ${{ matrix.share }}/3
+        run: make test-flow
+
+  page:
+    name: page (${{ matrix.share }} of 4)
+    needs: tested
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the sandbox and let it make user namespaces
+        run: scripts/ci_install_sandbox.sh
+      - name: Read Rust's build output from the cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
+        with:
+          shared-key: ci
+          save-if: false
       - name: make test-page
         env:
-          # A third of the page files each, two browsers at a time: three at once on a runner's four cores, beside
+          # A quarter of the page files each, two browsers at a time: three at once on a runner's four cores, beside
           # the longest files started together, made menus and drags miss their moment (two checks failed so).
-          PAGE_SHARD: ${{ matrix.share }}/3
+          PAGE_SHARD: ${{ matrix.share }}/4
           PAGE_JOBS: 2
         run: make test-page
 
@@ -214,9 +214,20 @@ jobs:
           persist-credentials: false
       - name: Install the sandbox and let it make user namespaces
         run: scripts/ci_install_sandbox.sh
+      - name: Read WebKit and its system packages from the cache
+        # Saved only by the "WebKit cache" job, on main, from main's own files; here it is only read. The 221 MB of
+        # system packages once took almost seven minutes from Ubuntu's mirror. apt checks each package against its
+        # list before it uses one, and downloads what is missing or changed, so a stale cache only costs time.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/webkit-debs
+          key: webkit-ubuntu-24.04-${{ hashFiles('crates/workroom/web-app/package-lock.json') }}
       - name: Install WebKit, Safari's engine, for the phone checks
         # Playwright's WebKit and the libraries it needs; the phone checks fail in CI when it cannot start.
         run: |
+          if compgen -G "$HOME/webkit-debs/*.deb" > /dev/null; then sudo cp "$HOME"/webkit-debs/*.deb /var/cache/apt/archives/; fi
           cd crates/workroom/web-app
           npm ci --no-audit --no-fund
           npx playwright install --with-deps webkit
@@ -227,6 +238,46 @@ jobs:
           save-if: false
       - name: make test-phone
         run: make test-phone
+
+  webkit-cache:
+    # Fills the cache the phone job reads: Playwright's WebKit and the system packages it installs. Only on a push to
+    # main, which runs main's own files, so nothing a pull request or a check branch ran is ever restored elsewhere.
+    # Once a cache with this key exists it does nothing.
+    name: WebKit cache
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Is it there already?
+        id: there
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/webkit-debs
+          key: webkit-ubuntu-24.04-${{ hashFiles('crates/workroom/web-app/package-lock.json') }}
+          lookup-only: true
+      - name: Install WebKit and keep the packages it downloaded
+        if: steps.there.outputs.cache-hit != 'true'
+        run: |
+          sudo rm -f /var/cache/apt/archives/*.deb
+          cd crates/workroom/web-app
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps webkit
+          mkdir -p "$HOME/webkit-debs"
+          cp /var/cache/apt/archives/*.deb "$HOME/webkit-debs/"
+          echo "kept $(ls "$HOME/webkit-debs" | wc -l) packages, $(du -sh "$HOME/webkit-debs" | cut -f1)"
+      - name: Save them
+        if: steps.there.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/webkit-debs
+          key: webkit-ubuntu-24.04-${{ hashFiles('crates/workroom/web-app/package-lock.json') }}
 
   old-git:
     # The git of the oldest Ubuntu Workroom runs on (22.04: git 2.34). A flag newer git added (`worktree list -z`, 2.36)
