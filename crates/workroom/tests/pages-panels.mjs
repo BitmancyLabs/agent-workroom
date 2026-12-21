@@ -22,7 +22,10 @@ const tap = async (x, y) => {
   for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
   await b.settle();
 };
-const box = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); if (!e) return null; const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+// A selector as a string literal of the code the browser runs: characters that could end a script or a line in it are
+// escaped too.
+const literal = (text) => JSON.stringify(text).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const box = (css) => b.evaluate(`(() => { const e = document.querySelector(${literal(css)}); if (!e) return null; const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
   return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height), shown: s.display !== "none" && r.width > 0 }; })()`);
 const sideState = () => b.evaluate("document.querySelector('[data-slot=sidebar][data-state]')?.dataset.state");
 const sideInert = () => b.evaluate("!!document.querySelector('#side')?.inert");
