@@ -9,7 +9,9 @@ import importlib.util
 import json
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -72,6 +74,21 @@ class SharesTest(unittest.TestCase):
         for bad in ("0/2", "3/2", "x"):
             with self.assertRaises(ValueError):
                 side_by_side.parse_shard(bad)
+
+    def test_a_failed_command_is_named_last_with_the_checks_it_failed(self):
+        out = "ok     one\nFAILED the menu opens [timed out]\n  FAILED   indented too\nnot FAILED here\n"
+        self.assertEqual(side_by_side.failed_lines(out), ["FAILED the menu opens [timed out]", "FAILED   indented too"])
+        many = "".join(f"FAILED c{i}\n" for i in range(25))
+        got = side_by_side.failed_lines(many)
+        self.assertEqual(len(got), 21)
+        self.assertEqual(got[-1], "... and 5 more")
+        self.assertEqual(len(side_by_side.failed_lines("FAILED " + "x" * 400)[0]), 300)
+        with tempfile.TemporaryDirectory() as d:
+            bad = pathlib.Path(d) / "bad.sh"
+            bad.write_text("echo 'FAILED the walk ran to its end'; echo ok; exit 1\n")
+            r = subprocess.run([sys.executable, str(ROOT / "scripts/side_by_side.py"), f"sh {bad}"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 1)
+            self.assertTrue(r.stderr.endswith(f"side_by_side: FAILED sh {bad}\n  FAILED the walk ran to its end\n"), r.stderr)
 
 
 TREE, HEAD, REPO_ID = "a" * 40, "b" * 40, 7
