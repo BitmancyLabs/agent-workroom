@@ -8,7 +8,7 @@ def local_models(base, others):
     """A local-model account: Claude Code pointed at a model server of the person's own. Its task reaches that server
     and no other place, is shown no sign-in, and is given a placeholder for a token and no key; an account with a
     sign-in is given none of that. And what each account says of its own use, in the list of accounts."""
-    server, other, blind = ModelServer(), ModelServer(), ModelServer()
+    server, other, blind, shared = ModelServer(), ModelServer(), ModelServer(), ModelServer()
     try:
         me = base / "local-home"
         default = me / ".claude" / ".credentials.json"
@@ -343,9 +343,37 @@ def local_models(base, others):
         notes = [e["data"]["text"] for e in vb["events"] if e["kind"] == "note" and "cannot be given pictures" in e["data"].get("text", "")]
         report = json.loads(vb["task"]["agent_report"])
         check("images: none" in line and "screen.png at .workroom/attachments/screen.png: 70 bytes" in got and notes and "screen.png" in notes[-1]
-              and report.get("images") is False and "/props?model=stand-in-qwen" in blind.props_asked,
+              and report.get("images") is False and "/props?model=stand-in-qwen&autoload=false" in blind.props_asked,
               "a picture for a model its server says reads none goes as a file in the work copy, which the agent is told of, and the task says it takes none",
               json.dumps([line, got, notes, report.get("images"), blind.props_asked])[:600])
+
+        # A server that answers one request at a time (llama.cpp's `--parallel 1`): Accounts says so; an agent on it is
+        # told that helpers it starts take turns with it; and a task that starts while another task's turn already
+        # uses the server tells its person it will be slower, naming the other task. The server is asked whether its
+        # model is loaded, never to load one (`autoload=false`).
+        shared.slots, shared.room = 1, 8192
+        h.ok("POST", "/api/accounts", {"id": "shared", "kind": "claude", "label": "Shared Qwen", "base_url": f"http://127.0.0.1:{shared.port}",
+                                        "model": "stand-in-qwen", "offer": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        row = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}["shared"]
+        check(row["usage"].get("at_once") == 1 and row["usage"].get("room") == 8192,
+              "Accounts says how many agents a model server answers at once, and the room each gets", json.dumps(row["usage"])[:400])
+        first = h.new_task(project, "sleep 6", title="Long survey", kind="shared", start=True)
+        h.wait(first, lambda v: any(t["state"] == "running" for t in v["turns"]))
+        second = h.new_task(project, "argv", title="Quick fix", kind="shared", start=True)
+        v2 = h.wait(second, idle)
+        told = ([x for x in says(v2) if x.startswith("args: ")] or [""])[-1]
+        busy = [e["data"]["text"] for e in v2["events"] if e["kind"] == "note" and e["data"].get("server_busy")]
+        check("answers one request at a time" in told and "does not make it faster" in told,
+              "an agent on a server that answers one request at a time is told that helpers it starts take turns with it", told[-700:])
+        check(len(busy) == 1 and busy[0].startswith("Shared Qwen answers one agent at a time, and 1 other task uses it now")
+              and f"#{first} Long survey" in busy[0] and "slower than usual" in busy[0],
+              "a task that starts while another task uses the server's one place tells its person it will be slower, and why", json.dumps(busy))
+        v1 = h.wait(first, idle)
+        check(not [e for e in v1["events"] if e["kind"] == "note" and e["data"].get("server_busy")]
+              and all("autoload=false" in a for a in shared.props_asked if "model=" in a),
+              "the task that started first, alone on the server, is told nothing of sharing; the server is never asked to load a model",
+              json.dumps(shared.props_asked)[:400])
 
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()
@@ -358,6 +386,6 @@ def local_models(base, others):
     except Exception as e:
         check(False, "the local-model checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
     finally:
-        for one in (server, other, blind):
+        for one in (server, other, blind, shared):
             try: one.close()
             except Exception: pass

@@ -67,6 +67,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_after_finish(id_of(id)?, &body)
         }
         ("POST", ["api", "projects", id, "setup"]) => engine.set_task_setup(id_of(id)?, &body),
+        ("GET", ["api", "projects", id, "packages"]) => engine.project_packages(id_of(id)?),
+        ("POST", ["api", "projects", id, "packages"]) => engine.download_packages(id_of(id)?),
         // Move the project's base forward to the remote branch it follows (a fast-forward only), and the task named.
         ("POST", ["api", "projects", id, "update-base"]) => engine.update_base(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "memory"]) => {

@@ -727,6 +727,15 @@ impl Engine {
                 env.insert(name.to_string(), value);
             }
         }
+        // Where the project's downloaded Python packages are, for pip and uv (`packages.rs`); not to ask the
+        // package index where this agent's network does not reach it.
+        if let Some(dir) = self.packages_shown(&agent) {
+            for (name, value) in
+                super::packages::env_for(&dir, !super::packages::reaches_index(&agent))
+            {
+                env.insert(name.to_string(), value);
+            }
+        }
         if agent.hermes.is_some() {
             // Its own folder in the session's, its managed settings where the sandbox shows them, and the folder a
             // sandbox launcher names for its install's state: Hermes then runs on the Python it was given and
