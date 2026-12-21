@@ -94,6 +94,8 @@ impl Engine {
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
         // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
+        // The person learns at the start, not from the agent's last lines, that nothing will check this work.
+        self.no_check_notice(ctx);
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);
         }
@@ -167,6 +169,7 @@ impl Engine {
         if ctx.read_only {
             system.push_str(READER_NOTE);
         }
+        system.push_str(&self.guidance_note(ctx));
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
         }
@@ -188,7 +191,7 @@ impl Engine {
         if let Some(text) = self.shares_note(ctx) {
             system.push_str(&text);
         }
-        if let Some(text) = self.work_note_for(ctx) {
+        if let Some(text) = self.work_note_for(ctx, self.workroom_server_for(ctx.task_id)) {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));

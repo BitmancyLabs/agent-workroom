@@ -371,8 +371,11 @@ impl Engine {
 /// What an agent is told of the project's own steps around its work, from the project's row: the setup that ran before
 /// it started, the check run on its commits, and what Finish does. Without it an agent that cannot push, open a pull
 /// request or run a test that needs what its sandbox lacks stops to ask how to finish, when the person's Finish (or
-/// the check) does that part. `None` when the project has none of them and no base branch to say.
-pub(super) fn work_note(project: &Value) -> Option<String> {
+/// the check) does that part. `tools`: the agent has Workroom's own tools, so it is told of `run_check`.
+///
+/// What it cannot verify it says first, in its reply's first lines: a person reads those, and learned of unrun tests
+/// from an agent's last lines once, after its findings.
+pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
     let word = |k: &str| project[k].as_str().unwrap_or("").trim().to_string();
     let (setup, check, prepare, after) = (
         word("task_setup"),
@@ -430,26 +433,40 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
         } else {
             String::new()
         };
+        let run = if tools {
+            " To run it, or only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, \
+             use Workroom's run_check tool."
+        } else {
+            ""
+        };
         lines.push(format!(
             "- {when}, Workroom runs the project's check on the commit, in a sandbox of its \
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
-             project's work is verified: never ask the person to run tests, builds or checks for you. To run it, or \
-             only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, use Workroom's \
-             run_check tool.{own}"
+             project's work is verified: never ask the person to run tests, builds or checks for you.{run}{own}"
         ));
+    } else {
+        lines.push(
+            "- This project has no check in Workroom, so nothing tests the work after your turn, and the person has \
+             been told so. Find how the project checks its own work (its README, its scripts, its build or CI files), \
+             if it has a way, and run that. As soon as you find you cannot (a tool, a version or a package your \
+             sandbox lacks, or no network), say so in the first lines of your reply, with what is missing, and go on \
+             with the work."
+                .to_string(),
+        );
     }
     lines.push(match after.is_empty() {
         false => format!(
             "- When the person presses Finish, Workroom merges the task into {base} and then runs `{after}` in the \
              project folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, \
              a pull request, its own checks, a deploy). You do not push or open pull requests yourself. A check your \
-             sandbox cannot run is left to that step: say which ones you did not run, and why, then end your turn; do \
-             not ask the person to run them."
+             sandbox cannot run is left to that step: say which ones you did not run, and why, in the first lines of \
+             your reply, before what you found; do not ask the person to run them."
         ),
         true => format!(
             "- The person delivers the work: Finish merges it into {base}, and the task's page has Push branch and \
              Open draft PR. You do not push or open pull requests yourself. A check your sandbox cannot run: say which \
-             ones you did not run, and why, then end your turn; do not ask the person to run them."
+             ones you did not run, and why, in the first lines of your reply, before what you found; do not ask the \
+             person to run them."
         ),
     });
     Some(format!(
@@ -460,13 +477,13 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
 
 impl Engine {
     /// The project's [`work_note`] for a turn of a task with a worktree; none for a quick chat.
-    pub(in crate::engine) fn work_note_for(&self, ctx: &TurnCtx) -> Option<String> {
+    pub(in crate::engine) fn work_note_for(&self, ctx: &TurnCtx, tools: bool) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
         let project = self.row("projects", task.project_id).ok()?;
         if project["kind"].as_str() == Some(chats::CHATS) {
             return None;
         }
-        let mut note = work_note(&project)?;
+        let mut note = work_note(&project, tools)?;
         // The setup of this turn's sandbox did not end with 0: what it installs may be missing or half there.
         let unset = lock(&self.live)
             .get(&ctx.sid)
@@ -569,25 +586,35 @@ mod tests {
 
     #[test]
     fn the_agent_is_told_what_runs_around_its_turns_and_that_finish_delivers() {
-        let none = work_note(&json!({"base_branch": "main"})).unwrap();
+        let none = work_note(&json!({"base_branch": "main"}), true).unwrap();
         assert!(none.contains("Finish merges it into main") && none.contains("Open draft PR"));
         assert!(!none.contains("setup") && !none.contains("check on the commit"));
+        // With no check, the agent looks for the project's own way and says first what it could not run.
+        assert!(
+            none.contains("This project has no check in Workroom")
+                && none.contains("say so in the first lines of your reply")
+        );
         let all = work_note(&json!({"base_branch": "main", "task_setup": "make web-deps",
-            "check_command": "make test", "check_prepare": "make build", "after_finish": "ship-it"}))
+            "check_command": "make test", "check_prepare": "make build", "after_finish": "ship-it"}), true)
         .unwrap();
         for said in [
             "`make web-deps`",
             "`make test` after `make build`",
             "merges the task into main and then runs `ship-it`",
             "You do not push",
-            "say which ones you did not run",
+            "say which ones you did not run, and why, in the first lines of your reply",
             "up to 2 times in a row",
+            "use Workroom's run_check tool",
             "never ask the person to run tests, builds or checks",
         ] {
             assert!(all.contains(said), "{said:?} in {all}");
         }
         assert!(!all.contains("Playwright") && !all.contains("sandboxes of its own"));
-        let heavy = work_note(&json!({"check_command": "make ci", "check_fix": "0", "check_needs": "nested,browsers"}))
+        assert!(!all.contains("then end your turn") && !all.contains("has no check in Workroom"));
+        // An agent without Workroom's tools is not told to use one.
+        let bare = work_note(&json!({"check_command": "make test"}), false).unwrap();
+        assert!(bare.contains("`make test`") && !bare.contains("run_check"));
+        let heavy = work_note(&json!({"check_command": "make ci", "check_fix": "0", "check_needs": "nested,browsers"}), true)
             .unwrap();
         assert!(heavy.contains(
             "it may start sandboxes of its own and use this machine's Playwright browsers"
@@ -600,7 +627,11 @@ mod tests {
             heavy.contains("Your own sandbox has the same browsers")
                 && !all.contains("Your own sandbox")
         );
-        let asked = work_note(&json!({"check_command": "make ci", "check_when": "asked"})).unwrap();
+        let asked = work_note(
+            &json!({"check_command": "make ci", "check_when": "asked"}),
+            true,
+        )
+        .unwrap();
         assert!(
             asked.contains("When the person asks for it, Workroom runs the project's check")
                 && !asked.contains("times in a row")
