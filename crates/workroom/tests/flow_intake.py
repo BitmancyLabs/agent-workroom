@@ -139,7 +139,8 @@ def intake(base, others):
         check(s_big == 413 and s_get == 405 and len(h.entries()) == before and tasks() == []
               and (n["taken"], n["refused"]) == (0, 9) and counts["unknown_since_start"]["refused"] == 2 and n["last_refusal"] == "too large",
               "a request over 256 KB is refused though its signature is right; every refusal is counted and none is in the record or makes anything",
-              f"{s_big} {said_big} {s_get} {json.dumps(counts)[:400]} record {len(h.entries()) - before}")
+              f"{s_big} {said_big} {s_get} {json.dumps(n)} unknown {json.dumps(counts['unknown_since_start'])} "
+              f"new in the record: {[(e['action'], e.get('actor')) for e in h.entries()[before:]]}")
         # Only a hook that is there takes a hook's 256 KB: a path that names none takes what a request that has not
         # signed in may send, so made-up ids hold no more of the server than any stranger's request.
         mid = b"{\"pad\": \"" + b"x" * (20 * 1024) + b"\"}"
