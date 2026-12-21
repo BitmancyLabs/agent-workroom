@@ -83,3 +83,4 @@ f737be5c3bee004829f14d30cc54a6c06a8ee1de9dea96b3b3fb84fde9b0bb9d crates/workroom
 25c9cfa18a333be4cf18df44759e385cef5f636a2013a271eafb7850baada30f crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 8c2f399a9917dd105528c069550c09eefe8bee45a7ddbe862b18a6ca63bd4ff6 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 515ed1d9ba3bbd4c7af76b39ed0487aa3285821e95a21250fa0c1d7c41fe2d95 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
