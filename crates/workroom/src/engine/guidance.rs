@@ -18,6 +18,9 @@
 //!   history Workroom already shows every agent.
 //! - **Earlier work**: the project's last finished tasks by title, so that an agent knows an earlier round of the same
 //!   work happened and where to read it.
+//! - **A language version agents lack** (`runtimes.rs`): when the project asks for a newer Python or Node.js than
+//!   the sandbox shows, the person is told once a project, when a task starts, with the folder of this machine that
+//!   has one; the agent is told each turn, so it says so first instead of working around it.
 //! - **Nothing checks this work**: when a git project has no check, the person is told so once, when its first such
 //!   task starts, in plain words, instead of learning it from the last lines of the agent's reply. A plain folder
 //!   (documents, notes) is not told to add a check it has no use for.
@@ -172,6 +175,68 @@ impl Engine {
         Ok(out)
     }
 
+    /// The language versions the task's project asks for that its sandbox has only older (`runtimes.rs`); none in a
+    /// quick chat or a plain folder.
+    pub(in crate::engine) fn runtime_gaps(&self, ctx: &TurnCtx) -> Vec<crate::runtimes::Gap> {
+        if self.is_chat(ctx.task_id) || ctx.worktree.as_os_str().is_empty() {
+            return Vec::new();
+        }
+        let (Ok(agent), Some(home)) = (self.task_agent(ctx.task_id), crate::paths::user_home())
+        else {
+            return Vec::new();
+        };
+        let var = |name: &str| std::env::var(name).ok();
+        crate::runtimes::gaps(
+            &ctx.worktree,
+            &agent.tools,
+            std::path::Path::new(crate::runtimes::SYSTEM_BIN),
+            &home,
+            &var,
+        )
+    }
+
+    /// Tell the person, when a task's first turn starts, of each language version its project asks for that agents
+    /// lack, with the folder of this machine that has one. Once a project for each language.
+    pub(in crate::engine) fn runtime_notice(&self, ctx: &TurnCtx) {
+        if ctx.turn_no != 1 || ctx.read_only {
+            return;
+        }
+        let gaps = self.runtime_gaps(ctx);
+        if gaps.is_empty() {
+            return;
+        }
+        let Ok(task) = self.task(ctx.task_id) else {
+            return;
+        };
+        for gap in gaps {
+            let told = self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
+                         WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE ?2",
+                        params![
+                            task.project_id,
+                            format!("%\"runtime\":\"{}\"%", gap.need.kind)
+                        ],
+                    )
+                })
+                .ok()
+                .flatten()
+                .and_then(|r| r["n"].as_i64())
+                .unwrap_or(0);
+            if told > 0 {
+                continue;
+            }
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": format!("{} {}", gap.words(), runtime_hint(&gap)), "runtime": gap.need.kind}),
+            );
+        }
+    }
+
     /// Tell the person, when a task's first turn starts, that nothing will check its work: its git project has no
     /// check. Once a project; not in a quick chat or a plain folder.
     pub(in crate::engine) fn no_check_notice(&self, ctx: &TurnCtx) {
@@ -218,6 +283,25 @@ impl Engine {
             "note",
             json!({"text": NO_CHECK_NOTICE, "no_check": true}),
         );
+    }
+}
+
+/// What the person is told of a language version agents lack, after the gap itself.
+fn runtime_hint(gap: &crate::runtimes::Gap) -> String {
+    match gap.best() {
+        Some((v, dir)) => format!(
+            "{} {}.{}.{} is on this computer: to let agents use it, add {} to Tool folders in the project's settings.",
+            gap.need.kind,
+            v.0,
+            v.1,
+            v.2,
+            dir.display()
+        ),
+        None => format!(
+            "Install {} {} or newer, then add its folder to Tool folders in the project's settings.",
+            gap.need.kind,
+            crate::runtimes::short(gap.need.min)
+        ),
     }
 }
 
