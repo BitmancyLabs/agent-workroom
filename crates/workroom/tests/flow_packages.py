@@ -32,7 +32,11 @@ def packages(base, others):
     download them, and where the button is; the button downloads exactly what the list pins, hash-checked, for the
     sandbox's Python, into Workroom's folder; and from then on the project's agents and checks find them there, with
     pip told not to ask the index the sandbox cannot reach, so the project's own install works as written."""
-    h = Workroom(base / "h-packages").start(); others.append(h)
+    # A newer Python on this computer, where uv keeps them, for the project that asks for one.
+    pythons = base / "uv-pythons"
+    fake = pythons / "cpython-3.99.1-linux-x86_64-gnu" / "bin"; fake.mkdir(parents=True)
+    (fake / "python3").write_text("#!/bin/sh\necho Python 3.99.1\n"); (fake / "python3").chmod(0o755)
+    h = Workroom(base / "h-packages", extra_env={"UV_PYTHON_INSTALL_DIR": str(pythons)}).start(); others.append(h)
     index = base / "packages-index"; index.mkdir()
     sha = wheel(index)
     repo = new_repo(base / "repo-packages")
@@ -43,8 +47,11 @@ def packages(base, others):
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
     seen = h.ok("GET", f"/api/projects/{p}/packages")
-    check(seen["lists"] == ["requirements-ci.txt"] and seen["downloaded"] is None and seen["index"] is False,
-          "a project's list of Python packages is found, with nothing downloaded yet", json.dumps(seen))
+    check(seen["lists"] == ["requirements-ci.txt"] and seen["downloaded"] is None and seen["index"] is False
+          and seen["named"] == [{"list": "requirements-ci.txt", "packages": [{"name": "demo-pkg", "version": "0.1"}]}]
+          and seen["python"]["version"].startswith("3.") and seen["gap"] is None and seen["failed"] is None,
+          "a project's list of Python packages is found, with the packages it names and the Python they would be "
+          "downloaded for, and nothing downloaded yet", json.dumps(seen))
 
     first = h.new_task(p, "argv", title="Before", start=True)
     v1 = h.wait(first, idle)
@@ -68,11 +75,16 @@ def packages(base, others):
     (repo / "requirements-ci.txt").write_text(
         f"--find-links {index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:{'0' * 64}\n")
     st, bad = h.call("POST", f"/api/projects/{p}/packages")
-    check(st == 502 and "could not be downloaded" in json.dumps(bad) and (folder / "demo_pkg-0.1-py3-none-any.whl").is_file()
+    failed = h.ok("GET", f"/api/projects/{p}/packages")["failed"] or {}
+    check(st == 502 and "demo-pkg 0.1: the file for Python" in json.dumps(bad) and "sha256" not in json.dumps(bad)
+          and "demo-pkg 0.1: the file for Python" in failed.get("said", "") and "sha256" in failed.get("details", "")
+          and (folder / "demo_pkg-0.1-py3-none-any.whl").is_file()
           and h.entries("project.packages")[-1]["detail"]["ok"] is False,
-          "a package whose hash is not the list's is refused, and the folder keeps the last download",
-          json.dumps(bad)[:600])
+          "a package whose hash is not the list's is refused in one plain sentence, what pip printed is kept behind "
+          "it, and the folder keeps the last download", json.dumps([bad, failed])[:900])
     git(repo, "checkout", "--", "requirements-ci.txt")
+    again = h.ok("POST", f"/api/projects/{p}/packages")
+    check(again["failed"] is None, "a download that works clears the last failure", json.dumps(again)[:400])
 
     second = h.new_task(p, "env PIP_FIND_LINKS\nenv PIP_NO_INDEX\nbash ls \"$PIP_FIND_LINKS\" && python3 -m pip download "
                         "--no-deps -q -d /tmp/got demo-pkg==0.1 && ls /tmp/got\nargv", title="After", start=True)
@@ -94,3 +106,24 @@ def packages(base, others):
     last = checks(v3)[-1]
     check(last["state"] == "passed" and "demo_pkg-0.1-py3-none-any.whl" in last.get("output", ""),
           "the project's check installs from the downloaded packages with no network", json.dumps(last)[:900])
+
+    # A project that asks for a newer Python than agents have: refused before anything is downloaded, in plain words,
+    # with the newer Python this computer has, which the settings can show to agents.
+    newer = repo.parent / "repo-packages-newer"
+    git(repo.parent, "clone", "-q", str(repo), str(newer))
+    (newer / "pyproject.toml").write_text('[project]\nname = "x"\nrequires-python = ">=3.99"\n')
+    git(newer, "add", "-A"); git(newer, "commit", "-q", "-m", "newer python")
+    q = h.ok("POST", "/api/projects", {"path": str(newer)})["id"]
+    seen = h.ok("GET", f"/api/projects/{q}/packages")
+    st, no = h.call("POST", f"/api/projects/{q}/packages")
+    gap = seen["gap"] or {}
+    check(st == 409 and "Python 3.99 or newer" in json.dumps(no) and "would not fit" in json.dumps(no)
+          and gap.get("needs") == "3.99" and (gap.get("found") or {}).get("version") == "3.99.1"
+          and not (h.home.with_name(h.home.name + "-packages") / f"p{q}").exists(),
+          "a project asking for a newer Python than agents have is refused before downloading, saying which newer "
+          "Python this computer has", json.dumps([seen, no])[:1200])
+    h.ok("POST", f"/api/projects/{q}/settings", {"key": "agent.tools", "value": gap["found"]["folder"]})
+    seen = h.ok("GET", f"/api/projects/{q}/packages")
+    check(seen["gap"] is None and seen["python"]["version"] == "3.99.1",
+          "once that Python is in the project's tool folders, the packages would be downloaded for it",
+          json.dumps(seen)[:900])

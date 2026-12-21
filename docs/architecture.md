@@ -187,7 +187,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
    Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks and setups,
    with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the package index,
-   `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in.
+   `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A
+   project that asks for a newer Python than the sandbox runs (`runtimes.rs`) is refused before anything downloads, and
+   a failure is said in one sentence (`plain_failure`) with pip's output kept behind it.
    By default the agent program ends with its turn, so nothing of the agent runs between turns. With
    `agent.warm_minutes` set ([agents.md](agents.md#keeping-agents-ready-between-turns)), a program whose turn went
    well is kept for the next turn of the same session instead, held still: before the work copy is read back, every
