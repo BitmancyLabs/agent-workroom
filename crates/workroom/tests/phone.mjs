@@ -43,12 +43,14 @@ try {
   const busy = await post("/api/tasks", { project_id: project.id ?? 1, title: "Keep the agent busy for a while", prompt: "sleep 600" });
   await post(`/api/tasks/${busy.id}/start`);
 
-  for (const engine of ["chromium", "webkit"]) {
+  // The two engines run side by side, each in its own browser (one after the other took two minutes in CI); the three
+  // phones of one engine still go one at a time, as a busy runner made menus and drags miss their moment before.
+  const oneEngine = async (engine) => {
     let browser;
     try { browser = await launch(engine); } catch (e) {
       const why = String(e.message).split("\n")[0];
-      if (process.env.CI) { ok(false, `${engine} starts`, why); continue; }
-      console.log(`phone: NOT RUN in ${engine}: it is not installed here (${why})`); continue;
+      if (process.env.CI) { ok(false, `${engine} starts`, why); return; }
+      console.log(`phone: NOT RUN in ${engine}: it is not installed here (${why})`); return;
     }
     for (const [size, device] of PHONES) {
       const at = `${engine}, ${size}`;
@@ -151,7 +153,10 @@ try {
       await ctx.close();
     }
     await browser.close();
-  }
+  };
+  await Promise.all(["chromium", "webkit"].map((engine) => oneEngine(engine).catch((e) => {
+    ok(false, `${engine}: the phone checks ran to the end`, e.stack ?? String(e));
+  })));
 } catch (e) {
   ok(false, "the phone checks ran to the end", e.stack ?? String(e));
 } finally {
