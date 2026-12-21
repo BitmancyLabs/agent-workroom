@@ -87,7 +87,9 @@ pub const ACTIONS: &[Action] = &[
     a("project.add", "added a project {name}"),
     a("project.clone", "cloned {url}"),
     a("project.new_folder", "made a new folder {path}"),
+    a("project.keep", "began keeping a plain folder's history, in Workroom's own data folder: {path}"),
     a("project.track", "started tracking a folder with git"),
+    a("folder.save", "saved the person's own changes to {path} before {before}"),
     a(
         "project.base_update",
         "moved the project's {base} forward to {upstream} ({commits} commits)",

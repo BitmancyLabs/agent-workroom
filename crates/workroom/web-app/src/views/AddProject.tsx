@@ -139,7 +139,7 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
           {rows.length ? rows.map((f) => <Item key={f.path} main={f.name} sub={f.path} disabled={!!f.project} title={f.origin ? `origin: ${f.origin}` : null} picked={picked === undefined ? undefined : picked === f.path} onClick={() => onPick(f.path)}
             pills={<>{f.branch ? <span className="pill"><Icon name="branch" />{f.branch}</span> : <span className="pill warn">no branch</span>}
               {f.project ? <span className="pill ok">added</span> : null}<span className="dim small">{lastWorked(f.last)}</span></>} />)
-            : <div className="empty-note">{all.length ? "Nothing matches the filter." : "No git repositories here. Browse to a folder, clone one, or start a new folder."}</div>}
+            : <div className="empty-note">{all.length ? "Nothing matches the filter." : "No code projects here. Browse to any folder, or start a new one."}</div>}
         </div>
       </>
     );
@@ -163,7 +163,7 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
           <label className="dim small"><input type="checkbox" checked={hidden} onChange={(e) => { setHidden(e.target.checked); void browse(v.path, e.target.checked); }} />{`Show hidden folders${v.hidden ? ` (${v.hidden})` : ""}`}</label>
           {v.cut ? <span className="dim small">Only the first 2000 folders are shown.</span> : null}
           <button className="primary quiet" type="button" data-role="use" disabled={!!v.project} onClick={() => onPick(v.path)}>
-            {v.project ? `${name} is a project` : `Use ${name}${v.git ? "" : " (not tracked with git yet)"}`}</button>
+            {v.project ? `${name} is a project` : `Use ${name}`}</button>
         </div>
       </>
     );
@@ -188,7 +188,7 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
           <Field label="In"><input ref={parent} key={home ?? ""} type="text" className="mono" data-role="parent" aria-label="In" defaultValue={home ?? ""} placeholder="your home folder" spellCheck={false} autoComplete="off" /></Field>
         </div>
         <div className="row"><button className="primary" type="button" data-role="create" onClick={() => void fresh()}>Create folder</button>
-          <span className="dim small grow">For work that has no folder yet: writing, research, a design, a new program. It starts empty, with git keeping each task's changes apart.</span></div>
+          <span className="dim small grow">For work that has no folder yet: writing, research, plans, a design, a new program. It starts empty. Agents work on copies, and nothing in it changes until you keep their work.</span></div>
       </div>
     );
   }
@@ -225,9 +225,9 @@ export async function checkFolder(path: string): Promise<any | null> {
     return null;
   }
 }
-// Add a folder that was checked, starting to track it where the check offered that. The project added, or null.
-export const addChecked = (v: any) => act(() => api("POST", "/api/projects", { path: v.path, start_tracking: !!v.track }),
-  v.track ? "Tracking started, and the project added." : "Project added.");
+// Add a folder that was checked. A plain folder is kept by Workroom (its history in Workroom's own data folder, nothing
+// written into the folder), so nobody needs to know what git is. The project added, or null.
+export const addChecked = (v: any) => act(() => api("POST", "/api/projects", { path: v.path, keep_history: !!v.keep }), "Project added.");
 
 export function openProjectDialog() {
   opened++;
@@ -284,7 +284,7 @@ export function ProjectCheckDialog() {
       <div id="pc-body"><ChecksTable v={v} /></div>
       <div className="row spaced">
         <button id="pc-back" type="button" onClick={() => hide("project-check")}>Back</button>
-        <button id="pc-add" className="primary" type="button" disabled={!v.ok || v.already} onClick={() => void add()}>{v.track ? "Start tracking and add" : "Add project"}</button>
+        <button id="pc-add" className="primary" type="button" disabled={!v.ok || v.already} onClick={() => void add()}>Add project</button>
         <button id="pc-again" type="button" onClick={() => { const typed = byId("project-path") as HTMLInputElement | null; if (typed) typed.value = v.path; void checkProject(v.path); }}>Check again</button>
       </div>
     </div>

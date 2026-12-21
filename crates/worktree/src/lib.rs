@@ -59,6 +59,10 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C.UTF-8")
         .stdin(std::process::Stdio::null());
+    // A plain folder whose history Workroom keeps: its repository is named here, never by anything in the folder.
+    if let Some((folder, git_dir)) = kept_for(dir) {
+        c.env("GIT_DIR", git_dir).env("GIT_WORK_TREE", folder);
+    }
     c
 }
 
@@ -317,6 +321,8 @@ mod clone;
 pub use clone::*;
 mod commit;
 pub use commit::*;
+mod history;
+pub use history::*;
 mod merge;
 pub use merge::*;
 mod remote;

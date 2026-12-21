@@ -7,7 +7,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
 
 0. Once, before any agent starts: `workroom doctor` has found what the sandbox needs on this machine, and you have
    accepted "Before you start", which says what an agent can reach. Both are in [first-run.md](first-run.md).
-1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
+1. You describe a task for one of your projects: a git repository of yours, or a plain folder whose history Workroom
+   keeps itself (below). It gets a branch and a git worktree.
    The worktree starts from the base branch as your repository has it, which may be older than its remote. So once
    the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
    follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
@@ -224,7 +225,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents) |
-| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs: a file both changed is refused, and nothing in the folder changes |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 

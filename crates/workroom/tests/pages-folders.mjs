@@ -1,12 +1,12 @@
-// Adding a folder of everyday files, not code (issue 253): a folder in Dropbox is named as synced before git starts
-// tracking it, a large video is named, and the first commit leaves out what the system and office programs leave
-// beside the files (.DS_Store, a Word lock file).
+// Adding a folder of everyday files, not code (issue 253): a folder in Dropbox is no risk, since Workroom keeps the
+// folder's history in its own data folder and writes nothing into it; a large video is named; and the history leaves
+// out what the system and office programs leave beside the files (.DS_Store, a Word lock file). No git word is shown.
 //   node pages-folders.mjs WORKROOM [PICTURE-FOLDER]
-import { git, startWorkroom } from "./kitpage.mjs";
+import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
 
 const w = await startWorkroom("pages-folders");
-const { b, ok } = w;
+const { b, ok, get, post } = w;
 
 try {
   const notes = `${w.base}/Dropbox/field-notes`;
@@ -19,17 +19,44 @@ try {
 
   await w.open("tasks");
   await b.type("#project-path", notes); await b.click("#project-add");
-  await b.wait("#project-check:not([hidden]) [data-check=sync]", 10000);
-  const sync = await b.text("#pc-body [data-check=sync]");
-  ok(/kept in sync by Dropbox/.test(sync) && /\.git/.test(sync), "before git starts tracking it, a folder in Dropbox is said to be synced, .git with it", sync);
+  await b.wait("#project-check:not([hidden]) [data-check=files]", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#pc-body [data-check=sync]')")) && !/\b(git|commit|branch|repository)\b/i.test(await b.text("#pc-body")),
+    "a folder in Dropbox is no risk now, and the check says nothing of git", await b.text("#pc-body"));
   ok(/interview\.mov \(60 MB\)/.test(await b.text("#pc-body [data-check='large files']")), "a large video is named, with its size", await b.text("#pc-body"));
   ok(/^3 files/.test(await b.text("#pc-body [data-check=files] td")) && /\.DS_Store/.test(await b.text("#pc-body [data-check=files]")),
-    "the first commit's count leaves out the system's and office programs' leftovers, and says so", await b.text("#pc-body [data-check=files]"));
+    "the count leaves out the system's and office programs' leftovers, and says so", await b.text("#pc-body [data-check=files]"));
   await w.shot("add-project-synced.png");
-  ok(await b.text("#pc-add") === "Start tracking and add", "it can still be added: a risk to know, not a fault", await b.text("#pc-add"));
+  ok(await b.text("#pc-add") === "Add project", "it is added with the plain Add project button", await b.text("#pc-add"));
   await b.click("#pc-add");
   await b.until("document.querySelector('#project-check').hidden", "the project to be added", 20000);
-  const tracked = git(notes, "ls-files").trim().split("\n");
-  ok(JSON.stringify(tracked) === JSON.stringify(["chapter-one.md", "chapter-two.docx", "interview.mov"]), "the first commit leaves .DS_Store and the Word lock file out", tracked.join(", "));
+  const kept = fs.readdirSync(`${w.base}/data/history`).find((n) => n.endsWith(".git"));
+  const tracked = git(notes, `--git-dir=${w.base}/data/history/${kept}`, `--work-tree=${notes}`, "ls-files").trim().split("\n");
+  ok(!fs.existsSync(`${notes}/.git`) && JSON.stringify(tracked) === JSON.stringify(["chapter-one.md", "chapter-two.docx", "interview.mov"]),
+    "nothing is written into the folder, and its history leaves .DS_Store and the Word lock file out", tracked.join(", "));
+
+  // A task on the folder, kept from its page as a person does: the buttons and the confirm say what they do without
+  // git words, and the agent's new file lands in the folder beside an edit the person made meanwhile.
+  const pid = (await get("/api/state")).projects.find((p) => p.path === notes).id;
+  const id = (await post("/api/tasks", { project_id: pid, title: "Summary", prompt: "writenow summary.md It rained twice." })).id;
+  await post(`/api/tasks/${id}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "idle", "the task's turn to end");
+  fs.writeFileSync(`${notes}/chapter-one.md`, "It rained. Then it snowed.\n");
+  await b.goto(`${w.url}#task-${id}`);
+  await b.wait(`#t-key[data-id="${id}"]`, 20000);
+  await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered");
+  ok(await b.text("#act-merge") === "Keep the work" && await b.text("#act-update") === "Bring in my newest files"
+    && !/\b(git|branch|merge|worktree)\b/i.test(await b.text("#details")),
+    "the task's buttons say Keep the work and Bring in my newest files, and its details name no branch or base", `${await b.text("#act-merge")} | ${await b.text("#act-update")} | ${await b.text("#details")}`);
+  await b.click("#act-merge");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  const asked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/Keep this task's work\?/.test(asked) && /stay as you left them/.test(asked) && !/\b(git|commit|branch|merge)\b/i.test(asked),
+    "the confirm asks to keep the work, says the person's own changes stay, and has no git word", asked);
+  await w.shot("kept-folder-confirm.png");
+  await w.answer("Keep the work");
+  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the work to be kept");
+  ok(fs.readFileSync(`${notes}/summary.md`, "utf8").trim() === "It rained twice." && fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained. Then it snowed.\n"
+    && !fs.existsSync(`${notes}/.git`),
+    "the agent's file is in the folder, the person's edit made meanwhile is kept, and still nothing of git is in the folder");
 } catch (e) { await w.done(e); }
 await w.done();

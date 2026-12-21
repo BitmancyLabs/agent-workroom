@@ -75,6 +75,8 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   const { project } = v;
   // A quick chat has files to read and nothing to finish: no base branch and no check.
   const chat = !!v.chat;
+  // A plain folder Workroom keeps the history of: said without branches, commits or merges.
+  const kept = !!project.history;
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const count = diff?.files?.length ?? 0;
   // A session an earlier version ran a review in is not the task's agent.
@@ -107,16 +109,25 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       </div> : <div className="box finish-bar">
         <div className="fb-text">
           {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
+          {kept ? <>
+            <div>Keeping takes <b>the version you read</b>.</div>
+            <div id="fin-what" className="small dim">
+              <div><b>{words.update}</b>: gives the task your folder's newest files.</div>
+              <div><b>{words.merge}</b>: puts the agent's work into your folder. Files you changed meanwhile stay as you left them.</div>
+            </div>
+            <div id="diff-head" className="small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${count} file${count === 1 ? "" : "s"} changed` : "The task has not started yet."}</div>
+          </> : <>
           <div>Finishing takes <b>the version you read</b> (its commit), not whatever comes after it.</div>
           <div id="fin-what" className="small dim">
             <div><b>{words.update}</b>{`: brings what changed in ${project.base_branch} since this task started into the task's work copy. Your project folder is not changed.`}</div>
             <div><b>Finish</b>{`: puts the task's work into ${project.base_branch} in your project folder (a git merge), and the task is done.`}</div>
           </div>
           <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, project.base_branch)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
+          </>}
         </div>
         <div className="row">
           {bar("update", "", words.update)}
-          {bar("merge", cut ? "" : "primary", head && show.merge ? `Finish ${head}` : words.merge)}
+          {bar("merge", cut ? "" : "primary", head && show.merge && !kept ? `Finish ${head}` : words.merge)}
         </div>
         <HandOn id={id} task={v.task} />
       </div>}

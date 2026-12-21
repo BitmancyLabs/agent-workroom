@@ -15,6 +15,15 @@ import { StatePill } from "./pills";
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
   const files = diff?.files?.length ?? 0;
+  // A plain folder Workroom keeps the history of: said without git, to someone who need not know it is there.
+  if (diff?.kept) {
+    return {
+      title: "Keep this task's work?",
+      body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
+        + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in your folder, outside the sandbox: ${diff.after_finish}` : ""),
+      yes: "Keep the work",
+    };
+  }
   const commits = typeof diff?.commits === "number" ? `${plural(diff.commits, "commit")}, ` : "";
   return {
     title: `Add this task's work to ${base}?`,
@@ -40,7 +49,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     const at = head || diff?.head;
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
-    return !!(await act(() => api("POST", `/api/tasks/${id}/merge`, { head: at }), `Added to ${base}.`));
+    return !!(await act(() => api("POST", `/api/tasks/${id}/merge`, { head: at }), diff?.kept ? "Kept in your folder." : `Added to ${base}.`));
   }, [confirm]);
   return [dialog, finish];
 }

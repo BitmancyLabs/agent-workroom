@@ -1,0 +1,83 @@
+"""The flow check's `kept` part, in a Workroom of its own: `flow.py WORKROOM --only kept` runs it alone.
+What the parts share is in flowlib.py."""
+import pathlib, signal
+from flowlib import check, idle, Workroom
+
+GIT_WORDS = ("git", "commit", "branch", "merge", "repository", "worktree")
+
+
+def kept(base, others):
+    """A plain folder of someone who has never heard of git: Workroom keeps its history in its own data folder, writes
+    nothing into the folder, starts each task from the person's newest files, keeps their edits when a task's work
+    comes back, and says all of it without a git word."""
+    try:
+        home = base / "h-kept"
+        family = base / "Family"
+        family.mkdir()
+        (family / "menu.txt").write_text("monday: soup\n")
+        (family / "forms.txt").write_text("field trip\n")
+        (family / "~$menu.docx").write_text("an office lock file\n")
+        names = lambda: sorted(p.name for p in family.iterdir())
+        h = Workroom(home).start(); others.append(h)
+
+        seen = h.ok("POST", "/api/projects/check", {"path": str(family)})
+        first = seen["checks"][0]
+        check(seen["ok"] and seen["keep"] and first["name"] == "folder" and first["status"] == "pass"
+              and not any(w in first["words"].lower() for w in GIT_WORDS) and not (family / ".git").exists(),
+              "a plain folder passes the check, is offered to be kept by Workroom in words without git, and checking changes nothing", seen)
+        p = h.ok("POST", "/api/projects", {"path": str(family), "keep_history": True})
+        history = pathlib.Path(p["history"])
+        check(names() == ["forms.txt", "menu.txt", "~$menu.docx"] and history.is_dir() and history.resolve().is_relative_to(home.resolve())
+              and p["base_branch"] == "main",
+              "added, its history is kept in Workroom's data folder and nothing at all is written into the folder", f"{names()} {p}")
+
+        # The person edits a file, as people do, and never saves anything anywhere else.
+        (family / "menu.txt").write_text("monday: soup\ntuesday: tacos\n")
+        a = h.new_task(p, "writenow shopping.txt beans", title="Shopping list", mode="accept-edits", start=True)
+        va = h.wait(a, lambda v: idle(v) and v["turns"])
+        wt = pathlib.Path(va["task"]["worktree"])
+        notes = [e["data"].get("text", "") for e in va["events"] if e["kind"] == "note"]
+        check((wt / "menu.txt").read_text() == "monday: soup\ntuesday: tacos\n",
+              "a task starts from the person's newest files, saved for them first", (wt / "menu.txt").read_text())
+        check(any("copy of your folder" in n for n in notes) and not any("Worktree made on branch" in n for n in notes),
+              "the task's first note says it works on a copy of the folder, with no git words", notes)
+
+        # Meanwhile the person changes another file. Finish brings the agent's work in and keeps theirs.
+        (family / "forms.txt").write_text("field trip: signed\n")
+        status, said = h.finish(a)
+        check(status == 200 and names() == ["forms.txt", "menu.txt", "shopping.txt", "~$menu.docx"]
+              and (family / "shopping.txt").read_text().strip() == "beans" and (family / "forms.txt").read_text() == "field trip: signed\n",
+              "finished, the agent's new file is in the folder and the person's own edit made meanwhile is kept; still no .git", f"{status} {said} {names()}")
+        saves = h.entries("folder.save")
+        check(len(saves) >= 2 and any("task" in s["detail"]["before"] for s in saves) and h.entries("project.keep"),
+              "keeping the folder and each save of the person's changes are in the record", saves)
+
+        # Both change the same file: the person's version is never overwritten, and they are told so plainly.
+        b = h.new_task(p, "writenow menu.txt monday: pasta", title="Menu", mode="accept-edits", start=True)
+        h.wait(b, lambda v: idle(v) and v["turns"])
+        (family / "menu.txt").write_text("monday: curry\n")
+        status, said = h.finish(b)
+        err = said.get("error", "")
+        check(status == 409 and "both changed menu.txt" in err and not any(w in err.lower() for w in GIT_WORDS)
+              and (family / "menu.txt").read_text() == "monday: curry\n" and not (family / ".git").exists(),
+              "when both changed a file, the work is not kept, the person's version stays, and the reason has no git word", f"{status} {said}")
+
+        # After a restart, Workroom still keeps the folder: its history is found again from the database.
+        h.kill(signal.SIGTERM)
+        h = Workroom(home).start(); others.append(h)
+        c = h.new_task(p, "writenow later.txt after the restart", title="Later", mode="accept-edits", start=True)
+        h.wait(c, lambda v: idle(v) and v["turns"])
+        status, said = h.finish(c)
+        check(status == 200 and (family / "later.txt").exists() and (family / "menu.txt").read_text() == "monday: curry\n"
+              and not (family / ".git").exists(),
+              "after a restart a task of the kept folder starts and finishes as before", f"{status} {said} {names()}")
+
+        # A new folder made on the page is plain too, and is offered to be kept.
+        made = h.ok("POST", "/api/projects/new-folder", {"parent": str(base), "name": "Garden plans"})
+        fresh = pathlib.Path(made["path"])
+        seen = h.ok("POST", "/api/projects/check", {"path": str(fresh)})
+        check(fresh.is_dir() and not any(fresh.iterdir()) and seen["keep"] and "branch" not in made,
+              "a new folder is made empty, with nothing of git in it, and offered to be kept", f"{made} {seen}")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the kept-folder checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
