@@ -162,7 +162,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    standing notes, a named agent's "Decides alone / Asks you about / Never", or a workflow's step; setup's rules step
    asks it once in plain words (`POST /api/orgs/ID/initiative`) and writes the answer as one paragraph of the
    organization's notes, which they change on the Organization page like any other. A git project with no check tells
-   you once, when its first task starts, that nothing checks its work; a plain folder never does.
+   you once, when its first task starts, that nothing checks its work; a plain folder never does. When nothing the task
+   took (its organization's notes, its named agent's sections) says how much agents decide, you are told so once an
+   organization, when a task starts, with where to say it. An agent is told to say what it ran or read behind a claim
+   that a thing is kept on purpose, unused, safe or checked, and is named the parts of the project that look kept
+   unchanged on purpose (`pinned.rs`): the folders of files a checksum list (`*.sha256`, `SHA256SUMS`) names, git
+   submodules, and folders named `vendor`, `vendored` or `third_party`, so that it leaves them as they are.
    A project that asks for a newer Python or Node.js than the sandbox shows (`requires-python`, `.python-version`,
    `.nvmrc`, `.node-version`, `engines.node`) is said so (`runtimes.rs`): when the folder is checked before it is a
    project, with the setting that shows the newest one this machine has in the usual places (uv's and pyenv's Pythons,

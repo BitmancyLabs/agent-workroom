@@ -96,6 +96,7 @@ impl Engine {
         // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
         // The person learns at the start, not from the agent's last lines, that nothing will check this work.
         self.no_check_notice(ctx);
+        self.initiative_notice(ctx);
         self.runtime_notice(ctx);
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);

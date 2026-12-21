@@ -35,6 +35,13 @@ def guidance(base, others):
           and "Earlier finished tasks" not in told,
           "the agent is told to look before it judges and to say first what it could not test, and nothing of how much "
           "to decide alone that the person did not say; a project with no finished task names none", told[-1500:])
+    unset = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("initiative_unset")]
+    check(len(unset) == 1 and "have not been told how much to decide on their own" in unset[0]["text"]
+          and "Run setup again" in unset[0]["text"] and "say what you ran or read that shows it" in told
+          and "look kept unchanged on purpose" not in told,
+          "with nothing said of how much agents decide, the person is told so when the first task starts, and where to "
+          "say it; the agent is told to say what shows a claim, and of no pinned part in a project with none",
+          json.dumps([unset, told[-800:]])[:1500])
     argv_of(first, 2)
     check(len(no_check_notes(first)) == 1, "the person is told once a task, not every turn", json.dumps(no_check_notes(first)))
     st, said = h.finish(first)
@@ -43,8 +50,11 @@ def guidance(base, others):
     second = h.new_task(p, "argv", title="Look again", start=True)
     v2 = h.wait(second, idle)
     told2 = [x for x in says(v2) if x.startswith("args: ")][-1]
-    check(f"Earlier finished tasks of this project" in told2 and f"- #{first} Share one atomic write" in told2,
-          "the next task of the project is told the earlier finished one by number and title", told2[-900:])
+    unset2 = [e for e in v2["events"] if e["kind"] == "note" and e["data"].get("initiative_unset")]
+    check(f"Earlier finished tasks of this project" in told2 and f"- #{first} Share one atomic write" in told2
+          and unset2 == [],
+          "the next task of the project is told the earlier finished one by number and title, and the person is not "
+          "told again that nothing says how much agents decide", json.dumps([told2[-900:], unset2])[:1200])
 
     # How much agents decide on their own: the person's answer, a paragraph of the built-in organization's notes.
     finish = h.ok("POST", "/api/orgs/default/initiative", {"choice": "finish"})
@@ -129,6 +139,9 @@ def guidance(base, others):
     r = Workroom(base / "h-guidance-runtime", {"UV_PYTHON_INSTALL_DIR": str(uv)}).start(); others.append(r)
     repo_v = new_repo(base / "repo-guidance-runtime")
     (repo_v / ".python-version").write_text("3.99\n")
+    # A folder copied from other work, its files pinned by checksum: named to the agent as one to leave as it is.
+    (repo_v / "gate").mkdir(); (repo_v / "gate" / "door.py").write_text("x = 1\n")
+    (repo_v / "scripts").mkdir(); (repo_v / "scripts" / "vendored.sha256").write_text("a" * 64 + "  gate/door.py\n")
 
     git(repo_v, "add", "-A"); git(repo_v, "commit", "-q", "-m", "python version")
     seen = r.ok("POST", "/api/projects/check", {"path": str(repo_v)})
@@ -149,6 +162,9 @@ def guidance(base, others):
     check(len(said) == 1 and said[0]["runtime"] == "Python" and "asks for Python 3.99 or newer" in said[0]["text"]
           and "cpython-3.99.1" in said[0]["text"] and "Tool folders" in said[0]["text"] and said2 == []
           and "The project asks for Python 3.99 or newer, in its .python-version (3.99)" in told_v
-          and "say so in the first lines of your reply" in told_v,
-          "the person is told once a project, with the folder that has one; the agent is told each turn to say so first",
+          and "say so in the first lines of your reply" in told_v
+          and "- gate/ (its files' checksums are listed in scripts/vendored.sha256)" in told_v
+          and "leave them as they are" in told_v,
+          "the person is told once a project, with the folder that has one; the agent is told each turn to say so first, "
+          "and is told of the folder the project pins by checksum",
           json.dumps([said, said2, told_v[-700:]])[:1500])

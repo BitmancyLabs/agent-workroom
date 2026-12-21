@@ -24,6 +24,7 @@ mod keys_cli;
 mod orgs;
 mod password;
 mod paths;
+mod pinned;
 mod record;
 mod record_actions;
 mod rows;
