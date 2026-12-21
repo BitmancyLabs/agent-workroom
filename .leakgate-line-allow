@@ -87,3 +87,10 @@ c1280b0d015ea47764c0cd27819459ab9d7f17e08c06d79f44e492e3a26293eb crates/workroom
 0e91b371187ad9d7b352f52c57a9b4756b4f513a8bb70378e8f9bc7703328db1 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 fb0c86655b9fcf88fa234fff6ad3947b7cd459d657e63628c924c866427af0bf crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 974bde563d903d78385ea0884fd04997ee0a03c28b057edee41c6a985bb22a1c crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+349a2b2b29adefa0c8750731ea0fe7bbef9d5c036bff4e6116c886cc248a0fac crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+ec0c5196c09490852f5374c53bcc301778de75b51e921578e2439460dabacb0c crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+44d62580fb4dba976835600c0ea912696e32b48db080b684adb21931a6e26715 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+4a5991e78f54a391b41a2dc4eec4ec2bcf8455cd3732aa7858d284ec36818bbb crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+5d219a7690fb9263fb5a88797692a9b8cf6a45623de08a08b81951f1499cc3a9 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+734e7b85a0612b45a1c824530e290b15a40ed7f17671542aad649e53b8e4a8d5 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
+e8bd3535e3b0a3271a8babf77ebb4a37466f344b572e46f2f4aa4d5568a98e94 crates/workroom/src/engine/office.rs [credential] a match on a Token enum of the XML reader, no secret
