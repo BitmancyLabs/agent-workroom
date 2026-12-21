@@ -23,7 +23,7 @@ import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
-import { stageOf } from "../lib/words";
+import { stageOf, waitsOnYou } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
@@ -401,7 +401,7 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
 function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter((t: Task) => ["asks", "held", "failed", "yours", "finish"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0) + (st?.proposals?.length ?? 0) + (st?.shares?.length ?? 0);
+  return (st?.tasks ?? []).filter(waitsOnYou).length + (st?.held_messages?.length ?? 0) + (st?.proposals?.length ?? 0) + (st?.shares?.length ?? 0);
 }
 
 // A place in the side column. On a phone, going there also closes the column.

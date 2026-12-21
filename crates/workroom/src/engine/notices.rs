@@ -50,7 +50,7 @@ impl Engine {
             let id = db::insert(
                 c,
                 "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![n.key, n.kind, n.task_id, n.room_id, clip(&n.title, 200), clip(&n.body, MAX_BODY), now()],
+                params![n.key, n.kind, n.task_id, n.room_id, glance::shorten(&n.title, 200), glance::shorten(&n.body, MAX_BODY), now()],
             )?;
             db::exec(
                 c,
@@ -68,8 +68,9 @@ impl Engine {
 
     /// What a notice of an item told of is settled: an ask answered, or cancelled when its turn ended (a Stop, a
     /// restart); an item that was ready, failed, cut or made, now merged, discarded or at work again. Its unread
-    /// notices of those are marked read, so the bell does not count what waits for nobody. Called when the item's
-    /// state changes and when an ask of it is answered (`emit`).
+    /// notices of those are marked read, so the bell does not count what waits for nobody. So are those the person put
+    /// away by archiving the item; one that comes after that is news again. Called when the item's state changes,
+    /// when an ask of it is answered (`emit`) and when it is archived.
     pub(super) fn read_settled_notices(&self, task_id: i64) {
         let at = now();
         let marked = self.db(|c| {
@@ -78,7 +79,7 @@ impl Engine {
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
                    (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE p.task_id = ?2 AND p.state = 'pending' AND notices.key = 'ask-' || p.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
-                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'discarded', 'working'))))",
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
                 params![at, task_id],
             )
         });
@@ -151,12 +152,6 @@ impl Engine {
                 // An item its workflow brought to a final step of the `done` kind has nothing left of its workflow:
                 // what is left is the person's Finish, and that is what it says.
                 let ended = self.finish_left(&task);
-                let first = said
-                    .trim()
-                    .lines()
-                    .find(|l| !l.trim().is_empty())
-                    .unwrap_or("")
-                    .trim();
                 self.notice(Notice {
                     key: format!("ready-{turn_id}"),
                     kind: "ready",
@@ -172,7 +167,7 @@ impl Engine {
                     body: match &ended {
                         Some((base, true)) => format!("Finish it to merge its work into {base}."),
                         Some((_, false)) => "Its branch has no change to merge.".to_string(),
-                        None => why.unwrap_or_else(|| first.to_string()),
+                        None => why.unwrap_or_else(|| glance::line(said, MAX_BODY)),
                     },
                 })
             }

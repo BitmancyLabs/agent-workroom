@@ -58,6 +58,7 @@ mod copilot_login;
 mod examples;
 mod gate;
 mod git_view;
+mod glance;
 mod goals;
 mod guidance;
 mod health;
@@ -345,12 +346,17 @@ pub fn clip_ends(text: &str, max: usize) -> String {
 
 /// The same value with every long string cut, for an event that is shown.
 fn clip_value(v: &Value, max: usize) -> Value {
+    each_text(v, &|s| clip(s, max))
+}
+
+/// `v` with every text in it, at any depth, as `f` gives it back.
+fn each_text(v: &Value, f: &dyn Fn(&str) -> String) -> Value {
     match v {
-        Value::String(s) => Value::String(clip(s, max)),
-        Value::Array(a) => Value::Array(a.iter().map(|x| clip_value(x, max)).collect()),
+        Value::String(s) => Value::String(f(s)),
+        Value::Array(a) => Value::Array(a.iter().map(|x| each_text(x, f)).collect()),
         Value::Object(o) => Value::Object(
             o.iter()
-                .map(|(k, x)| (k.clone(), clip_value(x, max)))
+                .map(|(k, x)| (k.clone(), each_text(x, f)))
                 .collect(),
         ),
         other => other.clone(),

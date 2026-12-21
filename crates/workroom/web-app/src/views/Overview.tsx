@@ -11,7 +11,7 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
+import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
@@ -36,7 +36,6 @@ import { openSetup } from "./Setup";
 import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
-const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
 const ORDER: Record<string, number> = { asks: 0, held: 1, failed: 2, yours: 3, finish: 4 };
 const baseOf = (st: any, projectId: number): string => st?.projects?.find((p: any) => p.id === projectId)?.base_branch ?? "";
 const projectNameOf = placeName;
@@ -45,7 +44,7 @@ const taskTitleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id ==
 
 // What waits on the person: questions first, oldest wait first; then what is ready to finish; then the rest.
 function needsOf(st: any): Task[] {
-  return (st?.tasks ?? []).filter((t: Task) => NEED_STAGES.includes(stageOf(t)))
+  return (st?.tasks ?? []).filter(waitsOnYou)
     .sort((a: Task, b: Task) => ORDER[stageOf(a)] - ORDER[stageOf(b)] || (a.state_ts ?? 0) - (b.state_ts ?? 0));
 }
 
@@ -65,13 +64,13 @@ function useAsks(st: any, needs: Task[]) {
   return out;
 }
 
-// The last thing an agent did, in one line.
+// The last thing an agent did, in one line; what it said comes as one, in plain words (engine/glance.rs).
 function activityWords(a: any) {
   if (!a) return "";
   const d = a.data ?? {};
   if (a.kind === "tool") return stepWords(d.name, d.input, d.kind).done;
   if (a.kind === "ask") return d.question ? `asks you: ${d.input?.questions?.[0]?.question ?? ""}` : `asks: ${stepWords(d.tool, d.input, d.tool?.startsWith("acp:") ? d.tool : null).done}`;
-  return String(d.text ?? "").split("\n")[0];
+  return String(d.text ?? "");
 }
 function askWhat(p: any): [string, ReactNode] {
   const i = p.input ?? {};

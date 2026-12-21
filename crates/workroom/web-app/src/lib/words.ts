@@ -92,6 +92,14 @@ export function stageOf(t: any) {
   if (t.state === "merged") return "finished";
   return "other";
 }
+// The stages in which a task waits on the person: an ask, an item to let in, a failed turn, their turn, a Finish.
+const WAITING = ["asks", "held", "failed", "yours", "finish"];
+// Whether a task waits on the person now: what Needs you lists and every count of it counts. A task they archived is
+// put away and does not, unless its agent asks for something or something happened on it since (its turn ended, say).
+export function waitsOnYou(t: any): boolean {
+  const seen = t.archived_ts > 0 && !(t.pending > 0) && (t.state_ts ?? 0) <= t.archived_ts;
+  return !seen && WAITING.includes(stageOf(t));
+}
 export function failWords(turn: any) {
   const why = String(turn?.outcome ?? "").split("; ")[0];
   return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";

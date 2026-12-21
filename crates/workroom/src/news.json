@@ -16,6 +16,14 @@
     "moved": []
   },
   {
+    "id": "2026-12-21-archive-needs-you",
+    "date": "2026-12-21",
+    "title": "Archive clears a task from Needs you",
+    "body": "A task you archive now leaves Needs you too, not only its project's list. It comes back there when its agent asks you something or finishes new work. The cards also say what an agent said in plain words.",
+    "open": "needs",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-newest-version",
     "date": "2026-12-21",
     "title": "Getting the newest version no longer gets stuck",

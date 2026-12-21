@@ -100,10 +100,13 @@ impl Engine {
                 let data = a["data"]
                     .as_str()
                     .and_then(|s| serde_json::from_str::<Value>(s).ok());
-                (
-                    id,
-                    json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)}),
-                )
+                let mut data = data.unwrap_or(Value::Null);
+                // What it said, as one plain line: a card has no room to render Markdown.
+                if let Some(said) = data.get_mut("text").filter(|_| a["kind"] == "say") {
+                    *said = json!(glance::line(said.as_str().unwrap_or(""), 240));
+                }
+                let data = each_text(&data, &|s| glance::shorten(s, 240));
+                (id, json!({"ts": a["ts"], "kind": a["kind"], "data": data}))
             })
             .collect();
         let ended: HashMap<i64, Value> = ended_rows
