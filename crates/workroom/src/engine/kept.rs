@@ -221,13 +221,3 @@ pub(super) fn refused(why: worktree::KeepRefused) -> Refusal {
 pub(super) fn is_kept(project: &Value) -> bool {
     project["history"].as_str().is_some_and(|h| !h.is_empty())
 }
-
-impl Engine {
-    /// Whether a task's project is a plain folder whose history Workroom keeps ([`is_kept`]).
-    pub(in crate::engine) fn task_is_kept(&self, task_id: i64) -> bool {
-        self.task(task_id)
-            .ok()
-            .and_then(|t| self.row("projects", t.project_id).ok())
-            .is_some_and(|p| is_kept(&p))
-    }
-}
