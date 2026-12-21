@@ -125,8 +125,56 @@ try {
   let accs = (await get("/api/accounts")).accounts;
   ok(accs.find((a) => a.id === "llama-on-this-machine")?.kind === "claude" && accs.some((a) => a.kind === "pi" && a.label === "Llama on this machine (Pi)" && a.base_url === "http://127.0.0.1:8011"),
     "Add a new account keeps the used one as it was and adds the new program beside it with the same server", JSON.stringify(accs.map((a) => [a.id, a.kind, a.label])));
+  // Two programs on one model server are shown as that server once, with each program under it, so neither reads as a
+  // copy or a leftover of the other.
+  const copy = accs.find((a) => a.kind === "pi" && a.base_url === "http://127.0.0.1:8011");
+  const server = "#account-list li[data-server='http://127.0.0.1:8011']";
+  await b.until(`!!document.querySelector("${server} li[data-account=${copy.id}]")`, "the two programs under one server").catch(() => {});
+  ok(await b.evaluate(`!!document.querySelector("${server} li[data-account=llama-on-this-machine]") && !!document.querySelector("${server} li[data-account=${copy.id}]")
+    && document.querySelectorAll("#account-list li[data-server]").length === 1`),
+    "two accounts on one model server are listed under that server once", await b.text("#account-list"));
+  const serverText = await b.text(`${server} > div`);
+  const rowsText = await b.evaluate(`[...document.querySelectorAll("${server} li[data-account] > div:first-child")].map((r) => r.innerText).join(" | ")`);
+  ok(/127\.0\.0\.1:8011/.test(serverText) && !/127\.0\.0\.1:8011/.test(rowsText) && /Claude Code and Pi each run on it as an account of their own/.test(serverText) && /None of them is a copy/.test(serverText),
+    "the server's address is said once, in its heading, which says each program is an account of its own", `${serverText} || ${rowsText}`);
   // The copy is taken out again: two accounts of one program on one server are the same login, which is refused.
-  for (const a of accs.filter((x) => x.kind === "pi")) await post(`/api/accounts/${a.id}/remove`);
+  // Removing an account an agent runs as: the dialog names the agent and moves it to another login first, the
+  // program on the same server by default, so it is not left unable to run.
+  await post("/api/orgs/default/agents", { name: "Pi helper", kind: "pi", account: copy.id, instructions: "Help." });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await b.reload(); await w.open("accounts");
+  await b.wait(`#account-list li[data-account=${copy.id}]`, 20000);
+  await b.evaluate(`document.querySelector('#account-list li[data-account=${copy.id}]').scrollIntoView({ block: 'center' })`); await b.settle();
+  await b.tap(`#account-list li[data-account=${copy.id}] button[aria-label^='More for']`);
+  await b.click(`#account-remove-${copy.id}`);
+  await b.wait("#account-remove-form", 10000);
+  const removeText = await b.text("#account-remove-form");
+  ok(/is in use/.test(removeText) && /the named agent pi-helper/.test(removeText) && /^Move them to: Llama on this machine/.test(await b.evaluate("document.querySelector('#account-move-to button')?.getAttribute('aria-label') ?? ''")),
+    "removing an account an agent runs as names the agent, and offers to move it to the other program on the same server", removeText);
+  await b.click("#account-remove-move");
+  await b.gone("#account-remove-form", 10000);
+  const piHelper = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "pi-helper");
+  ok(!(await get("/api/accounts")).accounts.some((a) => a.id === copy.id) && piHelper?.ok && piHelper.kind === "claude" && piHelper.account === "llama-on-this-machine",
+    "Move them and remove moves the agent to that login, with its program, and then removes the account", JSON.stringify(piHelper));
+  // An agent whose login was removed anyway is mended on its own panel, with one pick of another login.
+  await post("/api/accounts", { id: "spare", kind: "claude", label: "Spare plan", login_dir: "~/logins/spare" });
+  await post("/api/orgs/default/agents/pi-helper", { ...piHelper, account: "spare" });
+  await post("/api/accounts/spare/remove", { anyway: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  await w.open("agents");
+  await b.wait("[data-agent=pi-helper]", 20000);
+  ok(/which is gone/.test(await b.text("[data-agent=pi-helper]")), "the agent's card says the login it runs as is gone", await b.text("[data-agent=pi-helper]"));
+  await b.click("[data-agent=pi-helper] .ag-open");
+  await b.wait("#ag-mend #ag-mend-runs button", 10000);
+  await b.click("#ag-mend-runs button"); await choose("Llama on this machine");
+  await b.click("#ag-mend-save");
+  await b.until("fetch('/api/orgs/default/agents').then((r) => r.json()).then((v) => v.agents.some((a) => a.id === 'pi-helper' && a.ok && a.account === 'llama-on-this-machine'))", "the agent to be mended").catch(() => {});
+  const mended = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "pi-helper");
+  ok(mended?.ok && mended.account === "llama-on-this-machine" && mended.instructions.trim() === "Help.", "one pick of another login mends the agent and keeps the rest of it", JSON.stringify(mended));
+  await post("/api/orgs/default/agents/pi-helper/remove");
+  await w.open("accounts");
+  await b.wait("#account-list li[data-account=llama-on-this-machine]", 20000);
+  for (const a of (await get("/api/accounts")).accounts.filter((x) => x.kind === "pi")) await post(`/api/accounts/${a.id}/remove`);
   await editServer();
   await b.click("#account-switch-anyway");
   await b.until("/Account saved/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the switch to be saved");

@@ -329,7 +329,8 @@ try {
   await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
   ok(true, "with nothing waiting the title is plain again");
   await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
-  await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
+  // The chip and the note in the conversation come from separate updates: both are waited for, not the chip alone.
+  await b.until("/check passed/.test(document.querySelector('#t-check').textContent) && /test -f a\\.txt/.test(document.querySelector('#t-check .pill')?.title ?? '') && /The check passed/.test(document.querySelector('#stream').innerText)", "the check after the turn", 30000).catch(() => {});
   ok(/test -f a\.txt/.test(await b.evaluate("document.querySelector('#t-check .pill').title")) && /The check passed/.test(await b.text("#stream")), "after the turn the task shows how the check went, with the command it ran under the pointer", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
   // The task as a conversation: what you sent under your name, the agent's steps as rows, and a panel of what it changed.
