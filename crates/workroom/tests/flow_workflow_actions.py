@@ -309,9 +309,16 @@ def workflow_actions(base, others):
               and "not run again" in v["workflow"]["why"] and len(h.acted(sl, "run_command")) == 1 and [e["detail"]["run_again"] for e in h.entries("workflow.interrupted", task=sl)] == [False]
               and not [p for p in processes_of(h.home, h) if "sleep" in p[1]],
               "a Workroom that starts again finds the task whose command it was running, runs nothing again and leaves it waiting for the person, with why", json.dumps(v["workflow"])[:400])
-        check(vm["task"]["step"] == "build" and vm["task"]["state"] == "idle" and vm["workflow"]["needs_person"] and "restarted while a turn the workflow had started ran" in vm["workflow"]["why"]
-              and len(vm["turns"]) == 1 and vm["turns"][0]["state"] == "interrupted" and h.entries("task.move", task=mid)[-1]["actor"] == "person",
-              "the same for a turn the workflow had started: it is not started again, and no outcome is made up for it", json.dumps(vm["workflow"])[:400])
+        # A turn the workflow had started is not run again either: it goes on in its own conversation, as every turn a
+        # restart cuts does, still the workflow's, and the workflow waits for its end as before. No outcome is made up.
+        vm = h.wait(mid, lambda v: len(v["turns"]) == 2 and v["turns"][1]["state"] == "running", secs=30)
+        check(vm["task"]["step"] == "build" and not vm["workflow"]["needs_person"] and (vm["workflow"]["running"] or {}).get("action") == "start_agent"
+              and vm["turns"][0]["state"] == "interrupted" and vm["turns"][1]["by"].startswith("workflow:") and vm["turns"][1]["prompt"].startswith("Workroom was restarted")
+              and not h.entries("workflow.interrupted", task=mid) and h.entries("task.move", task=mid)[-1]["actor"] == "person",
+              "a turn the workflow had started goes on by itself as the workflow's, and no outcome is made up for it",
+              json.dumps([vm["workflow"], [(t["state"], t["by"]) for t in vm["turns"]]])[:500])
+        h.ok("POST", f"/api/tasks/{mid}/stop")
+        h.wait(mid, lambda v: rested(v))
         s, _ = pick(sl, "ok")
         check(s == 200 and row(sl)["step"] == "end", "the person goes on from there by hand")
 
