@@ -295,11 +295,41 @@ def accounts(base, others):
               and changes[-1]["ts"] == off.get("at"),
               "the record lists the settings' changes alone when asked, the one that turned it off last", json.dumps(changes)[:600])
         status, said = h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "argv"})
-        check(status == 409 and "is turned off, so it cannot take a turn" in said.get("error", "") and "More agents to choose for a task" in said.get("error", ""),
-              "sending it work is refused in the same words, with where to turn it back on", str(said))
+        check(status == 409 and "is turned off, so it cannot take a turn" in said.get("error", "") and "More agents to choose for a task" in said.get("error", "")
+              and "Run it as" in said.get("error", ""),
+              "sending it work is refused in the same words, with the fix on its page and where to turn it back on", str(said))
+        check(off.get("movable") is True, "a task on its own agent can be moved to another in place", json.dumps(off))
         h.ok("POST", "/api/accounts/b/offer", {"offer": True})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         check(h.task(tb["id"])["agent_off"] is None, "turned on again, the task says nothing of it")
+
+        # The fix in place: a person moves a task whose agent is off to another the project offers. Its next turn runs
+        # there, in a new conversation in the same work, and the agent is told so first. Only the person moves it.
+        tm = h.new_task(project, "say first", title="Moved by me", kind="b", start=True)
+        h.wait(tm, idle)
+        h.ok("POST", "/api/accounts/b/offer", {"offer": False})
+        status, said = h.call("POST", f"/api/tasks/{tm}/runs-as", {"runs_as": "b"})
+        check(status == 400 and "can run" in said.get("error", ""), "it cannot be moved to an agent that is off", str(said))
+        status, said = h.call("POST", f"/api/tasks/{tm}/runs-as", {"runs_as": "nobody"})
+        check(status == 400, "nor to a word that is no agent", str(said))
+        v = h.ok("POST", f"/api/tasks/{tm}/runs-as", {"runs_as": "claude"})
+        moved = record_of(h, tm, "task.runs_as")
+        check(v["task"]["kind"] == "" and v["agent_off"] is None and moved and moved[0]["from"] == "b" and moved[0]["to"] == "claude"
+              and h.entries("task.runs_as", task=tm)[0]["actor"] == "person"
+              and any("You moved this task to" in (e["data"].get("text") or "") for e in v["events"] if e["kind"] == "note"),
+              "moved to the default login, it runs as the project's own again, says so, and the record has the person's move",
+              json.dumps(v["task"].get("kind")) + str(moved))
+        h.prompt(tm, "heard\nsay second")
+        v = h.wait(tm, lambda v: idle(v) and len(v["turns"]) == 2)
+        check(v["turns"][-1]["state"] == "done" and any("The person moved this item from Second plan" in x for x in says(v))
+              and [x["agent"] for x in v["sessions"]][-1] == "claude",
+              "its next turn runs as the login it was moved to, and that agent is told first that the conversation is new",
+              str(says(v)[-3:]) + str([x["agent"] for x in v["sessions"]]))
+        h.prompt(tm, "heard\nsay third")
+        v = h.wait(tm, lambda v: idle(v) and len(v["turns"]) == 3)
+        check(not any("The person moved this item" in x for x in says(v)[-2:]), "and only that turn is told", str(says(v)[-2:]))
+        h.ok("POST", "/api/accounts/b/offer", {"offer": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
         # Quick switches at once each count: every one reads agent.kinds where it writes it, under the one lock.
         quick = [f"q{n}" for n in range(6)]

@@ -331,8 +331,8 @@ try {
   await b.reload();
   await b.wait("#agent-off", 20000);
   const offText = await b.text("#agent-off");
-  ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\. Turn it back on in Settings, under More agents to choose for a task, to send it work\. A task never runs as another agent instead\./.test(offText),
-    "a task whose agent was turned off says so above its box: who, when, and where it is turned back on", offText);
+  ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\.\s+Run this task as\b[\s\S]*Run it as this[\s\S]*Or turn Off plan back on: Open Settings/.test(offText),
+    "a task whose agent was turned off says so above its box: who, when, the fix in place, and where it is turned back on", offText);
   const agentCell = await b.evaluate("[...document.querySelectorAll('dt')].find((d) => d.textContent === 'Agent')?.nextElementSibling?.textContent ?? 'no Agent row'");
   ok(agentCell === "Off plan (turned off in Settings)", "the task's details name its agent as turned off, not as the default login", agentCell);
   await b.click("#agent-off-settings");
@@ -345,6 +345,15 @@ try {
     "Settings lists the change that turned it off first, by the setting's label and who made it", first);
   ok(/You set More agents to choose for a task to .*off-plan/.test(second), "and the change that turned it on, below it", second);
   await press("Done").catch(() => b.click("#settings-close"));
+  // The fix in place: the person picks another agent the project offers, and the task runs as it from its next turn.
+  await b.goto(`${w.url}#task-${offTask.id}`);
+  await b.wait("#agent-off-fix", 20000);
+  ok(await b.evaluate("document.querySelector('#agent-off-pick')?.dataset.value") !== "off-plan", "the picker does not offer the agent that is off");
+  await b.click("#agent-off-move");
+  await b.until("!document.querySelector('#agent-off')", "the task to run as the agent picked", 15000);
+  const moved = (await get(`/api/tasks/${offTask.id}`));
+  ok(moved.task.kind !== "off-plan" && moved.agent_off === null, "the task runs as the agent picked, and says nothing more of the one that is off", JSON.stringify(moved.task.kind));
+  await b.until("/You moved this task to/.test(document.body.innerText)", "the conversation to say the person moved it", 10000);
   await post("/api/accounts/off-plan/remove");
 
   // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch

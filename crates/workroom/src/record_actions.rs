@@ -252,6 +252,7 @@ pub const ACTIONS: &[Action] = &[
         "task.account_fallback",
         "moved the task to the account {to} while {from} rests",
     ),
+    a("task.runs_as", "moved the task from {from} to {to}"),
     // Turns: what an agent was sent, its sandbox, and its work.
     a("prompt.send", "prompt: {text}"),
     a("prompt.steer", "sent while it worked: {text}"),
