@@ -93,6 +93,32 @@ pub fn restart_from_base(worktree: &Path, base: &str, message: &str) -> Result<U
     }
     let tip = format!("refs/heads/{base}");
     let held = run(worktree, &["merge-base", "--is-ancestor", "HEAD", &tip])?.0 == 0;
+    // Finished as one commit on the base ([`merge`]): the base holds the work, and the task's own commits are kept
+    // apart. The branch starts again at the base, rather than bring its old turns back in with a merge; a file
+    // changed and not committed stays (`--keep`), or the restart is refused over it.
+    let finished = !held
+        && !git(
+            worktree,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "--contains",
+                "HEAD",
+                FINISHED,
+            ],
+        )?
+        .trim()
+        .is_empty();
+    if finished {
+        let before = head(worktree)?;
+        git(worktree, &["reset", "--keep", &tip])?;
+        let after = head(worktree)?;
+        return Ok(if after == before {
+            Updated::UpToDate
+        } else {
+            Updated::Merged(after)
+        });
+    }
     if !held {
         return merge_base_in(worktree, base, message);
     }
@@ -194,22 +220,68 @@ fn in_the_way(repo: &Path, commit: &str, again: &str) -> Result<Option<String>, 
     Ok(Some(words.join(". ")))
 }
 
-/// Merge a task's commit into the base branch, in the project's own folder, with a merge commit. The base branch must
-/// be the one checked out there. `commit` is the full hash of what the person read: work that
-/// reached the task's branch after it does not come along. A merge that does not go through is taken back.
+/// Put a task's work on the base branch, in the project's own folder, as ONE new commit on the base (a squash merge):
+/// the person's name on it, and each other author of the task's commits named in a `Co-Authored-By` line. The base
+/// branch must be the one checked out there. `commit` is the full hash of what the person read: work that reached
+/// the task's branch after it does not come along. A merge that does not go through is taken back.
+///
+/// One commit, not the task's own: the task's branch holds a commit for each turn of its agent, Workroom's own
+/// steps, and what one turn wrote and a later one took away (a scratch folder, a file with a secret in it) would stay
+/// in the project's history, and go with every push of it, though the change the person read no longer has it.
 pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<String, String> {
-    merge_in(
+    let (_, email) = person_identity(repo);
+    let others = authors_besides(repo, base, commit, &email).unwrap_or_default();
+    let message = if others.is_empty() {
+        message.to_string()
+    } else {
+        let lines: Vec<String> = others
+            .iter()
+            .map(|a| format!("Co-Authored-By: {a}"))
+            .collect();
+        format!("{message}\n\n{}", lines.join("\n"))
+    };
+    merge_with(
         repo,
         base,
         commit,
-        message,
+        &message,
         "the task's branch",
         "finish again",
+        true,
     )
 }
 
-/// [`merge`], with the words for what comes in (`theirs`, "the task's branch") and for what to do once the way is
-/// clear (`again`, "finish again").
+/// The authors of the commits `base..commit`, as `Name <email>`, first seen first, leaving out `email` (the person).
+fn authors_besides(
+    repo: &Path,
+    base: &str,
+    commit: &str,
+    email: &str,
+) -> Result<Vec<String>, String> {
+    let out = git(
+        repo,
+        &[
+            "log",
+            "--reverse",
+            "--format=%an <%ae>",
+            &format!("refs/heads/{base}..{commit}"),
+        ],
+    )?;
+    let mut seen: Vec<String> = Vec::new();
+    for line in out.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let theirs = line
+            .rsplit_once('<')
+            .map(|(_, e)| e.trim_end_matches('>'))
+            .unwrap_or("");
+        if !theirs.eq_ignore_ascii_case(email) && !seen.iter().any(|s| s == line) {
+            seen.push(line.to_string());
+        }
+    }
+    Ok(seen)
+}
+
+/// A merge commit of `commit` into the base branch, with the words for what comes in (`theirs`) and for what to do
+/// once the way is clear (`again`, "press Update again").
 pub(crate) fn merge_in(
     repo: &Path,
     base: &str,
@@ -217,6 +289,19 @@ pub(crate) fn merge_in(
     message: &str,
     theirs: &str,
     again: &str,
+) -> Result<String, String> {
+    merge_with(repo, base, commit, message, theirs, again, false)
+}
+
+/// [`merge`] (`squash`: one new commit on the base) or [`merge_in`] (a merge commit).
+fn merge_with(
+    repo: &Path,
+    base: &str,
+    commit: &str,
+    message: &str,
+    theirs: &str,
+    again: &str,
+    squash: bool,
 ) -> Result<String, String> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit"));
@@ -240,28 +325,66 @@ pub(crate) fn merge_in(
         return Err(why);
     }
     let (name, email) = person_identity(repo);
-    let result = git(
-        repo,
-        &[
-            "-c",
-            &format!("user.name={name}"),
-            "-c",
-            &format!("user.email={email}"),
-            "merge",
-            "--no-ff",
-            "--no-edit",
-            "-m",
-            message,
-            commit,
-        ],
-    );
+    let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
+    let result = if squash {
+        // The change is staged by git's own merge (so a conflict is found as git finds it), then committed once.
+        // `--allow-empty`: work the base already holds still ends in a commit that says the task was finished.
+        git(
+            repo,
+            &[
+                "-c",
+                &user,
+                "-c",
+                &mail,
+                "merge",
+                "--squash",
+                "--no-commit",
+                commit,
+            ],
+        )
+        .and_then(|_| {
+            git(
+                repo,
+                &[
+                    "-c",
+                    &user,
+                    "-c",
+                    &mail,
+                    "commit",
+                    "--allow-empty",
+                    "--no-edit",
+                    "-m",
+                    message,
+                ],
+            )
+        })
+    } else {
+        git(
+            repo,
+            &[
+                "-c",
+                &user,
+                "-c",
+                &mail,
+                "merge",
+                "--no-ff",
+                "--no-edit",
+                "-m",
+                message,
+                commit,
+            ],
+        )
+    };
     match result {
         Ok(_) => one_line(repo, &["rev-parse", "HEAD"]),
         Err(why) => {
-            // No merge was in progress before this call, so one that is in progress now is this call's own.
+            // No merge was in progress before this call, so one that is in progress now is this call's own. A
+            // squash leaves no MERGE_HEAD: what it staged is taken back the same way, keeping the person's edits.
             let files = unmerged(repo).unwrap_or_default();
             if merge_head(repo).is_some() {
                 let _ = run(repo, &["merge", "--abort"]);
+            } else if squash {
+                let _ = run(repo, &["reset", "--merge"]);
             }
             if files.is_empty() {
                 Err(format!(

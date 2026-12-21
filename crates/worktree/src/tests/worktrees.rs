@@ -15,6 +15,11 @@ fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
     merge(&dir, "main", &tip, "Merge task T1").unwrap();
     assert!(
         !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
+        "main holds the work as one commit of its own, not the branch's: not until the branch's commits are kept"
+    );
+    keep_finished(&dir, "T1-0", &tip).unwrap();
+    assert!(
+        !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
         "not while a worktree has it checked out"
     );
     worktree_remove(&dir, &wt).unwrap();
@@ -29,6 +34,10 @@ fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
         d.files,
         vec![("A".to_string(), "b.txt".to_string())],
         "the change is still read in the project folder"
+    );
+    assert!(
+        keep_finished(&dir, "../heads/main", &tip).is_err(),
+        "a kept name is one plain word"
     );
     // A branch whose last commit main does not hold stays, worktree or not.
     worktree_add(&dir, &wt, "task/t2", "main").unwrap();
