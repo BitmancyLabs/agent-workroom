@@ -97,8 +97,8 @@ in about four. When Workroom is used to work on this repository, the project's c
 workspace (every crate's tests and clippy, not one crate), the long flow and page checks of the change come on top,
 and commands the agent runs are asked about, not allowed by default. The check itself runs in this repository's CI on
 GitHub, not on the machine: the project's check setting *Run it in the project's CI on GitHub* (`check_ci` is
-`github`; `in_ci` in `POST /api/projects/N/check-command`) pushes each commit to check as `workroom-check/tN`, where
-`ci.yml` runs on push, and sends a failure back to the agent. The agent's own runs of the tests it is fixing
+`github`; `in_ci` in `POST /api/projects/N/check-command`) pushes each commit to check as `workroom-check/tN`, and
+sends a failure back to the agent; for that, `ci.yml` must run on pushes to `workroom-check/**`. The agent's own runs of the tests it is fixing
 (`run_check`) stay on the machine.
 
 ## 9. A flaky check is a bug
