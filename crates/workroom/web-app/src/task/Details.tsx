@@ -76,7 +76,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
             {kept ? <span className="dim small">The task's copy of your folder.</span>
               : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null,
         !chat && !kept && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
-        ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
+        ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? " (turned off in Settings)" : task.kind ? " (chosen for this task)" : ""}`],
         task.agent_name ? ["Started as", task.agent_name] : null,
         // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
         task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,

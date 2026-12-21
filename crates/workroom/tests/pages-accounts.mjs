@@ -243,6 +243,8 @@ try {
   const offText = await b.text("#agent-off");
   ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\. Turn it back on in Settings, under More agents to choose for a task, to send it work\. A task never runs as another agent instead\./.test(offText),
     "a task whose agent was turned off says so above its box: who, when, and where it is turned back on", offText);
+  const agentCell = await b.evaluate("[...document.querySelectorAll('dt')].find((d) => d.textContent === 'Agent')?.nextElementSibling?.textContent ?? 'no Agent row'");
+  ok(agentCell === "Off plan (turned off in Settings)", "the task's details name its agent as turned off, not as the default login", agentCell);
   await b.click("#agent-off-settings");
   await b.wait("#settings-nav [data-section=changes]", 10000);
   ok(await b.evaluate("!document.querySelector('#settings-body section[data-section=agent]').hidden"), "Open Settings opens the agent's section");
