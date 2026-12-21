@@ -85,14 +85,24 @@ def main(argv):
         r = subprocess.run(shlex.split(command), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         with lock:
             print(f"---- {command} ({time.time() - began:.0f} s, exit code {r.returncode})\n{r.stdout}", end="", flush=True)
-        return command, r.returncode
+        return command, r.returncode, failed_lines(r.stdout)
 
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         ended = list(pool.map(one, argv))
-    failed = [c for c, code in ended if code != 0]
-    for c in failed:
+    failed = [(c, lines) for c, code, lines in ended if code != 0]
+    # Each command that failed, with the checks it said failed again below it: the end of a long run's output is
+    # often all that is kept (a CI log's last lines, Workroom's check), and it should name what to fix.
+    for c, lines in failed:
         print(f"side_by_side: FAILED {c}", file=sys.stderr)
+        for line in lines:
+            print(f"  {line}", file=sys.stderr)
     return 1 if failed else 0
+
+
+def failed_lines(output, most=20, width=300):
+    """The lines of a command's output that say a check failed (`FAILED ...`), at most `most`, each cut to `width`."""
+    found = [line.strip()[:width] for line in output.splitlines() if line.lstrip().startswith("FAILED ")]
+    return found[:most] + ([f"... and {len(found) - most} more"] if len(found) > most else [])
 
 
 if __name__ == "__main__":
