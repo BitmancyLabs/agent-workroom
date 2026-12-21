@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   pr-title:
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-title.yml@3a1b42e2c3318c7f8cf6f0438ee0368079e6bf26
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-title.yml@084799655e13dc8a769b9648b55e7dedfd45a376
   agent-footer:
     permissions:
       contents: read
