@@ -1,5 +1,7 @@
-// Builds the page's React program into ../web/ui.js and ../web/ui.css, fixed names the Rust program embeds, so building
-// Workroom needs no Node. `make web` runs this; CI builds it again and fails when the committed files differ from what
+// Builds the page's React program into ../web/ui.js and ../web/ui.css, and the workflow graph, which the page fetches only
+// when it shows one, into ../web/ui-graph.js: fixed names the Rust program embeds, so building Workroom needs no Node.
+// The one lazy import (pages/Workflows.tsx) is the one other file; a second would be given the same name and fail
+// the build. `make web` runs this; CI builds it again and fails when the committed files differ from what
 // this source makes.
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +9,7 @@ import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-// The licence of every package whose code is in ui.js or ui.css, written beside them as ui-licences.txt and served too.
+// The licence of every package whose code is in ui.js, ui-graph.js or ui.css, written beside them as ui-licences.txt and served too.
 function licences(): Plugin {
   return {
     name: "workroom-licences",
@@ -30,9 +32,17 @@ function licences(): Plugin {
         return `${pkg.name} ${pkg.version} (${pkg.license})\n\n${text}\n`;
       });
       this.emitFile({ type: "asset", fileName: "ui-licences.txt",
-        source: `ui.js and ui.css hold code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
+        source: `ui.js, ui-graph.js and ui.css hold code from these packages, each under the licence that follows its name.\n\n${parts.join("\n" + "-".repeat(72) + "\n\n")}` });
     },
   };
+}
+
+// The name of each file beside ui.js: the graph's, and rolldown's own helpers, which it puts in ui.js when, as here, one
+// lazy import shares them (the name is asked for and never written: \`make test-web\` fails on a file it does not know).
+function lazyFile(c: { name: string }): string {
+  if (c.name === "Graph") return "ui-graph.js";
+  if (c.name === "rolldown-runtime") return "ui-runtime.js";
+  throw new Error(`a lazy file the server does not serve: ${c.name}`);
 }
 
 export default defineConfig({
@@ -44,5 +54,5 @@ export default defineConfig({
     "mdast-util-to-markdown": path.resolve(import.meta.dirname, "src/lib/no-markdown-writer.ts"),
     "markdown-table": path.resolve(import.meta.dirname, "src/lib/no-markdown-writer.ts") } },
   build: { outDir: "../web", emptyOutDir: false, cssCodeSplit: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
-    rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]"), codeSplitting: false } } },
+    rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", chunkFileNames: lazyFile, assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]") } } },
 });

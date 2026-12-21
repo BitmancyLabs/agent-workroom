@@ -14,7 +14,8 @@ NPM = """#!/bin/sh
 echo "npm $*" >> "$CALLS"
 case "$1" in
   ci) rm -rf node_modules; mkdir node_modules ;;
-  run) cat src/*.ts > ../web/ui.js; echo css > ../web/ui.css; echo licences > ../web/ui-licences.txt ;;
+  run) cat src/*.ts > ../web/ui.js; echo graph > ../web/ui-graph.js; echo css > ../web/ui.css; echo licences > ../web/ui-licences.txt
+       if [ -n "$EXTRA" ]; then echo extra > "../web/$EXTRA"; fi ;;
 esac
 """
 NPX = '#!/bin/sh\necho "npx $*" >> "$CALLS"\n'
@@ -38,7 +39,7 @@ class TestMakeWeb(unittest.TestCase):
         (self.web / "package-lock.json").write_text("{}\n")
         (self.web / "src/main.ts").write_text("one\n")
         (self.dir / "crates/workroom/web/design/theme.css").write_text("theme\n")
-        for name, text in (("ui.js", "one\n"), ("ui.css", "css\n"), ("ui-licences.txt", "licences\n")):
+        for name, text in (("ui.js", "one\n"), ("ui-graph.js", "graph\n"), ("ui.css", "css\n"), ("ui-licences.txt", "licences\n")):
             (self.dir / "crates/workroom/web" / name).write_text(text)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") and k not in ("CI", "MAKEFLAGS")}
         self.env.update(PATH=f"{stubs}:{os.environ['PATH']}", CALLS=str(self.calls), NODE_VERSION="v22.0.0",
@@ -88,6 +89,12 @@ class TestMakeWeb(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("is not what", r.stderr)
+
+    def test_a_file_the_build_wrote_that_the_server_does_not_serve_is_refused(self):
+        r = subprocess.run(["make", "-s", "--no-print-directory", "test-web"], cwd=self.dir,
+                           env=dict(self.env, EXTRA="ui-more.js"), capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("the server does not serve: crates/workroom/web/ui-more.js", r.stderr)
 
     def test_ci_always_builds(self):
         self.make("test-web")

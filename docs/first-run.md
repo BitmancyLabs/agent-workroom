@@ -95,21 +95,21 @@ the page (and printed at the end in the terminal). With the default settings (ve
 
 > **Before you start**
 >
-> Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what that means on this machine.
+> Workroom runs AI agents for you. Each works shut in a sandbox, a closed-off space on this computer, on a copy of your project. Here is what that means on this machine.
 > You only need to read this once.
 >
 > | Agents can | Agents can't |
 > | --- | --- |
 > | Work on a copy of a project you add, never on the original | See your home folder, your keys or your other projects |
 > | Use your Claude sign-in: their work counts against your Claude plan or API account | Reach the network from a command they run |
-> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task |
+> | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task or keep its work |
 > | | Push or send your work anywhere |
 > | | Change your rules, or answer a question for you |
 >
 > **Your rules.** Change files: asks you first. Run commands: asks you first. Use other tools: asks you first. Finish
 > a task: only when you press Finish. You can change these in Settings at any time; agents can't.
 >
-> **Good to know.** The sandbox shares this machine's kernel: a strong fence, not a virtual machine. Agents can read
+> **Good to know.** The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this machine's kernel, the core of its system. Agents can read
 > your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
 > tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
 > sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
