@@ -175,6 +175,12 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
   const steps = new Map<string, Step>();
   // The person said no to a request in the turn that runs: calls that then fail with nothing to say were not tried.
   let saidNo = false;
+  // Calls that failed with nothing to say while a request still waited on the person: the agent may have dropped them
+  // on the no before Workroom wrote the no down, so a no that follows still makes them "not run".
+  let blankWhileAsked: Step[] = [];
+  // The steps whose request to the person has no answer written down yet.
+  const unanswered = new Set<Step>();
+  const waitingAsk = (but?: Step) => [...unanswered].some((x) => x !== but);
   const permCall = new Map<string, Step | "question">();
 
   const block = (kind: "you" | "agent" | "setup", e: Ev) => {
@@ -256,6 +262,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // A call that failed with nothing to say, after the person said no in this turn: the agent dropped the calls
         // it had lined up (Antigravity CLI does), it did not try them.
         if (d.is_error && !String(d.text ?? "").trim() && saidNo) { setState(s, "stopped", "not run after your no"); continue; }
+        if (d.is_error && !String(d.text ?? "").trim() && waitingAsk(s)) blankWhileAsked.push(s);
         setOut(s, d.text, !!d.is_error);
         if (d.is_error) setState(s, "failed", "failed");
       } else if (k === "ask") {
@@ -267,6 +274,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
           permCall.set(d.permission_id, s);
           if (d.tool === "ExitPlanMode") s.detail = stepDetail(d.tool, d.input) || "No plan text was sent with this request.";
           setState(s, "waiting", "waiting for you");
+          unanswered.add(s);
         }
       } else if (k === "answer") {
         if (d.tool === "AskUserQuestion" || permCall.get(d.permission_id) === "question") {
@@ -277,15 +285,21 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         const known = d.permission_id ? permCall.get(d.permission_id) : undefined;
         const s = (known && known !== "question" ? known : null) ?? stepFor(e, d);
         s.answered = true;
+        unanswered.delete(s);
         const you = d.by === "person";
         if (d.decision === "deny") {
-          if (you) saidNo = true;
+          if (you) {
+            saidNo = true;
+            for (const b of blankWhileAsked) if (b.state === "failed") { setState(b, "stopped", "not run after your no"); setOut(b, ""); b.open = false; }
+          }
+          blankWhileAsked = [];
           setState(s, "refused", you ? "you said no" : "refused by your rules");
           const later = d.goes_next ? "\n(This agent hears only the no while it works: your words go to it as your next message.)" : "";
           setOut(s, d.message ? (you ? `You said: ${d.message}${later}` : d.message) : "", !!d.message);
         } else {
           const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
           setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
+          blankWhileAsked = [];
         }
       } else if (k === "note" && d.warn && d.base_behind?.project) {
         const bb = d.base_behind;
@@ -350,6 +364,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         b.bad = !!d.error || b.stop !== undefined;
       } else if (k === "result") {
         saidNo = false;
+        // The turn can end before the no is written down: the calls it dropped wait for that no.
+        if (!waitingAsk()) blankWhileAsked = [];
         alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
       } else if (k === "review") {
         alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });

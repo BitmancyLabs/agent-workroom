@@ -11,7 +11,26 @@ farthest to the nearest. The nearest level that sets a value wins.
 | Project | The project's own values | The project's settings, or `workroom config project DIR set KEY VALUE` |
 
 A task then runs with what its project has. Its own choices (which agent, which model, plans first or not) are on
-the task's page and in New task.
+the task's page and in New task, and win for that task only.
+
+```
+Workroom's default  >  This computer  >  Organization  >  Project  >  Task
+ (nobody chose)        (Settings)        (limits only)    (its own)   (its agent, model, mode)
+```
+
+## Worked examples
+
+- **Nothing is set anywhere.** Agents ask before running a command: that is Workroom's default.
+- **This computer says "Allow", a project says "Ask".** That project's agents ask; every other project's agents go
+  ahead. To give the project the computer's value back, press "Use every project's" (Reset) under its setting.
+- **A project says "Allow", its organization's limit is "Ask".** Its agents ask. In the project's settings "Allow"
+  is locked, with the organization named, and its old value is crossed out in "Where each value comes from" until the
+  limit goes.
+- **A project lists its own places agents may reach.** That list takes the place of this computer's list; it does not
+  add to it. Put the computer's places in the project's list too if the project still needs them. This holds for
+  every list a project can set: places agents may reach, tool folders and more read-only folders.
+- **A value comes from an environment variable** (`WORKROOM_AGENT_KIND`, say). It wins over the settings file, and
+  the page says which variable sets it. It is changed where Workroom is started, not on the page.
 
 ## Organizations only hold back
 
@@ -31,8 +50,10 @@ Open a project's settings. "Where each value comes from" lists each setting with
 value in use marked, and a crossed-out value where the organization held one back. Its first line says which agent
 new work on the project runs as, and why: the default login, this computer's choice, or the project's own.
 
-Settings (this computer) says under each setting whether it is Workroom's default, set on this computer, or decided
-by an environment variable, and Reset puts it back to the default.
+Settings (this computer) starts with the same order as a picture, this computer marked, and gives each setting a
+chip saying whether its value is Workroom's default, set on this computer, or decided by an environment variable;
+Reset puts it back to the default. In a project's settings, each level's chip opens the place where that level is
+changed: Settings for this computer, Organizations for the organization, the setting's own row for the project.
 
 ## Which agent runs
 
@@ -40,6 +61,11 @@ New work runs as, nearest first: the project's own choice for new tasks, this co
 (`agent.default`), then the default login. The default login runs whichever agent program this computer has and you
 are signed in to; Workroom does not pick one maker for you. With none, new work waits until you add an agent on
 Accounts: a program you are signed in to, an API key, or a model server of your own.
+
+On a task's page, "Why it works this way" (folded, on its panel) says the same for that one task: who it runs as, its
+model, thinking and mode (the task's own when it was given one), each rule and the places it may reach, each with the
+level it comes from. `GET /api/tasks/N/levels` gives it: the project's `levels`, with the rules as the task's own
+organization holds them, and `task` (`agent`, `model`, `effort`, `mode`, each `in_use` and `from`, and `network`).
 
 Over the API, `GET /api/projects/N/settings` gives the same view as `levels`: `order`, the organization, and for each
 setting its `levels` (`builtin`, `computer`, `org`, `project`; none where that level does not set it), `in_use`,

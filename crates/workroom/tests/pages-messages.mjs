@@ -11,7 +11,9 @@
 import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-messages");
+// Each answer waits a second after it has gone to the agent before Workroom writes it down: the calls an agent drops on a
+// no then come before the no, as they did by chance on a busy machine.
+const w = await startWorkroom("pages-messages", { env: { WORKROOM_TEST_ANSWER_SENT_PAUSE_MS: "1000" } });
 const { b, ok, get, post, answer, pick } = w;
 const pid = w.project.id;
 const box = (id) => get(`/api/tasks/${id}/messages`);
