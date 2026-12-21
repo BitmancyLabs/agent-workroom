@@ -426,7 +426,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 let projectQueued: any = null;
 const projectFns = new Set<() => void>();
 // `section`: the part to bring into view and focus (its first box), else the dialog's Done.
-export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause" | "after" | "setup") {
+// `section` may also be one of the settings' own groups (rules, network, agent: their `data-section`), and `key` one
+// setting's row, brought into view instead.
+export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause" | "after" | "setup" | "packages" | "levels" | string, key?: string) {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
     for (const fn of projectFns) fn();
@@ -434,9 +436,10 @@ export async function openProjectSettings(id: number, section?: "check" | "instr
     // The dialog draws on the next render, which the first opening may not have had yet: wait a few frames for it.
     let tries = 0;
     const place = () => {
-      const part = section ? byId(`ps-${section}`) : byId("ps-close");
+      const part = key ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${key}"]`)
+        : section ? byId(`ps-${section}`) ?? document.querySelector<HTMLElement>(`#ps-body [data-section="${section}"]`) : byId("ps-close");
       if (!part && tries++ < 30) { requestAnimationFrame(place); return; }
-      if (section && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
+      if ((section || key) && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
       else part?.focus();
     };
     setTimeout(place);
@@ -629,7 +632,7 @@ function ProjectSetup({ p }: { p: any }) {
 
 // The Python packages the project's lists pin, downloaded once by Workroom so that agents and checks, which have no
 // network, install them from there (`engine/packages.rs`). Shown only for a project with such a list.
-function ProjectPackages({ p }: { p: any }) {
+export function ProjectPackages({ p }: { p: any }) {
   const [got, setGot] = useState<any>(null);
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");

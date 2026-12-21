@@ -247,6 +247,18 @@ try {
   await w.answer("Take it away");
   await b.until(`!document.querySelector('#pp-files [data-file="plants.csv"]')`, "the file to go", 10000);
   ok((await get(`/api/projects/${pid}/files`)).files.map((f) => f.name).join(",") === "brief.md", "a file taken away is gone from the project's files");
+  // Settings, beside Tasks and Files: every part of the project's settings, each opening its window there, and where
+  // each value comes from.
+  await b.click("#pp-tab-settings");
+  await b.wait("#pp-settings-parts [data-part=rules]", 10000);
+  await b.wait("#pp-levels-list [data-level-key='rules.commands']", 10000);
+  const parts = await b.evaluate("[...document.querySelectorAll('#pp-settings-parts [data-part]')].map((e) => e.dataset.part)");
+  ok(["levels", "instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
+    "the project's Settings tab lists every part of its settings, and where each value comes from", JSON.stringify(parts));
+  await b.click("#pp-settings-parts [data-part=rules]");
+  await b.wait("#project-settings:not([hidden]) #ps-body [data-section=rules]", 10000);
+  ok(await b.evaluate("location.hash.endsWith('/settings') && !document.querySelector('#project-settings').hidden"), "a part opens the project's settings there");
+  await b.click("#ps-close");
   await b.click("#pp-tab-tasks");
   await b.wait("#pp-threads", 10000);
 

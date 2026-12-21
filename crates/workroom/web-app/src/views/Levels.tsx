@@ -94,15 +94,16 @@ function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen })
   );
 }
 
-export function WhereFrom({ lv, open }: { lv: Levels | undefined; open?: LevelOpen }) {
+// `prefix` keeps its ids apart where it is shown twice at once (the project's Settings tab, and its window over it).
+export function WhereFrom({ lv, open, prefix = "ps" }: { lv: Levels | undefined; open?: LevelOpen; prefix?: string }) {
   if (!lv) return null;
   const org = lv.org.name;
   const nw = lv.new_work;
   return (
-    <section className="settings-sec" data-section="levels" id="ps-levels"><h3 className="text-balance">Where each value comes from</h3>
-      <LevelsPicture here="project" id="ps-levels-picture" />
+    <section className="settings-sec" data-section="levels" id={`${prefix}-levels`}><h3 className="text-balance">Where each value comes from</h3>
+      <LevelsPicture here="project" id={`${prefix}-levels-picture`} />
       <p className="dim small">{`Below, each of this project's values at each level, left to right: Workroom's default, this computer, its organization (${org}), this project. Tap a level to change it there.`}</p>
-      <ul id="ps-levels-list" className="divide-y">
+      <ul id={`${prefix}-levels-list`} className="divide-y">
         <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key="new_work" data-from={nw.from}>
           <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
             <span className="text-sm font-medium">New work runs as</span>
