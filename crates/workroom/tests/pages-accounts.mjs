@@ -91,6 +91,15 @@ try {
   ok(!(await get("/api/settings")).settings?.some?.((x) => x.key === "agent.default" && x.file_value) && (await get("/api/accounts")).accounts.find((a) => a.id === "claude").new_work_default === true,
     "Use for new work on the default login takes the setting out again");
   ok(/Default login, offered always/.test(await claudeRow()) && /New work runs as it/.test(await claudeRow()), "the default login's row then says new work runs as it", await claudeRow());
+  // A new agent runs as the person's default login only when it is signed in: Claude Code's own login is not here, so a
+  // new agent takes the first signed-in one, the model server, and not Claude Code because it came first.
+  await w.open("agents");
+  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-account", 10000);
+  const runsAs = "document.querySelector('#ag-account button')?.getAttribute('aria-label') ?? ''";
+  await b.until(`/^Account: Llama on this machine/.test(${runsAs})`, "the new agent to run as the signed-in model server").catch(() => {});
+  ok(/^Account: Llama on this machine/.test(await b.evaluate(runsAs)), "a new agent runs as the first signed-in login when the default login is not signed in", await b.evaluate(runsAs));
+  await w.open("accounts");
+  await b.wait("#account-list li[data-account=llama-on-this-machine]", 20000);
 
   // An account an item runs as, switched to another program: the dialog says what uses it in plain words and offers a
   // new account beside it, or the switch anyway, whose items start new conversations.

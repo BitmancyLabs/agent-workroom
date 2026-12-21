@@ -152,8 +152,8 @@ on the page under **Agents**, "Reading other sessions"):
 
 | Value | Reads |
 |---|---|
-| `goal` (the default) | Every item of its project, and every item of its [goal](goals.md) in the organization's other projects |
-| `project` | Every item of its project |
+| `project` (the default) | Every item of its project |
+| `goal` | Every item of its project, and every item of its [goal](goals.md) in the organization's other projects |
 | `family` | Only the item that made this one, the items this one made, and the items made beside it |
 | `off` | None. No agent is given the tools |
 
@@ -171,7 +171,8 @@ chat's agent is not given the tools.
   as the person's.
 - **In the record.** Each read is a `session.read` entry by the reading agent, with the item, the part and the range.
 
-"Before you start" names the setting when it is not `off`, and asks again when you widen it. With `messages.reach`
+"Before you start" names the setting when it is not `off`, and asks again when you widen it (from `project` to
+`goal`, not back). With `messages.reach`
 and `sessions.reach` both `off`, Workroom serves nothing in the sandbox.
 
 ## Each agent's own say

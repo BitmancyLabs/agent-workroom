@@ -26,8 +26,10 @@ try {
   ok(await b.evaluate("document.querySelector('#ps-check-fix').value") === "2"
     && await b.evaluate("document.querySelector('#ps-check-nested').checked") === false
     && await b.evaluate("document.querySelector('#ps-check-browsers').checked") === false
-    && /Send a failure back to the agent/.test(await b.text("#ps-check")),
-  "the check's settings say a failure goes back to the agent twice in a row, and that it uses no sandbox or browser of its own",
+    && /When the check fails/.test(await b.text("#ps-check")) && /uses your agent's usage/.test(await b.text("#ps-check"))
+    && await b.evaluate("document.querySelector('#ps-check-fix').selectedOptions[0].textContent") === "Agent tries up to 2 more times (the default)"
+    && await b.evaluate("[...document.querySelectorAll('#ps-check .setting')].map((e) => e.dataset.key).slice(0, 2).join()") === "check.command,check.fix",
+  "the check's settings say, right under the command, that a failure goes back to the agent up to 2 times by default, and that it uses no sandbox or browser of its own",
   await b.text("#ps-check"));
   await b.type("#ps-check-command", "sh check.sh");
   await b.click("#ps-check-browsers");

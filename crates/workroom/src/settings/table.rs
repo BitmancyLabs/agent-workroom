@@ -289,14 +289,14 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
         SESSIONS_REACH,
         &[
             (
-                "goal",
-                "Same project and goal",
-                "Every other item of the same project, and of the same goal in your other projects",
-            ),
-            (
                 "project",
                 "Same project",
                 "Every other item of the same project",
+            ),
+            (
+                "goal",
+                "Same project and goal",
+                "Every other item of the same project, and of the same goal in your other projects",
             ),
             (
                 "family",
@@ -599,13 +599,13 @@ pub const SETTINGS: [Setting; 30] = [
         BASE_CHECK_REMOTE,
         "WORKROOM_BASE_CHECK_REMOTE",
         Shape::Word(&["on", "update", "off"]),
-        "whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it, with a button that moves it forward (on, the default); update moves the base forward by itself first, only as a fast-forward (never when the base has commits of its own, or a change not committed would be overwritten); off fetches nothing: on, update or off (default on)",
+        "whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it, with a button that moves it forward (on, the default); update moves the base forward by itself first, only as a fast-forward (never when the base has commits of its own, or a change not committed would be overwritten); off fetches nothing; never for a plain folder Workroom keeps: on, update or off (default on)",
     )
     .default("on")
     .page(
         "advanced",
         "Look at the base's remote",
-        "When a task starts, Workroom fetches the remote branch its project's base follows (origin's main, say). Tell me: the task says if the base is behind it, with a button to bring it up to date. Bring it up to date: done by itself before the task starts, only where nothing of yours is lost (a fast-forward, as git pull --ff-only). Off: nothing is fetched.",
+        "When a task starts, Workroom fetches the remote branch its project's base follows (origin's main, say). Tell me: the task says if the base is behind it, with a button to bring it up to date. Bring it up to date: done by itself before the task starts, only where nothing of yours is lost (a fast-forward, as git pull --ff-only). Off: nothing is fetched. Git projects only: a plain folder Workroom keeps has no remote.",
     )
     .empty_is_default(),
     Setting::new(
@@ -732,10 +732,10 @@ pub const SETTINGS: [Setting; 30] = [
     Setting::new(
         SESSIONS_REACH,
         "WORKROOM_SESSIONS_REACH",
-        Shape::Word(&["goal", "project", "family", "off"]),
-        "which other items' sessions (conversations and records) an agent may read, read-only: goal (every item of its project, and of its goal in the organization's other projects), project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default goal)",
+        Shape::Word(&["project", "goal", "family", "off"]),
+        "which other items' sessions (conversations and records) an agent may read, read-only: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project)",
     )
-    .default("goal")
+    .default("project")
     .page(
         "agent",
         "Reading other sessions",

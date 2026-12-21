@@ -24,6 +24,14 @@ import { ago } from "../lib/time";
 import { stageOf } from "../lib/words";
 import { newTask, taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../views/Settings";
+
+// What happens when the project's check fails, in a line (`check_fix`, 2 when not set): said where the check is shown,
+// since each try is a turn of the agent's that uses its usage.
+const fixLine = (fix: unknown) => {
+  const n = fix === undefined || fix === null || fix === "" ? 2 : Number(fix);
+  return n === 0 ? "When it fails, the task waits for you." : n === 1 ? "When it fails, the agent tries once more before the task waits for you."
+    : `When it fails, the agent tries up to ${n} more times before the task waits for you.`;
+};
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MemoryCard } from "./ProjectMemory";
@@ -323,7 +331,10 @@ export default function ProjectPage() {
             </Side>
             {/* A check is optional: a project of letters or notes needs none, so having none is not shown as a warning. */}
             <Side id="pp-check" icon={CircleCheck} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Add one"}>
-              {p.check_command ? <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
+              {p.check_command ? <>
+                <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code>
+                <p id="pp-check-fix" className="text-xs text-muted-foreground">{fixLine(p.check_fix)}</p>
+              </> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
             </Side>
           </aside>
         </div>
