@@ -468,7 +468,8 @@ impl Engine {
                 "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
                 "started_again": retry, "kept_ready": kept_ready,
-                "told_refusal": follow_up.is_some() && state == "done",
+                "told_refusal": follow_up.is_some() && state == "done" && !end.cut_off,
+                "cut_off": end.cut_off,
             }),
         );
         if retry {

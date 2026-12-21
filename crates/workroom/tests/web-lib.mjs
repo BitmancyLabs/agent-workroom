@@ -187,6 +187,13 @@ try {
     assert.equal(words.lower1("Read file"), "read file");
   });
   check("Workroom's run_check reads as running tests, as either kind of agent names it", () => {
+    // An ACP call titled with the tool's bare name, or with its command, reads as the file or the program.
+    assert.equal(convo.stepWords("read", { path: "src/app.py" }, "acp:read").done, "Read src/app.py");
+    assert.equal(convo.stepWords("edit", { path: "src/app.py" }, "acp:edit").done, "Edited src/app.py");
+    assert.equal(convo.stepWords("python3 -m py_compile a.py", { command: "python3 -m py_compile a.py" }, "acp:execute").done, "Ran python3");
+    assert.equal(convo.stepWords("bash", { command: "ls -la" }, "acp:execute").done, "Listed files");
+    assert.equal(convo.stepWords("Read hello.txt", { path: "hello.txt" }, "acp:read").done, "Read hello.txt", "a title of the agent's own stays");
+    assert.equal(convo.stepWords("Run the tests", { command: "make test" }, "acp:execute").done, "Run the tests");
     for (const [name, kind] of [["MCP Tool run_check", "acp:other"], ["mcp__workroom__run_check", null]]) {
       assert.equal(convo.stepWords(name, {}, kind).doing, "running tests in the check's sandbox", name);
     }

@@ -654,6 +654,44 @@ def acp_flow(base, others):
               "a program kept between turns is told the project's note again when the person changed its check", f"{run} | {told[-1][-300:]}")
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note):
+    def pi_calls():
+        """a tool call an agent names before it knows what it does (Pi's adapter: `bash`, `read`) is shown with the
+        command or the file, once, and a command's answer is what it printed (sent only as terminal output)"""
+        t = h.new_task(project["id"], "pibash echo printed-by-pi && echo second-line\npiread README.md", title="Pi calls", start=True)
+        v = h.wait(t, idle)
+        tools = [e["data"] for e in v["events"] if e["kind"] == "tool"]
+        results = {e["data"]["id"]: e["data"] for e in v["events"] if e["kind"] == "tool_result"}
+        run = [d for d in tools if d["input"].get("command") == "echo printed-by-pi && echo second-line"]
+        read = [d for d in tools if d["input"].get("path") == "README.md"]
+        check(len(tools) == 2 and len(run) == 1 and run[0]["name"] == "echo printed-by-pi && echo second-line" and run[0]["kind"] == "acp:execute"
+              and len(read) == 1 and "partialArgs" not in json.dumps(read[0]["input"]),
+              "each call is shown once, with the whole command and the file it reads, not as a bare `bash` or `read`", str(tools)[:600])
+        check(run and "printed-by-pi\nsecond-line" in results.get(run[0]["id"], {}).get("text", "")
+              and read and results.get(read[0]["id"], {}).get("text") == "# throwaway",
+              "a command's answer is what it printed, and a read's is the file's text", str(results)[:600])
+
+    def cut_off():
+        """a reply cut off at the model's length limit is not shown as finished: the agent is asked to go on, up to
+        twice in a row; past that the turn fails with a plain reason"""
+        t = h.new_task(project["id"], "cutoff once the first half of a long", title="Cut off", start=True)
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2, 60)
+        said = "\n".join(says(v))
+        notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("cut_off")]
+        asked = [e["data"] for e in v["events"] if e["kind"] == "prompt" and e["data"].get("by") == "workroom"]
+        check(len(v["turns"]) == 2 and "went on after the cut" in said and len(notes) == 1
+              and "length limit and was cut off. Workroom asks it to go on" in notes[0]
+              and asked and "cut off" in asked[0]["text"] and v["turns"][-1]["state"] == "done",
+              "a reply cut off at the length limit is followed, at once, by a turn that asks the agent to go on, and the page says why",
+              f"{notes} | {[ (x['state'], x['outcome']) for x in v['turns']]}")
+        check(record_of(h, t, "agent.cut_off") and record_of(h, t, "agent.cut_off")[0]["goes_on"] is True, "the record says the reply was cut off")
+        t = h.new_task(project["id"], "cutoff never done", title="Cut off always", start=True)
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 3 and v["turns"][-1]["state"] != "running", 90)
+        last = v["turns"][-1]
+        check(len(v["turns"]) == 3 and last["state"] == "failed" and "again after it was asked to go on" in last["outcome"]
+              and "Send a follow-up" in last["outcome"] and "max_tokens" not in last["outcome"],
+              "an agent cut off again after twice asked to go on stops there, with a plain reason, for the person to decide",
+              str([(x["state"], x["outcome"][:200]) for x in v["turns"]]))
+
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note, pi_calls, cut_off):
         part(fn)
     h.kill(signal.SIGTERM)
