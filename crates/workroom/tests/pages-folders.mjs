@@ -58,5 +58,47 @@ try {
   ok(fs.readFileSync(`${notes}/summary.md`, "utf8").trim() === "It rained twice." && fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained. Then it snowed.\n"
     && !fs.existsSync(`${notes}/.git`),
     "the agent's file is in the folder, the person's edit made meanwhile is kept, and still nothing of git is in the folder");
+
+  // Both the person and the agent change the same file: the person is asked which version to keep, and keeps both,
+  // the agent's beside theirs. Then they change their mind and undo the keep from the task's page.
+  const id2 = (await post("/api/tasks", { project_id: pid, title: "Rewrite", prompt: "writenow chapter-one.md It poured." })).id;
+  await post(`/api/tasks/${id2}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${id2}`)).task.state === "idle", "the second task's turn to end");
+  fs.writeFileSync(`${notes}/chapter-one.md`, "It rained, then it hailed.\n");
+  await b.goto(`${w.url}#task-${id2}`);
+  await b.wait(`#t-key[data-id="${id2}"]`, 20000);
+  await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered on the second task");
+  await b.click("#act-merge");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  await w.answer("Keep the work");
+  await b.wait("#choose-versions [data-file='chapter-one.md']", 10000);
+  const chooser = await b.text("#choose-versions");
+  ok(/both changed this file/.test(chooser) && /saves the agent's beside it/.test(chooser) && !/\b(git|commit|branch|merge|conflict)\b/i.test(chooser)
+    && await b.evaluate("document.querySelector('#choose-versions [data-pick=both]').getAttribute('aria-pressed') === 'true'"),
+    "the person is asked which version of the file to keep, Both chosen at first, in words without git", chooser);
+  ok(fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained, then it hailed.\n", "nothing in the folder changed while they choose");
+  await w.shot("kept-folder-choose.png");
+  await b.click("#choose-versions [data-pick=mine]");
+  await b.click("#choose-versions [data-pick=both]");
+  await w.answer("Keep the work");
+  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the second task's work to be kept");
+  const copy = `${notes}/chapter-one (agent's version).md`;
+  ok(fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained, then it hailed.\n" && fs.existsSync(copy)
+    && fs.readFileSync(copy, "utf8").trim() === "It poured.",
+    "keeping both, the person's file stays where it is and the agent's is saved beside it");
+
+  await b.until("!document.querySelector('#act-unkeep').hidden", "Undo keeping to be offered");
+  await b.click("#act-unkeep");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  const undoAsk = await b.text("[data-slot=alert-dialog-content]");
+  ok(/back out of your folder/.test(undoAsk) && /What you changed since stays/.test(undoAsk) && !/\b(git|commit|branch|merge|revert)\b/i.test(undoAsk),
+    "Undo keeping asks first, says the person's later changes stay, and has no git word", undoAsk);
+  await w.answer("Undo");
+  await b.until("document.querySelector('#t-state').textContent !== 'finished'", "the keep to be undone");
+  ok(!fs.existsSync(copy) && fs.readFileSync(`${notes}/chapter-one.md`, "utf8") === "It rained, then it hailed.\n"
+    && fs.readFileSync(`${notes}/summary.md`, "utf8").trim() === "It rained twice." && !fs.existsSync(`${notes}/.git`),
+    "undone, the agent's copy leaves the folder, the person's file and the first task's work stay");
+  await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered again after the undo");
+  ok(true, "the task can be kept again after the undo");
 } catch (e) { await w.done(e); }
 await w.done();
