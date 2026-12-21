@@ -757,21 +757,17 @@ impl Engine {
         // files into every work folder and commands cannot change them. There is no
         // credential in this environment to remove.
         // The task's repository, read-only (`worktree::view`): its folder and the repository's objects are shown at
-        // their own paths, and `GIT_DIR` names the view, so git in the sandbox (the agent's commands, and the
-        // program's own calls) reads the repository Workroom laid out and no other. A quick chat gets none: its
-        // repository holds every other chat. Where the objects cannot be found, `GIT_DIR` points nowhere, as before.
+        // their own paths, and a `.git` file at the top of the work copy names the view (`git_view_to`, before each
+        // turn), so git in the work copy reads the repository Workroom laid out. Nothing names it in the environment:
+        // a repository a command or test makes elsewhere (a project's tests that `git init` in /tmp) is its own, as on
+        // any computer. A quick chat gets none (its repository holds every other chat), nor does a worktree whose
+        // objects cannot be found: their `.git` file names a place that is not there.
         let git_view = self.git_view_place(task_id, sid);
-        match &git_view {
-            Some((view, objects)) => {
-                crate::fsutil::private_dir(view).map_err(|e| no(500, e))?;
-                for p in [view, objects] {
-                    let p = p.to_string_lossy().into_owned();
-                    start.ro_binds.push((p.clone(), p));
-                }
-                env.insert("GIT_DIR".into(), view.to_string_lossy().into_owned());
-            }
-            None => {
-                env.insert("GIT_DIR".into(), wall::NO_GIT_DIR.into());
+        if let Some((view, objects)) = &git_view {
+            crate::fsutil::private_dir(view).map_err(|e| no(500, e))?;
+            for p in [view, objects] {
+                let p = p.to_string_lossy().into_owned();
+                start.ro_binds.push((p.clone(), p));
             }
         }
         if let Some(b) = &shown_browsers.browsers {
@@ -910,7 +906,7 @@ impl Engine {
         lines.extend(wall_lines.iter().cloned());
         lines.push(match &git_view {
             Some((view, _)) => format!(
-                "git: the task's repository, read-only at {} (GIT_DIR): its branches, history and an index of the \
+                "git: the task's repository, read-only at {} (named by the work copy's .git file): its branches, history and an index of the \
                  commit the work copy holds, brought up to date before each turn; git status, diff and log work there, \
                  and nothing in it can be changed. Workroom commits the work, as before",
                 view.display()
