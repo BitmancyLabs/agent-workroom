@@ -78,3 +78,6 @@ organization holds them, and `task` (`agent`, `model`, `effort`, `mode`, each `i
 Over the API, `GET /api/projects/N/settings` gives the same view as `levels`: `order`, the organization, and for each
 setting its `levels` (`builtin`, `computer`, `org`, `project`; none where that level does not set it), `in_use`,
 `from` (the level in use) and `held` (whether the organization held it back), plus `new_work`.
+
+An item made by another item's workflow (`create_items`) works as the item that made it: its agent, model, thinking
+and mode, unless a step of its workflow names an agent.
