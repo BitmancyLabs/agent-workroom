@@ -205,7 +205,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const words = {
     merge: kept ? "Keep the work" : finishLabel(project.base_branch),
     update: !running ? updateWords
-      : task.update_after ? `${updateWords}: waits for this turn` : `${updateWords} after this turn`,
+      : task.update_after ? `${updateWords} waits for this turn` : `${updateWords} after this turn`,
     carry: "Make it a task",
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
