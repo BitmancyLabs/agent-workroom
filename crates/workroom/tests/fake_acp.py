@@ -43,6 +43,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
   selfmode MODE            change its own mode to MODE, as an agent may at any time (current_mode_update), and go on
+  asked                    say what the turn asked, whole, with what Workroom put before the person's words
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   stoponno                 the turn's `read`, `bash` and `write` lines are asked for one after another, saying nothing;
                            once one is refused, the ones after it are dropped (each a call that failed with nothing in
@@ -52,6 +53,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            again, so the agent stops on the same refusal after it was told why
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
+  spent TEXT               the same, until an agent that took the item over from another account is asked: the whole
+                           prompt is then answered as if this line were not there
   wr TOOL JSON             call Workroom's own tool TOOL with the input JSON on the `workroom` server its conversation
                            was opened with (streamable HTTP: initialize, the initialized notice, then tools/call), as
                            an agent calls a remote tool it was given without asking, and say what it said
@@ -60,7 +63,8 @@ Its conversations are kept in its home folder, so `session/load` continues the c
 It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
 commands, and takes images; after each prompt it reports how full its conversation is (12000 tokens a turn, of
 128000); started with `--old-lists`, it offers models and modes the older way instead (`models` and
-`modes`, set with `session/set_model` and `session/set_mode`). Every setting it is asked for is said in a line of its
+`modes`, set with `session/set_model` and `session/set_mode`); started with `--lists-twice`, it lists its first model a
+second time under another name, as Copilot CLI lists "Auto". Every setting it is asked for is said in a line of its
 standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
 real agent that is not signed in does. Started with `--mcp-http`, it says at `initialize` that it takes MCP servers
 over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program. Started with `--slow-init`, it waits
@@ -150,7 +154,10 @@ def done(sid, tid, text, failed=False):
 def options():
     sel = lambda cid, name, cat, values: {"id": cid, "name": name, "category": cat, "type": "select", "currentValue": config[cid],
                                           "options": [{"value": v, "name": v.capitalize()} for v in values]}
-    return [sel("model", "Model", "model", ["fast", "smart"]), sel("think", "Thinking", "thought_level", ["low", "high"]),
+    model = sel("model", "Model", "model", ["fast", "smart"])
+    if "--lists-twice" in args:
+        model["options"].insert(1, {"value": "fast", "name": "Fast again"})
+    return [model, sel("think", "Thinking", "thought_level", ["low", "high"]),
             sel("mode", "Mode", "mode", ["default", "plan", "never-ask"])]
 
 
@@ -266,7 +273,9 @@ def run_prompt(msg):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Compaction completed.\nTokens before: " + str(12_000 * conversation["turns"])}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
-    only = [l.strip()[len("only "):] for l in prompt.split("\n") if l.strip().startswith("only ")]
+    if "The person moved this item from" in prompt:
+        prompt = "\n".join(l for l in prompt.split("\n") if not l.strip().startswith("spent "))
+    only = [l.strip().split(" ", 1)[1] for l in prompt.split("\n") if l.strip().startswith(("only ", "spent "))]
     if only:
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": only[0]}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
@@ -449,6 +458,8 @@ def run_prompt(msg):
             say(sid, last)
         elif verb == "preamble":
             last = "preamble: " + prompt.split("[The person's request]")[0].replace("\n", " "); say(sid, last)
+        elif verb == "asked":
+            last = "asked: " + prompt.split("[The person's request]")[-1].replace("\n", " "); say(sid, last)
         elif verb == "argv":
             last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
         elif verb == "env":

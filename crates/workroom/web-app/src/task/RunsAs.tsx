@@ -1,0 +1,89 @@
+// Which agent or account a task runs as, and how the person changes it: the Agent menu in the reply box, on every task
+// at any time, and the picker said where the task can take no turn as it is (AccountStop here, AgentOff). All of them
+// ask the server the same (POST /api/tasks/N/runs-as). Nothing moves a task by itself: only the person's choice here.
+import { useState } from "react";
+import { Bot } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import type { ConfirmAsk } from "@/components/workbench/confirm";
+import { Choose, type Option } from "@/lib/Choose";
+import { send } from "@/lib/api";
+import { go } from "@/lib/route";
+import { hm } from "@/lib/time";
+import { CHAT, newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
+import type { View } from "../chat/Composer";
+import { taskAgentName } from "./chatView";
+
+// The project whose agents a task can run, as the lists name it: a quick chat has a list of its own.
+const listOf = (task: any) => (task.chat ? CHAT : String(task.project_id));
+// The word of what the task runs as now, and what it can run as (the first entry stands for "nobody chose").
+const wordNow = (st: any, task: any): string => task.kind || ownKindOf(st, listOf(task));
+const offered = (st: any, task: any): Option[] => newTaskAgentOptions(st, listOf(task)).slice(1);
+export const othersFor = (st: any, task: any): Option[] => offered(st, task).filter(([w]) => w !== wordNow(st, task));
+
+// Move the task. `goOn`: the agent it moves to is given what the first one left undone, at once.
+export const moveTask = (taskId: number, word: string, goOn: boolean) =>
+  send(`/api/tasks/${taskId}/runs-as`, { runs_as: word, go_on: goOn }, [["task"]], null);
+
+// The Agent menu of the reply box: what the task runs as, the others it can run as, and why it cannot be changed now.
+export function agentMenu(st: any, v: any): View["agent"] {
+  const { task } = v;
+  const step = v.step_agent;
+  const why = task.state === "working" ? "The agent is working. Stop it, or wait for it to end, then switch."
+    : ["merged", "discarded"].includes(task.state) ? "This task is finished. A new task can run as another agent."
+    : step ? `This step's own agent, ${step.name || step.id}, is on it. The Agents page has what it runs as.` : "";
+  const now = wordNow(st, task);
+  const options = offered(st, task);
+  return {
+    main: taskAgentName(st, task) ?? "Agent", title: "The agent or account that does this task",
+    items: options.map(([value, name, sub]) => ({ value, name, sub, on: value === now, disabled: !!why && value !== now })),
+    foot: why || (options.length > 1 ? "Another agent starts a new conversation, with the same work." : "This is the only agent offered here. Add another, or turn one on, on Accounts."),
+  };
+}
+
+// What is asked before the task moves: what is kept, and what the new agent does not have.
+export const moveAsk = (name: string, goOn: boolean): ConfirmAsk => ({
+  name: "switch-agent", title: `Switch this task to ${name}?`, yes: goOn ? "Switch and go on" : "Switch", no: "Cancel",
+  body: `The work done so far stays. ${name} starts a new conversation: it is told what the task is, but has not read what was said here. ${goOn ? "It goes on with your request right away." : "It starts at your next message."}`,
+});
+
+// The picker and its button, where the task can take no turn as it is.
+export function RunAsPick({ id, options, taskId, goOn, running, label, after }: { id: string; options: Option[]; taskId: number; goOn: boolean; running: boolean; label: string; after: string }) {
+  const [pick, setPick] = useState("");
+  const [busy, setBusy] = useState(false);
+  const chosen = options.some(([w]) => w === pick) ? pick : options[0]?.[0] ?? "";
+  const move = async () => {
+    setBusy(true);
+    await moveTask(taskId, chosen, goOn);
+    setBusy(false);
+  };
+  return (
+    <div id={`${id}-fix`} className="run-as mt-2 flex flex-wrap items-center gap-2">
+      <span>Run this task as</span>
+      <Choose id={`${id}-pick`} name={`${id}-pick`} label="Agent" icon={Bot} value={chosen} onChange={setPick} options={options} />
+      <Button id={`${id}-move`} type="button" size="sm" className="wb-press h-8 rounded-full px-4" disabled={busy || running || !chosen}
+        onClick={() => void move()} title={running ? "Stop the running turn first" : undefined}>{label}</Button>
+      <span className="text-xs">{after}</span>
+    </div>
+  );
+}
+
+export type AccountStopFacts = { why: "limit" | "sign_in"; account: string; name: string; until?: number | null };
+
+// The task stopped because its account can do no more: its limit is used up, or it is not signed in. Said above the
+// box to write in, with the switch to another agent or account there.
+export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts; st: any; task: any; fixed: boolean }) {
+  const options = othersFor(st, task);
+  const limit = stop.why === "limit";
+  return (
+    <div id="account-stop" className="banner bad" role="status" data-why={stop.why}>
+      <p><b>{limit ? `${stop.name} has reached its usage limit, so this task stopped.` : `${stop.name} is not signed in, so this task stopped.`}</b>{" "}
+        {task.resumes_at ? `It goes on by itself at ${hm(task.resumes_at)}, or sooner with another agent or account.` : ""}</p>
+      {fixed ? <p>This step has its own agent. Pick what that agent runs as on the Agents page.</p>
+        : options.length ? <RunAsPick id="account-stop" options={options} taskId={task.id} goOn running={task.state === "working"} label="Switch and go on"
+          after="It takes over the same work and your request." />
+        : <p id="account-stop-none">No other agent is offered here. Add an account, or turn one on, then switch to it here.</p>}
+      <p className="text-xs">{limit ? "Or wait for the limit to reset, then send a message." : "Or sign it in again, then send a message."}{" "}
+        <button id="account-stop-accounts" type="button" className="link" onClick={() => go("accounts")}>Open Accounts</button></p>
+    </div>
+  );
+}

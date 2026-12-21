@@ -256,6 +256,56 @@ def acp_flow(base, others):
               "an agent that ends its turn without a word fails the turn instead of showing it as finished", str(end3)[:400])
         w.kill(signal.SIGTERM)
 
+    def used_up():
+        """a task whose account is used up goes on as another account"""
+        home, repo = base / "h-acp-spent", new_repo(base / "repo-acp-spent")
+        w = Workroom(home, {**env, "WORKROOM_AGENT_KIND": "copilot", "WORKROOM_AGENT_ARGS": "--acp --lists-twice",
+                            "WORKROOM_AGENT_LOGIN_FILE": "none", "WORKROOM_CONFIG": str(base / "spent-settings" / "config.toml")}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+        w.ok("POST", "/api/accounts", {"id": "second", "kind": "copilot", "label": "Second plan", "login_dir": "~/logins/second"})
+        w.ok("POST", "/api/accounts/second/offer", {"offer": True})
+        w.ok("POST", "/api/consent", {"hash": w.ok("GET", "/api/consent")["hash"]})
+        w.ok("POST", f"/api/projects/{pid}/check-command", {"command": "echo broken; exit 1"})
+        spent = "spent Error: You have exceeded your monthly quota (Request ID: 0000-test)"
+        t = w.new_task(pid, f"{spent}\nasked\nsay first ask", title="Spent", start=True)
+        checked = lambda v: idle(v) and [e for e in v["events"] if e["kind"] == "note" and e["data"].get("check_held")]
+        v = w.wait(t, checked)
+        stop = v["account_stop"] or {}
+        check(stop.get("why") == "limit" and stop.get("account") == "copilot" and stop.get("name") == "GitHub Copilot CLI" and v["step_agent"] is None,
+              "a task whose account is used up says so, and what it runs as", json.dumps(stop))
+        held = checked(v)[-1]["data"]
+        check(held["check_held"] == "account" and "has reached its usage limit" in held["text"] and len(v["turns"]) == 1,
+              "a failed check is not sent to an agent whose account is used up, which would only fail again", str(held))
+        models = [m["value"] for m in json.loads(v["task"]["agent_report"])["models"]]
+        check(models == ["fast", "smart"], "a model the agent lists twice is offered once", str(models))
+        w.prompt(t, "say second ask\n" + spent)
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
+        w.ok("POST", f"/api/tasks/{t}/runs-as", {"runs_as": "second", "go_on": True})
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 3)
+        said = "\n".join(says(v))
+        moved = record_of(w, t, "task.runs_as")[-1]
+        check(v["turns"][-1]["state"] == "done" and "first ask" in said and "second ask" in said and moved["goes_on"] is True and moved["to"] == "second",
+              "moved to another account it goes on at once, with all that the first one left undone", said[-600:])
+        check("The person moved this item from GitHub Copilot CLI" in said and "The item: Spent" in said, "and its agent is told what the item is", said[-600:])
+        check(v["account_stop"] is None, "and the task says nothing more of the account that is used up")
+        # With nothing left undone, going on starts nothing: the next message does.
+        w.ok("POST", f"/api/tasks/{t}/runs-as", {"runs_as": "copilot", "go_on": True})
+        v = w.task(t)
+        check(idle(v) and len(v["turns"]) == 3 and record_of(w, t, "task.runs_as")[-1]["goes_on"] is False,
+              "a task whose last turn ended well is moved and waits for the next message", str(len(v["turns"])))
+        w.prompt(t, "asked")
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
+        check("The item: Spent" in says(v)[-1] and "first ask" in says(v)[-1], "whose agent is told the item with its text", says(v)[-1][:600])
+        # Chosen before the task began: nothing is taken over, and nothing is said of another agent.
+        tn = w.new_task(pid, "asked", title="Fresh")
+        w.ok("POST", f"/api/tasks/{tn}/runs-as", {"runs_as": "second", "go_on": True})
+        check(w.task(tn)["turns"] == [], "a task that has not started is not started by the choice")
+        w.ok("POST", f"/api/tasks/{tn}/start")
+        v = w.wait(tn, idle)
+        check(v["task"]["kind"] == "second" and "The person moved this item" not in "\n".join(says(v)),
+              "and its first agent is told of no move", "\n".join(says(v))[:400])
+        w.kill(signal.SIGTERM)
+
     def script():
         """a program that is a script whose runner the sandbox does not show"""
         launcher = base / "acp-launcher.js"
@@ -706,6 +756,6 @@ def acp_flow(base, others):
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2 and v["turns"][-1]["state"] != "running", 60)
         check(v["turns"][-1]["state"] == "done" and "went on" in "\n".join(says(v)), "a follow-up lets it go on", str(v["turns"][-1]["outcome"]))
 
-    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note, pi_calls, cut_off, step_limit):
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, used_up, script, three, asked, profiles, at_once, per_project, questions, warm_note, pi_calls, cut_off, step_limit):
         part(fn)
     h.kill(signal.SIGTERM)

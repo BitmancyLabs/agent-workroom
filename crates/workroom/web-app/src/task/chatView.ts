@@ -34,8 +34,10 @@ export const runsAsName = (st: any, projectId: number, word: string): string => 
 // A task's own view says it in the server's words (`runs_as_name`, an account's label), which every list may not have.
 export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (task?.kind ? runsAsName(st, task.project_id, task.kind) : null))
   ?? projectAgent(st, task?.project_id).kind ?? st?.agent?.kind;
-// The models a menu offers. A model the agent calls "default" is the agent's default, shown once.
-export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any) => m.value && m.value !== "default");
+// The models a menu offers, each once (a report kept from before may list one twice). A model the agent calls "default"
+// is the agent's default, shown first by the menus.
+export const modelsOf = (report: any) => (report?.models ?? []).filter((m: any, i: number, all: any[]) =>
+  m.value && m.value !== "default" && all.findIndex((x: any) => x.value === m.value) === i);
 const modelName = (report: any, value: string) => modelsOf(report).find((m: any) => m.value === value)?.name ?? capital(value);
 export function effortsOf(report: any, model: string) {
   if (report?.efforts) return report.efforts.map((e: any) => [e.value, e.name ?? e.value]);
@@ -56,7 +58,7 @@ export function contextOf(report: any) {
   return { used: c.used as number, size: size as number | null, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? (c.compacts_at as number) : null, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
 }
 
-export function chatView(st: any, v: any, textBack: View["textBack"]): View {
+export function chatView(st: any, v: any, textBack: View["textBack"], agentPick: View["agent"]): View {
   const { task } = v;
   const rules = projectAgent(st, task.project_id).rules ?? st?.agent?.rules ?? {};
   const report = reportOf(st, task);
@@ -96,6 +98,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
       return { value: m, ico: MODE_ICON[m], name: MODE_WORDS[m][0], on: task.mode === m, disabled: denied,
         sub: denied ? "Your rules refuse every change to a file" : m === "ask" && rules.edits === "allow" ? "Your rules let edits go ahead anyway" : MODE_WORDS[m][1] };
     }) },
+    agent: agentPick,
     model: { main: task.model ? modelName(report, task.model) : "Default model", sub: task.effort && !efforts.length ? `· ${task.effort}` : "", short: task.model ? "" : "Default",
       title: efforts.length ? "The model, from the next turn" : "The model and how hard it thinks, from the next turn" },
     // How hard the model thinks: a small menu of its own beside the model, when the agent said which levels it has.
@@ -106,7 +109,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
         ...models.map((m: any) => ({ value: m.value, name: m.name ?? m.value, sub: m.description ?? "", on: task.model === m.value, inUse: report?.model_now === m.value }))],
       note: !models.length && !report ? "Workroom asks the agent when it starts; an agent that wants its sign-in first fills this at its first turn." : "",
       efforts,
-      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more.", task.kind ? `Agent: ${agent}, chosen for this task.` : `Agent: ${agent}. It is the project's; a new task can choose another where Settings offer more.`],
+      foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
     },
     ctx: !c || closed ? null : c.used == null ? {
       cls: "", level: "", bar: 0, pct: "",

@@ -9,6 +9,74 @@ use super::*;
 /// so that the agent of that turn is told first that its conversation is new.
 pub(super) const MOVED_KEY: &str = "runs_as_moved";
 
+/// Words with which an agent program or its model service says that its account's allowance is used up. Copilot CLI:
+/// "You have exceeded your monthly quota"; Claude Code: "You've hit your limit", "Credit balance is too low". A request's
+/// rate ("Rate limit reached for requests") passes by itself, so it is not one of them.
+const LIMIT: [&str; 9] = [
+    "quota",
+    "usage limit",
+    "hit your limit",
+    "spending limit",
+    "out of credits",
+    "credit balance",
+    "insufficient credits",
+    "insufficient balance",
+    "payment required",
+];
+/// Words with which they say that the account is not signed in, or that its sign-in is no longer taken.
+const SIGN_IN: [&str; 10] = [
+    "not signed in",
+    "not logged in",
+    "please log in",
+    "please run /login",
+    "authentication required",
+    "failed to authenticate",
+    "authentication_error",
+    "oauth token",
+    "invalid api key",
+    "bad credentials",
+];
+
+/// Why a failed turn's outcome says its account could do no more: `limit`, `sign_in`, or None for any other failure.
+/// It only decides whether the page offers another agent, so any program's words are read, unlike a rest of the account
+/// (`rest::limit_in_words`), which holds turns back.
+pub(super) fn stopped_on(outcome: &str) -> Option<&'static str> {
+    let low = outcome.to_lowercase().replace("disk quota", "");
+    let says = |words: &[&str]| words.iter().any(|w| low.contains(w));
+    if says(&LIMIT) {
+        Some("limit")
+    } else if says(&SIGN_IN) {
+        Some("sign_in")
+    } else {
+        None
+    }
+}
+
+/// The named agent a step of the task's workflow put on it, when it is not the task's own: its file says what it runs
+/// as, so the task cannot be moved meanwhile.
+pub(super) fn step_agent(task: &Value) -> Option<Value> {
+    let put = !task["own_agent"].as_str().unwrap_or("").is_empty();
+    (put && actions::own_agent_of(task)["named_agent"] != task["named_agent"])
+        .then(|| json!({"id": task["named_agent"], "name": task["agent_name"]}))
+}
+
+/// What the turns after the last one that ended well were asked, from a task's turns, newest first (`left_undone`).
+fn undone_of(turns: &[Value]) -> Option<String> {
+    let left: Vec<&Value> = turns.iter().take_while(|t| t["state"] != "done").collect();
+    let asked = |t: &Value| t["asked"].as_str().unwrap_or("").trim().to_string();
+    let mut said: Vec<String> = Vec::new();
+    for t in left.iter().rev().filter(|t| t["by"] == "person") {
+        let text = asked(t);
+        if !text.is_empty() && !said.contains(&text) {
+            said.push(text);
+        }
+    }
+    if said.is_empty() {
+        return left.first().map(|t| asked(t)).filter(|t| !t.is_empty());
+    }
+    Some(said.join("\n\n"))
+}
+
 impl Engine {
     /// `POST /api/tasks/N/runs-as` with `{"runs_as": WORD}`: the task runs as that agent from its next turn: a kind's
     /// word (its own default login) or an account's id, of those its project offers. Refused while a turn runs, for a
@@ -16,7 +84,10 @@ impl Engine {
     /// (that agent's file says what it runs as). The conversation so far stays with the agent that had it: the next
     /// turn begins a new one in the same work, and its agent is told so first. To another kind of program, the
     /// task's model and thinking level, which name the first program's, go back to the new one's defaults.
-    pub fn set_runs_as(&self, task_id: i64, body: &Value) -> R<Value> {
+    ///
+    /// With `"go_on": true` the agent it moved to is given at once what the first one left undone (`left_undone`),
+    /// so that a task stopped by a used-up account does not wait for the person to write their request again.
+    pub fn set_runs_as(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let want = body["runs_as"]
             .as_str()
             .map(str::trim)
@@ -42,17 +113,16 @@ impl Engine {
         }
         let row = self.row("tasks", task_id)?;
         let own = actions::own_agent_of(&row);
-        if !task.own_agent.is_empty()
-            && own["named_agent"].as_str() != Some(task.named_agent.as_str())
-        {
+        if let Some(step) = step_agent(&row) {
             return Err(no(
                 409,
                 format!(
                     "the step this item is in has its own agent, {}: what it runs as is set in its file, on the Agents page",
-                    if task.agent_name.is_empty() { &task.named_agent } else { &task.agent_name }
+                    step["name"].as_str().filter(|n| !n.is_empty()).or(step["id"].as_str()).unwrap_or("")
                 ),
             ));
         }
+        self.not_while_flowing(task_id)?;
         let project = self.row("projects", task.project_id)?;
         let dir = project["path"].as_str().unwrap_or("").to_string();
         let Some(agent) = self.agent_of_kind(&dir, &want) else {
@@ -112,12 +182,30 @@ impl Engine {
                 params![agent.id, task_id],
             )
         })?;
-        self.flow_keep(task_id, MOVED_KEY, &json!({"from": from, "to": agent.id}));
+        // An agent that is the first to work on the task takes nothing over.
+        let begun = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT 1 FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 LIMIT 1",
+                    params![task_id],
+                )
+            })?
+            .is_some();
+        // What the first agent left undone, read before the move is kept: it is asked of the one it moves to.
+        let undone = if body["go_on"] == true {
+            self.left_undone(task_id)?
+        } else {
+            None
+        };
+        if begun {
+            self.flow_keep(task_id, MOVED_KEY, &json!({"from": from, "to": agent.id}));
+        }
         self.rec(
             "person",
             "task.runs_as",
             &subject(task_id),
-            json!({"from": from, "to": agent.id, "kind": kind, "model_reset": other_kind,
+            json!({"from": from, "to": agent.id, "kind": kind, "model_reset": other_kind, "goes_on": undone.is_some(),
                 "mode": if mode != task.mode { json!(mode) } else { Value::Null }}),
         )
         .map_err(|e| no(500, e))?;
@@ -136,10 +224,70 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("You moved this task to {to_name}. Its next turn starts a new conversation in the same work.{reset}{ask}"),
+            json!({"text": format!("You moved this task to {to_name}. {}{reset}{ask}",
+                    if !begun { "It starts there." } else if undone.is_some() { "It goes on there now, in a new conversation in the same work." } else { "Its next turn starts a new conversation in the same work." }),
                 "runs_as": {"from": from, "to": agent.id}}),
         );
+        if let Some(request) = undone {
+            let s = self.author_session(task_id)?;
+            self.begin_turn_with(
+                s["id"].as_i64().unwrap_or(0),
+                &request,
+                "person",
+                composer::Extra::default(),
+            )?;
+        }
         self.task_view(task_id)
+    }
+
+    /// What was asked since the last turn that ended well: the person's own messages, in order, each once; else, when
+    /// only Workroom asked (a failed check it sent back), the newest of those. None when the last turn ended well, or
+    /// none ran.
+    fn left_undone(&self, task_id: i64) -> R<Option<String>> {
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.state, t.by, CASE WHEN t.request = '' THEN t.prompt ELSE t.request END AS asked \
+                 FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE s.task_id = ?1 AND s.role = 'author' ORDER BY t.id DESC LIMIT 50",
+                params![task_id],
+            )
+        })?;
+        Ok(undone_of(&rows))
+    }
+
+    /// The task stopped because the account it runs as can do no more by itself: its limit is used up (`limit`), or it
+    /// is not signed in (`sign_in`). The page offers the switch to another agent or account there. `until` is when the
+    /// account's rest ends, where the program said. None once the task was moved, or while it can go on.
+    pub(crate) fn account_stop(&self, task_id: i64) -> Option<Value> {
+        let row = self.row("tasks", task_id).ok()?;
+        if row["state"] != TaskState::Idle || !self.flow_kept(task_id, MOVED_KEY).is_null() {
+            return None;
+        }
+        let last = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT t.state, t.outcome FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE s.task_id = ?1 AND s.role = 'author' ORDER BY t.id DESC LIMIT 1",
+                    params![task_id],
+                )
+            })
+            .ok()
+            .flatten()?;
+        if last["state"] != "failed" {
+            return None;
+        }
+        let agent = self.agent_of_task(task_id).ok()?;
+        let rests = self.resting(&agent.id);
+        let why = if rests.is_some() {
+            "limit"
+        } else {
+            stopped_on(last["outcome"].as_str().unwrap_or(""))?
+        };
+        Some(
+            json!({"why": why, "account": agent.id, "name": self.account_name(&agent.id), "until": rests.map(|r| r.0)}),
+        )
     }
 
     /// What the agent of a turn after a move by the person is told first, and the move, until a turn has begun.
@@ -158,5 +306,45 @@ impl Engine {
     /// A turn has begun after a move: its agent was told, and the next turn is not.
     pub(super) fn moved_said(&self, task_id: i64) {
         self.flow_keep(task_id, MOVED_KEY, &Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_used_up_account_and_a_lost_sign_in_are_told_from_other_failures() {
+        for (words, why) in [
+            ("GitHub Copilot CLI sent an error as its reply; nothing was done; it reported: Error: You have exceeded your monthly quota (Request ID: 1)", Some("limit")),
+            ("the agent program ended with code 1; it reported: You've hit your limit", Some("limit")),
+            ("it reported: Credit balance is too low", Some("limit")),
+            ("the agent is not signed in: Authentication required", Some("sign_in")),
+            ("it reported: Invalid API key · Please run /login", Some("sign_in")),
+            ("it reported: Error: Rate limit reached for requests", None),
+            ("it reported: Error: context length limit reached", None),
+            ("it wrote: write failed: Disk quota exceeded", None),
+            ("the agent program ended with code 1", None),
+        ] {
+            assert_eq!(stopped_on(words), why, "{words}");
+        }
+    }
+
+    #[test]
+    fn what_was_left_undone_is_the_persons_words_since_the_last_good_turn() {
+        let t =
+            |state: &str, by: &str, asked: &str| json!({"state": state, "by": by, "asked": asked});
+        // Newest first, as they are read.
+        let turns = [
+            t("failed", "workroom", "The check failed"),
+            t("failed", "person", "and this"),
+            t("failed", "person", "do it"),
+            t("failed", "person", "do it"),
+            t("done", "person", "long done"),
+        ];
+        assert_eq!(undone_of(&turns).as_deref(), Some("do it\n\nand this"));
+        assert_eq!(undone_of(&turns[..1]).as_deref(), Some("The check failed"));
+        assert_eq!(undone_of(&turns[4..]), None);
+        assert_eq!(undone_of(&[]), None);
     }
 }

@@ -12,7 +12,7 @@ import {
 import { $isDirectiveNode, LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { $dfs } from "@lexical/utils";
-import { Brain, Camera, Check, ListTodo, Star } from "lucide-react";
+import { Bot, Brain, Camera, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { newId } from "@/components/workbench/id";
@@ -35,6 +35,8 @@ export type View = {
   placeholder: string; sendTitle: string;
   mode: { ico: string; words: string; short: string; cls: string; title: string };
   modeMenu: { head: string; items: Choice[] };
+  // The agent or account the task runs as, and the others it can be switched to.
+  agent: { main: string; title: string; items: Choice[]; foot: string };
   model: { main: string; sub: string; short: string; title: string };
   effort: null | { main: string; title: string };
   modelMenu: { head: string; items: Choice[]; note: string; efforts: Choice[]; foot: string[] };
@@ -51,6 +53,9 @@ export type Bridge = {
   stop(): void;
   queue(id: number, action: "now" | "drop" | "edit" | "move", body?: Record<string, unknown>): Promise<boolean>;
   config(body: Record<string, string>, words: string): void;
+  // Run the task as another agent or account (asked first); and the page where accounts are added.
+  agent(word: string, name: string): void;
+  accounts(): void;
   files(q: string): Promise<{ files: { path: string; changed?: boolean }[]; why?: string } | null>;
   // The person's other tasks whose title holds the words, newest first; and one's summary, as the server builds it.
   tasks(q: string): PastTask[];
@@ -441,6 +446,15 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
               {ctx.compact != null ? <><DropdownMenuSeparator /><Opt c={{ value: "compact", name: "Compact the conversation", sub: ctx.compact, ico: "⇲" }} attr={{ "data-compact": "" }} onClick={() => void bridge.send("/compact", [])} /></> : null}
             </Menu>
           ) : null}
+          <Menu kind="agent" right open={open} setOpen={setOpen} trigger={
+            <DropdownMenuTrigger id="cm-agent" className="cm-tb agent" title={v.agent.title} aria-label={`Agent: ${v.agent.main}`}>
+              <Bot className="size-3.5 shrink-0" aria-hidden="true" /><Label main={v.agent.main} /></DropdownMenuTrigger>}>
+            <Head>Run this task as</Head>
+            {v.agent.items.map((c) => <Opt key={c.value} c={c} attr={{ "data-agent": c.value }} onClick={() => { if (!c.on) bridge.agent(c.value, c.name); }} />)}
+            <Foot>{v.agent.foot}</Foot>
+            <DropdownMenuSeparator />
+            <Opt c={{ value: "accounts", ico: "+", name: "More agents and accounts…", sub: "Add one, or turn one on, on Accounts" }} attr={{ "data-accounts": "" }} onClick={() => bridge.accounts()} />
+          </Menu>
           <Menu kind="model" right open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-model" className={`cm-tb${v.model.short ? " has-short" : ""}`} disabled={v.closed} title={v.model.title}><Label main={v.model.main} sub={v.model.sub} short={v.model.short} /></DropdownMenuTrigger>}>
             <Head>{v.modelMenu.head}</Head>
@@ -451,6 +465,8 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
             <DropdownMenuSeparator />
             {v.modelMenu.items.length > 2 ? <Foot>Star a model to keep it at the top of this list.</Foot> : null}
             {v.modelMenu.foot.map((f) => <Foot key={f}>{f}</Foot>)}
+            {/* Opened once this menu has closed. */}
+            <Opt c={{ value: "agent", ico: "⇄", name: "Another agent or account…", sub: `This task runs as ${v.agent.main}` }} attr={{ "data-other-agent": "" }} onClick={() => { setTimeout(() => setOpen("agent"), 0); }} />
           </Menu>
           {v.effort ? (
             <Menu kind="effort" right narrow open={open} setOpen={setOpen} trigger={

@@ -760,6 +760,18 @@ impl Engine {
                 true,
             );
         }
+        // An agent whose account can do no more would only fail on it again.
+        if let Some(stop) = self.account_stop(task_id) {
+            let name = stop["name"].as_str().unwrap_or("its account");
+            return held(
+                "account",
+                &format!(
+                    "Not sent to the agent: {name} {}. Switch this task to another agent or account, or send it later.",
+                    if stop["why"] == "limit" { "has reached its usage limit" } else { "is not signed in" }
+                ),
+                true,
+            );
+        }
         let used = self
             .db(|c| {
                 db::one(
