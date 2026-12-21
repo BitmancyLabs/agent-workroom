@@ -736,12 +736,9 @@ impl AgentEntry {
 ///   WORKROOM_AGENT_EXTRA_RO    SRC=DST,... more read-only binds
 ///
 /// `data` is this program's data folder by its real path.
-pub fn agent_from_env(home_dir: Option<&Path>, data: &Path) -> Result<AgentEntry, String> {
-    agent_from_lookup(home_dir, data, &|name| std::env::var(name).ok(), &[])
-}
-
-/// The same as [`agent_from_env`], with each variable read through `var`: the command line uses it to put the
-/// settings file behind the environment. `var` gives `Some("")` for a value that is set and empty. `kept` is the
+///
+/// Each variable is read through `var`: the command line uses it to put the settings file behind the environment. `var`
+/// gives `Some("")` for a value that is set and empty. `kept` is the
 /// login folder and sign-in file of every account of the settings ([`AgentEntry::kept`]).
 pub fn agent_from_lookup(
     home_dir: Option<&Path>,
