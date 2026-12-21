@@ -6,6 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
 import { act, api } from "../lib/api";
+import { plainWhy } from "../lib/plain";
+import { Said } from "@/components/app/said";
 import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
 import { ShareAskCards } from "./Shares";
@@ -402,9 +404,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           </Button>
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
-        <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
+        <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={note} /></div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
-          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>
+          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack), stillPending(pending, events, v.queued ?? []))} bridge={bridge}

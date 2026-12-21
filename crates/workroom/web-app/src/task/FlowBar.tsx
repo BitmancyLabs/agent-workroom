@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
+import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
@@ -116,13 +117,13 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
           title="Open its workflow">{flow.id}</a>
       </div>
       {status && (
-        <p id="t-flow-why" className={cn("m-0 flex items-start gap-1.5 text-sm",
+        <div id="t-flow-why" className={cn("m-0 flex items-start gap-1.5 text-sm",
           status.tone === "bad" ? "text-destructive" : status.tone === "warn" ? "text-foreground" : "text-muted-foreground")}>
           {status.tone === "bad" ? <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
             : status.tone === "warn" ? <Hand className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />
             : <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary wb-live" aria-hidden />}
-          <span className="min-w-0 break-words">{status.text}</span>
-        </p>
+          <Said className="min-w-0 break-words" text={status.text} />
+        </div>
       )}
       {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || finish) && (
         <div className="flex flex-wrap items-center gap-2">
