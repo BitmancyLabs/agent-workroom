@@ -504,7 +504,8 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent runs `{command}` in the check's sandbox, on its work copy as it is now."), "check_try": "running"}),
+            json!({"text": format!("The agent runs `{command}` in the check's sandbox, on its work copy as it is now."), "check_try": "running",
+                "command": command}),
         );
         let clock = std::time::Instant::now();
         let end = self.check_in_sandbox(
@@ -537,7 +538,7 @@ impl Engine {
             "note",
             json!({"text": format!("The agent's run of `{command}` in the check's sandbox {ended} · {secs}"),
                 "check_try": end.state, "failing": f.tests, "output": check::tail(&output, 4000),
-                "error": end.state != "passed"}),
+                "error": end.state != "passed", "command": command, "duration_ms": ms}),
         );
         Ok(format!(
             "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
@@ -688,34 +689,64 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        // Why a failed check was not sent, said under the check (`check_held`), so the person knows the agent does
+        // not have it, and whether pressing Send it to the agent makes sense (`send`).
+        let held = |why: &str, text: &str, send: bool| {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": text, "check_held": why, "send": send}),
+            );
+        };
         if TaskState::is_closed(&task) {
-            return;
+            return held(
+                "closed",
+                "Not sent to the agent: the task is finished.",
+                false,
+            );
         }
         // An item of a workflow of the person's own: its workflow says what follows a step, not this.
         if task["workflow"]
             .as_str()
             .is_some_and(|w| !w.is_empty() && w != crate::workflows::BUILTIN)
         {
-            return;
+            return held(
+                "workflow",
+                "Not sent to the agent: the item's workflow says what comes next.",
+                true,
+            );
         }
         let Ok(project) = self.row("projects", task["project_id"].as_i64().unwrap_or(0)) else {
             return;
         };
         let rounds = fix_rounds(&project);
         if rounds == 0 {
-            return;
+            return held(
+                "never",
+                "Not sent to the agent: this project's settings say not to send a failed check back.",
+                true,
+            );
         }
         // The work moved on while the check ran: the check of the newer commit says how that went.
         let now =
             worktree::head(Path::new(task["worktree"].as_str().unwrap_or(""))).unwrap_or_default();
         if now != head {
-            return;
+            return held(
+                "moved",
+                "Not sent to the agent: it has changed the work since; the check of its newer work says how that went.",
+                false,
+            );
         }
         // The person wrote meanwhile, or a message of theirs waits: the agent works on theirs first.
         if self.running_session(task_id).ok().flatten().is_some()
             || self.queued(task_id).is_ok_and(|q| !q.is_empty())
         {
-            return;
+            return held(
+                "busy",
+                "Not sent to the agent: it was working on your message when the check ended.",
+                true,
+            );
         }
         let used = self
             .db(|c| {

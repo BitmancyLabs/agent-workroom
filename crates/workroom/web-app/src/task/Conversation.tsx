@@ -2,7 +2,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { chipLetters } from "../chat/attach";
 import { useEffect, useState } from "react";
-import { hm } from "../lib/time";
+import { hm, spentWords } from "../lib/time";
 import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
@@ -93,7 +93,7 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
 
 // How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
 // Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
-function CheckEnd({ b }: { b: Block & { t: "check" } }) {
+function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const send = async () => {
@@ -102,9 +102,10 @@ function CheckEnd({ b }: { b: Block & { t: "check" } }) {
     setBusy(false);
     setSent(true);
   };
-  return <div className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check">
+  return <div className={`event check ${b.passed ? "ok" : "bad"}${inner ? " inner" : ""}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
+    {b.passed ? null : <div className="check-who small">{sent ? "The agent has it: you sent it to fix." : b.who}</div>}
     {b.passed ? null : <div className="row">
       {b.sent || sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
         title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
@@ -137,23 +138,56 @@ function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
 // links, the settings where the step is set, and what it printed folded below.
 function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
   const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState(false);
   const go = async () => {
     setBusy(true);
     await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, {}));
     setBusy(false);
   };
+  // The step after Finish runs outside the agent's sandbox, so nothing of it reaches the agent by itself: the button
+  // sends what it said as the person's message, which opens the finished task again.
+  const ask = async () => {
+    setAsking(true);
+    const tail = b.output.split("\n").slice(-40).join("\n");
+    const text = `The project's step after Finish failed. ${b.summary}\n\nWhat it printed last:\n\`\`\`\n${tail}\n\`\`\`\n\nFix what made it fail. Workroom runs the project's check again on your work.`;
+    await act(() => api("POST", `/api/tasks/${b.task}/prompt`, { text }));
+    setAsking(false);
+    setAsked(true);
+  };
+  const sentAlready = asked || b.asked;
   return <div className={`event after-end${b.ok ? "" : " warn after-again"}`} data-kind="note">
     <span>{b.summary}</span>
     {b.hint ? <div>{b.hint}</div> : null}
+    {b.check ? <CheckEnd b={b.check} inner /> : null}
+    {b.ok || b.done ? null : <div className="check-who small">{sentAlready ? "The agent has it: you sent it to fix."
+      : b.check?.who.startsWith("The agent has it") ? "The agent has the check's failure; the step after Finish runs again when you press Run it again."
+      : "The agent does not know about this: the step after Finish runs outside its sandbox."}</div>}
     <div className="row">
       {b.pulls.map((url) => <a key={url} className="link after-pull" href={url} target="_blank" rel="noreferrer">{`Open ${url.replace(/^https:\/\/[^/]+\//, "")}`}</a>)}
       {b.project ? <button type="button" className="link after-settings" onClick={() => void openProjectSettings(b.project, "after")}>Where it is set</button> : null}
+      {b.ok || b.done || sentAlready || b.check?.who.startsWith("The agent has it") ? null : <button type="button" className="link after-send" disabled={asking} onClick={() => void ask()}
+        title="Sends the agent what the step after Finish said, as your message, to fix">{asking ? "Sending…" : "Send it to the agent to fix"}</button>}
       {b.ok || b.done ? null : <button type="button" className="link after-finish-again" disabled={busy} onClick={() => void go()}
         title="Runs the project's command for after Finish again, as it is set now, on the merge this task's Finish made">
         {busy ? "Starting it…" : "Run it again"}</button>}
     </div>
     {b.output ? <details className="after-output"><summary>What it printed</summary><pre className="mono small">{b.output}</pre></details> : null}
   </div>;
+}
+
+// The agent's run of tests in the check's sandbox (run_check): how it went on one line, the command and the end of
+// its output folded below.
+function Tried({ b }: { b: Block & { t: "tried" } }) {
+  const how = b.state === "running" ? "is running tests in the check's sandbox…"
+    : b.state === "passed" ? "ran tests in the check's sandbox: they passed"
+    : b.state === "failed" ? `ran tests in the check's sandbox: ${b.failing.length ? `${b.failing.length} failed` : "they failed"}`
+    : "tried to run tests in the check's sandbox, and they could not run";
+  return <details className={`event tried ${b.state === "passed" ? "ok" : b.state === "running" ? "" : "bad"}`} data-kind="note">
+    <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
+    {b.failing.length ? <ul className="check-failing small">{b.failing.slice(0, 8).map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
+    <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
+  </details>;
 }
 
 export function BlockView({ b }: { b: Block }) {
@@ -182,5 +216,6 @@ export function BlockView({ b }: { b: Block }) {
     case "afterEnd": return <AfterEnd b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check": return <CheckEnd b={b} />;
+    case "tried": return <Tried b={b} />;
   }
 }

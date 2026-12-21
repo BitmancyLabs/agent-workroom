@@ -100,7 +100,10 @@ def check_fix(base, others):
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 0})
     t3 = h.new_task(project, "writenow n.txt start", title="Asked", mode="accept-edits", start=True)
     v3 = h.wait(t3, lambda v: idle(v) and len(checks(v)) >= 1, secs=60)
-    check(not sent(v3) and len(v3["turns"]) == 1, "with 0 rounds a failed check goes back to no one by itself", json.dumps(sent(v3)))
+    held = [e["data"] for e in v3["events"] if e["kind"] == "note" and e["data"].get("check_held")]
+    check(not sent(v3) and len(v3["turns"]) == 1 and [(x["check_held"], x["send"]) for x in held] == [("never", True)]
+          and held[0]["text"].startswith("Not sent to the agent:"),
+          "with 0 rounds a failed check goes back to no one by itself, and the task says it was not sent and why", json.dumps([sent(v3), held]))
     h.ok("POST", f"/api/tasks/{t3}/check-fix")
     v3 = h.wait(t3, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
     asked = [p for p in prompts(v3) if p.get("by") == "person"]

@@ -51,9 +51,11 @@ try {
     && await b.evaluate("document.querySelector('#stream .event.check .check-failing li')?.textContent") === "tests/test_calc.py::test_add",
   "the failed check's line names the test that failed, listed below it", first);
   const stream = await b.text("#stream");
-  ok(/Workroom sent the failed check to the agent to fix \(1 of 2/.test(stream) && /The check passed/.test(stream)
+  const who = await b.text("#stream .event.check .check-who");
+  ok(/^The agent has it: Workroom sent it to fix \(1 of 2 in a row\)/.test(who) && /The check passed/.test(stream)
+    && !/Workroom is running the project's check/.test(stream)
     && !(await b.evaluate("!!document.querySelector('#stream .check-send')")),
-  "the conversation says Workroom sent it to the agent, and the next check passed; a check already sent has no button", stream.slice(-1500));
+  "the failed check says in its own block that the agent has it, and the next check passed; a check already sent has no button, and no running line is left", `${who} | ${stream.slice(-1500)}`);
   await w.shot("check-fix-sent.png");
 
   // No rounds: the failed check offers to send it, and where the check is set.
@@ -64,13 +66,22 @@ try {
   await b.goto(`${w.url}#task-${id2}`);
   await b.wait(`#t-key[data-id="${id2}"]`, 20000);
   await b.wait("#stream .check-send", 20000);
-  ok(/Where the check is set/.test(await b.text("#stream .event.check")), "a failed check says where the check is set");
+  ok(/Where the check is set/.test(await b.text("#stream .event.check"))
+    && /^Not sent to the agent: this project's settings say not to send a failed check back/.test(await b.text("#stream .event.check .check-who")),
+  "a failed check that was not sent says so and why, offers the button, and says where the check is set", await b.text("#stream .event.check"));
   await w.shot("check-fix-button.png");
   await b.click("#stream .check-send");
   await waitFor(async () => { const v = await get(`/api/tasks/${id2}`); return v.task.state === "idle" && checks(v).at(-1)?.state === "passed"; }, "the agent's fix and a check that passed", 60000);
   const v2 = await get(`/api/tasks/${id2}`);
   ok(v2.events.filter((e) => e.kind === "prompt" && e.data.by === "person").at(-1)?.data.text.includes("- tests/test_calc.py::test_add"),
     "the button sent the agent the failed tests as the person's message, and the agent's fix passed");
+  // The agent's own runs of tests in the check's sandbox: one folded line each, how it went first, the command below.
+  await post(`/api/tasks/${id2}/prompt`, { text: 'wr run_check {"command": "sh check.sh"}' });
+  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].some((e) => /they passed/.test(e.textContent))", "the agent's run of the tests", 40000);
+  const tried = await b.evaluate("[...document.querySelectorAll('#stream .event.tried')].map((e) => [e.querySelector('summary').textContent, e.open, e.querySelector('pre').textContent])");
+  ok(tried.length === 1 && /^The agent ran tests in the check's sandbox: they passed · \d+s$/.test(tried[0][0]) && tried[0][1] === false
+    && tried[0][2].startsWith("$ sh check.sh") && !/The agent runs `/.test(await b.text("#stream")),
+  "the agent's run of tests in the check's sandbox is one folded line, saying how it went and how long, with the command inside", JSON.stringify(tried));
   await b.click("#stream .check-settings");
   await b.wait("#ps-check", 10000);
   ok(true, "Where the check is set opens the project's check settings");
