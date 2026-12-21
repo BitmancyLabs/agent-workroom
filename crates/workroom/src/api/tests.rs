@@ -789,6 +789,9 @@ fn the_page_gets_a_fresh_nonce_that_only_style_elements_may_use() {
     let (page, rules) = page_with_nonce("abc123");
     assert!(page.contains(r#"<meta name="csp-nonce" content="abc123">"#));
     assert!(!page.contains("__CSP_NONCE__"));
+    // And which page it is, for a tab left open across an update.
+    let build = format!(r#"<meta name="page-build" content="{}">"#, page_build());
+    assert!(page.contains(&build) && page_build().len() == 16, "{build}");
     assert!(rules.contains("style-src-elem 'self' 'nonce-abc123';"));
     assert!(
         rules.contains("style-src 'self';"),
