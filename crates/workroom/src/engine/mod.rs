@@ -66,6 +66,7 @@ mod intake;
 mod kept;
 mod lapses;
 mod leads;
+mod levels;
 mod links;
 mod mcp;
 mod mcp_server;

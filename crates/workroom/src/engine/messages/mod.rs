@@ -365,7 +365,7 @@ impl Engine {
     /// Does an agent at work on this task get the message tools? Only when `messages.reach` is not `off`, and never
     /// in a quick chat.
     pub(super) fn messaging_for(&self, task_id: i64) -> bool {
-        self.agents().messages_reach != "off"
+        self.messages_reach_of(task_id) != "off"
             && (!self.is_chat(task_id) || self.is_lead(task_id))
             && self.may(task_id) != (false, false)
     }
@@ -490,7 +490,7 @@ impl Engine {
             return Err(no(
                 409,
                 no_messages_why(
-                    self.agents().messages_reach,
+                    &self.messages_reach_of(task_id),
                     self.is_chat(task_id),
                     &self.messages_word(task_id),
                 ),
@@ -532,7 +532,8 @@ impl Engine {
     /// The other items a task's agent may message, as `messages.reach` says: open ones only, each with its title,
     /// step, agent and whether a turn runs in it.
     pub(super) fn peers(&self, task_id: i64) -> R<Vec<Value>> {
-        let reach = self.agents().messages_reach;
+        let reach = self.messages_reach_of(task_id);
+        let reach = reach.as_str();
         if reach == "off" {
             return Ok(Vec::new());
         }

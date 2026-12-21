@@ -40,7 +40,82 @@ pub(super) fn usable(id: &str) -> R<Org> {
 
 use super::org_files::{cannot_remove, inside, FileEntry};
 
+/// An organization's limits as a request changes them: `{"rules.commands": "ask", "sessions.reach": ""}`, each key one
+/// of [`orgs::LIMIT_KEYS`], an empty word or null taking that limit away, and a key left out staying as `was` has it.
+fn limits_of(body: &Value, was: &[(String, String)]) -> R<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = was.to_vec();
+    let Some(asked) = body.as_object() else {
+        return match body {
+            Value::Null => Ok(out),
+            _ => Err(no(400, "limits is an object of a limit's key and its word")),
+        };
+    };
+    for (key, word) in asked {
+        if !orgs::LIMIT_KEYS.contains(&key.as_str()) {
+            return Err(no(
+                400,
+                format!(
+                    "{key} is not a limit an organization has (it has {})",
+                    orgs::LIMIT_KEYS.join(", ")
+                ),
+            ));
+        }
+        let word = match word {
+            Value::Null => "",
+            Value::String(w) => w.trim(),
+            _ => return Err(no(400, format!("{key} is a word"))),
+        };
+        out.retain(|(k, _)| k != key);
+        if !word.is_empty() {
+            out.push((key.clone(), word.to_string()));
+        }
+    }
+    out.sort_by_key(|(k, _)| orgs::LIMIT_KEYS.iter().position(|l| l == k));
+    Ok(out)
+}
+
 impl Engine {
+    /// The limits of an organization, as its `org.md` says now: what its agents' rules and reach are held to. One
+    /// that is not there limits nothing. One whose file cannot be used limits as far as a limit goes (every rule
+    /// asks, no other item is reached), since what it would hold them to cannot be read: nothing of a broken file
+    /// lets an agent do more.
+    pub(super) fn org_limits(&self, org: &str) -> Org {
+        match usable(if org.is_empty() { DEFAULT } else { org }) {
+            Ok(o) => o,
+            Err(e) if e.status == 404 => Org::builtin(),
+            Err(_) => Org {
+                limits: orgs::LIMIT_KEYS
+                    .iter()
+                    .map(|k| {
+                        let word = if k.ends_with(".reach") { "off" } else { "ask" };
+                        (k.to_string(), word.to_string())
+                    })
+                    .collect(),
+                ..Org::builtin()
+            },
+        }
+    }
+
+    /// A reach of the settings (`messages.reach`, `sessions.reach`) as the organization of a task lets its agent
+    /// have it ([`Org::reach_cap`]).
+    pub(super) fn reach_of_task(&self, task_id: i64, key: &str, settings: &str) -> String {
+        self.org_limits(&self.org_of_task(task_id))
+            .reach_cap(key, settings)
+            .to_string()
+    }
+
+    /// `messages.reach` for the agent at work on a task, as its organization lets it have it.
+    pub(super) fn messages_reach_of(&self, task_id: i64) -> String {
+        let settings = self.agents().messages_reach;
+        self.reach_of_task(task_id, crate::settings::MESSAGES_REACH, settings)
+    }
+
+    /// `sessions.reach` for the agent at work on a task, as its organization lets it have it.
+    pub(super) fn sessions_reach_of(&self, task_id: i64) -> String {
+        let settings = self.agents().sessions_reach;
+        self.reach_of_task(task_id, crate::settings::SESSIONS_REACH, settings)
+    }
+
     /// The organization a project belongs to. The quick chats' own project is in the built-in one.
     pub(super) fn org_of_project(&self, project: &Value) -> String {
         if project["kind"] == chats::CHATS {
@@ -165,6 +240,7 @@ impl Engine {
             name: text("name"),
             about: text("about"),
             notes: text("notes").replace("\r\n", "\n"),
+            limits: limits_of(&body["limits"], &[])?,
         };
         org.check().map_err(|why| no(400, why))?;
         let _one = lock(&SAVING_ORG_FILES);
@@ -233,6 +309,7 @@ impl Engine {
             name: pick("name", &was.name),
             about: pick("about", &was.about),
             notes: pick("notes", &was.notes),
+            limits: limits_of(&body["limits"], &was.limits)?,
         };
         org.check().map_err(|why| no(400, why))?;
         if org == was {

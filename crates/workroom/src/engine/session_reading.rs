@@ -178,13 +178,14 @@ impl Engine {
     /// Is the agent at work on this task given the reading tools? Not in a quick chat, and not with `sessions.reach`
     /// off.
     pub(super) fn reading_for(&self, task_id: i64) -> bool {
-        self.agents().sessions_reach != "off" && !self.is_chat(task_id)
+        self.sessions_reach_of(task_id) != "off" && !self.is_chat(task_id)
     }
 
     /// The items an agent at work on `task_id` may read, as `sessions.reach` says, each with how it is reached,
     /// newest first. Its own item is one of them.
     fn readable(&self, task_id: i64) -> R<Vec<(Value, &'static str)>> {
-        let reach = self.agents().sessions_reach;
+        let reach = self.sessions_reach_of(task_id);
+        let reach = reach.as_str();
         if reach == "off" || self.is_chat(task_id) {
             return Ok(Vec::new());
         }

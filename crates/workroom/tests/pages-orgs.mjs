@@ -61,6 +61,35 @@ try {
   ok((await orgOf(ORG)).projects.includes(pid) && moved.workflow === null && moved.org === ORG && !(await b.evaluate("!!document.querySelector('#org-move')")),
     "Move it puts the project in the organization, its new tasks on that organization's default workflow", JSON.stringify({ org: moved.org, workflow: moved.workflow, now: moved.workflow_now }));
 
+  // Limits: the organization holds every project in it to ask before a command, whatever the project allows, and the
+  // project's settings say where each value comes from and that the organization held this one back.
+  await post(`/api/projects/${pid}/settings`, { key: "rules.commands", value: "allow" });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const askWords = (await get("/api/settings")).settings.find((r) => r.key === "rules.commands").choice_labels?.ask?.[0] ?? "Ask";
+  await b.click(`[data-org=${ORG}] .org-edit`); await b.wait("#org-limits", 5000);
+  await pick("#org-limit-rules-commands", `At most: ${askWords}`);
+  await b.click("#org-save");
+  await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => v.orgs.find((o) => o.id === '${ORG}')?.limits?.['rules.commands'] === 'ask')`, "the limit to be saved");
+  await b.wait(`[data-org=${ORG}] .org-limits`, 5000);
+  ok(/Running a command: at most/.test(await b.text(`[data-org=${ORG}] .org-limits`)) && (await get("/api/state")).projects.find((p) => p.id === pid)?.agent.rules.commands === "ask",
+    "an organization's limit is set from its Edit dialog, said on its card, and holds the project's own allow to ask", await b.text(`[data-org=${ORG}]`));
+  await w.open("tasks");
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  const LV = "#ps-levels-list [data-level-key='rules.commands']";
+  await b.wait(LV, 10000);
+  const lv = await b.evaluate(`(() => { const e = document.querySelector("${LV}"); return { from: e.dataset.from, use: e.dataset.inUse,
+    on: [...e.querySelectorAll('[data-level]')].filter((c) => c.dataset.on !== undefined).map((c) => c.dataset.level), levels: [...e.querySelectorAll('[data-level]')].map((c) => c.dataset.level) }; })()`);
+  ok(lv.from === "org" && lv.use === "ask" && JSON.stringify(lv.on) === '["org"]' && JSON.stringify(lv.levels) === '["builtin","computer","org","project"]'
+    && /Field notes desk holds this/.test(await b.text(LV)) && /Field notes desk holds this/.test(await b.text('#project-settings .setting[data-key="rules.commands"]')),
+    "the project's settings show each level of a value left to right, mark the organization's limit as the one in use, and say so by the rule", JSON.stringify(lv) + await b.text(LV));
+  ok(/New work runs as/.test(await b.text("#ps-levels-list [data-level-key='new_work']")) && /In use:/.test(await b.text("#ps-levels-list [data-level-key='new_work']")),
+    "the levels start with which agent new work runs as, and from which level", await b.text("#ps-levels-list [data-level-key='new_work']"));
+  await b.evaluate("document.querySelector('#ps-levels')?.scrollIntoView()"); await w.shot("levels.png");
+  await b.click("#ps-close");
+  await post(`/api/orgs/${ORG}`, { limits: { "rules.commands": "" } });
+  await post(`/api/projects/${pid}/settings`, { key: "rules.commands", unset: true });
+  await w.open("orgs");
+
   // Open switches to it and goes to its agents.
   await b.click(`[data-org=${ORG}] .org-open`);
   await b.until(`location.hash === '#agents/${ORG}' && !document.querySelector('#view-agents').hidden`, "the Agents page, of the organization by its address");

@@ -33,7 +33,7 @@ impl Engine {
             .collect();
         Ok(json!({
             "messages": list, "held": held, "waiting": waiting,
-            "reach": self.agents().messages_reach,
+            "reach": self.messages_reach_of(task_id),
             "peers": self.peers(task_id).unwrap_or_default(),
         }))
     }

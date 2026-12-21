@@ -21,12 +21,23 @@ import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
 import { toast } from "../shell/toast";
+import { Choose } from "../lib/Choose";
+import { LIMIT_KEYS, valueWords } from "../lib/levels";
+import { RULE_WORDS, settingWords, useSettingWords } from "../lib/settingWords";
 import { openProjectDialog } from "../views/AddProject";
 import { Page } from "./Page";
 
 type Problem = { file: string; problem: string };
 type OrgRow = Omit<Org, "problems" | "agents" | "name"> & { name: string | null; problem?: string; problems: Problem[]; agents: { ok: boolean }[] };
-type Draft = { id?: string; name: string; about: string; notes: string };
+type Draft = { id?: string; name: string; about: string; notes: string; limits?: Record<string, string> };
+
+// What each limit may hold a value to: the words stricter than no limit at all (docs/agents.md, "Limits only narrow").
+const LIMIT_WORDS: Record<string, string[]> = {
+  "rules.edits": ["ask", "deny"], "rules.commands": ["ask", "deny"], "rules.read_commands": ["ask"], "rules.other_tools": ["ask", "deny"],
+  "messages.reach": ["project", "family", "off"], "sessions.reach": ["project", "family", "off"],
+};
+const limitLabel = (key: string) => RULE_WORDS[key]?.[0] ?? settingWords(key)?.label ?? key;
+const limitWords = (key: string, w: string) => key === "rules.read_commands" && w === "ask" ? "Asks as other commands do" : valueWords(settingWords(key), w);
 
 const again = () => {
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
@@ -83,6 +94,13 @@ function OrgCard({ o, current, onEdit, onRemove, delay }: { o: OrgRow; current: 
           <Count icon={Workflow} n={wf.data ?? (wf.isError ? "?" : "…")} words={wf.data === 1 ? " workflow of its own" : " workflows of its own"} />
         </div>
       ) : null}
+      {o.ok && Object.keys(o.limits ?? {}).length ? (
+        <ul className="org-limits space-y-0.5 text-sm" aria-label="Limits for every project in it">
+          {LIMIT_KEYS.filter((k) => o.limits?.[k]).map((k) => (
+            <li key={k} data-limit={k} className="min-w-0 break-words"><span className="text-muted-foreground">{limitLabel(k)}: </span>at most {limitWords(k, o.limits![k])}</li>
+          ))}
+        </ul>
+      ) : null}
       {o.problems.length ? (
         <div className="org-problems rounded-xl bg-destructive/10 p-3 text-sm" role="note">
           <div className="mb-1 font-semibold text-destructive">{o.ok ? `${plural(o.problems.length, "file")} not used` : "This organization is not used until its file is mended"}</div>
@@ -126,7 +144,9 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     if (busy) return;
     if (!d.name.trim()) { setMissing(true); document.getElementById("org-name")?.focus(); return; }
     setBusy(true);
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, ...(example && !d.id ? { example } : {}) };
+    // Every limit goes, an empty word taking one out, so the file says what the form shows.
+    const limits = Object.fromEntries(LIMIT_KEYS.map((k) => [k, d.limits?.[k] ?? ""]));
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, limits, ...(example && !d.id ? { example } : {}) };
     const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
       d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
@@ -158,6 +178,18 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
         {(p) => <Textarea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent at work in it, before its own instructions. Your rules still decide what any agent may do." />}
       </Field>
+      <fieldset id="org-limits" className="flex flex-col gap-2">
+        <legend className="text-sm font-medium">Limits for every project in it</legend>
+        <p className="text-xs text-muted-foreground">The most its agents may do, whatever a project or this computer allows. A limit only makes things stricter: a project set to ask stays at ask.</p>
+        {LIMIT_KEYS.map((k) => (
+          <div key={k} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-limit={k}>
+            <span className="min-w-0 text-sm">{limitLabel(k)}</span>
+            <Choose id={`org-limit-${k.replace(".", "-")}`} name={`org-limit-${k}`} variant="field" className="w-56" label={limitLabel(k)}
+              options={[["", "No limit"], ...LIMIT_WORDS[k].map((w): [string, string] => [w, `At most: ${limitWords(k, w)}`])]}
+              value={d.limits?.[k] ?? ""} onChange={(w) => setD({ ...d, limits: { ...(d.limits ?? {}), [k]: w } })} />
+          </div>
+        ))}
+      </fieldset>
     </FormDialog>
   );
 }
@@ -263,6 +295,7 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
 }
 
 export default function OrgsPage() {
+  useSettingWords();
   const q = useOrgs();
   const { id: currentId } = useOrg();
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -303,7 +336,7 @@ export default function OrgsPage() {
         <div id="org-list" className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {orgs.map((o, i) => (
             <OrgCard key={o.id} o={o} current={o.id === currentId} delay={Math.min(i, 6) * 40}
-              onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "" })}
+              onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "", limits: { ...(o.limits ?? {}) } })}
               onRemove={() => void remove(o)} />
           ))}
         </div>
