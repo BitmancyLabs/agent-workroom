@@ -3,7 +3,18 @@
 
 use super::*;
 
-/// The list of choices an ACP config option gives, its groups made flat.
+/// A list of choices with each value once, as it was first listed: Copilot CLI lists its "Auto" model twice.
+fn once_each(list: Vec<Value>) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    for v in list {
+        if !out.iter().any(|o| o["value"] == v["value"]) {
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// The list of choices an ACP config option gives, its groups made flat and each value once.
 fn option_values(option: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for o in option["options"].as_array().into_iter().flatten() {
@@ -17,7 +28,7 @@ fn option_values(option: &Value) -> Vec<Value> {
             );
         }
     }
-    out
+    once_each(out)
 }
 
 /// What an ACP agent's config options, modes and models say it offers, in the report's words.
@@ -38,13 +49,14 @@ pub(in crate::engine) fn acp_offer(result: &Value) -> Value {
         r["model_option"] = o["id"].clone();
     } else if let Some(m) = result["models"].as_object() {
         // The older, unstable way: a list of models and `session/set_model`.
-        r["models"] = json!(m
-            .get("availableModels")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .map(|x| json!({"value": x["modelId"], "name": x["name"], "description": x["description"]}))
-            .collect::<Vec<_>>());
+        r["models"] = json!(once_each(
+            m.get("availableModels")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .map(|x| json!({"value": x["modelId"], "name": x["name"], "description": x["description"]}))
+                .collect()
+        ));
         r["model_now"] = m.get("currentModelId").cloned().unwrap_or(Value::Null);
         r["model_option"] = Value::Null;
     }
@@ -567,13 +579,17 @@ mod tests {
     fn acp_offers_are_read_from_config_options_or_the_older_lists() {
         let config = json!({"configOptions": [
             {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "fast",
-             "options": [{"group": "g", "name": "G", "options": [{"value": "fast", "name": "Fast"}, {"value": "smart", "name": "Smart"}]}]},
+             "options": [{"group": "g", "name": "G", "options": [{"value": "fast", "name": "Fast"}, {"value": "smart", "name": "Smart"},
+                {"value": "fast", "name": "Fast again"}]}]},
             {"id": "think", "name": "Thinking", "category": "thought_level", "type": "select", "currentValue": "low",
              "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]},
             {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
              "options": [{"value": "default", "name": "Ask"}, {"value": "plan", "name": "Plan"}, {"value": "yolo", "name": "Never ask"}]}]});
         let o = acp_offer(&config);
         assert_eq!(o["models"][1]["value"], "smart");
+        // One listed twice is kept once, as it was first listed.
+        assert_eq!(o["models"].as_array().map(Vec::len), Some(2));
+        assert_eq!(o["models"][0]["name"], "Fast");
         assert_eq!(o["effort_now"], "low");
         let asks = acp_choices(&o, "smart", "high", "plan");
         assert_eq!(asks.len(), 3);

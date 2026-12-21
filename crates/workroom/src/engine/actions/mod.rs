@@ -326,15 +326,20 @@ impl AgentSwitch {
     }
 }
 
+/// What an item is, for an agent whose conversation is new: its title, and its prompt unless the message holds it.
+pub(super) fn item_told(title: &str, prompt: &str, message: &str) -> String {
+    if message.contains(prompt.trim()) {
+        format!("The item: {title}")
+    } else {
+        format!("The item: {title}\n\n{prompt}")
+    }
+}
+
 /// What an agent that takes an item over is told before the turn's message, for its conversation is new: that
 /// another agent worked on the item, when one did (no turn ran on it before, and nothing is said of one), and what
 /// the item is: its title, and its prompt unless the message is that prompt already.
 pub(super) fn switch_told(title: &str, prompt: &str, message: &str, earlier: bool) -> String {
-    let item = if prompt.trim().is_empty() || prompt.trim() == message.trim() {
-        format!("The item: {title}")
-    } else {
-        format!("The item: {title}\n\n{prompt}")
-    };
+    let item = item_told(title, prompt, message);
     match (earlier, prompt.trim() == message.trim()) {
         (true, _) => format!(
             "Another agent worked on this item before you, in another step of its workflow; its work is in your working folder. {item}"

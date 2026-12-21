@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useQuery } from "@tanstack/react-query";
 import { ChatBox, type Bridge, type View } from "../chat/Composer";
 import { AgentOff } from "./AgentOff";
+import { AccountStop, agentMenu, moveAsk, moveTask } from "./RunsAs";
 import { act, api } from "../lib/api";
 import { plainWhy } from "../lib/plain";
 import { Said } from "@/components/app/said";
@@ -206,7 +207,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const latest = useRef<Bridge | null>(null);
   const bridge = useMemo<Bridge>(() => ({
     send: (t, a) => latest.current!.send(t, a), stop: () => latest.current!.stop(), queue: (q, a, b) => latest.current!.queue(q, a, b),
-    config: (b, w) => latest.current!.config(b, w), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
+    config: (b, w) => latest.current!.config(b, w), agent: (w, n) => latest.current!.agent(w, n), accounts: () => go("accounts"), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
     tasks: (q) => latest.current!.tasks(q), summary: (n) => latest.current!.summary(n),
     usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
   }), []);
@@ -363,6 +364,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       if (r) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, ...r } : old));
       else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries(Object.keys(body).map((k) => [k, before.task[k]])) } } : old));
     },
+    // Another agent or account, asked first: its conversation is a new one. A task its account's limit stopped goes on.
+    agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
+    accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
     tasks: (q) => pastTasks(st, id, q),
     // Built by the server from the task; a refusal says why in a toast.
@@ -409,7 +413,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
-          view={withPendingQueue(chatView(st, v, textBack), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
+          view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} now={now} />
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
@@ -566,7 +570,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
       <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} /></div>
-      {v.agent_off ? <AgentOff off={v.agent_off} st={st} taskId={task.id} projectId={String(task.project_id)} running={task.state === "working"} /> : null}
+      {v.agent_off ? <AgentOff off={v.agent_off} st={st} task={task} />
+        : v.account_stop ? <AccountStop stop={v.account_stop} st={st} task={task} fixed={!!v.step_agent} /> : null}
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
