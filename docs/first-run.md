@@ -227,3 +227,10 @@ agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).
 To reach the page from another machine, use an SSH tunnel, or `--host` with the password. The page is then served
 over HTTPS, signed by a local authority each device trusts once at `/https`, or with a certificate of your own
 ([README](../README.md#open-it-from-another-computer-or-phone)). A reverse proxy or a VPN in front works too.
+
+## Getting started on the Overview
+
+Until a project has a task that has run, the Overview starts with "Get started in about 5 minutes": three steps,
+each with about how long it takes and the button that does it. Add an agent (Accounts), add a project, run a first
+task. Each is ticked from what is there: an agent once one is offered and ready (or a task has run), a project once
+there is one. Hide puts the card away on this browser.

@@ -83,14 +83,39 @@ impl Engine {
             if let Some(workflow) = item["workflow"].as_str() {
                 body["workflow"] = json!(workflow);
             }
-            let by = tasks::Made {
+            // It works as the item that made it: its named agent, else its agent, and its model, thinking level and
+            // mode. A step of its workflow that names an agent still gives that step to that agent.
+            if !task.named_agent.is_empty() {
+                body["agent"] = json!(task.named_agent);
+            } else if !task.kind.is_empty() {
+                body["kind"] = json!(task.kind);
+            }
+            for (key, value) in [("model", &task.model), ("effort", &task.effort), ("mode", &task.mode)] {
+                if !value.is_empty() {
+                    body[key] = json!(value);
+                }
+            }
+            let by = || tasks::Made {
                 parent: task_id,
                 principal: &chain.cause.principal,
                 source: "",
                 by: "create_items",
                 hold: None,
             };
-            match self.create_task_by(&body, &at.actor, Some(by)) {
+            let tried = self.create_task_by(&body, &at.actor, Some(by())).or_else(|first| {
+                // The agent it would work as may be gone, or not offered now: it then works as any new task of the
+                // project does, as it did before items took their maker's agent.
+                let mut plain = body.clone();
+                let took = ["agent", "kind", "model", "effort"]
+                    .iter()
+                    .filter(|key| plain.as_object_mut().and_then(|o| o.remove(**key)).is_some())
+                    .count();
+                if took == 0 {
+                    return Err(first);
+                }
+                self.create_task_by(&plain, &at.actor, Some(by())).map_err(|_| first)
+            });
+            match tried {
                 Ok(child) => made.push(child["id"].clone()),
                 Err(r) => refused.push(json!({"title": title, "why": r.text})),
             }

@@ -77,18 +77,25 @@ try {
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
   const LV = "#ps-levels-list [data-level-key='rules.commands']";
   await b.wait(LV, 10000);
+  // Short by default: only what something changed from Workroom's defaults, each with where it comes from; every level
+  // of one setting on demand.
+  ok(/held back by Field notes desk/.test(await b.text(LV)) && !(await b.evaluate(`!!document.querySelector("${LV} [data-level]")`))
+    && !(await b.evaluate("!!document.querySelector(\"#ps-levels-list [data-level-key='rules.edits']\")")) && /use Workroom's default/.test(await b.text("#ps-levels-defaults summary")),
+    "the project's levels list only what is changed from Workroom's defaults, each with where it comes from, and fold the rest", await b.text("#ps-levels"));
+  await b.click(`${LV} [data-levels-toggle]`);
+  await b.wait(`${LV} [data-level]`, 5000);
   const lv = await b.evaluate(`(() => { const e = document.querySelector("${LV}"); return { from: e.dataset.from, use: e.dataset.inUse,
     on: [...e.querySelectorAll('[data-level]')].filter((c) => c.dataset.on !== undefined).map((c) => c.dataset.level), levels: [...e.querySelectorAll('[data-level]')].map((c) => c.dataset.level) }; })()`);
   ok(lv.from === "org" && lv.use === "ask" && JSON.stringify(lv.on) === '["org"]' && JSON.stringify(lv.levels) === '["builtin","computer","org","project"]'
     && /Field notes desk holds this/.test(await b.text(LV)) && /Field notes desk holds this/.test(await b.text('#project-settings .setting[data-key="rules.commands"]')),
     "the project's settings show each level of a value left to right, mark the organization's limit as the one in use, and say so by the rule", JSON.stringify(lv) + await b.text(LV));
-  ok(/New work runs as/.test(await b.text("#ps-levels-list [data-level-key='new_work']")) && /In use:/.test(await b.text("#ps-levels-list [data-level-key='new_work']")),
-    "the levels start with which agent new work runs as, and from which level", await b.text("#ps-levels-list [data-level-key='new_work']"));
+  ok(/^New work runs as .+\./.test(await b.text("#ps-levels [data-level-key='new_work']")),
+    "the levels start with which agent new work runs as, and why", await b.text("#ps-levels [data-level-key='new_work']"));
   const RULE = '#project-settings .setting[data-key="rules.commands"]';
   const lock = await b.evaluate(`(() => { const r = document.querySelector('${RULE}'); const btn = (v) => r.querySelector('button[data-value="' + v + '"]');
     return { allow: btn("allow").disabled && btn("allow").dataset.locked !== undefined, ask: btn("ask").disabled, deny: btn("deny").disabled,
       source: r.querySelector('.setting-source')?.dataset.source, here: document.querySelector('#ps-levels-picture [aria-current=step]')?.dataset.step,
-      list: document.querySelector("#ps-levels-list [data-level-key='agent.egress'] .levels-list-note")?.textContent ?? "" }; })()`);
+      list: document.querySelector('#project-settings .setting[data-key="agent.egress"]')?.textContent ?? "" }; })()`);
   ok(lock.allow && !lock.ask && !lock.deny && lock.source === "project" && lock.here === "project" && /takes its place|take its place/.test(lock.list),
     "under a limit the looser choice is locked, the setting's chip says it is the project's own, the picture marks the project, and a list says it takes the place of this computer's", JSON.stringify(lock));
   await b.evaluate("document.querySelector('#ps-levels')?.scrollIntoView()"); await w.shot("levels.png");
@@ -172,6 +179,14 @@ try {
   await b.until(builtIn, "the built-in organization's agent in the panel").catch(() => {});
   ok(await b.evaluate(builtIn), "an agent of the same id in another organization opens with its own values, not the draft of the one before",
     await b.evaluate("document.querySelector('#ag-form #ag-about')?.value"));
+  // A model saved in the agent's file that its program no longer offers is said in amber on its panel.
+  if (listed) {
+    await post("/api/orgs/default/agents/weekly-writer", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude", model: "retired-model" });
+    await b.reload();
+    await b.wait("#ag-form #ag-model-missing", 15000).catch(() => {});
+    ok(/retired-model is not one of the models Claude Code offers now/.test(await b.text("#ag-form")),
+      "an agent's saved model that its program no longer offers is said in amber", await b.text("#ag-thinks"));
+  }
   await post("/api/orgs/default/agents/weekly-writer/remove");
   // A new agent's draft closes when another organization is picked in the side column.
   await b.evaluate(`location.hash = '#agents/${ORG}'`);

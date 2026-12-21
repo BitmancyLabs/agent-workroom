@@ -364,6 +364,9 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
 - `create_items` makes items under this one, in the same project and organization, each on the workflow it names
   (else the one any new task of the project gets), in that workflow's first step, whose `enter` list then runs.
   An item with no `prompt` gets its title as its text.
+  Each works as the item that made it: its named agent, else its agent, and its model, thinking level and mode. A
+  step that names an agent still gives that step to that agent. Where the maker's agent is gone or not offered now,
+  the item works as any new task of the project.
 
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's

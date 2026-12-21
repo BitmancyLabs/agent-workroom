@@ -365,10 +365,23 @@ pub struct AccountText {
     pub args: String,
     pub egress: String,
     pub login_file: String,
+    /// The organizations whose projects may run as it, split at commas; empty for every one.
+    pub orgs: String,
 }
 
 impl AccountText {
-    pub(super) fn pairs(&self) -> [(&'static str, &str); 12] {
+    /// The organizations that may use it, each id once; none for every organization.
+    pub fn org_ids(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for id in self.orgs.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+            if !out.iter().any(|o| o == id) {
+                out.push(id.to_string());
+            }
+        }
+        out
+    }
+
+    pub(super) fn pairs(&self) -> [(&'static str, &str); 13] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -382,6 +395,7 @@ impl AccountText {
             ("args", &self.args),
             ("egress", &self.egress),
             ("login_file", &self.login_file),
+            ("orgs", &self.orgs),
         ]
     }
 }
