@@ -122,9 +122,8 @@ pub(super) fn begin_in_db(
     row: &TurnRow,
     take_allowed: impl FnOnce(&Connection) -> Result<Vec<i64>, String>,
 ) -> Result<Option<Begun>, String> {
-    let tx = c
-        .unchecked_transaction()
-        .map_err(|e| format!("database: {e}"))?;
+    // It reads the waiting message and then writes: it takes the write lock first (db::write_tx says why).
+    let tx = db::write_tx(c)?;
     // The waiting message is sent with its words and attachments as they are when it leaves the line: an edit made
     // after it was picked to go is what goes, not lost.
     let taken = match row.queued {

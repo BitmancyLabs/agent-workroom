@@ -387,7 +387,7 @@ impl Engine {
                 .filter(|s| !s.is_empty() && !chat),
         )?;
         let id = self.db(|c| {
-            let tx = c.unchecked_transaction().map_err(|e| format!("database: {e}"))?;
+            let tx = db::write_tx(c)?;
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
