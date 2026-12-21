@@ -166,6 +166,24 @@ try {
     assert.equal(after.since, undefined);
     assert.equal(convo.nowDoing([tool, { kind: "think", ts: 170, data: {} }]).since, undefined);
   });
+  const cmp = await load("compare");
+  check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
+    const got = cmp.lineDiff(["Title", "It rained.", "The end."], ["Title", "It rained.", "Then it snowed.", "Fin."]);
+    assert.deepEqual(got.map((l) => `${l.was}:${l.text}`), ["same:Title", "same:It rained.", "del:The end.", "add:Then it snowed.", "add:Fin."]);
+    const big = Array.from({ length: 2100 }, (_, i) => `p${i}`);
+    const far = cmp.lineDiff(big, [...big.slice(1), "new"]);
+    assert.deepEqual([far.filter((l) => l.was === "add").map((l) => l.text), far.filter((l) => l.was === "del").map((l) => l.text)], [["new"], ["p0"]]);
+  });
+  check("a sheet's rows: a changed cell says what it was, an inserted row does not mark the rows below it", () => {
+    const before = [["Item", "Cost"], ["Rent", "1200"], ["Food", "300"]];
+    const after = [["Item", "Cost"], ["Rent", "1250"], ["Power", "90"], ["Food", "300"]];
+    const rows = cmp.rowDiff(before, after);
+    assert.deepEqual(rows.map((r) => `${r.n ?? "-"}:${r.was}`), ["1:same", "2:changed", "3:add", "4:same"]);
+    assert.deepEqual(rows[1].cells, [{ text: "Rent" }, { text: "1250", was: "1200" }]);
+    assert.deepEqual(cmp.rowDiff([["a"], ["b"]], [["a"]]).map((r) => `${r.n ?? "-"}:${r.was}`), ["1:same", "-:del"]);
+    assert.deepEqual(cmp.rowDiff(null, [["a"]]).map((r) => r.was), ["same"]);
+    assert.deepEqual([1, 26, 27, 52, 703].map(cmp.columnName), ["A", "Z", "AA", "AZ", "AAA"]);
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

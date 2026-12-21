@@ -73,6 +73,7 @@ mod memory;
 mod messages;
 mod news;
 mod notices;
+mod office;
 mod org_examples;
 mod org_files;
 mod orgs;

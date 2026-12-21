@@ -1,18 +1,22 @@
 // A changed file shown as what it is, beside its diff in Review & finish: Markdown drawn (with the same rules as what an
 // agent writes: no HTML, no fetched pictures, only web links), a CSV or TSV file as a table, a picture as it was and as
-// it is. Read from the commits the diff compares (GET /api/tasks/:id/file), never from the files on disk.
+// it is, a Word document's paragraphs and an Excel workbook's sheets with what was added, taken out or changed marked.
+// Read from the commits the diff compares (GET /api/tasks/:id/file), never from the files on disk.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
+import { columnName, lineDiff, rowDiff } from "../lib/compare";
 
-export type PreviewKind = "markdown" | "table" | "image";
+export type PreviewKind = "markdown" | "table" | "image" | "document" | "sheets";
 /** The preview a file gets, by its name; null for one shown as its diff only. */
 export function previewOf(path: string): PreviewKind | null {
   const p = path.toLowerCase();
   if (/\.(md|markdown)$/.test(p)) return "markdown";
   if (/\.(csv|tsv)$/.test(p)) return "table";
   if (/\.(png|jpe?g|gif|webp)$/.test(p)) return "image";
+  if (p.endsWith(".docx")) return "document";
+  if (p.endsWith(".xlsx")) return "sheets";
   return null;
 }
 
@@ -58,6 +62,58 @@ function Table({ text, before, sep }: { text: string; before: string | null; sep
   );
 }
 
+/** A Word document's paragraphs, those the agent added marked, those it took out struck through where they were. */
+function DocumentView({ now, was }: { now: string[]; was: string[] | null }) {
+  const lines = was ? lineDiff(was, now) : now.map((text) => ({ text, was: "same" as const }));
+  if (!lines.length) return <div className="dim small">The document has no text.</div>;
+  const added = lines.filter((l) => l.was === "add").length, gone = lines.filter((l) => l.was === "del").length;
+  return (
+    <div className="preview-doc">
+      {was ? <div id="doc-summary" className="dim small">{added || gone ? `${added} paragraph${added === 1 ? "" : "s"} added, ${gone} taken out.` : "The text is the same: only how it looks changed."}</div> : null}
+      {lines.map((l, i) => l.was === "del" ? <p key={i} className="del"><del>{l.text}</del></p>
+        : <p key={i} className={l.was === "add" ? "add" : undefined}>{l.text}</p>)}
+    </div>
+  );
+}
+
+type Sheet = { name: string; rows: string[][]; more_rows: number };
+/** An Excel workbook's sheets: each a table with the sheet's own row numbers and column letters, a changed cell saying
+ *  what it was, an added row marked and a row taken out struck through. */
+function SheetsView({ now, was }: { now: Sheet[]; was: Sheet[] | null }) {
+  const gone = was ? was.filter((o) => !now.some((s) => s.name === o.name)) : [];
+  if (!now.length && !gone.length) return <div className="dim small">The workbook has no sheets.</div>;
+  return (
+    <div className="preview-sheets">
+      {now.map((s) => {
+        const before = was ? was.find((o) => o.name === s.name) ?? null : null;
+        const rows = rowDiff(before?.rows ?? null, s.rows);
+        const cols = Math.max(1, ...rows.map((r) => r.cells.length));
+        const changed = rows.filter((r) => r.was !== "same").length;
+        return (
+          <section key={s.name} className="preview-table" data-sheet={s.name}>
+            <h5>{s.name} <span className="dim small">{was && !before ? "a new sheet" : was ? (changed ? `${changed} row${changed === 1 ? "" : "s"} changed` : "no change") : ""}</span></h5>
+            {rows.length ? <table>
+              <thead><tr><th />{Array.from({ length: cols }, (_, c) => <th key={c}>{columnName(c + 1)}</th>)}</tr></thead>
+              <tbody>{rows.map((r, i) => (
+                <tr key={i} className={r.was === "same" ? undefined : r.was}>
+                  <th className="dim">{r.n ?? ""}</th>
+                  {Array.from({ length: cols }, (_, c) => {
+                    const cell = r.cells[c];
+                    if (r.was === "del") return <td key={c}><del>{cell?.text ?? ""}</del></td>;
+                    return cell?.was !== undefined ? <td key={c} className="changed">{cell.text}<del className="was">{cell.was || "(empty)"}</del></td>
+                      : <td key={c}>{cell?.text ?? ""}</td>;
+                  })}
+                </tr>))}</tbody>
+            </table> : <div className="dim small">This sheet is empty.</div>}
+            {s.more_rows ? <div className="dim small">{`And ${s.more_rows} more row${s.more_rows === 1 ? "" : "s"} not shown.`}</div> : null}
+          </section>
+        );
+      })}
+      {gone.map((s) => <div key={s.name} className="dim small" data-sheet-gone={s.name}>{`The sheet ${s.name} was taken out.`}</div>)}
+    </div>
+  );
+}
+
 export function FilePreview({ id, path, head }: { id: number; path: string; head: string }) {
   const kind = previewOf(path);
   const now = useSide(id, path, "new", head);
@@ -72,6 +128,9 @@ export function FilePreview({ id, path, head }: { id: number; path: string; head
   let body: React.ReactNode;
   if (shown.kind === "too_large") body = <div className="dim small">{`Too large to show here (over ${Math.round(shown.max / 1048576)} MB): see the diff.`}</div>;
   else if (shown.kind === "binary") body = <div className="dim small">Not a text file: see the diff.</div>;
+  else if (shown.kind === "unreadable") body = <div className="dim small">This file could not be read here. Open it in its own program to see it.</div>;
+  else if (kind === "document") body = <DocumentView now={shown.paragraphs ?? []} was={gone || fresh || o?.kind !== "document" ? null : o.paragraphs} />;
+  else if (kind === "sheets") body = <SheetsView now={shown.sheets ?? []} was={gone || fresh || o?.kind !== "sheets" ? null : o.sheets} />;
   else if (kind === "image") {
     const img = (x: any, label: string) => x?.kind === "image" ? <figure><img src={`data:${x.type};base64,${x.data}`} alt={`${path}, ${label}`} /><figcaption className="dim small">{label}</figcaption></figure> : null;
     body = <div className="preview-images">{gone ? img(o, "as it was") : <>{fresh ? null : img(o, "before")}{img(n, fresh ? "new" : "after")}</>}</div>;
