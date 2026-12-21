@@ -45,8 +45,25 @@ const SETTLED = (ms) => `new Promise((done) => {
 // PLAYWRIGHT_BROWSERS_PATH set says which: Playwright's is looked for first then.
 export const browser = () => (process.env.PLAYWRIGHT_BROWSERS_PATH ? playwrightChromium() : undefined)
   ?? ["chromium-browser", "chromium", "google-chrome"]
-    .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f) && !fs.realpathSync(f).endsWith("/snap"))).find(Boolean)
+    .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f) && !fs.realpathSync(f).endsWith("/snap") && !snapStub(f))).find(Boolean)
   ?? playwrightChromium();
+
+// Ubuntu's /usr/bin/chromium-browser is a short script that starts the snap's Chromium, and says "requires the chromium
+// snap" when the snap is not there, as in a sandbox. It is passed over then, so the search goes on to Playwright's.
+export function snapStub(file, snap = "/snap/bin/chromium") {
+  let head = "";
+  try { const fd = fs.openSync(file, "r"); const b = Buffer.alloc(4096); head = b.toString("utf8", 0, fs.readSync(fd, b, 0, 4096, 0)); fs.closeSync(fd); } catch { return false; }
+  if (!head.startsWith("#!") || !head.includes("/snap/bin/chromium")) return false;
+  try { fs.accessSync(snap, fs.constants.X_OK); return false; } catch { return true; }
+}
+
+// Why no browser was found, in words a person or an agent can act on.
+function noBrowser() {
+  const stub = ["chromium-browser", "chromium"].map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f) && snapStub(f))).find(Boolean);
+  return stub
+    ? `no Chromium that can start here: ${stub} is Ubuntu's stand-in for the chromium snap, which is not here (as in a sandbox). Install Playwright's (npx playwright install chromium) or point PLAYWRIGHT_BROWSERS_PATH at it; in a Workroom task whose check uses a browser, Workroom shows the agent this machine's Playwright browsers, and its run_check tool runs a page test in the check's sandbox`
+    : "no Chromium found on this machine; cannot show the page (install Playwright's: npx playwright install chromium)";
+}
 
 function playwrightChromium() {
   const top = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(process.env.HOME ?? "/nonexistent", ".cache/ms-playwright");
@@ -77,7 +94,7 @@ async function openBrowserOnce(profileParent, args) {
   fs.mkdirSync(profileParent, { recursive: true });
   const profile = fs.mkdtempSync(path.join(profileParent, "chromium-"));
   const bin = browser();
-  if (!bin) throw new Error("no Chromium found on this machine; cannot show the page");
+  if (!bin) throw new Error(noBrowser());
   // --password-store=basic: without it the browser can wait a long time for the desktop's keyring.
   const child = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1440,1000", ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let port = 0;

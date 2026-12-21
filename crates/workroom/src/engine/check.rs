@@ -641,27 +641,14 @@ impl Engine {
         // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
         start.nested = needs.contains(&"nested");
         if needs.contains(&"browsers") {
-            if let Some(browsers) = check_fix::playwright_browsers() {
-                let b = browsers.to_string_lossy().into_owned();
-                start.ro_binds.push((b.clone(), b.clone()));
-                start.env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b);
-                // Its Chromium first on the PATH, as `chromium` and `chromium-browser`.
-                let links = check_fix::newest_chromium(&browsers)
-                    .and_then(|chrome| check_fix::chromium_on_path(&self.home, &chrome));
-                if let Some(links) = links {
-                    let l = links.to_string_lossy().into_owned();
-                    start.ro_binds.push((l.clone(), l.clone()));
-                    let rest = path
-                        .clone()
-                        .unwrap_or_else(|| agent::entry::FENCED_PATH.to_string());
-                    path = Some(format!("{l}:{rest}"));
-                }
-            }
-            if std::fs::symlink_metadata("/etc/fonts").is_ok_and(|m| m.is_dir()) {
+            let parts = check_fix::BrowserParts::find(&self.home);
+            start.ro_binds.extend(parts.binds.iter().cloned());
+            if let Some(b) = &parts.browsers {
                 start
-                    .ro_binds
-                    .push(("/etc/fonts".into(), "/etc/fonts".into()));
+                    .env
+                    .insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
             }
+            path = parts.path(path);
         }
         if let Some(path) = path {
             start.env.insert("PATH".into(), path);

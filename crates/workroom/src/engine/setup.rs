@@ -408,6 +408,13 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
             (false, true) => " (it may use this machine's Playwright browsers)",
             (false, false) => "",
         };
+        // The agent's own sandbox has the browsers too (`session.rs`).
+        let own = if needs.contains(&"browsers") {
+            " Your own sandbox has the same browsers (PLAYWRIGHT_BROWSERS_PATH, Chromium first on the PATH), so you \
+             can run a page test yourself as well."
+        } else {
+            ""
+        };
         let asked = super::check::check_when(project) == "asked";
         let when = if asked {
             "When the person asks for it"
@@ -428,7 +435,7 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
              project's work is verified: never ask the person to run tests, builds or checks for you. To run it, or \
              only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, use Workroom's \
-             run_check tool."
+             run_check tool.{own}"
         ));
     }
     lines.push(match after.is_empty() {
@@ -588,6 +595,10 @@ mod tests {
         assert!(
             !heavy.contains("times in a row"),
             "no rounds: nothing is sent back"
+        );
+        assert!(
+            heavy.contains("Your own sandbox has the same browsers")
+                && !all.contains("Your own sandbox")
         );
         let asked = work_note(&json!({"check_command": "make ci", "check_when": "asked"})).unwrap();
         assert!(

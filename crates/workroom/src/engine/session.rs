@@ -417,6 +417,14 @@ impl Engine {
         if with_ask {
             built_for.push_str(" with questions");
         }
+        // A sandbox made before the project had a check has no way to Workroom's run_check: it is made again.
+        if self.check_tool_for(task_id) {
+            built_for.push_str(" with the check tool");
+        }
+        let browsers = self.browsers_for(task_id);
+        if browsers {
+            built_for.push_str(" with browsers");
+        }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
             let at = task["worktree"]
@@ -605,6 +613,13 @@ impl Engine {
         }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());
+        // The project's check uses a browser: so may the agent, with the same read-only browsers (`check_fix.rs`).
+        let shown_browsers = if browsers {
+            check_fix::BrowserParts::find(&self.home)
+        } else {
+            check_fix::BrowserParts::default()
+        };
+        start.ro_binds.extend(shown_browsers.binds.iter().cloned());
         // The task's tools (MCP servers): a program's file where the fence does not show it already, and for
         // Claude Code the list of exactly these servers, in a folder of Workroom's that the sandbox cannot write.
         start.ro_binds.extend(agent.mcp_binds());
@@ -739,7 +754,10 @@ impl Engine {
                 env.insert("GIT_DIR".into(), wall::NO_GIT_DIR.into());
             }
         }
-        if let Some(path) = agent.fenced_path() {
+        if let Some(b) = &shown_browsers.browsers {
+            env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
+        }
+        if let Some(path) = shown_browsers.path(agent.fenced_path()) {
             env.insert("PATH".into(), path);
         }
         if !agent.egress.is_empty() || !held.is_empty() {
@@ -822,8 +840,9 @@ impl Engine {
         if scoped {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
-                tasks_max: 512,
+                // A browser runs many processes and threads: the agent's sandbox then gets what a check with one gets.
+                memory_max: if browsers { "8G" } else { "4G" }.to_string(),
+                tasks_max: if browsers { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
         }
@@ -907,6 +926,27 @@ impl Engine {
                  through this sandbox's proxy, which reaches no other place for them",
                 agent::mcp::WORKROOM_URL
             ));
+        }
+        if self.check_tool_for(task_id) {
+            lines.push(format!(
+                "check: Workroom's own tool run_check at {}, which runs the project's check, or one command such as \
+                 one test file, on the work copy as it is, in the check's sandbox with what you let the check use",
+                agent::mcp::WORKROOM_URL
+            ));
+        }
+        match (&shown_browsers.browsers, &shown_browsers.path_front) {
+            (Some(b), front) => lines.push(format!(
+                "browsers: this machine's Playwright browsers, read-only at {b} (PLAYWRIGHT_BROWSERS_PATH){}, and \
+                 /etc/fonts, since the project's check uses a browser; they reach no more of the network than the agent \
+                 does",
+                front.as_ref().map_or(String::new(), |f| format!(", with its Chromium first on the PATH ({f})"))
+            )),
+            (None, _) if browsers => lines.push(
+                "browsers: none: the project's check uses a browser, and this machine has no Playwright browsers \
+                 (npx playwright install chromium)"
+                    .into(),
+            ),
+            (None, _) => {}
         }
         if with_ask {
             lines.push(format!(
