@@ -1140,7 +1140,16 @@ impl Engine {
     }
 
     /// A check that was running when this program last ended did not finish.
-    pub(super) fn forget_running_checks(&self) {
+    pub(super) fn forget_running_checks(&self) -> Vec<(i64, String)> {
+        let cut = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT DISTINCT task_id, by FROM checks WHERE state = 'running' ORDER BY task_id",
+                    [],
+                )
+            })
+            .unwrap_or_default();
         let _ = self.db(|c| {
             db::exec(
                 c,
@@ -1148,6 +1157,45 @@ impl Engine {
                 [],
             )
         });
+        cut.iter()
+            .map(|r| {
+                (
+                    r["task_id"].as_i64().unwrap_or(0),
+                    r["by"].as_str().unwrap_or("workroom").to_string(),
+                )
+            })
+            .collect()
+    }
+
+    /// At a start: each check the last Workroom ended while it ran runs again, for whoever asked for it, on the
+    /// task's branch as it is now, so what follows a check (its result to the agent, the workflow) still follows.
+    /// Not on an item that is finished, nor on one whose cut turn goes on (its end checks the work, `recover.rs`).
+    pub(super) fn checks_after_restart(self: &Arc<Self>, cut: Vec<(i64, String)>) {
+        for (task_id, by) in cut {
+            let closed = self
+                .row("tasks", task_id)
+                .map_or(true, |t| TaskState::is_closed(&t));
+            let goes_on = self
+                .author_session(task_id)
+                .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)));
+            if closed || goes_on {
+                continue;
+            }
+            let _ = match self.start_check(task_id, &by) {
+                Ok(()) => self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": "Workroom was restarted while the check ran: it runs again."}),
+                ),
+                Err(e) => self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!("Workroom was restarted while the check ran, and it could not run again: {}. Run the check to go on.", e.text), "error": true}),
+                ),
+            };
+        }
     }
 }
 

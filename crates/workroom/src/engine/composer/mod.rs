@@ -67,6 +67,12 @@ pub(super) struct Extra {
     /// The turn is the start again of one its account's usage limit cut (`rest.rs`): it is not started again a
     /// second time, and it goes on along the cut turn's chain of messages.
     pub after_limit: Option<super::rest::AfterLimit>,
+    /// The turn is the start again of one a restart of Workroom cut (`recover.rs`): it goes on along the cut turn's
+    /// chain of messages. Its account's usage limit may still start it again after it.
+    pub after_restart: Option<super::rest::AfterLimit>,
+    /// What was asked first, for a turn that starts a cut one again with words around it, kept with the turn so a
+    /// later start again asks it and not those words; empty when the prompt is the request.
+    pub request: String,
     /// The message is about what the agent's next sandbox holds (a folder just shared): while a turn runs it waits for
     /// that turn to end, and is never given to the running turn, whose sandbox does not hold it.
     pub after_turn: bool,
@@ -189,6 +195,8 @@ impl Extra {
             woken: Vec::new(),
             queued: None,
             after_limit: None,
+            after_restart: None,
+            request: String::new(),
             after_turn: v["after_turn"] == json!(true),
         }
     }

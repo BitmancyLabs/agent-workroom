@@ -548,9 +548,11 @@ nothing to finish. `GET /api/state` gives each such item `ended_in`: the step's 
 `changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
 the commit, the base branch, and how many commits and files it brings.
 
-**After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
-starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
-and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
+**After a restart nothing runs again, but a cut turn goes on.** What a workflow is doing on an item is written to
+the item before it starts. A Workroom that starts and finds an item mid-command leaves it in its step, waiting for
+you, and says so. An agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
+and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
+conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`.
 
 **In the record** (every action it can hold is listed in [record.md](record.md)). Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the

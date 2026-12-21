@@ -2,14 +2,17 @@
 // in or out, and a wide screen show it: no words, controls or pictures drawn on top of each other, and nothing off the
 // side (overlap.mjs). The pages hold rows of every kind first (accounts of each way with long names, agents, a
 // workflow, tasks, a budget, a tool), so a column that a long name or a second badge would push over is there to see.
-//   node pages-layout.mjs WORKROOM [PICTURE-FOLDER]     a picture of each place at each width goes to the folder
-//   LAYOUT_ONLY="accounts,task 700,1024" node pages-layout.mjs WORKROOM    only those places (task: the task's page) and widths
+//   node layout-check.mjs WORKROOM [PICTURE-FOLDER]     every width; a picture of each place at each width goes to the folder
+//   LAYOUT_ONLY="accounts,task 700,1024" node layout-check.mjs WORKROOM    only those places (task: the task's page) and widths
+// The page checks run it as two files, side by side: pages-layout-narrow.mjs (widths up to 900 px) and
+// pages-layout-wide.mjs (wider), each setting LAYOUT_PART, so neither is the longest file of a CI share.
 import fs from "node:fs";
 import path from "node:path";
 import { startWorkroom, FITS, sleep } from "./kitpage.mjs";
 import { OVERLAPS } from "./overlap.mjs";
 
-const w = await startWorkroom("pages-layout");
+const PART = process.env.LAYOUT_PART ?? "";
+const w = await startWorkroom(PART ? `pages-layout-${PART}` : "pages-layout");
 const { b, ok, get, post } = w;
 
 // [CSS width, height, what a person has there]. A browser zoomed to Z% shows a window W px wide as W / (Z / 100) CSS
@@ -22,6 +25,9 @@ const SIZES = [
   [1440, 900, "a wide laptop"], [1571, 900, "1257 px zoomed to 80%"], [1920, 1080, "a wide screen"],
   [900, 1000, "half a laptop screen, the left column closed (Ctrl+B)", "closed"], [1180, 900, "a laptop, the left column closed (Ctrl+B)", "closed"],
 ];
+// Two frames drawn after a scroll, so what is read is what the window shows there (100 ms at most: a page out of view
+// gets no frames).
+const frames = () => b.evaluate("new Promise((done) => { let n = 0; const f = () => (++n >= 2 ? done() : requestAnimationFrame(f)); requestAnimationFrame(f); setTimeout(done, 100); })");
 // The left column opens and closes with Ctrl+B (or Cmd+B), as the shadcn sidebar does.
 const toggleSide = () => b.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }))");
 // Every view the page has, as its router lists them, so a new place is checked from the day it is added.
@@ -56,7 +62,8 @@ try {
   // ------------------------------------------------------------------------------------------- every place
   const [onlyViews, onlyWidths] = (process.env.LAYOUT_ONLY ?? "").split(" ").map((x) => (x ? x.split(",") : null));
   const places = [...VIEWS, `task-${done.id}`].filter((v) => !onlyViews || onlyViews.includes(v.replace(/-\d+$/, "")));
-  const sizes = SIZES.filter(([width]) => !onlyWidths || onlyWidths.includes(String(width)));
+  const sizes = SIZES.filter(([width]) => !onlyWidths || onlyWidths.includes(String(width)))
+    .filter(([width]) => PART === "" || (PART === "narrow") === (width <= 900));
   const found = new Map();
   for (const [width, height, what, side] of sizes) {
     await b.viewport(width, height, width < 641);
@@ -64,14 +71,15 @@ try {
     for (const view of places) {
       await b.evaluate(`location.hash = ${JSON.stringify(view)}`);
       await b.until(`location.hash === '#${view}'`, view);
-      await b.settle(); await sleep(150); await b.settle();
+      // Settled twice: what the first settling set off (a list's rows asked for once the view is there) settles too.
+      await b.settle(); await b.settle();
       // The whole of the scrolling part, a window's height at a time.
       const problems = new Set();
       const scroller = `(document.querySelector('#main') ?? document.scrollingElement)`;
       const steps = await b.evaluate(`Math.min(12, Math.ceil(${scroller}.scrollHeight / Math.max(1, ${scroller}.clientHeight)))`);
       for (let s = 0; s < steps; s++) {
         await b.evaluate(`${scroller}.scrollTop = ${s} * ${scroller}.clientHeight`);
-        await sleep(60);
+        await frames();
         for (const p of await b.evaluate(OVERLAPS)) problems.add(p);
       }
       await b.evaluate(`${scroller}.scrollTop = 0`); await b.settle();

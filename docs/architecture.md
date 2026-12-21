@@ -496,9 +496,16 @@ it was before. What is promised of them:
   move, then its `on_cap` step does, or the task stops; at most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
   task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
-- **Nothing is run again after a restart.** What a workflow does on a task is written to the task's row before it
-  starts. A start that finds such a note leaves the task in its step, waiting for the person
-  (`workflow.interrupted`).
+- **Nothing is run again after a restart, but a cut turn goes on.** What a workflow does on a task is written to the
+  task's row before it starts. A start that finds such a note leaves the task in its step, waiting for the person
+  (`workflow.interrupted`). A turn the workflow had started is the exception: like every turn a restart cuts, it goes
+  on by itself in the same conversation (below), and the workflow carries out what follows its end.
+- **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
+  the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
+  same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
+  `starts_again`). The third turn in a row of one conversation that a restart cuts is left to the person instead,
+  with a notification. A check a restart cuts runs again, for whoever asked for it. So an update never waits for
+  agents or checks to finish.
 - **What this does not hold.** A workflow file takes effect as soon as it is saved, for tasks made from then on;
   nothing asks the person to confirm a changed file, so whoever can write to the settings folder decides what
   runs (the record says afterwards that a file was changed by hand). An agent's sandbox is not shown that folder. A command's output is given to the agent that is started

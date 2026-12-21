@@ -25,7 +25,8 @@ use serde_json::{json, Map, Value};
 /// of it (`waiting`, `delivered`, `held`, `dropped`). `message_turns` holds, for a turn that was given a message,
 /// the chain and the furthest hop it was given, so that a message the turn sends goes one hop further.
 /// `account_rest` holds each account that reached its usage limit and until when it rests; `resume_after_limit` the
-/// turn that limit cut, to start again once it resets (`engine::rest`).
+/// turn that limit cut, to start again once it resets (`engine::rest`), or that a restart of Workroom cut, to start
+/// again at once (`engine::recover`).
 /// `rooms` holds the team chats (`engine::rooms`): each one's name and organization, who is in line to answer
 /// (`queue`, task ids as JSON), who answers now and in which turn, and how many answers the person's last message
 /// may still set off. `room_members` holds each agent of a room with its quick chat and the last line it was shown;
@@ -332,6 +333,15 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("resume_after_limit", "request"),
         ("resume_after_limit", "by"),
         ("resume_after_limit", "principal"),
+        // why the cut turn starts again: '' for its account's usage limit, `restart` for a restart of Workroom
+        // (`engine::recover`), which starts it again at once
+        ("resume_after_limit", "why"),
+        // of a turn: who started it (the record's actor: `person`, `workroom`, `workflow:ORG/ID`, ...), who set that
+        // off (the record's principal, empty when nothing did), and what was asked, without the words a start again
+        // put around it: a turn that a restart cuts is started again with these (`engine::recover`)
+        ("turns", "by"),
+        ("turns", "principal"),
+        ("turns", "request"),
     ] {
         if !has_col(&tx, table, column)? {
             tx.execute_batch(&format!(

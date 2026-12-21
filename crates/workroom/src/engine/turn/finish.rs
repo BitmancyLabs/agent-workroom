@@ -497,7 +497,7 @@ impl Engine {
             if again {
                 if self.fallback_to(task_id).is_some() {
                     return TurnAfter::Again {
-                        prompt: super::rest::again_prompt(&ctx.prompt, true),
+                        prompt: super::rest::again_prompt(super::rest::asked(ctx), true),
                         by: ctx.by.clone(),
                         extra: Box::new(self.after_limit_of(ctx)),
                     };

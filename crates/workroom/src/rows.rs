@@ -102,6 +102,11 @@ row_struct! {
         head_end: String,
         no_cost: String,
         read_only: i64,
+        /// Who started it (the record's actor), who set that off (empty when nothing did), and what was asked without
+        /// the words a start again put around it.
+        by: String,
+        principal: String,
+        request: String,
     }
 }
 
