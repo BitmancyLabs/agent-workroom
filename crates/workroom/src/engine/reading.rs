@@ -492,6 +492,8 @@ impl Engine {
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
+            // Those given for this task alone, each to be taken back (`remove_task_rule`).
+            "task_rules": self.task_allowed(task_id),
             "check": self.last_check(task_id),
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.

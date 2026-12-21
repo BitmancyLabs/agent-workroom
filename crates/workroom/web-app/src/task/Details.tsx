@@ -14,6 +14,10 @@ import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
 import { WhyThis } from "./WhyThis";
+import { grantWords } from "./Asks";
+import { act, api } from "../lib/api";
+import { dateTime, rel } from "../lib/time";
+import { Button } from "@/components/ui/button";
 import { LeadOverview } from "../pages/Project";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
@@ -23,6 +27,28 @@ function goesAhead(task: any, rules: any, granted?: string[]) {
   const reading = rules.commands !== "allow" && rules.commands !== "deny" && rules.read_commands !== "ask" ? ["commands that only read"] : [];
   const free = [...(task.mode === "accept-edits" && rules.edits !== "allow" && rules.edits !== "deny" ? ["file edits"] : []), ...byRule, ...reading, ...(granted ?? [])];
   return free.length ? free.join(", ") : "nothing: it asks first";
+}
+
+// What a person allowed for this task alone, each with a way to take it back: the next such request asks again. What
+// is allowed for the whole project is taken back in the project's settings.
+function TaskAllowed({ taskId, chat, list }: { taskId: number; chat: boolean; list: any[] }) {
+  return (
+    <section id="d-allowed" className="d-card" aria-labelledby="d-allowed-h">
+      <h4 id="d-allowed-h" className="d-card-h">{chat ? "Always allowed in this chat" : "Always allowed in this task"}</h4>
+      <ul className="m-0 flex list-none flex-col gap-2 p-0">
+        {list.map((r) => (
+          <li key={r.id} data-rule={r.id} className="flex min-w-0 items-center gap-2">
+            <span className="flex min-w-0 flex-1 flex-col">
+              <span className="text-sm [overflow-wrap:anywhere]">{grantWords(r)}</span>
+              <span className="text-xs text-muted-foreground" title={dateTime(r.created_ts)}>{`allowed ${rel(r.created_ts)}`}</span>
+            </span>
+            <Button type="button" size="sm" variant="outline" className="wb-press h-8 flex-none rounded-full px-3" aria-label={`Take back: ${grantWords(r)}`}
+              onClick={() => void act(() => api("POST", `/api/tasks/${taskId}/rules/${r.id}/remove`, {}), "Taken back: those requests ask again.")}>Take back</Button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 type Pair = [string, ReactNode, string?] | null | false;
@@ -130,6 +156,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Sees", <span title={sees ? local(sees) : ""}>{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
           ["Blocked", denied ? `${denied} in this task` : "nothing so far", denied ? "bad" : ""]]} />
       </section>
+
+      {v.task_rules?.length ? <TaskAllowed taskId={task.id} chat={chat} list={v.task_rules} /> : null}
 
       {chat ? null : <WhyThis taskId={task.id} />}
 

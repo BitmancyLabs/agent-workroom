@@ -1171,6 +1171,21 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         rec = record_of(h, t, "permission.answer")
         check([(x["scope"], x["prefix"]) for x in rec if x["decision"] == "allow_always"] == [("task", "echo"), ("project", "ls")],
               "the record holds each always-allow with what it covers and where", str(rec))
+        # What was allowed for this task alone can be taken back in it, and in no other task.
+        alone = v["task_rules"]
+        check([(a["tool"], a["prefix"], a["words"]) for a in alone] == [("Bash", "echo", 'commands that start with "echo"')],
+              "the task lists what was allowed for it alone, without its project's", str(alone))
+        status, d = h.call("POST", f"/api/tasks/{new('Prefix other', 'say hi', mode='ask', proj=p29)}/rules/{alone[0]['id']}/remove", {})
+        check(status == 404 and h.task(t)["task_rules"] == alone, "it is taken back only from its own task", str(d))
+        h.ok("POST", f"/api/tasks/{t}/rules/{alone[0]['id']}/remove", {})
+        v = h.task(t)
+        check(v["task_rules"] == [] and v["rules"] == ['commands that start with "ls" (this project)']
+              and [x["prefix"] for x in record_of(h, t, "task.rule_removed")] == ["echo"],
+              "taken back, it is gone, its project's stays, and the record says so", str(v["rules"]))
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash echo five"})
+        v = h.wait(t, lambda v: v["permissions"])
+        check(v["permissions"][0]["input"]["command"] == "echo five", "after it is taken back, the command asks again", str(v["permissions"]))
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"}); h.wait(t, idle)
         # A second task of the same project: "ls" passes without asking, "echo" asks again.
         t2 = new("Prefix 2", "bash ls -a\nbash echo again", mode="ask", proj=p29)
         h.ok("POST", f"/api/tasks/{t2}/start")

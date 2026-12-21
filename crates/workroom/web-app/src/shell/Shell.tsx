@@ -104,6 +104,8 @@ export function Shell() {
       if (e.key !== "Escape") return;
       const from = e.target instanceof Element ? e.target : null;
       if (from?.closest(POPUPS) || document.querySelector(OPEN_POPUPS)) return;
+      // Words typed in a dialog's search go first (the box takes them out); the next Escape closes the dialog.
+      if (from instanceof HTMLInputElement && from.type === "search" && from.value && from.closest(".overlay")) return;
       for (const o of document.querySelectorAll<HTMLElement>(".overlay:not([hidden])")) if (o.id !== "consent" && o.id !== "setup") o.hidden = true;
     };
     // Heard before the menus hear it (they close on it), so an open one is still seen as open.

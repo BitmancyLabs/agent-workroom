@@ -85,6 +85,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
+        ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {
+            engine.remove_task_rule(id_of(id)?, id_of(rule)?)
+        }
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
         ("POST", ["api", "shares"]) => engine.add_share(&body),

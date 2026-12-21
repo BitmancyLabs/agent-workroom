@@ -358,7 +358,7 @@ fn clip_value(v: &Value, max: usize) -> Value {
 }
 
 /// One line that says what a tool call is about, for the record.
-/// A project's "always allow" rows, as the page shows them: what each covers, in words.
+/// The "always allow" rows of a project or a task, as the page shows them: what each covers, in words.
 fn allowed_rows(rows: Vec<Value>) -> Value {
     rows.iter()
         .map(|r| {

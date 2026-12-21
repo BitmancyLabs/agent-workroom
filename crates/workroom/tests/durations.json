@@ -60,6 +60,7 @@
   "pages-flow.mjs": 23,
   "pages-orgs.mjs": 21,
   "pages-panels.mjs": 25,
+  "pages-settings-search.mjs": 16,
   "pages-bell.mjs": 18,
   "pages-triggers.mjs": 18,
   "pages-project.mjs": 17,
@@ -73,6 +74,7 @@
   "pages-plain-http.mjs": 12,
   "pages-goals.mjs": 11,
   "pages-kit.mjs": 10,
+  "pages-allowed.mjs": 10,
   "pages-attach.mjs": 9,
   "pages-frame.mjs": 9
  }

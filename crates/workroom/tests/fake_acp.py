@@ -23,6 +23,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   cutoff TEXT              say TEXT and end the turn as an agent whose reply reached its model's length limit does
                            (stopReason max_tokens), and every later turn of the conversation the same way; with
                            `cutoff once TEXT`, the next turn says "went on after the cut" and goes on as asked
+  steplimit TEXT           say TEXT and end the turn as an agent that made the most requests it makes in one turn does
+                           (stopReason max_turn_requests)
   plan A|B                 send a plan with two entries
   argv                     say the arguments it was started with and what Workroom offered at `initialize`
   preamble                 say, on one line, what the prompt's text holds ahead of the person's request (Workroom's
@@ -405,6 +407,10 @@ def run_prompt(msg):
             save()
             say(sid, text if once == "once" else rest)
             out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "max_tokens"}})
+            return
+        elif verb == "steplimit":
+            say(sid, rest)
+            out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "max_turn_requests"}})
             return
         elif verb == "selfmode":
             config["mode"] = rest

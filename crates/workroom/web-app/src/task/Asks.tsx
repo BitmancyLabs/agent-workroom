@@ -36,6 +36,9 @@ function askTitle(p: any): [string, string] {
   const name = String(p.tool).replace(/^acp:/, "");
   return [`wants to use ${name}`, `use ${name}`];
 }
+// An "always allow" already given, in the words it was offered in: `r` is a row of the task's `task_rules`.
+export const grantWords = (r: { tool: string; prefix?: string }) => (r.prefix ? `Run commands that start with “${r.prefix}”`
+  : COMMAND_TOOLS.includes(r.tool) ? "Run any command" : capital(askTitle(r)[1]));
 const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
 // Where the asking agent works and what it reaches, as the server made its sandbox: its own account's places (the

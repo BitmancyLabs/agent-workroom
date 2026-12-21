@@ -364,6 +364,21 @@ impl Engine {
         })?))
     }
 
+    /// What a person allowed for one task alone, in answer to a request, oldest first and each once.
+    pub(crate) fn task_allowed(&self, task_id: i64) -> Value {
+        allowed_rows(
+            self.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT MIN(id) AS id, tool, prefix, MIN(created_ts) AS created_ts, 0 AS until_ts FROM rules \
+                     WHERE task_id = ?1 GROUP BY tool, prefix ORDER BY 1",
+                    params![task_id],
+                )
+            })
+            .unwrap_or_default(),
+        )
+    }
+
     /// The "always allow" answers that hold in a task: those given in it, and those given for its project.
     pub(crate) fn grants(&self, task_id: i64) -> Vec<rules::Grant> {
         self.db(|c| {
