@@ -10,6 +10,7 @@ import { useAppState } from "../lib/appState";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
+import { readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { hm, spentWords, timeSpent, useNow } from "../lib/time";
 import { agentName, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
@@ -38,11 +39,14 @@ function useTask(id: number) {
   // The workflow lets go of an item without an event (its claim just ends), so while it says it is acting the page
   // asks again each second, or it would keep showing the item as busy and offer no outcome until something else moved.
   const q = useQuery({
-    queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`),
+    queryKey: ["task", id], queryFn: () => readTask(id),
     refetchInterval: (query) => ((query.state.data as any)?.workflow?.busy ? 1000 : false), // eslint-disable-line @typescript-eslint/no-explicit-any -- the task's shape is untyped here
   });
   const [extra, setExtra] = useState<Ev[]>([]);
   const [textBack, setTextBack] = useState<View["textBack"]>(null);
+  // What Workroom says is under way before a turn starts (a sandbox being made), while it lasts: shown under the message
+  // the person just sent. Not kept by the server; the turn's own prompt ends it.
+  const [preparing, setPreparing] = useState("");
   useEffect(() => {
     const again = later(reread([["task", id]]), { ms: 100, mode: "debounce" });
     const soon = again.soon;
@@ -50,6 +54,8 @@ function useTask(id: number) {
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.task_id !== id) return;
+        if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
+        if (e.kind === "prompt") setPreparing("");
         const cached: any = queryClient.getQueryData(["task", id]);
         if (cached) {
           // The event holds what changed in the agent's report (a turn changes how full the conversation is, not
@@ -78,7 +84,23 @@ function useTask(id: number) {
     for (const e of extra) all.set(e.id, e);
     return [...all.values()].sort((a, b) => a.id - b.id);
   }, [v?.events, extra]);
-  return { v, events, error: q.error as Error | null, textBack };
+  return { v, events, error: q.error as Error | null, textBack, preparing, setPreparing };
+}
+
+// A message the person sent that Workroom has not answered for yet: shown at once, where it will be (the conversation,
+// or the line of waiting messages while a turn runs), marked as being sent. It goes when the answer comes: the message
+// is then the server's own, from its event, in the same place; a refused one goes back into the box.
+export type Pending = { key: string; text: string; attachments: any[]; after: number; ts: number; queue: boolean };
+let pendingN = 0;
+
+/** The pending messages still to show: one goes as soon as the server's own copy of it is there (its prompt event in
+ *  the conversation, or the line of waiting messages), even before the answer to the send arrives. */
+export function stillPending(pending: Pending[], events: Ev[], queued: any[]): Pending[] {
+  return pending.filter((p) => {
+    const text = p.text.trim();
+    if (p.queue) return !queued.some((x) => String(x.text ?? "").trim() === text);
+    return !events.some((e) => e.kind === "prompt" && e.id > p.after && e.data?.by === "person" && String(e.data?.text ?? "").trim() === text);
+  });
 }
 
 // The diff of the task's branch, read again when the branch moves.
@@ -88,7 +110,8 @@ function useDiff(id: number, head: string | undefined, on: boolean) {
 
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
   const st = useAppState();
-  const { v, events, error, textBack } = useTask(id);
+  const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
+  const [pending, setPending] = useState<Pending[]>([]);
   // One clock for the time worked, read again each second while the agent works: the working line and the details'
   // Runtime both count from it.
   const now = useNow(1000, v?.task?.state === "working") / 1000;
@@ -241,7 +264,20 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       if (word && report?.commands && !report.commands.some((c: any) => c.name === word)) {
         toast(`There is no /${word}. Type / to see Workroom's commands and the agent's.`, true); return false;
       }
-      const r: any = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
+      // Shown now, before the server answers: starting a turn can take seconds (a sandbox made after a restart).
+      const key = `p${++pendingN}`;
+      const after = events.length ? events[events.length - 1].id : 0;
+      setPending((ps) => [...ps, { key, text, after, ts: Date.now() / 1000, queue: running,
+        attachments: attachments.map((a: any) => ({ name: a?.name ?? "attachment", type: a?.type ?? a?.contentType ?? "", size: a?.size ?? 0 })) }]);
+      let r: any = null;
+      try {
+        r = await taskAct("prompt", { text, attachments: attachments.length ? attachments : undefined }, null);
+        // The answer holds the task as the server has it now, the message included: it shows in place of the pending one.
+        if (r) queryClient.setQueryData(["task", id], (old: any) => withEvents(old, r));
+      } finally {
+        setPending((ps) => ps.filter((p) => p.key !== key));
+        setPreparing("");
+      }
       if (!r) return false;
       if (r.queued_now) toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
       return true;
@@ -296,7 +332,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
         </div>
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
-          view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} now={now} />
+          view={withPendingQueue(chatView(st, v, textBack), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
+          pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} now={now} />
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
           show={show} words={words} actions={actions} looked={looked} cut={!!cut} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
@@ -338,9 +375,32 @@ function waitsWords(flow: any): string {
     : `It waits in ${here}. No step of its workflow starts an agent by itself: move it by hand, or run the agent here.`;
 }
 
-function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, now }: {
+// A message sent while a turn runs waits in the line under the box: until the server has it there, it shows at the
+// line's end, marked as being sent.
+function withPendingQueue(view: View, pending: Pending[]): View {
+  const mine = pending.filter((p) => p.queue);
+  if (!mine.length) return view;
+  return { ...view, queue: { ...view.queue, items: [...view.queue.items,
+    ...mine.map((p, i) => ({ id: -1 - i, text: p.text, when: "sending…", label: `“${p.text}”`, sending: true }))] } };
+}
+
+// The person's message as it shows while it is being sent: as a sent one does, with "Sending…" where its time goes, and
+// what Workroom says it is doing meanwhile under it.
+function PendingMsg({ p, preparing }: { p: Pending; preparing: string }) {
+  return <div className="msg you pending" data-pending={p.key} aria-busy="true">
+    <div className="avatar">Y</div>
+    <div><div className="who">You<span className="sending">{" · Sending…"}</span></div>
+      <div className="body"><div data-kind="prompt">
+        {p.attachments.length ? <div className="sent-with">{p.attachments.map((a, i) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}
+        <div className="say">{p.text}</div>
+        {preparing ? <div className="dim small preparing" role="status">{preparing}</div> : null}
+      </div></div></div>
+  </div>;
+}
+
+function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, now, pending, preparing }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
-  view: View; bridge: Bridge; onStop: () => void; now: number;
+  view: View; bridge: Bridge; onStop: () => void; now: number; pending: Pending[]; preparing: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const asks = useRef<HTMLDivElement>(null);
@@ -385,6 +445,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     };
   }, []);
   useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks]);
+  // A message the person just sent is always brought into view, wherever the conversation was scrolled to.
+  useLayoutEffect(() => { const el = box.current; if (el && pending.length) { el.scrollTop = el.scrollHeight; atEnd.current = true; } }, [pending.length]);
   useLayoutEffect(() => { if (!hidden && box.current) { box.current.scrollTop = box.current.scrollHeight; atEnd.current = true; } }, [hidden]);
   // A new request is brought into view: where the conversation has no scroll of its own (a phone), the cards are.
   const askKey = perms.map((p) => p.id).join(",");
@@ -411,6 +473,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
           {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
+        {pending.map((p, i) => <PendingMsg key={p.key} p={p} preparing={i === pending.length - 1 ? preparing : ""} />)}
       </div>
       <div id="working" className="working" role="status" hidden={!working}>
         <span className="spin" aria-hidden="true" /><span className="w-what" title={what}>{what}</span>

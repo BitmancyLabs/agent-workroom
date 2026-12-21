@@ -402,7 +402,7 @@ fn handle(
     }
     if req.path.starts_with("/api/") {
         return match route(&engine, &req) {
-            Ok(v) => respond_json(&mut stream, 200, &carried_out(&req.method, v)),
+            Ok(v) => respond_json_to(&mut stream, &req, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});
                 if let Some(api) = api {
@@ -692,6 +692,9 @@ fn start(words: &[String]) -> Result<(), String> {
         let Some(slot) = open.take(from.as_deref()) else {
             continue;
         };
+        // Each live event is one small write, sent at once: with Nagle's rule a second event in a row would wait for
+        // the browser to acknowledge the first, which it may hold back for up to 200 ms (delayed ACK).
+        let _ = stream.set_nodelay(true);
         let (engine, gate, https) = (engine.clone(), gate.clone(), https.clone());
         let _ = std::thread::Builder::new()
             .name("http".into())

@@ -14,6 +14,7 @@ import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
+import { readTask } from "../lib/queries";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finishWords, turnFailed } from "../lib/words";
@@ -66,7 +67,7 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
 const LIVE_KINDS = ["say", "state", "result", "note", "queue", "workflow", "prompt", "ask", "answer", "check"];
 function useTaskLive(id: number | null) {
   const q = useQuery({
-    queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`), enabled: id !== null,
+    queryKey: ["task", id], queryFn: () => readTask(id!), enabled: id !== null,
     refetchInterval: (query) => { const d: any = query.state.data; return d?.task?.state === "working" || d?.workflow?.busy ? 4000 : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any
   });
   useLiveReread([["task", id]], (e) => e.task_id === id && LIVE_KINDS.includes(e.kind), { ms: 150, mode: "debounce" }, id !== null);

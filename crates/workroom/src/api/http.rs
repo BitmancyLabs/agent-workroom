@@ -318,8 +318,13 @@ fn respond_cached(
 
 /// gzip (RFC 1952) around the deflate miniz_oxide makes: a fixed header, then the CRC-32 and the length.
 fn gzip(data: &[u8]) -> Vec<u8> {
+    gzip_at(data, 9)
+}
+
+/// gzip at a level from 1 (fastest) to 9 (smallest).
+pub(super) fn gzip_at(data: &[u8], level: u8) -> Vec<u8> {
     let mut out = vec![0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0xff];
-    out.extend(miniz_oxide::deflate::compress_to_vec(data, 9));
+    out.extend(miniz_oxide::deflate::compress_to_vec(data, level));
     out.extend(crc32(data).to_le_bytes());
     out.extend((data.len() as u32).to_le_bytes());
     out
@@ -378,6 +383,37 @@ pub(super) fn respond_page(stream: &mut Conn) {
         &rules,
     )
 }
+
+/// An answer of the API to the page: gzipped when the browser takes it and the answer is long enough to gain from it
+/// (a task's view, with its conversation, runs to megabytes; gzipped it is about a fifth, which on Wi-Fi or a phone is
+/// most of the wait). Made at a fast level: it is made for each answer, not once as the page's own files are.
+/// The page's cookie is `SameSite=Strict`, so no other site's page can have the browser fetch an answer with it and
+/// watch its size (BREACH).
+pub(super) fn respond_json_to(stream: &mut Conn, req: &Request, status: u16, body: &Value) {
+    let (bytes, more) = json_reply(req, body);
+    respond_with(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        &bytes,
+        more,
+    );
+}
+
+/// The body of an API answer and its extra header lines: gzipped when [`respond_json_to`] says so.
+pub(super) fn json_reply(req: &Request, body: &Value) -> (Vec<u8>, &'static str) {
+    let text = body.to_string();
+    if text.len() < GZIP_FROM || !takes_gzip(req) {
+        return (text.into_bytes(), "Vary: Accept-Encoding\r\n");
+    }
+    (
+        gzip_at(text.as_bytes(), 3),
+        "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n",
+    )
+}
+
+/// Below this many bytes an answer goes as it is: gzip would save less than its own cost.
+pub(super) const GZIP_FROM: usize = 1400;
 
 pub(super) fn respond_json(stream: &mut Conn, status: u16, body: &Value) {
     respond(

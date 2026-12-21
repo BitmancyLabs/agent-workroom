@@ -137,3 +137,24 @@ fn a_file_is_read_as_it_was_in_a_commit() {
     assert_eq!(file_at(&dir, &first, "link", 100), None);
     assert_eq!(file_at(&dir, &first, "gone", 100), None);
 }
+
+#[test]
+fn reading_what_changed_takes_no_lock_a_commit_at_the_same_time_needs() {
+    // `git status` refreshes the index when it finds a file touched since, and takes the index's lock to write it: a
+    // commit at that moment (a turn's end, while the page reads the task's changes) fails with "index.lock: File
+    // exists". Reads are made with GIT_OPTIONAL_LOCKS=0, so they leave the index alone and take no lock.
+    let (_temp, dir, _wt) = repo("nolock");
+    let index = dir.join(".git/index");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+    let before = std::fs::read(&index).unwrap();
+    let when = std::fs::metadata(&index).unwrap().modified().unwrap();
+    assert_eq!(uncommitted_work(&dir).unwrap(), 0);
+    assert!(diff(&dir, "HEAD", 1000).is_ok());
+    assert_eq!(
+        std::fs::read(&index).unwrap(),
+        before,
+        "the index was written"
+    );
+    assert_eq!(std::fs::metadata(&index).unwrap().modified().unwrap(), when);
+}

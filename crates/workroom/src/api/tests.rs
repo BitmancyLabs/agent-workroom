@@ -802,6 +802,39 @@ fn the_page_gets_a_fresh_nonce_that_only_style_elements_may_use() {
 }
 
 #[test]
+fn a_long_api_answer_goes_gzipped_to_a_browser_that_takes_it_and_a_short_one_as_it_is() {
+    let r = |h: &[(&str, &str)]| req("GET", h);
+    let gz = [("accept-encoding", "gzip, deflate, br")];
+    // A task's view: its conversation runs long, and repeats itself.
+    let long = json!({"events": (0..400).map(|i| json!({"id": i, "kind": "tool_result", "data": {"text": "Command exited with code 0."}})).collect::<Vec<_>>()});
+    let plain = long.to_string();
+    let (body, more) = json_reply(&r(&gz), &long);
+    assert!(more.contains("Content-Encoding: gzip") && more.contains("Vary: Accept-Encoding"));
+    assert!(
+        body.len() < plain.len() / 5,
+        "{} of {}",
+        body.len(),
+        plain.len()
+    );
+    let raw = miniz_oxide::inflate::decompress_to_vec(&body[10..body.len() - 8]).unwrap();
+    assert_eq!(raw, plain.as_bytes());
+    assert_eq!(
+        body[body.len() - 8..body.len() - 4],
+        crc32(plain.as_bytes()).to_le_bytes()
+    );
+    // Not to a client that does not say it takes gzip, nor one that says q=0.
+    for h in [&[][..], &[("accept-encoding", "gzip;q=0")][..]] {
+        let (body, more) = json_reply(&r(h), &long);
+        assert!(!more.contains("gzip"));
+        assert_eq!(body, plain.as_bytes());
+    }
+    // A short answer goes as it is: gzip would cost more than it saves.
+    let (body, more) = json_reply(&r(&gz), &json!({"ok": true}));
+    assert!(!more.contains("gzip"));
+    assert_eq!(body, br#"{"ok":true}"#);
+}
+
+#[test]
 fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
     let r = |h: &[(&str, &str)]| req("GET", h);
     let (status, more, body) = kept_reply(&r(&[]), UI_JS);

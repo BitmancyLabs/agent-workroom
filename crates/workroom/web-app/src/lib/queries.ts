@@ -21,6 +21,38 @@ export function taskChanged(id?: number) {
   void queryClient.invalidateQueries({ queryKey: id ? ["task", id] : ["task"], refetchType: "none" });
 }
 
+/** The most events of a task the page keeps, as the server's whole view holds (MAX_VIEW_EVENTS). */
+const MAX_EVENTS = 3000;
+
+/** Task `id` read from Workroom: the whole view the first time, then the view with only the events newer than the
+ *  last one the page has, put after those it keeps. A task with a long conversation weighs megabytes; following it
+ *  live this way reads kilobytes each time instead. Where more came than one answer holds, the whole view is read. */
+export async function readTask(id: number): Promise<any> {
+  const had: any = queryClient.getQueryData(["task", id]);
+  const last = lastEventId(had);
+  if (last > 0) {
+    const r: any = await api("GET", `/api/tasks/${id}?after=${last}`);
+    if (!r.events_cut) return withEvents(queryClient.getQueryData(["task", id]) ?? had, r);
+  }
+  return api("GET", `/api/tasks/${id}`);
+}
+
+const lastEventId = (v: any): number => { const evs: any[] | undefined = v?.events; return evs?.length ? Number(evs[evs.length - 1].id) || 0 : 0; };
+
+/** A newer view of a task (`r`) with the events the page had of it before (`had`) kept in front of its own, each once,
+ *  in order. Used for an answer that holds only the newest events, and for an action's answer, which holds the whole
+ *  view: either way nothing the page shows goes missing. */
+export function withEvents(had: any, r: any): any {
+  if (!had?.events?.length) return r;
+  const all = new Map<number, any>();
+  for (const e of had.events) all.set(e.id, e);
+  for (const e of r.events ?? []) all.set(e.id, e);
+  let events = [...all.values()].sort((a, b) => a.id - b.id);
+  const cut = events.length > MAX_EVENTS;
+  if (cut) events = events.slice(-MAX_EVENTS);
+  return { ...r, events, events_cut: cut || !!had.events_cut || !!r.events_cut };
+}
+
 // ------------------------------------------------------------------ checks
 
 /** One check, as every list of checks gives it: the machine's (/api/doctor), a folder's before it is a project, the

@@ -25,7 +25,8 @@ import { MicButton } from "./MicButton";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
-export type Queued = { id: number; label: string; text: string; when: string };
+// `sending`: sent by the person, and not yet in Workroom's line (it shows there as soon as the server has it).
+export type Queued = { id: number; label: string; text: string; when: string; sending?: boolean };
 // Another task the person can point at with @: its number, title, the project it is on, and the task as the state lists it.
 export type PastTask = { id: number; title: string; project: string; task: unknown };
 export type View = {
@@ -199,6 +200,12 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
   const box = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (editing) box.current?.focus(); }, [editing]);
   const save = async () => { if (await bridge.queue(x.id, "edit", { text })) setEditing(false); };
+  if (x.sending) return (
+    <div className="qi sending" data-queued="sending" aria-busy="true">
+      <span className="n">{i + 1}</span>
+      <span className="t" title={x.text}>{x.label}<small> · {x.when}</small></span>
+    </div>
+  );
   if (editing) return (
     <div className="qi editing" data-queued={x.id}>
       <span className="n">{i + 1}</span>

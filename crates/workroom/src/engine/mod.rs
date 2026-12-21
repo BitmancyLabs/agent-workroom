@@ -1095,6 +1095,16 @@ impl Engine {
         id
     }
 
+    /// Tells the open pages what is under way now, without keeping it: no number, nothing in the store, nothing
+    /// sent again to a page that connects later. For what only matters while it lasts, such as a sandbox being made
+    /// for the turn a message is about to start.
+    pub fn emit_passing(&self, task_id: i64, kind: &str, data: Value) {
+        let line = json!({"id": 0, "ts": now(), "task_id": task_id, "session_id": 0, "kind": kind, "data": data, "passing": true})
+            .to_string();
+        let mut hub = lock(&self.hub);
+        hub.retain(|tx| tx.try_send((0, line.clone())).is_ok());
+    }
+
     pub fn subscribe(&self) -> Receiver<(i64, String)> {
         let (tx, rx) = sync_channel(20_000);
         lock(&self.hub).push(tx);
