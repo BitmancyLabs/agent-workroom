@@ -468,13 +468,26 @@ project's own settings run the login (its `agent.kind`, or its own `agent.kinds`
 
 | Account | Asked | Kept |
 |---|---|---|
-| Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
-| Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
+| Claude Code, with a sign-in | `claude auth status`, with the account's folder set; when it is signed in, also a `get_usage` control request on its standard input (seen with 2.1.354), with no prompt and no model called | `signed_in`, `method`, `expires`, and `quotas`: the 5-hour and weekly limits, each as `name`, `used_percent` and `resets`. When it does not say, `plan_why` says why |
+| Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each group of models and window, a `name` that says both ("Gemini, weekly"), `used_percent` and `resets`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: in an answer without groups the reader goes by the names of its fields, and keeps the numbers it finds (`used`, `limit`, `remaining`, or the same as a share) |
 | A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer; from a list in an answer of 2xx, `models` (the names it lists, at most 50) and `model_listed` (whether the account's model is one of them). An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
 | An account with an API key | Nothing: no request says what is left of a key without spending from it | |
-| Copilot CLI, another ACP agent | Nothing: they have no such command | |
+| Copilot CLI, when it is signed in | `account.getQuota`, a request of the JSON-RPC its own SDK speaks to it (`copilot --headless --stdio`, seen with 1.0.128; its maker calls it experimental), with no prompt | `quotas`: the monthly allowance, chat and completions, each as `name` with `used_percent` or `unlimited`, and `resets`. Only a percentage is told: the answer does not say whether its numbers are premium requests or AI credits |
+| Another ACP agent | Nothing: Workroom knows no way to ask it | |
 
-No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
+To say how much of a plan is used, Claude Code and Copilot CLI run outside any sandbox, with your sign-in, and ask
+their maker's server, as when you start them in a terminal; Claude Code is started with none of your hooks, plugins,
+MCP servers or tools. Like any session of yours, the program may renew its sign-in to answer: a running turn of Claude
+Code is shown the new one. The shapes of their answers are from the programs' own descriptions; a signed-in answer was
+not seen from a real program yet, and one Workroom cannot read is shown as not known.
+
+A program is asked how much of its plan is used at most every five minutes, and only while the list is asked for. When
+it cannot be asked, its last numbers stay for up to a day, without those of a window that has started again since:
+`as_of` says when they are from (Unix seconds) and `plan_why` why there are none newer. After each failure in a row the
+next ask waits twice as long, up to an hour. `asking` is true while it is being asked again. "Check again" on the page
+(`?fresh=1`) asks at once.
+
+Workroom reads no sign-in file or token for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
 
 The same list is asked for when a local-model account is added, or its server or model is changed. A model the server
@@ -548,7 +561,8 @@ sign-in file is only looked for: that reads the folder, not the file.
 
 What each program said is kept a short while, so the page opens at once: a version until the program's file changes,
 a sign-in for 30 seconds or until its file changes, and what an account says of its use (`agy usage --json`, a model
-server's `/v1/models`) for a minute, shown while it is asked again in the background. "Check again", on Agents and on
+server's `/v1/models`) for a minute, or five for how much of a plan is used, shown while it is asked
+again in the background. "Check again", on Agents and on
 Accounts, asks every program again and waits for the answers.
 
 ## Organizations

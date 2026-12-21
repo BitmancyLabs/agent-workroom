@@ -1,18 +1,13 @@
-//! What each account says of its own use, for `GET /api/accounts`: only what the program, or the person's own model
-//! server, answers when asked. Workroom reads no token and no sign-in file for it, keeps nothing between two
-//! requests, and never acts on it: no task is moved to another account because one is used up.
+//! What the person's own model server answers when asked: for its account's `usage` in `GET /api/accounts`, for how
+//! many agents it answers at once (`serving.rs`) and for whether its model reads pictures (`composer/offers.rs`).
 //!
-//! - Claude Code: `claude auth status`, already asked for the account's sign-in (`agents_page.rs`). Kept: whether it
-//!   is signed in, how, and until when. The program has no command that says how much of a plan is used.
-//! - Antigravity CLI: `agy usage --json`, from version 1.5.22 on. Kept from its answer: quota numbers (used, limit,
-//!   remaining, and the same as a share), the time a quota starts again, and the short name of the quota they belong
-//!   to. Everything else, such as the account, is dropped unread ([`parse_agy_usage`]). The shape of that answer
-//!   was not seen from a real program when this was written, so the reader goes by the names of the fields, wherever
-//!   they are, and says "unknown" when it finds none.
-//! - A local-model account: whether its server answers `GET /v1/models` within three seconds ([`server_answers`]),
-//!   its status, and, from a list in its answer, the names of the models it offers and whether the account's model is
-//!   one of them. An HTTPS server is not asked: this check speaks no TLS.
-//! - Anything else is unknown, and shown as unknown.
+//! - [`server_answers`]: whether it answers `GET /v1/models` within three seconds, its status, and, from a list in its
+//!   answer, the names of the models it offers and whether the account's model is one of them.
+//! - [`server_props`]: what llama.cpp's `GET /props` says of the model it serves, read by [`share_of`] and
+//!   [`server_vision`].
+//! - [`key_usage`]: an account with a provider's key is not asked, and says why.
+//!
+//! An HTTPS server is not asked: this check speaks no TLS. Nothing is kept here between two questions.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -20,197 +15,13 @@ use std::time::Instant;
 
 use agent::server::{ModelServer, Scheme, PLACEHOLDER_TOKEN};
 
-use super::agents_page::ask;
 use super::*;
 
-/// The first version of Antigravity CLI that has `agy usage --json`.
-const AGY_USAGE_SINCE: (u64, u64, u64) = (1, 5, 22);
 /// How long a model server is given to answer.
 const SERVER_TIME: Duration = Duration::from_secs(3);
 /// The most of a model server's answer that is read, and the most model names kept from it.
 const MAX_MODELS_ANSWER: usize = 256 << 10;
 const MAX_MODELS_LISTED: usize = 50;
-/// How long `agy usage --json` is given.
-const USAGE_TIME: Duration = Duration::from_secs(15);
-/// The most quotas kept from one answer, and how deep the answer is read.
-const MAX_QUOTAS: usize = 32;
-const MAX_DEPTH: usize = 8;
-
-fn unknown(why: impl Into<String>) -> Value {
-    json!({"known": false, "why": why.into()})
-}
-
-/// The first `N.N.N` in a program's version line.
-pub(super) fn version_of(line: &str) -> Option<(u64, u64, u64)> {
-    line.split(|c: char| !(c.is_ascii_digit() || c == '.'))
-        .find_map(|word| {
-            let mut parts = word.split('.').map(|p| p.parse::<u64>().ok());
-            match (parts.next()??, parts.next()??, parts.next()??) {
-                v if word.split('.').count() >= 3 => Some(v),
-                _ => None,
-            }
-        })
-}
-
-/// A field's name with its case and its `_` and `-` taken out, so `resetTime`, `reset_time` and `RESET-TIME` are one.
-fn plain(key: &str) -> String {
-    key.chars()
-        .filter(|c| *c != '_' && *c != '-')
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// The name a quota number is kept under, from the name of its field.
-fn number_name(key: &str) -> Option<&'static str> {
-    Some(match plain(key).as_str() {
-        "used" | "usage" | "consumed" => "used",
-        "limit" | "total" | "quota" | "max" => "limit",
-        "remaining" | "left" => "remaining",
-        "remainingfraction" | "fractionremaining" => "remaining_fraction",
-        "usedfraction" | "fractionused" => "used_fraction",
-        "remainingpercent" | "percentremaining" => "remaining_percent",
-        "usedpercent" | "percentused" => "used_percent",
-        _ => return None,
-    })
-}
-
-/// A short name of a quota: letters, digits, spaces and `. _ - / :`, and nothing that could be an address.
-fn quota_name(text: &str) -> Option<String> {
-    let text = text.trim();
-    let ok = !text.is_empty()
-        && text.len() <= 60
-        && text
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || " ._-/:".contains(c));
-    ok.then(|| text.to_string())
-}
-
-/// A time a quota starts again: a number (seconds, as the program gives it) or a short text of a date and time.
-fn reset_time(v: &Value) -> Option<Value> {
-    match v {
-        Value::Number(n) if n.as_f64().is_some_and(|f| f.is_finite() && f >= 0.0) => {
-            Some(v.clone())
-        }
-        Value::String(s) => {
-            let ok = !s.is_empty()
-                && s.len() <= 40
-                && s.chars().any(|c| c.is_ascii_digit())
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || " :.+-".contains(c));
-            ok.then(|| v.clone())
-        }
-        _ => None,
-    }
-}
-
-/// One object of the answer as a quota, when it holds a quota number or a reset time of its own.
-fn quota_of(map: &serde_json::Map<String, Value>, named: Option<&str>) -> Option<Value> {
-    let mut row = serde_json::Map::new();
-    for (key, v) in map {
-        if let Some(name) = number_name(key) {
-            if let Some(n) = v.as_f64().filter(|f| f.is_finite() && *f >= 0.0) {
-                if v.is_number() {
-                    row.entry(name).or_insert(json!(n));
-                }
-            }
-        } else if plain(key).contains("reset") {
-            if let Some(time) = reset_time(v) {
-                row.entry("resets").or_insert(time);
-            }
-        }
-    }
-    if row.is_empty() {
-        return None;
-    }
-    let name = ["name", "label", "model", "window", "period", "tier", "plan"]
-        .iter()
-        .find_map(|k| {
-            map.iter()
-                .find(|(key, _)| plain(key) == *k)
-                .and_then(|(_, v)| v.as_str())
-                .and_then(quota_name)
-        })
-        .or_else(|| named.and_then(quota_name));
-    if let Some(name) = name {
-        row.insert("name".into(), json!(name));
-    }
-    Some(Value::Object(row))
-}
-
-fn walk(v: &Value, named: Option<&str>, depth: usize, out: &mut Vec<Value>) {
-    if depth > MAX_DEPTH || out.len() >= MAX_QUOTAS {
-        return;
-    }
-    match v {
-        Value::Object(map) => {
-            if let Some(row) = quota_of(map, named) {
-                out.push(row);
-            }
-            for (key, inner) in map {
-                walk(inner, Some(key), depth + 1, out);
-            }
-        }
-        // The things of a list are named by the list.
-        Value::Array(items) => items.iter().for_each(|i| walk(i, named, depth + 1, out)),
-        _ => {}
-    }
-}
-
-/// What is kept of `agy usage --json`: quota numbers, reset times and the quotas' short names. Nothing else of the
-/// answer is in what this gives back.
-pub(super) fn parse_agy_usage(text: &str) -> Value {
-    let Ok(v) = serde_json::from_str::<Value>(text.trim()) else {
-        return unknown("its answer is not JSON");
-    };
-    let mut quotas = Vec::new();
-    walk(&v, None, 0, &mut quotas);
-    quotas.truncate(MAX_QUOTAS);
-    if quotas.is_empty() {
-        return unknown("its answer holds no quota numbers Workroom knows");
-    }
-    json!({"known": true, "source": "agy usage --json", "quotas": quotas})
-}
-
-/// Antigravity CLI's own account of its plan's quota, when its version has the command.
-pub(super) fn agy_usage(program: &Path, version_line: Option<&str>) -> Value {
-    let (a, b, c) = AGY_USAGE_SINCE;
-    match version_line.and_then(version_of) {
-        Some(v) if v >= AGY_USAGE_SINCE => {}
-        Some((x, y, z)) => {
-            return unknown(format!(
-                "Antigravity CLI {x}.{y}.{z} cannot say its usage; `agy usage --json` is there from {a}.{b}.{c}"
-            ))
-        }
-        None => {
-            return unknown(format!(
-                "its version is not known; `agy usage --json` is there from {a}.{b}.{c}"
-            ))
-        }
-    }
-    match ask(program, &["usage", "--json"], USAGE_TIME, &[]) {
-        Ok(answer) if answer.status.success() => parse_agy_usage(&answer.out),
-        Ok(answer) => unknown(format!("`agy usage --json` ended with {}", answer.status)),
-        Err(why) => unknown(format!("it could not be asked: {why}")),
-    }
-}
-
-/// What Claude Code said of an account's sign-in, as its usage: it has no command for more.
-pub(super) fn claude_usage(status: &Value) -> Value {
-    if status["known"].as_bool() != Some(true) {
-        return unknown(
-            status["why"]
-                .as_str()
-                .unwrap_or("the program did not say whether it is signed in"),
-        );
-    }
-    json!({
-        "known": true,
-        "source": "claude auth status",
-        "signed_in": status["signed_in"],
-        "method": status["method"],
-        "expires": status["until"],
-    })
-}
 
 /// A key account's usage: not known, with why. A provider's key has no documented request that says what is left
 /// of its budget without an administrator's key or a request that costs tokens, and Workroom sends neither: the key
@@ -377,15 +188,7 @@ pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
     if !(200..300).contains(&status) {
         return None;
     }
-    let (head, body) = split_answer(&answer)?;
-    let body = if header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked")) {
-        unchunk(body)
-    } else {
-        body.to_vec()
-    };
-    serde_json::from_slice::<Value>(&body)
-        .ok()
-        .filter(Value::is_object)
+    json_in(&answer).filter(Value::is_object)
 }
 
 /// Can the account's model read pictures? llama.cpp's `GET /props` says `modalities.vision` ([`server_props`]), which
@@ -464,16 +267,20 @@ fn unchunk(mut body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// The JSON an answer's body holds, put together when it came in chunks.
+fn json_in(answer: &[u8]) -> Option<Value> {
+    let (head, body) = split_answer(answer)?;
+    if header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked")) {
+        serde_json::from_slice(&unchunk(body)).ok()
+    } else {
+        serde_json::from_slice(body).ok()
+    }
+}
+
 /// The names of the models a `/v1/models` answer lists: the OpenAI shape's `data[].id` (what llama.cpp, vLLM and
 /// Ollama answer), else a `models[]` list's `id`, `model` or `name`. None when the answer holds no such list.
 fn models_in(answer: &[u8]) -> Option<Vec<String>> {
-    let (head, body) = split_answer(answer)?;
-    let body = if header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked")) {
-        unchunk(body)
-    } else {
-        body.to_vec()
-    };
-    let v: Value = serde_json::from_slice(&body).ok()?;
+    let v = json_in(answer)?;
     let named = |list: &Value, keys: &[&str]| -> Option<Vec<String>> {
         let list = list.as_array()?;
         Some(
@@ -516,114 +323,6 @@ mod tests {
             "a chunk cut short is not taken"
         );
         assert_eq!(unchunk(b"2\r\nab\r\n1\r\nc\r\n0\r\n\r\n"), b"abc");
-    }
-
-    #[test]
-    fn a_version_is_the_first_three_numbers_of_the_line() {
-        assert_eq!(version_of("1.5.22"), Some((1, 5, 22)));
-        assert_eq!(
-            version_of("agy version 1.5.22-beta (linux)"),
-            Some((1, 5, 22))
-        );
-        assert_eq!(version_of("Antigravity CLI v1.6.0"), Some((1, 6, 0)));
-        assert_eq!(version_of("9.9.9 (stand-in)"), Some((9, 9, 9)));
-        assert_eq!(version_of("version 2 of 1.5"), None);
-        assert_eq!(version_of(""), None);
-        assert!((1, 5, 21) < AGY_USAGE_SINCE && (1, 10, 0) > AGY_USAGE_SINCE);
-    }
-
-    /// Sample answers written for these tests: the real program's answer was not at hand.
-    #[test]
-    fn only_quota_numbers_reset_times_and_quota_names_are_kept_of_an_agents_usage() {
-        let answer = r#"{
-            "account": {"email": "someone@example.com", "id": "acct-123"},
-            "plan": {"name": "Pro", "token": "made-up-token"},
-            "quotas": [
-                {"model": "gemini-3-pro", "used": 120, "limit": 500, "remaining": 380,
-                 "resetTime": "2031-01-01T00:00:00Z", "note": "someone@example.com"},
-                {"name": "someone@example.com", "remainingFraction": 0.25, "reset_at": 1924992000}
-            ]
-        }"#;
-        let kept = parse_agy_usage(answer);
-        assert_eq!(
-            kept,
-            json!({"known": true, "source": "agy usage --json", "quotas": [
-                {"name": "gemini-3-pro", "used": 120.0, "limit": 500.0, "remaining": 380.0,
-                 "resets": "2031-01-01T00:00:00Z"},
-                {"name": "quotas", "remaining_fraction": 0.25, "resets": 1924992000},
-            ]})
-        );
-        let text = kept.to_string();
-        for dropped in ["someone", "acct-123", "made-up-token", "Pro"] {
-            assert!(!text.contains(dropped), "{dropped} is kept: {text}");
-        }
-        // Another shape: quotas by name, numbers under other spellings.
-        let by_name = parse_agy_usage(
-            r#"{"usage": {"weekly": {"percent_used": 40, "resetsAt": "2031-01-08 00:00"},
-                          "daily": {"Used": 3, "Max": 10}}}"#,
-        );
-        assert_eq!(
-            by_name["quotas"],
-            json!([
-                {"name": "daily", "used": 3.0, "limit": 10.0},
-                {"name": "weekly", "used_percent": 40.0, "resets": "2031-01-08 00:00"},
-            ])
-        );
-    }
-
-    #[test]
-    fn an_answer_with_nothing_known_in_it_is_unknown_not_a_guess() {
-        for text in [
-            "",
-            "not json",
-            "[]",
-            "{}",
-            r#"{"email": "someone@example.com"}"#,
-            r#"{"used": "a lot", "limit": null, "remaining": -1, "reset": {"at": true}}"#,
-            r#"{"resetTime": "<script>alert(1)</script>"}"#,
-        ] {
-            let kept = parse_agy_usage(text);
-            assert_eq!(kept["known"], json!(false), "{text}: {kept}");
-            assert!(!kept.to_string().contains("someone"), "{kept}");
-        }
-        // A very deep or very long answer is read only so far.
-        let deep = format!("{}{{\"used\": 1}}{}", "[".repeat(40), "]".repeat(40));
-        assert_eq!(parse_agy_usage(&deep)["known"], json!(false));
-        let many: Vec<Value> = (0..200).map(|n| json!({"used": n})).collect();
-        let kept = parse_agy_usage(&json!(many).to_string());
-        assert_eq!(kept["quotas"].as_array().map(Vec::len), Some(MAX_QUOTAS));
-    }
-
-    #[test]
-    fn an_old_antigravity_is_not_asked_for_its_usage() {
-        // The program named here is never run: the version alone decides.
-        let none = Path::new("/nonexistent/agy");
-        let old = agy_usage(none, Some("1.5.21"));
-        assert_eq!(old["known"], json!(false));
-        assert!(
-            old["why"].as_str().unwrap().contains("from 1.5.22"),
-            "{old}"
-        );
-        assert_eq!(agy_usage(none, None)["known"], json!(false));
-        let new = agy_usage(none, Some("1.5.22"));
-        assert!(
-            new["why"].as_str().unwrap().contains("could not be asked"),
-            "{new}"
-        );
-    }
-
-    #[test]
-    fn claude_codes_usage_is_what_it_said_of_its_sign_in() {
-        let said = json!({"known": true, "signed_in": true, "method": "claude.ai", "until": "2031-01-01T00:00:00Z"});
-        assert_eq!(
-            claude_usage(&said),
-            json!({"known": true, "source": "claude auth status", "signed_in": true, "method": "claude.ai",
-                   "expires": "2031-01-01T00:00:00Z"})
-        );
-        assert_eq!(
-            claude_usage(&json!({"known": false}))["known"],
-            json!(false)
-        );
     }
 
     fn serve(answer: Option<&'static str>) -> ModelServer {

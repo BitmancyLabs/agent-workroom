@@ -100,7 +100,8 @@ an unknown ID fails as the real program does.
 
 Asked outside a turn, as the real program is: `--version` prints one line, and `auth status` prints JSON that says
 whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
-reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything.
+reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything. A `get_usage` control
+request before any prompt is answered with the plan's windows where that file is, and with none where it is not.
 """
 import json, os, select, socket, subprocess, sys, time, uuid
 
@@ -329,6 +330,15 @@ while True:
         if first.get("type") == "control_request" and first["request"].get("subtype") == "initialize":
             out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
                  "response": {"commands": COMMANDS, "models": MODELS, "account": {"email": "someone@example.invalid"}}}})
+            first = None
+        elif first.get("type") == "control_request" and first["request"].get("subtype") == "get_usage":
+            folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+            plan = os.path.exists(os.path.join(folder, ".credentials.json"))
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"], "response": {
+                 "session": {"total_cost_usd": 0}, "subscription_type": "max" if plan else None, "rate_limits_available": plan,
+                 "rate_limits": {"five_hour": {"utilization": 37, "resets_at": "2031-01-01T05:00:00Z"},
+                                 "seven_day": {"utilization": 85, "resets_at": "2031-01-08T00:00:00Z"}, "seven_day_opus": None} if plan else None,
+                 "behaviors": None}}})
             first = None
     content = first["message"]["content"]
     prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")

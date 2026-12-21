@@ -1,8 +1,10 @@
 //! Asking a program on this machine something (its version, whether it is signed in): it is run with no input, what
 //! it prints is read up to a bound, and it is stopped when it takes too long (`worktree::wait`).
 
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use worktree::wait::{wait_bounded, Drain, Waited};
 
@@ -75,9 +77,125 @@ pub fn ask_up_to(
     })
 }
 
+/// How long a program that gave its answer to [`ask_in_words`] is left to end by itself, its input closed: long enough
+/// to finish writing a file of its own, such as a sign-in it renewed to answer.
+const LET_END: Duration = Duration::from_secs(5);
+/// The most of a program's output that [`ask_in_words`] reads for its answer.
+const MAX_WORDS: usize = 1 << 20;
+
+/// Ask a program that answers on its standard output what it is sent on its standard input: `say` is written, and
+/// what it prints is given to `read`, all of it so far each time more comes, until `read` finds the answer or `wait`
+/// is up. Its input stays open until then, as such a program ends when its input does. At most [`MAX_WORDS`] bytes are
+/// read; its errors are dropped.
+pub fn ask_in_words<T>(
+    program: &Path,
+    args: &[&str],
+    wait: Duration,
+    env: &[(&str, String)],
+    dir: &Path,
+    say: &str,
+    read: impl Fn(&[u8]) -> Option<T>,
+) -> Result<T, String> {
+    let mut child = Command::new(program)
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+        .current_dir(dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let until = Instant::now() + wait;
+    let mut input = child.stdin.take();
+    // A program that ended already says so by its output's end, below.
+    if let Some(input) = input.as_mut() {
+        let _ = input.write_all(say.as_bytes()).and_then(|()| input.flush());
+    }
+    let (tx, printed) = mpsc::channel();
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            // Read to its end, also once nobody listens: the program is never left waiting for a reader.
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                let _ = tx.send(buf[..n].to_vec());
+            }
+        });
+    }
+    let mut heard = Vec::new();
+    let answer = loop {
+        match printed.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(more) => {
+                heard.extend(more);
+                if let Some(answer) = read(&heard) {
+                    break Ok(answer);
+                }
+                if heard.len() > MAX_WORDS {
+                    break Err("its answer is too long".to_string());
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                break Err(format!(
+                    "it did not answer within {} seconds",
+                    wait.as_secs()
+                ))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                break Err("it ended without an answer".to_string())
+            }
+        }
+    };
+    drop(input);
+    let _ = wait_bounded(&mut child, LET_END, None, |_| {});
+    answer
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn in_words(body: &str, wait: u64) -> Result<String, String> {
+        ask_in_words(
+            Path::new("/bin/sh"),
+            &["-c", body],
+            Duration::from_secs(wait),
+            &[("ASKED", "yes".into())],
+            Path::new("/"),
+            "a question\n",
+            |heard| {
+                let text = String::from_utf8_lossy(heard);
+                text.lines()
+                    .find_map(|l| l.strip_prefix("answer: ").map(String::from))
+            },
+        )
+    }
+
+    #[test]
+    fn a_program_asked_in_words_keeps_its_input_until_it_answered_and_then_ends() {
+        // It ends only when its input does, as the real programs do: the answer does not wait for that.
+        let started = Instant::now();
+        let said = in_words(
+            "read q; echo hello; echo \"answer: $q $ASKED $(pwd)\"; cat >/dev/null",
+            20,
+        );
+        assert_eq!(said, Ok("a question yes /".into()));
+        assert!(started.elapsed() < LET_END, "{:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_program_asked_in_words_that_gives_no_answer_says_why() {
+        assert_eq!(
+            in_words("cat >/dev/null", 1),
+            Err("it did not answer within 1 seconds".into())
+        );
+        assert_eq!(
+            in_words("echo no; exit 2", 20),
+            Err("it ended without an answer".into())
+        );
+        assert_eq!(
+            in_words("head -c 2000000 /dev/zero; cat >/dev/null", 20),
+            Err("its answer is too long".into())
+        );
+    }
 
     fn read_text(bytes: Vec<u8>) -> String {
         Drain::start(Some(std::io::Cursor::new(bytes)), MAX_ANSWER).text(Duration::from_secs(5))

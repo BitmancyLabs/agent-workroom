@@ -16,7 +16,11 @@ def local_models(base, others):
         # A stand-in for Antigravity CLI that says its usage, with an account a reader must drop.
         bin_dir = base / "local-bin"; bin_dir.mkdir()
         agy_said = {"account": {"email": "someone@example.com"}, "plan": {"name": "Pro"},
-                    "quotas": [{"model": "gemini-3-pro", "used": 120, "limit": 500, "resetTime": "2031-01-01T00:00:00Z"}]}
+                    "status": "SUCCESS", "command": {"name": "usage", "data": {"groups": [
+                        {"display_name": "Gemini Models", "buckets": [
+                            {"bucket_id": "g-5h", "window": "5h", "remaining_fraction": 0.75, "reset_time": "2031-01-01T00:00:00Z"},
+                            {"bucket_id": "g-week", "window": "weekly", "remaining_fraction": 0.4}]},
+                        {"display_name": "Claude/GPT", "buckets": [{"bucket_id": "c-week", "window": "weekly", "remaining_fraction": 1}]}]}}}
         (bin_dir / "agy").write_text("#!/bin/sh\ncase \"$*\" in\n  --version) echo 'agy 1.5.22 (stand-in)';;\n  'login --status') exit 0;;\n"
                                      "  'usage --json') cat <<'END'\n" + json.dumps(agy_said) + "\nEND\n  ;;\n  *) exit 2;;\nesac\n")
         (bin_dir / "agy").chmod(0o755)
@@ -82,11 +86,14 @@ def local_models(base, others):
         h.ok("POST", "/api/accounts/typo/remove")
         check(down["usage"]["known"] is True and down["usage"]["server_answers"] is False and "status" not in down["usage"],
               "a server that does not answer is said so", json.dumps(down["usage"]))
-        check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z"},
-              "Claude Code's usage is what it says of its sign-in: signed in, how and until when", json.dumps(rows["claude"]["usage"]))
+        check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z",
+                                            "quotas": [{"name": "5-hour limit", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z"},
+                                                       {"name": "Weekly limit", "used_percent": 85.0, "resets": "2031-01-08T00:00:00Z"}]},
+              "Claude Code's usage is what it says of its sign-in (signed in, how and until when) and how much of its plan is used", json.dumps(rows["claude"]["usage"]))
         check(rows["antigravity"]["usage"] == {"known": True, "source": "agy usage --json", "quotas": [
-                  {"name": "gemini-3-pro", "used": 120.0, "limit": 500.0, "resets": "2031-01-01T00:00:00Z"}]},
-              "Antigravity CLI's usage is its plan's quota numbers and reset time", json.dumps(rows["antigravity"]["usage"]))
+                  {"name": "Gemini, 5-hour", "used_percent": 25.0, "resets": "2031-01-01T00:00:00Z"},
+                  {"name": "Gemini, weekly", "used_percent": 60.0}, {"name": "Claude/GPT, weekly", "used_percent": 0.0}]},
+              "Antigravity CLI's usage is its plan's quotas, each named by its group of models and its window,", json.dumps(rows["antigravity"]["usage"]))
         check(rows["copilot"]["usage"]["known"] is False and rows["copilot"]["usage"].get("why"),
               "a program that cannot say its usage is shown as unknown, with why", json.dumps(rows["copilot"]["usage"]))
         check("someone" not in json.dumps(listed) and '"Pro"' not in json.dumps(listed), "whose account it is, and the rest of what a program says, is not kept")

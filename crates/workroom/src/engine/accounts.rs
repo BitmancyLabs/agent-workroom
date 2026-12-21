@@ -17,7 +17,7 @@
 //!   characters. `POST /api/accounts/ID/key` with `{"key": "..."}` keeps a key and `/api/accounts/ID/key/remove`
 //!   takes it away; both write to the record that it happened, never the key. No answer of this API holds a key,
 //!   the one that sets it included.
-//! - Each row has `usage`, what the account says of its own use (`usage.rs`), asked with the rest and not stored.
+//! - Each row has `usage`, what the account says of its own use ([`usage_of`]), asked with the rest and not stored.
 //! - Workroom signs nobody in and moves no sign-in: the command is for the person's own terminal.
 //! - An account is offered for a task once `agent.kinds` names it, and "Before you start" asks again then.
 
@@ -92,6 +92,53 @@ struct Row {
     acp: agent::accounts::AcpOwn,
 }
 
+/// What is told of a key account's key: never the key. None for an account with no key.
+fn key_told(home: &Path, row: &Row) -> Option<Value> {
+    let bound = row.server.as_ref().and_then(keys::Bound::of)?;
+    Some(match keys::status(home, &row.id) {
+        Ok(None) => json!({"set": false, "usable": false}),
+        Ok(Some(held)) => {
+            let mut told = held.to_json();
+            told["usable"] = json!(held.bound == bound);
+            if held.bound != bound {
+                told["why"] = json!(format!(
+                    "it was set for {}, and the account now names {}: set the key again",
+                    held.bound.words(),
+                    bound.words()
+                ));
+            }
+            told
+        }
+        Err(why) => json!({"set": true, "usable": false, "why": why}),
+    })
+}
+
+/// What the account says of its own use: asked of its program (`plan_usage/`) or of the person's own server
+/// (`model_server.rs`), never read from a sign-in. Both keep an answer a while and ask again in the background.
+fn usage_of(row: &Row, version: Option<&str>, status: &Value, fresh: bool) -> Value {
+    if let Some(server) = &row.server {
+        if server.key.is_some() {
+            return model_server::key_usage(server);
+        }
+        let server = server.clone();
+        let key = format!("server {} {}", server.base_url(), server.model);
+        return said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
+            model_server::server_answers(&server)
+        });
+    }
+    let Some(program) = &row.program else {
+        return json!({"known": false, "why": "its program was not found"});
+    };
+    let login = plan_usage::Login {
+        kind: row.kind,
+        program,
+        version,
+        env: &row.env,
+        login_file: row.login_file.as_deref(),
+    };
+    plan_usage::usage(&login, status, fresh)
+}
+
 use crate::paths::user_home;
 
 /// Whether a model server offers the model an account names, asked when the account is added or its server or model
@@ -102,7 +149,7 @@ fn model_check(server: &agent::server::ModelServer) -> Option<(String, Value)> {
     if server.key.is_some() || server.model.is_empty() {
         return None;
     }
-    let asked = usage::server_answers(server);
+    let asked = model_server::server_answers(server);
     if asked["model_listed"] != json!(false) {
         return None;
     }
@@ -301,52 +348,9 @@ impl Engine {
                             row.sign_in,
                             fresh,
                         );
-                        // What the account says of its own use (`usage.rs`): asked of the program or of the
-                        // person's own server, never read from a sign-in.
-                        // What is told of a key account's key: never the key.
-                        let key = row.server.as_ref().and_then(keys::Bound::of).map(|bound| {
-                            match keys::status(&self.home, &row.id) {
-                                Ok(None) => json!({"set": false, "usable": false}),
-                                Ok(Some(held)) => {
-                                    let mut told = held.to_json();
-                                    told["usable"] = json!(held.bound == bound);
-                                    if held.bound != bound {
-                                        told["why"] = json!(format!(
-                                            "it was set for {}, and the account now names {}: set the key again",
-                                            held.bound.words(),
-                                            bound.words()
-                                        ));
-                                    }
-                                    told
-                                }
-                                Err(why) => json!({"set": true, "usable": false, "why": why}),
-                            }
-                        });
-                        // The slow ones are kept a short while and asked again in the background (`said.rs`).
-                        let usage = match (&row.server, row.kind, &row.program) {
-                            (Some(server), _, _) if server.key.is_some() => usage::key_usage(server),
-                            (Some(server), _, _) => {
-                                let server = server.clone();
-                                let key = format!("server {} {}", server.base_url(), server.model);
-                                said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
-                                    usage::server_answers(&server)
-                                })
-                            }
-                            (None, AgentKind::Claude, _) => usage::claude_usage(&status),
-                            // Antigravity CLI has the one login of this machine, whichever account names it.
-                            (None, AgentKind::Antigravity, Some(p)) => {
-                                let (p, version) = (p.clone(), said.as_ref().ok().cloned());
-                                let key = format!("agy usage {} {version:?}", p.display());
-                                said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
-                                    usage::agy_usage(&p, version.as_deref())
-                                })
-                            }
-                            (None, _, None) => json!({"known": false, "why": "its program was not found"}),
-                            (None, kind, _) => json!({
-                                "known": false,
-                                "why": format!("{} has no command that says its usage", kind.name()),
-                            }),
-                        };
+                        let key = key_told(&self.home, row);
+                        let usage =
+                            usage_of(row, said.as_ref().ok().map(String::as_str), &status, fresh);
                         let at = |p: &Option<PathBuf>| p.as_ref().map(|p| from_home(p, home.as_deref()));
                         json!({
                             "id": row.id,
@@ -1364,7 +1368,8 @@ impl Engine {
             what,
             on_end: Box::new(move |run, code| {
                 // What the program says of itself may have changed: every kept answer is asked again.
-                super::said::forget();
+                said::forget();
+                plan_usage::forget();
                 let detail =
                     json!({"account": run.account, "what": run.what.word(), "exit_code": code});
                 if let Err(e) = me.rec(

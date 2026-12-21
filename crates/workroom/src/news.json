@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-plan-usage",
+    "date": "2026-12-21",
+    "title": "See how much of your Claude and Copilot plans is used",
+    "body": "Accounts now shows how much of its plan a signed-in Claude Code or Copilot CLI has used, and when it starts again, as it did for Antigravity CLI.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-finish-combines",
     "date": "2026-12-21",
     "title": "Finish has the agent combine newer work",
