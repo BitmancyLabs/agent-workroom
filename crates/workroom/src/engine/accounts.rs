@@ -790,7 +790,11 @@ impl Engine {
         // A turn running as it now could do nothing more once it is gone (every call it makes is refused), and would
         // hang there: it is stopped, whether what uses it is moved or not.
         let users = self.account_users(id)?;
-        let moved = match body["move_to"].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+        let moved = match body["move_to"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
             Some(to) => Some(self.move_users(&before, id, to, &users)?),
             None => None,
         };
@@ -851,13 +855,21 @@ impl Engine {
                 " {} {} stopped: {} could do nothing more without it.",
                 in_words(&stopped),
                 if stopped.len() == 1 { "was" } else { "were" },
-                if stopped.len() == 1 { "its turn" } else { "their turns" }
+                if stopped.len() == 1 {
+                    "its turn"
+                } else {
+                    "their turns"
+                }
             )
         };
         let after_said = match &moved {
             Some((to, n)) if *n > 0 => format!(
                 " What ran as it ({n} {}) now runs as {to}.",
-                if *n == 1 { "agent or item" } else { "agents and items" }
+                if *n == 1 {
+                    "agent or item"
+                } else {
+                    "agents and items"
+                }
             ),
             Some(_) => String::new(),
             None => " A task made to run as it does not run until the account is back.".to_string(),
@@ -877,15 +889,25 @@ impl Engine {
     /// login's name, and how many were moved.
     fn move_users(&self, s: &Settings, id: &str, to: &str, users: &[User]) -> R<(String, usize)> {
         if to == id {
-            return Err(no(400, format!("move_to names {id} itself: name another login to move what uses it to")));
+            return Err(no(
+                400,
+                format!("move_to names {id} itself: name another login to move what uses it to"),
+            ));
         }
         let (kind, account, name) = match AgentKind::of_default_login(to) {
             Some(k) => (k.word().to_string(), String::new(), k.name().to_string()),
             None => {
-                let text = s
-                    .account_text(to)
-                    .ok_or_else(|| no(400, format!("move_to names {to}, which is no login of this machine")))?;
-                let name = if text.label.is_empty() { to.to_string() } else { text.label.clone() };
+                let text = s.account_text(to).ok_or_else(|| {
+                    no(
+                        400,
+                        format!("move_to names {to}, which is no login of this machine"),
+                    )
+                })?;
+                let name = if text.label.is_empty() {
+                    to.to_string()
+                } else {
+                    text.label.clone()
+                };
                 (text.kind.clone(), to.to_string(), name)
             }
         };
@@ -894,8 +916,14 @@ impl Engine {
             if let Some((org, agent)) = &u.agent {
                 let dir = crate::orgs::root()
                     .map(|root| crate::orgs::agents_of(&root, org))
-                    .ok_or_else(|| no(409, "no place for named agents: set HOME or WORKROOM_CONFIG"))?;
-                let mut a = crate::agent_files::load(&dir, agent).map_err(|why| no(409, format!("the named agent {agent}: {why}")))?;
+                    .ok_or_else(|| {
+                        no(
+                            409,
+                            "no place for named agents: set HOME or WORKROOM_CONFIG",
+                        )
+                    })?;
+                let mut a = crate::agent_files::load(&dir, agent)
+                    .map_err(|why| no(409, format!("the named agent {agent}: {why}")))?;
                 if a.kind != kind {
                     a.model.clear();
                     a.effort.clear();
@@ -906,10 +934,18 @@ impl Engine {
                 n += 1;
             }
         }
-        let word = if account.is_empty() { kind.clone() } else { account.clone() };
+        let word = if account.is_empty() {
+            kind.clone()
+        } else {
+            account.clone()
+        };
         for t in users.iter().filter_map(|u| u.item) {
             let changed = self.db(|c| {
-                db::exec(c, "UPDATE tasks SET kind = ?1 WHERE id = ?2 AND kind = ?3", params![word, t, id])
+                db::exec(
+                    c,
+                    "UPDATE tasks SET kind = ?1 WHERE id = ?2 AND kind = ?3",
+                    params![word, t, id],
+                )
             })?;
             if changed > 0 {
                 n += 1;
@@ -917,7 +953,12 @@ impl Engine {
                     "The account {id} was removed, so this item now runs as {name}. Its next turn starts a new \
                      conversation: what was said stays on this page, but the agent is not told it."
                 )}));
-                self.note(t, "person", "task.account_moved", json!({"from": id, "to": word}));
+                self.note(
+                    t,
+                    "person",
+                    "task.account_moved",
+                    json!({"from": id, "to": word}),
+                );
             }
         }
         Ok((name, n))
@@ -1048,7 +1089,11 @@ impl Engine {
         users
             .iter()
             .filter(|u| u.working)
-            .filter_map(|u| u.item.filter(|t| self.stop(*t).is_ok()).map(|_| u.words.clone()))
+            .filter_map(|u| {
+                u.item
+                    .filter(|t| self.stop(*t).is_ok())
+                    .map(|_| u.words.clone())
+            })
             .collect()
     }
 
