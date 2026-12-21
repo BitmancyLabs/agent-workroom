@@ -49,7 +49,7 @@ export type Block =
 
 // `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
 // decisions: a task that has them still shows them, each as one line. Nothing makes them now.
-export const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision_reversed"]);
+export const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision_reversed", "status"]);
 const SCOPE_WORDS: Record<string, string> = { project: "in every task of this project", task: "for the rest of this task" };
 
 // What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
@@ -254,6 +254,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
     try {
       const d = e.data ?? {};
       const k = e.kind;
+      // What the agent is doing now (thinking, with no words of it shown): for the line under the conversation only.
+      if (k === "status") continue;
       if (k === "prompt") {
         if (typeof d.agent === "string" && d.agent.trim()) answering = d.agent;
         if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
@@ -430,8 +432,10 @@ function waitingWords(on: string, held: number | null | undefined, waited: numbe
   if (on === "compact") return k ? `summarising the conversation (all ${k} of it)` : "summarising the conversation";
   const base = on === "server" ? "waiting for its model server to answer" : "waiting for the model to answer";
   // Whether the model reads the conversation again is not known here (it does when its cache no longer holds it): a
-  // long wait on a long conversation is said as what it may be, never as what it is.
-  return k && waited != null && waited >= LONG_WAIT_S ? `${base}; a ${k} conversation it no longer has in its cache takes a while to read` : base;
+  // long wait on a long conversation is said as what it may be, never as what it is. Only for a model server of the
+  // person's own: a hosted model keeps a conversation in its cache for minutes to an hour, and a long wait there is
+  // nearly always the model thinking, which it says on its own.
+  return on === "server" && k && waited != null && waited >= LONG_WAIT_S ? `${base}; a ${k} conversation it no longer has in its cache takes a while to read` : base;
 }
 
 // What the agent is doing now, for the line under the conversation: from the newest event that says.
@@ -451,6 +455,7 @@ export function nowDoing(events: Ev[], held?: number | null, now?: number): { wo
     }
     const words: Record<string, () => string | null | undefined> = {
       tool: () => (d.name === "AskUserQuestion" ? "asking you a question" : stepWords(d.name, d.input, d.kind).doing), think: () => "thinking", say: () => null,
+      status: () => (d.thinking ? "thinking" : step?.words),
       tool_result: () => step?.words, check: () => (d.state === "running" ? "check" : null), prompt: () => "getting started", result: () => null };
     const f = words[e.kind];
     if (!f) continue;

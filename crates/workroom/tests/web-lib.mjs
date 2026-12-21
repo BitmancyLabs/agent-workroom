@@ -235,6 +235,12 @@ try {
     assert.equal(convo.nowDoing([prompt, kept], 4_000, 500).words, "waiting for its model server to answer", "a short one is no long read");
     const started = { kind: "note", ts: 11, data: { text: "Agent started: Claude Code 2.1.354, model x, its conversation resumed.", waiting: "model" } };
     assert.equal(convo.nowDoing([prompt, started], 291_000, 20).words, "waiting for the model to answer");
+    assert.equal(convo.nowDoing([prompt, started], 291_000, 300).words, "waiting for the model to answer",
+      "a hosted model keeps the conversation cached: a long wait there is no re-read");
+    const thinks = { kind: "status", ts: 13, data: { thinking: true } };
+    assert.equal(convo.nowDoing([prompt, started, thinks], 291_000, 50).words, "thinking", "a model that says it thinks is thinking");
+    assert.equal(convo.buildConversation([prompt, started, thinks], {}).length, convo.buildConversation([prompt, started], {}).length,
+      "a status is for the line under the conversation, never a row of its own");
     const compact = { ...kept, data: { ...kept.data, waiting: "compact" } };
     assert.equal(convo.nowDoing([prompt, compact], 114_000, 12).words, "summarising the conversation (all 114K of it)");
     assert.equal(convo.nowDoing([prompt, compact]).words, "summarising the conversation");

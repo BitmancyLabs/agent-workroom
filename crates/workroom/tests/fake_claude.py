@@ -23,6 +23,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   plannone                 call ExitPlanMode with no plan file, as when the plan could not be written: the request's
                            input is empty
   sleep SECONDS
+  thinkhidden SECONDS      think for SECONDS with the words hidden: `thinking_tokens` reports, then an empty thinking block
   sleepfirst SECONDS       sleep only in the conversation's first turn: a turn started again after a restart cut it
                            (the same conversation, resumed) does what was asked without sleeping again
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
@@ -431,6 +432,13 @@ while True:
             else:
                 result_of(tid, got, True); last = f"still planning: {got}"
             say(last)
+        elif verb == "thinkhidden":
+            # The model thinks for SECONDS with its words hidden, as Claude Code 2.1.354 says it on Opus 5.6: how many
+            # tokens, every second or so (`thinking_tokens`), then an empty thinking block.
+            for i in range(int(float(rest))):
+                out({"type": "system", "subtype": "thinking_tokens", "estimated_tokens": 50 * (i + 1), "estimated_tokens_delta": 50, "session_id": sid})
+                time.sleep(1)
+            out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "x"}]}, "parent_tool_use_id": None, "session_id": sid})
         elif verb == "sleepfirst" and state["turns"] > 1:
             pass
         elif verb in ("sleep", "sleeplate", "sleepfirst"):

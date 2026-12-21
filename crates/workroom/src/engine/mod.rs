@@ -797,6 +797,10 @@ struct TurnEnd {
     /// `tool_use`).
     parts: Parts,
     init_seen: bool,
+    /// The turn went to a program kept ready from the last one: nothing started, so no start is said.
+    kept: bool,
+    /// The page was told the model is thinking (Claude Code's `thinking_tokens`): once a turn.
+    thinking_said: bool,
     /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
     context: Option<(i64, String)>,
     /// What the program reported the turn used, for the meter (`budgets/`): the tokens of its answers added
