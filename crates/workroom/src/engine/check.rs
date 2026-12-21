@@ -514,7 +514,7 @@ impl Engine {
             task_id,
             "workroom",
             "check.run",
-            json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
+            json!({"check": cid, "by": by, "command": command, "in_ci": check_ci::in_ci(&project), "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
