@@ -81,3 +81,4 @@ ce5e79720290b4b2d5e76eb36b57aaf569eddd3f5c0944c65e53f5290088340d tests/checks/te
 2f3e6061532abbc2c3a72b705053cea4647e431307c79ba31aad1bf4cde54c0c tests/checks/test_ci_speed.py [user-at-host] a test's made-up reusable-workflow reference pinned to a commit, no address
 f737be5c3bee004829f14d30cc54a6c06a8ee1de9dea96b3b3fb84fde9b0bb9d crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 25c9cfa18a333be4cf18df44759e385cef5f636a2013a271eafb7850baada30f crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+8c2f399a9917dd105528c069550c09eefe8bee45a7ddbe862b18a6ca63bd4ff6 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
