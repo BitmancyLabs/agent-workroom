@@ -447,11 +447,7 @@ pub fn text(f: &Facts) -> Value {
     if let Some((who, line)) = &new_work {
         can.push(new_work_line(who, line));
     }
-    can.push(
-        "Look back through that project's saved history without changing it (in git words: its history, branches \
-         and tags, read-only; git status, diff and log work, and nothing there can be changed)"
-            .to_string(),
-    );
+    can.push("Look back through that project's saved history without changing it".to_string());
     let chosen = if new_work.is_some() {
         format!(
             " when a task runs as {}'s default account, which you choose for it",
@@ -700,6 +696,9 @@ pub fn text(f: &Facts) -> Value {
             "In each project you add",
             vec![
                 "A branch and a worktree for each task. Finishing a task merges its branch.".into(),
+                "Its history, branches and tags are shown to agents read-only: git status, diff and log work, and \
+                 nothing there can be changed."
+                    .into(),
             ],
             false,
         ),

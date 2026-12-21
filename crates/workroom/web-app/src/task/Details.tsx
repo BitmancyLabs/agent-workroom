@@ -1,6 +1,6 @@
 // The panel beside the conversation, as cards: where the task stands and what to do next, what it changed, the task
 // and its agent, the wall around it, the work it is connected to, and (folded) what a developer opens it with. On a
-// phone it opens over the task from Info.
+// narrow window or a phone it opens over the conversation, the same panel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
 import { CHECK_WORDS, local, restWords, short, stageOf } from "../lib/words";

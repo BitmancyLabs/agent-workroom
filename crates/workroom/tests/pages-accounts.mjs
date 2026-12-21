@@ -244,8 +244,8 @@ try {
   ok(!(await b.evaluate("!!document.querySelector('#account-model-only')")), "the words about Model only are not shown for an agent program");
   await b.click("#account-form [data-name=server-kind][data-value=model]");
   await b.wait("#account-model-only");
-  ok(/No agent program/.test(await b.text("#account-model-only")) && /reads and changes no files/.test(await b.text("#account-model-only")),
-    "choosing Model only says there is no agent program and nothing in the files is read or changed", await b.text("#account-model-only"));
+  ok(/No agent program/.test(await b.text("#account-model-only")) && /sandbox/.test(await b.text("#account-model-only")) && /asking you first/.test(await b.text("#account-model-only")),
+    "choosing Model only says there is no agent program, and that its tools work in the sandbox and ask first", await b.text("#account-model-only"));
   await b.type("#account-form input[name=label]", "Just the model");
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.type("#account-form input[name=model]", "llama-3.3-70b");

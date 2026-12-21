@@ -87,10 +87,24 @@ pub fn accounts_of(
         let acp = acp_own(kind, &text, user_home, data, &all).map_err(at)?;
         let server = account_server(kind, &text).map_err(at)?;
         if kind.needs_model_server() && server.is_none() {
-            return Err(at(format!(
-                "an account of {} needs base_url and model: it runs on a model server of your own",
-                kind.name()
-            )));
+            return Err(at(if kind.takes("key") {
+                format!(
+                    "an account of {} needs base_url and model, a model server of your own, or api and model, a \
+                     provider you have a key for ({})",
+                    kind.name(),
+                    agent::server::APIS
+                        .iter()
+                        .filter(|a| a.kind == kind)
+                        .map(|a| a.word)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            } else {
+                format!(
+                    "an account of {} needs base_url and model: it runs on a model server of your own",
+                    kind.name()
+                )
+            }));
         }
         // An account is a program and the place of one login: a second name for the same login is a mistake. Two
         // key accounts of one place are not: each has a key of its own.
@@ -369,9 +383,10 @@ pub fn mcp_of(
 
 /// A key account's place, from `api`, or `base_url` with `key_header`, of its table.
 ///
-/// The program that speaks the provider's API runs it: for now every row of the table of providers, and every
-/// gateway, is Claude Code's. It has no sign-in beside the key: a program given both would send one where the
-/// other belongs.
+/// The program that speaks the provider's API runs it: Claude Code for Anthropic's, Model only (Workroom's own agent)
+/// for the OpenAI-style ones. A gateway of the person's own is either's: Claude Code asks its Messages API, Model only
+/// its chat API. Model only has no models of its own, so its account names one. It has no sign-in beside the key: a
+/// program given both would send one where the other belongs.
 pub(super) fn key_account_server(
     kind: AgentKind,
     text: &AccountText,
@@ -382,10 +397,12 @@ pub(super) fn key_account_server(
         &text.key_header,
         &text.model,
     )?;
-    let wanted = agent::server::APIS
-        .iter()
-        .find(|a| Some(a.word) == server.key.as_ref().and_then(|k| k.api))
-        .map_or(AgentKind::Claude, |a| a.kind);
+    let wanted = match server.api() {
+        Some(api) => api.kind,
+        // A gateway: whichever of the two the account names, Claude Code when it names another.
+        None if kind == AgentKind::Model => AgentKind::Model,
+        None => AgentKind::Claude,
+    };
     if kind != wanted {
         return Err(format!(
             "an account with a key for {} is an account of {} (kind = \"{}\"), the program that speaks its \
@@ -394,6 +411,13 @@ pub(super) fn key_account_server(
             wanted.name(),
             wanted.word(),
             kind.name()
+        ));
+    }
+    if kind == AgentKind::Model && server.model.is_empty() {
+        return Err(format!(
+            "an account of Model only with a key names its model (model = \"...\"), as {} calls it: Model only \
+             has no model of its own to fall back on",
+            server.api().map_or("the gateway", |a| a.name)
         ));
     }
     if !text.login_dir.is_empty() {
@@ -760,8 +784,12 @@ pub fn value_for_account(
         // A local-model account has no sign-in and its own network list, whatever is set for its kind
         // (`AgentEntry::with_server` holds the same for the entry that is built).
         "WORKROOM_AGENT_LOGIN_FILE" if account.server.is_some() => Some("none".into()),
+        // A model server of the person's own, or (for Model only) a provider's or gateway's place with a key.
         agent::entry::MODEL_SERVER_VAR
-            if account.server.as_ref().is_some_and(|s| s.key.is_none()) =>
+            if account
+                .server
+                .as_ref()
+                .is_some_and(|s| s.key.is_none() || account.kind == AgentKind::Model) =>
         {
             Some("1".into())
         }

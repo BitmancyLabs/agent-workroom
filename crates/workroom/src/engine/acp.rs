@@ -61,7 +61,8 @@ pub(super) struct AcpTurn {
     /// (`sessions.told_work`).
     work_note: Option<String>,
     told: Option<String>,
-    /// The agent is told the project's note on its work at all (every kind but Model only, which has no tools).
+    /// The agent is told the project's note on its work at all (every kind but Model only, which has only its own
+    /// file and command tools, and is told where they work by itself).
     tells_work: bool,
     /// The agent takes images in a prompt.
     images: bool,
@@ -269,8 +270,8 @@ impl Engine {
         argv.extend(agent.args.iter().map(OsString::from));
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         if agent.kind == AgentKind::Model {
-            // Model only has no tools, so nothing about folders, commands or the network applies to it: it is told
-            // only who it is and what the project asks, when anyone said.
+            // Model only tells its model itself where its tools work (`chat_agent/tools.rs`), and has none of
+            // Workroom's own: it is told only who it is and what the project asks, when anyone said.
             let mut preamble = String::new();
             for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
                 .into_iter()

@@ -24,7 +24,7 @@ export const ready = (a: Account) => readiness(a).tone === "green";
 function where(a: Account) {
   const way = wayOf(a);
   if (way === "server") return [a.kind_name, a.base_url, a.model].filter(Boolean).join(" · ");
-  if (way === "key") return [a.api === "anthropic" ? "Claude API" : a.base_url, a.model].filter(Boolean).join(" · ");
+  if (way === "key") return [a.api_name ?? a.base_url, a.model].filter(Boolean).join(" · ");
   return [a.default ? null : a.kind_name, a.version].filter(Boolean).join(" · ");
 }
 

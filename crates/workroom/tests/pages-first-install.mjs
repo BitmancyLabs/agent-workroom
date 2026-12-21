@@ -76,12 +76,32 @@ try {
     "new work runs as the server, the step says it is ready, and names no Claude Code but in what is not here", now);
   await w.shot("first-install-accounts-server.png");
 
+  // An API key of a provider other than Anthropic: OpenAI's, run by Model only, with a link to make a key.
+  await b.click("#su-account-add"); await b.wait("#account-form");
+  await b.click("[data-way=key]");
+  await b.click("#account-form button[aria-label^='Where the key is sent:']"); await w.choose("OpenAI");
+  await b.wait("#account-key-model-only", 5000);
+  ok(await b.evaluate("document.querySelector('#account-keys-page')?.href === 'https://platform.openai.com/api-keys'"),
+    "an OpenAI key is run by Model only, and the form links to where a key is made");
+  const secret = "sk-first-install-made-up-0000-1111";
+  await b.type("#account-form input[name=label]", "My OpenAI");
+  await b.type("#account-form input[name=model]", "some-model");
+  await b.type("#account-form input[name=key]", secret);
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the key account to be added");
+  await press("Done"); await noDialog();
+  const oa = (await w.get("/api/accounts")).accounts.find((a) => a.label === "My OpenAI");
+  await b.until("!!document.querySelector('#su-accounts li[data-account=my-openai]')", "the key account's row", 10000).catch(() => {});
+  ok(oa?.kind === "model" && oa.api === "openai" && oa.model === "some-model" && oa.key?.set && /OpenAI/.test(await text("#su-accounts li[data-account=my-openai]"))
+    && !(await b.evaluate("document.body.innerHTML")).includes(secret),
+    "the account is Model only with OpenAI's key, its row names OpenAI, and the key is nowhere on the page", JSON.stringify(oa));
+
   // "Before you start", a step further on: the server, and no program that is not here.
   for (let i = 0; i < 3; i++) await b.click("#su-next");
   await b.wait("#su-consent .cs-picture", 10000);
   const consent = await text("#su-consent");
-  ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent),
-    "\"Before you start\" names the server new work runs as, and no program that is not on this machine", consent);
+  ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent) && !/git words|git status/.test(consent),
+    "\"Before you start\" names the server new work runs as, no program that is not on this machine, and no git words outside its folded details", consent);
 
   // Copilot CLI installed later, not signed in: the step offers Sign in, which runs the program's own sign-in on the
   // page (link, code), so the person needs no terminal; afterwards the row says signed in.
