@@ -90,7 +90,11 @@ impl Engine {
             } else if !task.kind.is_empty() {
                 body["kind"] = json!(task.kind);
             }
-            for (key, value) in [("model", &task.model), ("effort", &task.effort), ("mode", &task.mode)] {
+            for (key, value) in [
+                ("model", &task.model),
+                ("effort", &task.effort),
+                ("mode", &task.mode),
+            ] {
                 if !value.is_empty() {
                     body[key] = json!(value);
                 }
@@ -102,19 +106,27 @@ impl Engine {
                 by: "create_items",
                 hold: None,
             };
-            let tried = self.create_task_by(&body, &at.actor, Some(by())).or_else(|first| {
-                // The agent it would work as may be gone, or not offered now: it then works as any new task of the
-                // project does, as it did before items took their maker's agent.
-                let mut plain = body.clone();
-                let took = ["agent", "kind", "model", "effort"]
-                    .iter()
-                    .filter(|key| plain.as_object_mut().and_then(|o| o.remove(**key)).is_some())
-                    .count();
-                if took == 0 {
-                    return Err(first);
-                }
-                self.create_task_by(&plain, &at.actor, Some(by())).map_err(|_| first)
-            });
+            let tried = self
+                .create_task_by(&body, &at.actor, Some(by()))
+                .or_else(|first| {
+                    // The agent it would work as may be gone, or not offered now: it then works as any new task of the
+                    // project does, as it did before items took their maker's agent.
+                    let mut plain = body.clone();
+                    let took = ["agent", "kind", "model", "effort"]
+                        .iter()
+                        .filter(|key| {
+                            plain
+                                .as_object_mut()
+                                .and_then(|o| o.remove(**key))
+                                .is_some()
+                        })
+                        .count();
+                    if took == 0 {
+                        return Err(first);
+                    }
+                    self.create_task_by(&plain, &at.actor, Some(by()))
+                        .map_err(|_| first)
+                });
             match tried {
                 Ok(child) => made.push(child["id"].clone()),
                 Err(r) => refused.push(json!({"title": title, "why": r.text})),

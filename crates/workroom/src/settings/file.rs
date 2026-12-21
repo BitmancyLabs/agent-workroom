@@ -373,7 +373,12 @@ impl AccountText {
     /// The organizations that may use it, each id once; none for every organization.
     pub fn org_ids(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for id in self.orgs.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        for id in self
+            .orgs
+            .split(',')
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+        {
             if !out.iter().any(|o| o == id) {
                 out.push(id.to_string());
             }

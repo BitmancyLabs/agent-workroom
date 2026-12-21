@@ -119,7 +119,8 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
     assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
     // An account only some organizations may use is offered only to their projects.
     let mut only = agents.clone();
-    only.account_orgs.insert("work".into(), vec!["newsroom".into()]);
+    only.account_orgs
+        .insert("work".into(), vec!["newsroom".into()]);
     assert!(only.of_kind("/srv/x", "work").is_none() && !only.may_use("work", "default"));
     only.orgs.insert("/srv/x".into(), "newsroom".into());
     assert_eq!(only.of_kind("/srv/x", "work").unwrap().id, "work");
