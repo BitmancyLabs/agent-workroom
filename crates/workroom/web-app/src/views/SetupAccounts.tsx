@@ -1,11 +1,12 @@
 // Setup's account step: what agents run as. It lists the accounts Accounts lists (a login of a program found on this
 // machine, an API key, a model server of the person's own), says in Accounts' words whether each can run a turn now,
-// and lets the person pick the one new work runs as, or add one with Accounts' own form. Nothing here calls a model:
+// and lets the person pick the one new work runs as, or add one with Accounts' own form. A program's sign-in and install
+// run from here as on Accounts (Workroom runs the command; the person needs no terminal). Nothing here calls a model:
 // "Check again" asks each program for its sign-in and each server for its models, as Accounts does.
 // Setup is one of page.css's islands (`.legacy`), so the kit's reset does not reach inside it: lists and borders say
 // their margins and colours here themselves.
 import { useEffect, useRef, useState } from "react";
-import { Check, CircleAlert, CircleCheck, Plus, RefreshCw } from "lucide-react";
+import { Check, CircleAlert, CircleCheck, Download, ExternalLink, LogIn, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, LoadingRows } from "@/components/workbench";
 import { Pill } from "@/components/app/pill";
@@ -14,6 +15,7 @@ import { readiness, runNewWorkAs, wayOf, type Account } from "@/lib/accounts";
 import { useAccounts, useAgentPrograms } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { AccountDialog, WAY } from "../pages/account-dialog";
+import { ProgramRun, startRun, type RunView, type What } from "../pages/program-run";
 
 /** Can run a turn now, as Accounts' state pill says it ("Signed in", "Key set", "Server answers"). */
 export const ready = (a: Account) => readiness(a).tone === "green";
@@ -31,6 +33,12 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
   const programs = useAgentPrograms();
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  // A program's own sign-in or install, run by Workroom as Accounts runs it, so nobody needs a terminal for it.
+  const [run, setRun] = useState<{ run: RunView; name: string } | null>(null);
+  const runFor = async (a: Account, what: What) => {
+    const r = await startRun(a.id, what);
+    if (r) setRun({ run: r, name: what === "sign_in" ? a.label : a.kind_name });
+  };
   const all = q.data?.accounts ?? [];
   const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
@@ -105,9 +113,14 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
                         disabled={busy !== null || !a.found} onClick={() => void use(a)}>{busy === a.id ? "Saving…" : "Use for new work"}</Button>}
                 </div>
                 {needsSignIn ? (
-                  <div className="grid gap-1.5">
-                    <p className="text-xs text-muted-foreground">Sign it in from a terminal on the machine Workroom runs on, then check again. Workroom never sees your password.</p>
-                    <CopyText text={a.sign_in_command!} className="max-w-2xl" />
+                  <div className="flex flex-wrap items-center gap-2">
+                    {a.can_sign_in && (
+                      <Button type="button" id={`su-signin-${a.id}`} className="h-9 rounded-full px-4" onClick={() => void runFor(a, "sign_in")}>
+                        <LogIn className="size-4" />Sign in</Button>
+                    )}
+                    <span className="text-xs text-muted-foreground">{a.can_sign_in ? "or in a terminal on this machine:" : "Sign it in from a terminal on the machine Workroom runs on, then check again:"}</span>
+                    <CopyText text={a.sign_in_command!} className="min-w-0 max-w-xl flex-1" />
+                    <p className="w-full text-xs text-muted-foreground">The program’s own sign-in runs; Workroom never sees your password.</p>
                   </div>
                 ) : r.tone !== "green" && r.why ? <p className="text-xs text-muted-foreground">{r.why.charAt(0).toUpperCase() + r.why.slice(1)}</p> : null}
               </li>
@@ -122,7 +135,23 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
           <RefreshCw className={cn("size-4", q.isFetching && "motion-safe:animate-spin")} /> {q.isFetching ? "Checking…" : "Check again"}</Button>
       </div>
       {missing.length > 0 && (
-        <p id="su-accounts-missing" className="text-xs text-muted-foreground">Not on this machine: {missing.map((a) => a.kind_name).join(", ")}. Accounts has an Install button for each; once one is installed, check again here and its own login shows.</p>
+        <div id="su-accounts-missing" className="grid gap-2 text-xs text-muted-foreground">
+          <p className="m-0">Not on this machine. Install one you have a plan for, and its own login shows here.</p>
+          <ul className="m-0 flex list-none flex-wrap gap-2 p-0">
+            {missing.map((a) => (
+              <li key={a.id} data-missing={a.kind} className="flex items-center gap-2 rounded-full border border-border py-1 pl-3 pr-1">
+                <span className="font-medium text-foreground">{a.kind_name}</span>
+                {a.install_line ? (
+                  <Button type="button" variant="ghost" id={`su-install-${a.kind}`} className="h-7 rounded-full px-2.5 text-xs" title={a.install_line}
+                    onClick={() => void runFor(a, "install")}><Download className="size-3.5" />Install</Button>
+                ) : a.install_docs ? (
+                  <a href={a.install_docs} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-primary hover:bg-muted">
+                    <ExternalLink className="size-3.5" />How to install</a>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       <p className="text-xs text-muted-foreground">A task can still choose any account that is offered for new tasks. You can add more, and change this, on Accounts at any time.</p>
 
@@ -130,6 +159,7 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
         <AccountDialog account={null} programs={programs.data?.agents ?? []} current={current}
           onClose={() => { setAdding(false); onSaved?.(); }} />
       )}
+      {run && <ProgramRun run={run.run} name={run.name} onClose={() => { setRun(null); again(); }} />}
     </div>
   );
 }
