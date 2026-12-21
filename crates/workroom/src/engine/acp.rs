@@ -539,7 +539,17 @@ impl Engine {
                         json!({"cwd": end.acp.cwd, "mcpServers": end.acp.mcp}),
                     )
                 };
-                self.emit(task_id, sid, "note", json!({"text": format!("Agent started: {name} {version}, over the Agent Client Protocol.")}));
+                // The version only where the program says one; the protocol is Workroom's business, not the person's.
+                let said = match version {
+                    "" | "0.0.0" => name.to_string(),
+                    v => format!("{name} {v}"),
+                };
+                self.emit(
+                    task_id,
+                    sid,
+                    "note",
+                    json!({"text": format!("Agent started: {said}.")}),
+                );
                 if let Err(e) = self.send(live, ctx, &next) {
                     fail(end, e);
                 }

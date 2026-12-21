@@ -50,8 +50,8 @@ def acp_flow(base, others):
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         check((wt / "hello.txt").read_text() == "hi\n" and git(wt, "status", "--porcelain") == "" and "wrote hello.txt" in said
               and "not allowed to run it" in said, "the allowed edit came back and was committed; the refused command did not run", str(said))
-        check("turn 1 of this conversation" in said and any("Stand-in ACP agent 0.1" in n and "Agent Client Protocol" in n for n in notes),
-              "the agent's words are shown whole, and the page says which agent started", str(notes)[:400])
+        check("turn 1 of this conversation" in said and any(n.startswith("Agent started: Stand-in ACP agent 0.1") and "Protocol" not in n for n in notes),
+              "the agent's words are shown whole, and the page says which agent started, in plain words", str(notes)[:400])
         check(any(e["kind"] == "think" and "pondering" in e["data"]["text"] for e in v["events"])
               and any("The agent's plan:" in n for n in notes), "its thoughts and plan are shown")
         sid = v["sessions"][0]["id"]
