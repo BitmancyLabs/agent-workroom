@@ -53,6 +53,10 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_LITERAL_PATHSPECS", "1")
+        // No lock that a command takes only to tidy up (`git status` writing the index it refreshed): a read of a
+        // work copy while its turn's commit runs would hold the commit's lock, and the commit would fail. What a
+        // command needs to do it still takes its locks.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env("LC_ALL", "C.UTF-8")
         .stdin(std::process::Stdio::null());
     c
