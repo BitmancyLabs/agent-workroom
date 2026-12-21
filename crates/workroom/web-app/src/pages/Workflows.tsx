@@ -233,7 +233,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     try {
       if (example) {
         // The agents it adds run as the login chosen here: until the accounts are read there is none to choose, and
-        // they would be written as Claude Code's own login. Made only once the accounts are known.
+        // they would be written as the default login. Made only once the accounts are known.
         let account = chosen;
         if (newAgents.length && !accountsQ.data) {
           const r = await accountsQ.refetch();
@@ -306,7 +306,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
               </p>
             )
             : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
-            : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
+            : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents run as your default login until you change them.</p>}
           {chosen && !signedIn(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}
         </div>
       )}
