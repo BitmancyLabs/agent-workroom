@@ -300,6 +300,31 @@ def run_prompt(msg):
                     break
                 handle(got)
             last = f"{title}: " + ("confirmed" if outcome.get("optionId") == "yes" else "declined"); say(sid, last)
+        elif verb == "pigiveup":
+            # A Pi extension's confirm held inside the command it is about, given up after a few seconds as Pi gives
+            # up after a minute: the command ends refused, and the question is never answered.
+            import select
+            title, _, message = (p.strip() for p in rest.partition("|"))
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": "bash", "kind": "execute", "status": "pending",
+                         "rawInput": {"command": message}})
+            next_id += 1
+            rid = next_id
+            out({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+                 "params": {"sessionId": sid, "toolCall": {"toolCallId": f"pi-ui-{rid}", "title": title, "kind": "other", "status": "pending",
+                                                           "rawInput": {"method": "confirm", "title": title, "message": message}},
+                            "options": [{"optionId": "yes", "name": "Yes", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+            answered = False
+            while not answered and select.select([sys.stdin], [], [], 3)[0]:
+                got = read()
+                if got is None:
+                    sys.exit(0)
+                if got.get("id") == rid and "method" not in got:
+                    answered = True
+                else:
+                    handle(got)
+            done(sid, tid, "permission-gate: user declined", True)
+            last = f"{title}: " + ("answered" if answered else "gave up"); say(sid, last)
         elif verb == "agyedit":
             tid, ok, path = agy_edit(sid, rest)
             if ok:
