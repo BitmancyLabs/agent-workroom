@@ -54,9 +54,8 @@ pub(super) fn in_ci(project: &Value) -> bool {
     project["check_ci"].as_str() == Some("github")
 }
 
-/// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`,
-/// `git@github.com:o/r.git`, `ssh://git@github.com/o/r`); None for any other host, or a name gh could take for
-/// something else.
+/// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`, or an ssh one, scp-like
+/// or `ssh://`); None for any other host, or a name gh could take for something else.
 pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
     let path = if let Some(i) = url.find("://") {
         let rest = &url[i + 3..];
