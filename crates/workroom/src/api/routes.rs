@@ -197,6 +197,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
         ("POST", ["api", "orgs", org, "remove"]) => engine.remove_org(org),
+        ("POST", ["api", "orgs", org, "initiative"]) => engine.set_initiative(org, &body),
         ("GET", ["api", "orgs", org, "agents"]) => engine.named_agents(org),
         ("POST", ["api", "orgs", org, "agents"]) => engine.add_named_agent(org, &body),
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),

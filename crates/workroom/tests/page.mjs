@@ -426,10 +426,19 @@ try {
   await b.click("#su-next"); await b.wait("#su-accounts li[data-account=claude]", 20000);
   ok(await b.evaluate("!!document.querySelector('#su-accounts li[data-account=claude][data-new-work=yes]')"), "setup lists the accounts, and says which one new work runs as", await b.text("#su-accounts"));
   await b.click("#su-next"); await b.wait("#su-rules [data-key='rules.other_tools'] button", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
+  ok(await b.evaluate("document.querySelectorAll('#su-rules .su-rule[data-key]').length") === 4 && /Running a command/.test(await b.text("#su-rules")), "setup asks for the person's rules, in words", await b.text("#su-rules"));
   await pick("#su-rules [data-key='rules.other_tools']", "Deny");
   await b.until("/other_tools = \"deny\"/.test(document.querySelector('#su-file').textContent)", "the rule to be saved");
   ok(/other_tools = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule chosen in setup is saved to the settings file");
+  // How much agents decide on their own: not set at first (Workroom has no answer of its own), chosen in words, kept
+  // as a paragraph of the built-in organization's notes beside the settings file.
+  await b.wait("#su-initiative", 5000);
+  ok(/Not set/.test(await b.text("#su-initiative")), "setup asks how much agents decide on their own, and nothing is chosen for you", await b.text("#su-initiative"));
+  await pick("#su-initiative", "Check with me first");
+  await b.wait("#su-initiative-said", 5000);
+  const orgNotes = fs.existsSync(`${base}/org.md`) ? fs.readFileSync(`${base}/org.md`, "utf8") : "";
+  ok(/How much agents decide on their own: do what the task asks, and check with me/.test(orgNotes),
+    "the answer is written in plain words into the organization's notes, where the person can change it", orgNotes);
   await b.click("#su-next"); await b.wait("#su-egress", 5000);
   await b.type("#su-egress", "example.org"); await b.click("#su-egress-add"); await b.wait("#su-network [data-item='example.org:443']", 5000);
   ok(/agent\.egress = "example\.org:443"/.test(await b.text("#su-file")) && /wins over the file/.test(await b.text("#su-network")) && !/\bnull\b/.test(await b.text("#su-network")), "the network step adds a place to the list, and says what wins over the file", await b.text("#su-network"));
