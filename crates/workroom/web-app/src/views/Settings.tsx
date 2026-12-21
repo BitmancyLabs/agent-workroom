@@ -465,7 +465,7 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         {project ? <ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /> : null}
-        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}`} p={project} /> : null}
+        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}`} p={project} /> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
@@ -500,9 +500,11 @@ function ProjectCheck({ p }: { p: any }) {
   const savedNeeds = String(p.check_needs ?? "").split(",").filter(Boolean);
   const [nested, setNested] = useState(savedNeeds.includes("nested"));
   const [browsers, setBrowsers] = useState(savedNeeds.includes("browsers"));
+  const savedCi = p.check_ci === "github";
+  const [inCi, setInCi] = useState(savedCi);
   const [why, setWhy] = useState("");
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers");
+    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi;
   const save = async () => {
     setWhy("");
     try {
@@ -510,7 +512,8 @@ function ProjectCheck({ p }: { p: any }) {
       const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
       await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn",
         ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
-        ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}) });
+        ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}),
+        ...(inCi !== savedCi ? { in_ci: inCi } : {}) });
       toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.");
       await loadState().catch(() => {});
@@ -542,6 +545,10 @@ function ProjectCheck({ p }: { p: any }) {
       <div className="setting" data-key="check.nested">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-nested">It starts sandboxes of its own</label><div className="setting-help">For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox, which lets the code it runs reach more of this machine's kernel; it still has no network and no sign-in. Turn it on only for a project whose tests need it.</div></div>
         <div className="setting-control"><Switch id="ps-check-nested" checked={nested} onCheckedChange={(on) => { setNested(on); setWhy(""); }} aria-label="The check starts sandboxes of its own" /></div>
+      </div>
+      <div className="setting" data-key="check.ci">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-ci">Run it in the project's CI on GitHub</label><div className="setting-help">Instead of on this machine: Workroom pushes the files of each commit to check, as you, to the branch workroom-check/TASK of the project's remote, and reads how its GitHub checks ended (with gh). The branch is as public as the repository. The project's CI must run on pushes to workroom-check/* branches. The agent's own runs of single tests (run_check) stay on this machine.</div></div>
+        <div className="setting-control"><Switch id="ps-check-ci" checked={inCi} onCheckedChange={(on) => { setInCi(on); setWhy(""); }} aria-label="Run the check in the project's CI on GitHub" /></div>
       </div>
       <div className="setting" data-key="check.browsers">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-browsers">It uses a browser</label><div className="setting-help">Shows the check this machine's Playwright browsers, read-only (PLAYWRIGHT_BROWSERS_PATH), and its fonts, for page tests.</div></div>

@@ -129,6 +129,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    check use, for 9 minutes at most; what it builds there is not kept. The conversation and the record (`check.tried`)
    say each run. What a failed check sends the agent is short: the tests named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
+   A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
+   it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
+   hooks, to `workroom-check/tN` on the project's remote (written over each time), waits for that commit's checks
+   (`gh api`, 45 minutes at most), and reads a failed GitHub Actions job's log for what failed. The branch is as public
+   as the repository. The result is the check's, kept, shown and sent back as a local one is. Your CI must run on
+   pushes to `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
    `--disable-userns` is left out of the check's sandbox only, which has no relay to the network; the agent's sandbox
    never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run
