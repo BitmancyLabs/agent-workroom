@@ -255,7 +255,7 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "task_model"),
         ("projects", "task_effort"),
         // the project's coordinator (`engine/leads.rs`): the named agent it runs as (empty: the project's default
-        // agent), whether it starts tasks itself (`make`, the default when empty) or only proposes them (`propose`),
+        // agent), whether it starts tasks itself (`make`) or only proposes them (`propose`, the default when empty),
         // and what the project looked like when it last looked, as a digest (empty: never)
         ("projects", "lead_agent"),
         ("projects", "lead_may"),

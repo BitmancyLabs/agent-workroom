@@ -58,6 +58,11 @@ def leads(base, others):
           "turned on, its conversation is made as a quick chat of the project and asked where the project stands",
           json.dumps([on, first, rec])[:800])
 
+    # Turned on with nothing more said, it only proposes: starting tasks itself is the person's choice to make.
+    check(project()["lead_may"] == "propose" and rec[-1]["detail"]["may"] == "propose",
+          "a coordinator turned on without a choice only proposes tasks", json.dumps([project()["lead_may"], rec[-1]])[:600])
+    h.ok("POST", f"/api/projects/{pa}/coordinator", {"may": "make"})
+
     # It is told what it is, and reads the project in short: its own tools, not the conversations.
     told = " ".join(turn(lead, "argv"))
     status = wr(lead, "project_status")
