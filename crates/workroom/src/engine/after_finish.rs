@@ -343,7 +343,7 @@ impl Engine {
             ),
             Some(n) => (
                 "failed",
-                format!("This project's own step after Finish stopped with an error (it ended with {n}) after {took}: `{command}`."),
+                format!("Finish merged the work here, but the project's step after Finish, `{command}`, failed after {took} (exit code {n})."),
                 true,
             ),
             None => (
@@ -361,12 +361,12 @@ impl Engine {
         }
         if result != "done" {
             if let Some(last) = last_words(&said) {
-                summary.push_str(&format!(" Its last words: {last}."));
+                summary.push_str(&format!(" It said last: {last}."));
             }
             summary.push_str(if pulls.is_empty() {
-                " Read what it printed (below) to see what went wrong; once it is fixed, press Run it again. The step is set in the project's settings, under After Finish."
+                " What it printed is below. Once what made it fail is fixed, press Run it again."
             } else {
-                " Open the pull request to see which check failed; once it is fixed, press Run it again. The step is set in the project's settings, under After Finish."
+                " The pull request says which of its checks failed. Once that is fixed, press Run it again."
             });
         }
         self.note(

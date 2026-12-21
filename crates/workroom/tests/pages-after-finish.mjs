@@ -62,10 +62,12 @@ try {
   await b.wait(`#t-key[data-id="${id2}"]`, 20000);
   await b.wait("#stream .after-again .after-finish-again", 20000);
   const failedSaid = await b.text("#stream .after-again");
-  ok(/stopped with an error \(it ended with 1\)/.test(failedSaid) && /Its last words: push refused/.test(failedSaid) && /Open the pull request/.test(failedSaid)
+  ok(/^Finish merged the work here, but the project's step after Finish, .*, failed after \d+ s \(exit code 1\)/.test(failedSaid) && /It said last: push refused/.test(failedSaid)
+    && /The pull request says which of its checks failed/.test(failedSaid)
+    && /The agent does not know about this/.test(failedSaid) && await b.evaluate("!!document.querySelector('#stream .after-again .after-send')")
     && await b.evaluate("document.querySelector('#stream .after-again a.after-pull')?.href") === "https://github.com/acme/app/pull/7"
     && /Where it is set/.test(failedSaid) && await b.evaluate("!!document.querySelector('#stream .after-again details.after-output')"),
-    "a step that failed says so in plain words, links the pull request it opened, says where it is set, folds what it printed, and offers to run it again", failedSaid);
+    "a step that failed says so in plain words, that the agent does not have it, links the pull request it opened, says where it is set, folds what it printed, and offers to send it to the agent or run it again", failedSaid);
   await b.click("#stream .after-again .after-settings");
   await b.wait("#project-settings:not([hidden]) #ps-after", 10000);
   ok(true, "Where it is set opens the project's settings at After Finish");
@@ -78,6 +80,23 @@ try {
   ok(fs.readFileSync(`${w.repo}/again.txt`, "utf8").trim() === merged2 && /after Finish again, on the merge/.test(await b.text("#stream"))
     && !(await b.evaluate("!!document.querySelector('#stream .after-finish-again')")),
     "Run it again runs the fixed command on the same merge, says so, and is offered no more", await b.text("#stream"));
+
+  // Send it to the agent: what the step said goes to the agent as the person's message, which opens the task again.
+  await post(`/api/projects/${pid}/after-finish`, { command: "echo the tests failed: test_ship >&2; exit 2" });
+  const id3 = (await post("/api/tasks", { project_id: pid, title: "Ship a third", prompt: "writenow third.txt yes" })).id;
+  await post(`/api/tasks/${id3}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${id3}`)).task.state === "idle", "the third task's turn to end");
+  await post(`/api/tasks/${id3}/merge`, { head: (await get(`/api/tasks/${id3}/diff`)).head });
+  await b.goto(`${w.url}#task-${id3}`);
+  await b.wait(`#t-key[data-id="${id3}"]`, 20000);
+  await b.wait("#stream .after-again .after-send", 20000);
+  await b.click("#stream .after-again .after-send");
+  await waitFor(async () => (await get(`/api/tasks/${id3}`)).events.some((e) => e.kind === "prompt" && e.data.by === "person"), "the failure sent to the agent", 20000);
+  const sentText = (await get(`/api/tasks/${id3}`)).events.filter((e) => e.kind === "prompt" && e.data.by === "person").at(-1).data.text;
+  await b.until("/The agent has it: you sent it to fix/.test(document.querySelector('#stream .after-again')?.textContent ?? '')", "the block to say the agent has it", 10000);
+  ok(/^The project's step after Finish failed\. Finish merged the work here/.test(sentText) && /the tests failed: test_ship/.test(sentText)
+    && !(await b.evaluate("!!document.querySelector('#stream .after-again .after-send')")),
+    "Send it to the agent sends what the step said, as the person's message, and the block then says the agent has it", sentText.slice(0, 400));
 
   // Emptied, nothing runs and the confirm says nothing of it.
   await b.goto(`${w.url}#tasks`);

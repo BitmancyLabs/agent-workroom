@@ -159,6 +159,25 @@ try {
       assert.equal(convo.stepWords(name, {}, kind).doing, "running tests in the check's sandbox", name);
     }
   });
+  check("a failed check in CI soon after a failed step after Finish is said in that step's block, with who has it", () => {
+    const where = { task: 7, project: 1 };
+    const ev = (id, kind, ts, data) => ({ id, kind, ts, data });
+    const events = [
+      ev(1, "note", 100, { after_finish: "failed", summary: "Finish merged the work here, but the project's step after Finish failed.", output: "x", pulls: [], project: 1 }),
+      ev(2, "check", 160, { state: "running", by: "workroom" }),
+      ev(3, "check", 400, { state: "failed", by: "workroom", why: "in the project's CI, 1 of 2 checks did not pass (lint)", failing: ["test_a"], command: "make ci", head: "abc1234", duration_ms: 1000 }),
+      ev(4, "note", 401, { check_held: "busy", send: true, text: "Not sent to the agent: it was working on your message when the check ended." }),
+    ];
+    const blocks = convo.buildConversation(events, {}, undefined, where);
+    const after = blocks.find((b) => b.t === "afterEnd");
+    assert.equal(blocks.filter((b) => b.t === "check").length, 0, JSON.stringify(blocks.map((b) => b.t)));
+    assert.ok(!blocks.some((b) => b.t === "event" && /running the project's check/.test(b.text)), "the running line is gone");
+    assert.deepEqual(after.check.failing, ["test_a"]);
+    assert.match(after.check.who, /^Not sent to the agent: it was working/);
+    assert.equal(after.check.sent, false);
+    const later = convo.buildConversation([...events, ev(5, "check", 9000, { state: "failed", by: "workroom", why: "in the project's CI, 1 of 2 checks did not pass (lint)", failing: [], command: "make ci", head: "def5678" })], {}, undefined, where);
+    assert.equal(later.filter((b) => b.t === "check").length, 1, "a check long after stands alone");
+  });
   check("a tool call still running has its own start; once its result came it has none", () => {
     const tool = { kind: "tool", ts: 100, data: { name: "MCP Tool run_check", kind: "acp:other" } };
     assert.equal(convo.nowDoing([{ kind: "prompt", ts: 10, data: {} }, tool]).since, 100);
