@@ -1,5 +1,5 @@
-// One task: its head, the next steps, the Conversation / Review & finish / Record tabs, and the details beside them
-// (behind Info on a phone). It reads the task from /api/tasks/:id and follows it on the live connection.
+// One task: its head and its conversation, and the panel beside them (over them on a narrow window or a phone) with
+// the Overview / Changes / Record / Messages tabs. It reads the task from /api/tasks/:id and follows it on the live connection.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -27,7 +27,6 @@ import { FlowBar } from "./FlowBar";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
-import { Icon } from "../lib/icons";
 import { carry, progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
@@ -153,10 +152,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [info, setInfo] = useState(false);
   const narrow = useNarrow(frame);
   const detailsShown = narrow ? info : docked;
-  // Where the panel sits beside the conversation, it holds the task's other views as tabs, as Claude Code's panes do:
-  // the conversation stays in view while the changes, the record or the messages are read beside it. Where it does not
-  // (hidden, a narrow page, a phone), the tabs sit above the conversation as before and take its place.
-  const split = !narrow && docked;
+  // The panel holds the task's other views as tabs, as Claude Code's panes do, beside the conversation or over it on a
+  // narrow page or a phone: the conversation stays where it is while the changes, the record or the messages are read
+  // in the panel. Every size has the same parts in the same places; only where the panel sits changes.
   const toggleDetails = useCallback(() => {
     logAction("task.details", { open: !detailsShown, over: narrow });
     if (narrow) setInfo((x) => !x); else setDocked((x) => !x);
@@ -175,9 +173,13 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const box = useMessages(id, !!task && !v?.chat).data;
   const heldN = box?.held ?? 0;
 
-  // The frame around the task (#task) says which tab shows and whether the details are open over it (a phone).
-  useEffect(() => { frame.classList.toggle("reviewing", tab === "changes" && !split); }, [frame, tab, split]);
-  useEffect(() => { frame.classList.toggle("side-wide", split && tab !== "session"); }, [frame, tab, split]);
+  // The frame around the task (#task) says whether the panel is widened for a tab and whether it is open over the page.
+  useEffect(() => { frame.classList.toggle("side-wide", tab !== "session"); }, [frame, tab]);
+  // Asked for a tab other than Overview (Review changes, a slash command, a link), a hidden panel opens on it.
+  useEffect(() => {
+    if (tab === "session") return;
+    if (narrow) setInfo(true); else setDocked(true);
+  }, [tab]);
   useEffect(() => { frame.classList.toggle("info-open", info && narrow); }, [frame, info, narrow]);
   useEffect(() => { frame.classList.toggle("details-shut", !docked); }, [frame, docked]);
   // Opened over a narrow page, the details close when the page grows wide enough for them to sit beside it.
@@ -185,7 +187,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (e.target === frame) setInfo(false); };
     frame.addEventListener("click", close);
-    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "side-wide", "info-open", "details-shut"); };
+    return () => { frame.removeEventListener("click", close); frame.classList.remove("side-wide", "info-open", "details-shut"); };
   }, [frame]);
   // Ctrl Alt B (Cmd Option B) shows or hides them; Escape closes them where they are open over the conversation, unless
   // a menu or a dialog is open and takes its own Escape.
@@ -302,9 +304,6 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   const button = (key: keyof typeof show, cls: string, label: string, title?: string) =>
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
-  const phoneButtons = (["start", "retry", "stop", "merge", "carry"] as const).filter((k) => show[k]);
-  const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
-  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: cut ? "" : "primary", carry: "" };
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat };
@@ -374,10 +373,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   const tabBar = (
         <div className="tabs" id="tabs">
-          <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">{split ? "Overview" : "Conversation"}</span><span className="l-phone">Chat</span></button>
-          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">{chat ? "Files" : split ? "Changes" : <>Review &amp; finish</>}</span><span className="l-phone">{chat ? "Files" : "Review"}</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
+          <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}>Overview</button>
+          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}>{chat ? "Files" : "Changes"} <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
           <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
-          {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
+          {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}>Messages <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
         </div>
   );
   const panes = (<>
@@ -396,29 +395,23 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
-          <Button id="t-panel" variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground max-[640px]:hidden" aria-controls="details" aria-expanded={detailsShown}
+          <Button id="t-panel" variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground" aria-controls="details" aria-expanded={detailsShown}
             aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
             onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
             {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
           </Button>
-          <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}>{note}</div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${check.why}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
-        <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
-          {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
-        </div>
-        {split ? null : tabBar}
-        <SessionPane hidden={!split && tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
+        <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} now={now} />
-        {split ? null : panes}
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
-        tabs={split ? tabBar : undefined} pane={split && tab !== "session" ? panes : undefined}
+        tabs={tabBar} pane={tab !== "session" ? panes : undefined}
         onReview={() => { setInfo(false); setTab("changes"); }}
         primary={<>
           {button("start", "primary", "Start the agent")}
@@ -440,7 +433,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 }
 
 
-// The Conversation tab: the conversation, what the agent does now, what it waits on, and the reply box.
+// The conversation, always in the main column: what the agent does now, what it waits on, and the reply box.
 // Why an item on a workflow of the person's own has not started, as its workflow says: only a step that starts its agent
 // when an item comes in (`starts`, a start_agent under on: enter) starts anything.
 type FlowStepSeen = { id: string; name?: string; agent?: string | null; starts?: boolean; manual?: boolean; final?: boolean };

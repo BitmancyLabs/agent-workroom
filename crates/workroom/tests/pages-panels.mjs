@@ -85,9 +85,9 @@ try {
     "Changes opens in the panel, made wider, and the conversation stays beside it", JSON.stringify({ details, conv, narrowPanel }));
   ok(!(await box("#d-now")).shown && (await box("#t-panel")).shown, "the cards give the panel to the changes, and the panel's button stays");
   await press("KeyB", "b", { ctrl: true, alt: true });
-  await b.until("!!document.querySelector('.task-main > #tabs')", "the tabs to move above the conversation");
-  ok(!(await box("#pane-session")).shown && (await box("#pane-changes")).shown && !(await box(".details")).shown,
-    "with the panel hidden, the tabs sit above the conversation and Changes takes its place, as before");
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Ctrl Alt B to hide the panel");
+  ok((await box("#pane-session")).shown && !(await b.evaluate("!!document.querySelector('.task-main #tabs')")),
+    "hidden, the panel takes its tabs with it: the conversation stays, and no other tabs appear above it");
   await press("KeyB", "b", { ctrl: true, alt: true });
   await b.wait("#details #pane-changes:not([hidden])", 10000);
   ok((await box("#pane-session")).shown, "shown again, the panel has Changes and the conversation is back beside it");
@@ -112,7 +112,14 @@ try {
   ok(details.right === narrowFrame.right && details.top === narrowFrame.top && details.left > narrowFrame.left && details.width <= 320,
     "open, the details are a panel at the frame's right, over the conversation", JSON.stringify({ details, narrowFrame }));
   ok(await b.evaluate("getComputedStyle(document.querySelector('.details')).position") === "absolute", "the panel is laid over the conversation, not in a row after it");
+  ok(await b.evaluate("!!document.querySelector('#details > #tabs') && !document.querySelector('.task-main #tabs')"),
+    "over a narrow page the panel has the same tabs as beside a wide one, and the conversation has none above it");
   await w.shot("panels-narrow-open.png");
+  await b.click("[data-tab=changes]");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  details = await box(".details");
+  ok(details.width > 320 && details.right === narrowFrame.right, "Changes widens the panel over a narrow page too", JSON.stringify({ details, narrowFrame }));
+  await b.click("[data-tab=session]");
   await press("Escape", "Escape");
   await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Escape to close the details");
   ok(true, "Escape closes the details opened over the conversation");
@@ -164,14 +171,16 @@ try {
   ok((await box("#pane-session")).shown, "Review changes opens Changes in the panel, beside the conversation");
   await b.click("[data-tab=session]");
 
-  // ------------------------------------------------------------------------------------- a phone keeps Info
+  // ------------------------------------------------------------- a phone: the same panel, from the same button
   await b.viewport(390, 844, true);
-  await b.until("getComputedStyle(document.querySelector('#t-info')).display !== 'none'", "the phone's Info button");
-  const phoneButtons = { panel: await box("#t-panel"), side: await box("#side-toggle") };
-  ok(!phoneButtons.panel.shown && !phoneButtons.side.shown, "a phone has its Info button and its menu button instead of the two panel buttons", JSON.stringify(phoneButtons));
-  await b.click("#t-info");
-  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "Info to open the details");
-  ok(await b.evaluate("getComputedStyle(document.querySelector('.details')).position") === "fixed", "on a phone the details open as a sheet from Info, as before");
+  await b.until("!!document.querySelector('#t-panel') && document.querySelector('#t-panel').getBoundingClientRect().width > 0", "the panel button on a phone");
+  ok((await box("#t-panel")).shown && !(await b.evaluate("!!document.querySelector('#t-info')")), "a phone has the same panel button as a computer, and no Info button of its own");
+  ok(!(await b.evaluate("!!document.querySelector('.task-main #tabs')")), "a phone has no tabs above the conversation either");
+  await b.click("#t-panel");
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "the button to open the panel");
+  details = await box(".details");
+  ok(details.right >= 389 && details.top <= 1 && details.height > 700 && /^Overview/.test(await b.text("#details #tabs")),
+    "on a phone the panel opens from the right over the conversation, with the same tabs", JSON.stringify(details));
   await b.click("#details-close");
 } catch (e) { await w.done(e); }
 await w.done();

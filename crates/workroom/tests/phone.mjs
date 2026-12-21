@@ -125,20 +125,18 @@ try {
         ok(await hidden("#task-dialog"), `${at}: the new task dialog closes`);
       }
 
-      // The task: its tabs, Info, and the reply box's menus.
+      // The task: its panel (the same as on a computer, from the same button), its tabs, and the reply box's menus.
       await page.evaluate((id) => { location.hash = `task-${id}`; }, task.id);
       await page.waitForSelector("#task:not([hidden]) #composer [contenteditable]", { timeout: 20000 });
-      for (const [tab, pane] of [["changes", "changes"], ["record", "record"], ["session", "session"]]) {
+      await tap("#t-panel");
+      ok(await page.evaluate(() => document.querySelector("#task").classList.contains("info-open")), `${at}: tapping the panel button opens the task's panel`);
+      for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#d-now"]]) {
         await tap(`#tabs [data-tab=${tab}]`);
-        ok(await page.evaluate((p) => !document.querySelector(`#pane-${p}`).hidden && document.querySelector(`#tabs [data-tab=${p}]`).classList.contains("on"), pane), `${at}: tapping the task's ${tab} tab opens it`);
+        ok(await page.evaluate(([t, p]) => !!document.querySelector(p) && !document.querySelector(p).hidden && document.querySelector(`#tabs [data-tab=${t}]`).classList.contains("on"), [tab, pane]), `${at}: tapping the task's ${tab} tab opens it`);
         await sideways(`the task's ${tab} tab`);
       }
-      if (await shown("#t-info")) {
-        await tap("#t-info");
-        ok(await page.evaluate(() => document.querySelector("#task").classList.contains("info-open")), `${at}: tapping Info opens the task's details`);
-        await tap("#details-close");
-        ok(await page.evaluate(() => !document.querySelector("#task").classList.contains("info-open")), `${at}: the details close`);
-      }
+      await tap("#details-close");
+      ok(await page.evaluate(() => !document.querySelector("#task").classList.contains("info-open")), `${at}: the panel closes`);
       for (const menu of ["#cm-mode", "#cm-model", "#cm-effort", "#cm-plus"]) {
         if (!(await shown(menu))) continue;
         await tap(menu);
