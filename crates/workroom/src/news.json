@@ -1,5 +1,21 @@
 [
   {
+    "id": "2026-12-21-push-in-your-name",
+    "date": "2026-12-21",
+    "title": "Pushes go out in your name",
+    "body": "Push branch and Open draft PR now send the agent's work under your own git name and email, with the agent named in each commit's message. A push check that only allows your own addresses no longer stops them.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-plain-reasons",
+    "date": "2026-12-21",
+    "title": "Problems say one plain line",
+    "body": "When something goes wrong, such as a check that could not run or a push that was stopped, Workroom now says what happened in one short line. Everything the program printed is still there, folded under Details. Long messages no longer spill over the conversation in smaller windows.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-levels-short",
     "date": "2026-12-21",
     "title": "A shorter view of where settings come from",
