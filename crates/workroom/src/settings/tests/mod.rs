@@ -2,7 +2,6 @@ use super::*;
 
 mod accounts;
 mod agents;
-mod cli;
 mod named;
 mod table;
 
@@ -273,7 +272,7 @@ fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
     )
     .unwrap();
     assert_eq!(s.project_org("/srv/letter"), "newsroom");
-    assert_eq!(s.project_org("/srv/elsewhere"), crate::orgs::DEFAULT);
+    assert_eq!(s.project_org("/srv/elsewhere"), crate::names::DEFAULT_ORG);
     // The organization changes nothing an agent runs with: a project with only that has no settings of its own.
     assert_eq!(s.project_dirs(), vec!["/srv/game".to_string()]);
     assert!(s.project_values("/srv/letter").is_empty());
@@ -302,7 +301,7 @@ fn a_project_is_in_one_organization_which_is_no_setting_of_its_own() {
     );
     s.put_project("/srv/letter", "rules.commands", Some("ask"));
     s.put_project_org("/srv/letter", None);
-    assert_eq!(s.project_org("/srv/letter"), crate::orgs::DEFAULT);
+    assert_eq!(s.project_org("/srv/letter"), crate::names::DEFAULT_ORG);
     // The workflow a project names is a second such word, beside its organization.
     assert_eq!(s.project_workflow("/srv/notes"), None);
     s.put_project_workflow("/srv/notes", Some("draft-and-check"));
@@ -446,13 +445,13 @@ fn a_project_table_with_a_setting_it_cannot_have_refuses_the_whole_file() {
 
 /// A settings file of its own that `check_all` passes wherever the tests run: an ACP agent whose program is this
 /// test binary, a data folder of its own, and one local-model account. Both stay until [`AccountCli`] is dropped.
-struct AccountCli {
+pub(crate) struct AccountCli {
     path: PathBuf,
     data: PathBuf,
 }
 
 impl AccountCli {
-    fn new() -> AccountCli {
+    pub(crate) fn new() -> AccountCli {
         static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let at = |what: &str| {
@@ -478,11 +477,11 @@ impl AccountCli {
         AccountCli { path, data }
     }
 
-    fn settings(&self) -> Settings {
+    pub(crate) fn settings(&self) -> Settings {
         Settings::load_from(Some(self.path.clone())).unwrap()
     }
 
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         std::fs::read_to_string(&self.path).unwrap()
     }
 }

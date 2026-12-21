@@ -1,6 +1,8 @@
 //! `workroom config account`: what it writes, says and refuses.
 
 use super::*;
+use crate::settings::tests::AccountCli;
+use crate::settings::MESSAGES_REACH;
 
 #[test]
 fn account_set_writes_a_key_and_unset_takes_it_out() {
@@ -104,5 +106,19 @@ fn an_unknown_key_and_a_key_are_refused() {
             .unwrap()
             .contains("workroom config account local key"));
     }
+    assert_eq!(t.text(), before);
+}
+
+#[test]
+fn set_refuses_a_word_that_is_not_one_of_the_settings_and_writes_nothing() {
+    if std::env::var_os("WORKROOM_MESSAGES_REACH").is_some() {
+        return;
+    }
+    let t = AccountCli::new();
+    let before = t.text();
+    assert_eq!(
+        change(&mut t.settings(), MESSAGES_REACH, Some("everyone")),
+        ExitCode::FAILURE
+    );
     assert_eq!(t.text(), before);
 }

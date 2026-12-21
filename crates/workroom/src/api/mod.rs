@@ -41,7 +41,6 @@ use routes::*;
 mod secure;
 use secure::*;
 
-pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
 /// The most a signed-in or local request may carry: enough for MAX_ATTACHMENTS (6) base64 images or documents plus
 /// JSON overhead. Unsigned requests stay capped at [`MAX_BODY_SIGNED_OUT`].
@@ -493,11 +492,6 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 /// again with them.
 static STARTED: OnceLock<(Vec<String>, u16)> = OnceLock::new();
 
-/// The port the page listens on, once it does (the one it was given, or the one the system chose for `--port 0`).
-pub(crate) fn listening_port() -> Option<u16> {
-    STARTED.get().map(|s| s.1)
-}
-
 /// Start this program again, in this process, with the same words and environment, so that saved settings are used.
 /// Refused when the settings would stop the next start: the page would then be gone until someone starts it in a
 /// terminal. Work under way does not stop it: a cut turn goes on and a cut check runs again after the start
@@ -576,7 +570,7 @@ fn start(words: &[String]) -> Result<(), String> {
     .collect();
     let settings_at_start = settings.resolve(&flags);
     let user_home = crate::paths::user_home();
-    let home = crate::paths::data_folder(args.home, &settings)?;
+    let home = settings::data_folder(args.home, &settings)?;
     let port = settings::port(args.port, &settings)?;
     // Another address than this machine's own asks every other browser for the page password, with no flag to go
     // without one. With none set yet, the start prints a one-time link to choose it.
@@ -628,6 +622,7 @@ fn start(words: &[String]) -> Result<(), String> {
             agents,
             flags,
             settings_at_start,
+            page_port: Some(port),
         },
     )?;
     // 0.0.0.0 takes 127.0.0.1 as well, so this machine's own browser keeps its usual address.
