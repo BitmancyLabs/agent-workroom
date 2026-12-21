@@ -151,6 +151,10 @@ class TestedTreeTest(unittest.TestCase):
         env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
         self.assertTrue(tested_tree.decide(env, api_with([]))[0])
 
+    def test_a_push_to_another_branch_runs_in_full(self):
+        env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/workroom-check/t12")
+        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+
     def test_the_pull_request_number_is_read_from_the_queue_branch(self):
         self.assertEqual(tested_tree.pull_number("refs/heads/gh-readonly-queue/main/pr-343-5258d67051e24017b12a42c76faa370e3b975be8"), 343)
         self.assertIsNone(tested_tree.pull_number("refs/heads/main"))

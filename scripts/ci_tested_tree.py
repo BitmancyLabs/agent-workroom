@@ -9,7 +9,8 @@ that differs in any file, main having moved in between included, finds nothing a
 
 An artifact counts only when it was made by a run in this repository (not from a fork) for the head commit the queue
 holds for that pull request: a run of another branch cannot vouch for this one. On a push to main, which the rules
-allow only through the queue, the tree was tested there, so the long jobs are not run again.
+allow only through the queue, the tree was tested there, so the long jobs are not run again. A push to any other
+branch (a Workroom task's workroom-check/ branch) is tested in full.
 
 usage: ci_tested_tree.py
        reads GITHUB_EVENT_NAME, GITHUB_REPOSITORY, GITHUB_SHA and GITHUB_REF (gh-readonly-queue/main/pr-N-...) and,
@@ -56,7 +57,7 @@ def decide(env, api=gh):
     """(skip, tree, why) for the run that `env` describes."""
     repo, sha, event = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"], env["GITHUB_EVENT_NAME"]
     tree = api(f"repos/{repo}/git/commits/{sha}")["tree"]["sha"]
-    if event == "push":
+    if event == "push" and env.get("GITHUB_REF") == "refs/heads/main":
         return True, tree, "main moves only through the merge queue, which tested this tree"
     if event != "merge_group":
         return False, tree, f"a {event} run tests in full"

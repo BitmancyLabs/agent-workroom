@@ -3,7 +3,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # workroom-check/*: a Workroom task's commit, pushed by Workroom for the project's check (docs/finding-bugs.md, 8).
+    # Only people and tokens with write access can push branches here; such a run gets what a pull request from a
+    # branch of this repository gets, and is tested in full (scripts/ci_tested_tree.py skips only main).
+    branches: [main, "workroom-check/**"]
   pull_request:
     types: [opened, edited, synchronize, reopened]
   # The merge queue tests each pull request together with the ones queued ahead of it, on a branch GitHub makes
@@ -17,7 +20,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
 
 jobs:
   # In the merge queue (and on main after it), whether this exact tree already passed every job below in its pull
@@ -52,7 +55,7 @@ jobs:
     name: lint, unit tests, licences
     needs: tested
     # On main it runs even when the tree was tested, since only this job on main keeps Rust's cache up to date.
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.event_name == 'push') }}
+    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.ref == 'refs/heads/main') }}
     # GitHub-hosted on purpose: a self-hosted runner would run code from any pull request on its own machine.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
