@@ -59,6 +59,7 @@
   "pages-network.mjs": 24,
   "pages-flow.mjs": 23,
   "pages-orgs.mjs": 21,
+  "pages-panels.mjs": 25,
   "pages-bell.mjs": 18,
   "pages-triggers.mjs": 18,
   "pages-project.mjs": 17,

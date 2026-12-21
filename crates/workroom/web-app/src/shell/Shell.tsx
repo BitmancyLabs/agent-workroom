@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  LogOut, Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Target, Users, Wand2,
+  LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Target, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -25,6 +25,7 @@ import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
+import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
 import { TaskView, type Tab } from "../task/TaskView";
 import { StatePill } from "../task/pills";
@@ -126,8 +127,11 @@ export function Shell() {
   // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
   // does, on a wider screen under the page's head.
   const teamRoom = route.view === "team" && !!route.path[0];
+  // The side column stays as it was left in this browser: hidden by its button in the top bar or Ctrl B, it stays
+  // hidden after a reload too.
+  const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);
   return (
-    <SidebarProvider className="min-h-0 flex-1">
+    <SidebarProvider className="min-h-0 flex-1" open={sideOpen} onOpenChange={setSideOpen}>
       <Side st={st} view={route.view} openId={openId} />
       {/* The width beside the side column is what the pages lay themselves out by (container "main"), not the window's:
           with the column open, a window of 900 px leaves a page about 640. */}
@@ -171,6 +175,7 @@ function Top({ st, projectName }: { st: any; projectName: (id: number) => string
   return (
     <header id="top" className="kit @container/top flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
       <MenuButton />
+      <SideButton />
       <Jump st={st} projectName={projectName} />
       <span className="flex-1"></span>
       <WallButton st={st} />
@@ -187,6 +192,18 @@ function MenuButton() {
   return (
     <Button variant="ghost" size="icon" className="min-[641px]:hidden" aria-label="Open the side column" onClick={() => { logAction("nav.toggle"); setOpenMobile(true); }}>
       <Menu />
+    </Button>
+  );
+}
+
+// A wider screen hides and shows the side column from the top bar, as Claude's app does; Ctrl B (Cmd B) does the same.
+function SideButton() {
+  const { open, toggleSidebar } = useSidebar();
+  const words = `${open ? "Hide" : "Show"} the side column (${SIDE_KEYS_WORDS})`;
+  return (
+    <Button id="side-toggle" variant="ghost" size="icon" className="-ml-1.5 flex-none text-muted-foreground max-[640px]:hidden" aria-label={words} title={words}
+      aria-controls="side" aria-expanded={open} onClick={() => { logAction("nav.side", { open: !open }); toggleSidebar(); }}>
+      {open ? <PanelLeftClose /> : <PanelLeftOpen />}
     </Button>
   );
 }

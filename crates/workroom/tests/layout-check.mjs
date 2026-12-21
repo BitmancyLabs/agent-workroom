@@ -29,7 +29,7 @@ const SIZES = [
 // gets no frames).
 const frames = () => b.evaluate("new Promise((done) => { let n = 0; const f = () => (++n >= 2 ? done() : requestAnimationFrame(f)); requestAnimationFrame(f); setTimeout(done, 100); })");
 // The left column opens and closes with Ctrl+B (or Cmd+B), as the shadcn sidebar does.
-const toggleSide = () => b.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', ctrlKey: true, bubbles: true }))");
+const toggleSide = () => b.evaluate("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, bubbles: true }))");
 // Every view the page has, as its router lists them, so a new place is checked from the day it is added.
 const VIEWS = JSON.parse(/const VIEWS = (\[[^\]]*\])/.exec(fs.readFileSync(path.join(import.meta.dirname, "../web-app/src/lib/route.ts"), "utf8"))[1].replace(/\s+/g, " "));
 

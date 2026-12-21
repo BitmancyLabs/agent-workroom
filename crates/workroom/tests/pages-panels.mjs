@@ -1,0 +1,133 @@
+// The two panels beside the page, hidden and shown as in Claude's app. The side column on the left hides from the
+// button at the top bar's left or Ctrl B, takes no Tab while hidden, and stays as it was left after a reload. A task's
+// details on the right hide from the button in the task's head or Ctrl Alt B, and stay as left too. Where the page is
+// too narrow for the details beside the conversation, they no longer go under it: they open over it from the right, from
+// the same button, and close from Close, Escape or a tap beside them. A phone keeps its Info sheet.
+//   node pages-panels.mjs WORKROOM [PICTURE-FOLDER]
+import { startWorkroom } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-panels");
+const { b, ok, post } = w;
+
+// A key pressed as a person presses it, with Ctrl (2) and Alt (1) held: the browser makes the events.
+const press = async (code, key, { ctrl = false, alt = false } = {}) => {
+  const modifiers = (ctrl ? 2 : 0) | (alt ? 1 : 0);
+  const keyCode = code.startsWith("Key") ? code.charCodeAt(3) : { Escape: 27 }[code] ?? 0;
+  await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, modifiers, windowsVirtualKeyCode: keyCode });
+  await b.send("Input.dispatchKeyEvent", { type: "keyUp", key, code, modifiers, windowsVirtualKeyCode: keyCode });
+  await b.settle();
+};
+// A tap with the mouse at a point of the window.
+const tap = async (x, y) => {
+  for (const type of ["mousePressed", "mouseReleased"]) await b.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+  await b.settle();
+};
+// A selector as a string literal of the code the browser runs: characters that could end a script or a line in it are
+// escaped too.
+const literal = (text) => JSON.stringify(text).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+const box = (css) => b.evaluate(`(() => { const e = document.querySelector(${literal(css)}); if (!e) return null; const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
+  return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height), shown: s.display !== "none" && r.width > 0 }; })()`);
+const sideState = () => b.evaluate("document.querySelector('[data-slot=sidebar][data-state]')?.dataset.state");
+const sideInert = () => b.evaluate("!!document.querySelector('#side')?.inert");
+
+try {
+  const t = await post("/api/tasks", { project_id: w.project.id, title: "Sort the spring photos into albums", prompt: "say done" });
+  await b.viewport(1280, 900, false);
+  await b.goto(`${w.url}#task-${t.id}`);
+  await b.wait(`#t-key[data-id="${t.id}"]`, 20000);
+
+  // ------------------------------------------------------------------------------------------ the side column
+  ok(await sideState() === "expanded" && (await box("#side-toggle"))?.shown && (await b.evaluate("document.querySelector('#side-toggle').getAttribute('aria-expanded')")) === "true",
+    "a first visit shows the side column, with a button at the top bar's left that says it hides it");
+  ok(/Hide the side column \(Ctrl B\)/.test(await b.evaluate("document.querySelector('#side-toggle').title")), "the button names its keys, Ctrl B");
+  await b.click("#side-toggle");
+  await b.until("document.querySelector('[data-slot=sidebar]').dataset.state === 'collapsed'", "the side column to hide");
+  await b.until("document.querySelector('#side').getBoundingClientRect().right <= 0", "the side column to slide off");
+  const wideMain = await box("[data-slot=sidebar-inset]");
+  ok(wideMain.left === 0 && wideMain.width === 1280, "hidden, the side column gives the page the whole window's width", JSON.stringify(wideMain));
+  ok(await sideInert(), "a hidden side column takes no Tab: its links are not reached from the keyboard");
+  await b.reload();
+  await b.wait(`#t-key[data-id="${t.id}"]`, 20000);
+  ok(await sideState() === "collapsed", "after a reload the side column is still hidden, as it was left");
+  await press("KeyB", "b", { ctrl: true });
+  await b.until("document.querySelector('[data-slot=sidebar]').dataset.state === 'expanded'", "Ctrl B to show the side column");
+  ok(!(await sideInert()) && /Hide/.test(await b.evaluate("document.querySelector('#side-toggle').title")), "Ctrl B shows it again, and the button says it hides it");
+
+  // -------------------------------------------------------------------- the details beside a wide conversation
+  await b.wait(".details", 10000);
+  let details = await box(".details"), conv = await box(".task-main");
+  ok(details.shown && details.left >= conv.right - 1, "on a wide page the task's details sit beside the conversation, on its right", JSON.stringify({ details, conv }));
+  ok(/Hide the details \(Ctrl Alt B\)/.test(await b.evaluate("document.querySelector('#t-panel').title")), "the task's head has a button that hides the details and names its keys");
+  await b.click("#t-panel");
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "the details to hide");
+  const frame = await box("#task");
+  conv = await box(".task-main");
+  ok(conv.width === frame.width, "hidden, the details leave the whole width to the conversation", JSON.stringify({ conv, frame }));
+  await b.reload();
+  await b.wait(`#t-key[data-id="${t.id}"]`, 20000);
+  ok(!(await box(".details")).shown, "after a reload the details are still hidden, as they were left");
+  await press("KeyB", "b", { ctrl: true, alt: true });
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "Ctrl Alt B to show the details");
+  ok(await sideState() === "expanded", "Ctrl Alt B shows the details and leaves the side column as it was");
+  await w.shot("panels-wide.png");
+  await b.click("[data-tab=changes]");
+  ok(!(await box("#t-panel")).shown, "Review & finish, which has no details beside it, has no details button");
+  await b.click("[data-tab=session]");
+  ok((await box("#t-panel")).shown, "back on the conversation the button is there again");
+
+  // ------------------------------------------------- a narrow page: the details open over the conversation
+  // 900 px with the side column open leaves the page 644 px: too little for the conversation and the details side by side.
+  await b.viewport(900, 1000, false);
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "the details to leave the conversation's side");
+  conv = await box(".task-main");
+  const narrowFrame = await box("#task");
+  ok(conv.width === narrowFrame.width && conv.bottom >= narrowFrame.bottom - 1,
+    "on a narrow page the conversation keeps the whole frame: the details do not push it up or go under it", JSON.stringify({ conv, narrowFrame }));
+  ok(await b.evaluate("document.querySelector('#main').scrollHeight <= document.querySelector('#main').clientHeight + 1"),
+    "the page around the conversation does not scroll: the conversation scrolls on its own, with the reply box under it");
+  ok((await box("#t-panel")).shown && /Show the details/.test(await b.evaluate("document.querySelector('#t-panel').title")), "the same button offers to show the details");
+  await b.click("#t-panel");
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "the details to open over the conversation");
+  details = await box(".details");
+  ok(details.right === narrowFrame.right && details.top === narrowFrame.top && details.left > narrowFrame.left && details.width <= 320,
+    "open, the details are a panel at the frame's right, over the conversation", JSON.stringify({ details, narrowFrame }));
+  ok(await b.evaluate("getComputedStyle(document.querySelector('.details')).position") === "absolute", "the panel is laid over the conversation, not in a row after it");
+  await w.shot("panels-narrow-open.png");
+  await press("Escape", "Escape");
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Escape to close the details");
+  ok(true, "Escape closes the details opened over the conversation");
+  await b.click("#t-panel");
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "the details to open again");
+  await tap(narrowFrame.left + 20, narrowFrame.top + 200);
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "a tap beside the details to close them");
+  ok(true, "a tap on the conversation beside the details closes them");
+  await b.click("#t-panel");
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "the details to open again");
+  ok((await box("#details-close")).shown, "the details opened over the conversation have a Close button");
+  await b.click("#details-close");
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Close to close the details");
+  ok(true, "Close closes them");
+  // Opening them over a narrow page does not change what a wide one shows.
+  await b.viewport(1280, 900, false);
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none' && getComputedStyle(document.querySelector('.details')).position !== 'absolute'", "the details to sit beside the conversation again");
+  ok(true, "back on a wide page the details sit beside the conversation again, as they were left there");
+  // With the side column hidden, 900 px is wide enough for both.
+  await b.click("#side-toggle");
+  await b.viewport(900, 1000, false);
+  await b.until("document.querySelector('[data-slot=sidebar]').dataset.state === 'collapsed'", "the side column to hide");
+  details = await box(".details");
+  conv = await box(".task-main");
+  ok(details.shown && details.left >= conv.right - 1, "at 900 px with the side column hidden, the details sit beside the conversation", JSON.stringify({ details, conv }));
+  await b.click("#side-toggle");
+
+  // ------------------------------------------------------------------------------------- a phone keeps Info
+  await b.viewport(390, 844, true);
+  await b.until("getComputedStyle(document.querySelector('#t-info')).display !== 'none'", "the phone's Info button");
+  const phoneButtons = { panel: await box("#t-panel"), side: await box("#side-toggle") };
+  ok(!phoneButtons.panel.shown && !phoneButtons.side.shown, "a phone has its Info button and its menu button instead of the two panel buttons", JSON.stringify(phoneButtons));
+  await b.click("#t-info");
+  await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "Info to open the details");
+  ok(await b.evaluate("getComputedStyle(document.querySelector('.details')).position") === "fixed", "on a phone the details open as a sheet from Info, as before");
+  await b.click("#details-close");
+} catch (e) { await w.done(e); }
+await w.done();
