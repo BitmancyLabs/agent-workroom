@@ -1,0 +1,266 @@
+//! How many agents a model server of the person's own answers at once, and what agents and the person are told of it.
+//!
+//! A person with one model server (llama.cpp on their own machine, say) can still run several agents on it: a task's
+//! agent that hands parts of its work to helpers of its own, or two tasks at the same time. The server decides how
+//! many of their requests it answers at once (llama.cpp's `--parallel`, its slots); the rest wait their turn. With
+//! one slot nine agents take turns, and each turn reads that agent's conversation again: in a real run on Qwen 4
+//! (December 2026) a task's eight helpers spent three quarters of the server's time reading their conversations
+//! again, and none ran beside another. Nothing said so, to the agent that started them or to the person watching.
+//!
+//! - **Asked of the server**: llama.cpp's `GET /props` says how many requests it answers at once (`total_slots`) and
+//!   the room each gets (`n_ctx`, [`usage::share_of`]). Kept a while ([`KEPT`]); another kind of server says
+//!   nothing, and nothing is said.
+//! - **The agent is told** the fact, beside where it runs ([`agent_note`]): that helpers it starts, and other tasks'
+//!   agents on the same server, take turns with it. What it does with that is its own judgment and the person's
+//!   notes: Workroom does not forbid helpers.
+//! - **The person is told**, once a task, when its turn starts while other tasks' turns already use all the
+//!   server answers at once ([`busy_words`]): the task will be slower than usual, and why.
+//! - **Accounts** shows it on the server's row (`usage::server_answers`'s `at_once` and `room`).
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use agent::server::ModelServer;
+
+use super::*;
+
+/// What a server said of how many it answers at once, kept this long: a server is started again with other
+/// settings now and then, not every minute.
+const KEPT: Duration = Duration::from_secs(600);
+/// No answer is kept a minute: a server that was down is asked again soon.
+const NO_ANSWER_KEPT: Duration = Duration::from_secs(60);
+
+/// How many requests a model server answers at once, and the room in tokens it gives each, when it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) struct Serving {
+    pub at_once: u32,
+    pub room: Option<u32>,
+}
+
+static KNOWN: Mutex<BTreeMap<String, (Instant, Option<Serving>)>> = Mutex::new(BTreeMap::new());
+
+fn key(server: &ModelServer) -> String {
+    format!("{} {}", server.base_url(), server.model)
+}
+
+fn fresh(at: Instant, seen: Option<Serving>) -> bool {
+    at.elapsed() < if seen.is_some() { KEPT } else { NO_ANSWER_KEPT }
+}
+
+/// How the server serves its model, asked of it unless it was asked lately. The question takes at most a few
+/// seconds; call it outside every lock. None for a key account's provider, an HTTPS server, or a server that does
+/// not say.
+pub(in crate::engine) fn serving(server: &ModelServer) -> Option<Serving> {
+    if let Some((at, seen)) = lock(&KNOWN).get(&key(server)) {
+        if fresh(*at, *seen) {
+            return *seen;
+        }
+    }
+    let seen = usage::server_props(server)
+        .as_ref()
+        .and_then(usage::share_of)
+        .map(|(at_once, room)| Serving { at_once, room });
+    lock(&KNOWN).insert(key(server), (Instant::now(), seen));
+    seen
+}
+
+/// What an agent on such a server is told, beside where it runs.
+pub(in crate::engine) fn agent_note(s: Serving) -> String {
+    if s.at_once == 1 {
+        "\n\nThe model you run on is served by the person's own model server, which answers one request at a time. \
+         Helpers or sub-agents you start, and the agents of other tasks on the same server, take turns with you \
+         instead of working beside you: splitting work among them does not make it faster, and each one reads its \
+         own conversation again on its turn."
+            .to_string()
+    } else {
+        format!(
+            "\n\nThe model you run on is served by the person's own model server, which answers up to {} requests \
+             at once. Helpers or sub-agents you start share that with you and with the agents of other tasks on the \
+             same server: beyond {} at once, each waits its turn.",
+            s.at_once, s.at_once
+        )
+    }
+}
+
+/// What the person is told when a task's turn starts while `others` (task numbers and titles) already use all the
+/// server answers at once. `server` is the account as the person reads it.
+pub(in crate::engine) fn busy_words(server: &str, s: Serving, others: &[(i64, String)]) -> String {
+    let many = if s.at_once == 1 {
+        "one agent at a time".to_string()
+    } else {
+        format!("{} agents at a time", s.at_once)
+    };
+    let named: Vec<String> = others
+        .iter()
+        .take(3)
+        .map(|(id, title)| format!("#{id} {}", clip(title, 60)))
+        .collect();
+    let more = others.len().saturating_sub(named.len());
+    let list = if more > 0 {
+        format!("{} and {more} more", named.join(", "))
+    } else {
+        named.join(", ")
+    };
+    let (tasks, them) = if others.len() == 1 {
+        ("task uses", "it")
+    } else {
+        ("tasks use", "them")
+    };
+    format!(
+        "{server} answers {many}, and {} other {tasks} it now ({list}): this task's agent takes turns with {them}, \
+         so it will be slower than usual.",
+        others.len()
+    )
+}
+
+impl Engine {
+    /// What the task's agent is told of how its server serves its model; none for a quick chat, an account with a
+    /// sign-in or a key, or a server that does not say.
+    pub(in crate::engine) fn serving_note(&self, ctx: &TurnCtx) -> Option<String> {
+        let agent = self.task_agent(ctx.task_id).ok()?;
+        let server = agent.server.as_ref().filter(|s| s.key.is_none())?;
+        serving(server).map(agent_note)
+    }
+
+    /// Tell the person, when a task's turn starts, that other tasks' turns already use all its model server answers
+    /// at once, so its agent will take turns with them. Once a task.
+    pub(in crate::engine) fn serving_notice(&self, ctx: &TurnCtx) {
+        if ctx.read_only || !ctx.own_server {
+            return;
+        }
+        let Ok(agent) = self.task_agent(ctx.task_id) else {
+            return;
+        };
+        let Some(server) = agent.server.as_ref().filter(|s| s.key.is_none()) else {
+            return;
+        };
+        let Some(s) = serving(server) else {
+            return;
+        };
+        let told = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM events WHERE task_id = ?1 AND kind = 'note' \
+                     AND data LIKE '%\"server_busy\":true%'",
+                    params![ctx.task_id],
+                )
+            })
+            .ok()
+            .flatten()
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0);
+        if told > 0 {
+            return;
+        }
+        let running = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT DISTINCT s.task_id AS task_id FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE t.state = 'running' AND s.task_id <> ?1 ORDER BY s.task_id",
+                    params![ctx.task_id],
+                )
+            })
+            .unwrap_or_default();
+        let mine = key(server);
+        let others: Vec<(i64, String)> = running
+            .iter()
+            .filter_map(|r| r["task_id"].as_i64())
+            .filter(|id| {
+                self.task_agent(*id)
+                    .ok()
+                    .and_then(|a| a.server.as_ref().map(key))
+                    .is_some_and(|k| k == mine)
+            })
+            .map(|id| {
+                let title = self.task(id).map(|t| t.title).unwrap_or_default();
+                (id, title)
+            })
+            .collect();
+        if others.len() < s.at_once as usize {
+            return;
+        }
+        let words = busy_words(&self.account_name(&agent.id), s, &others);
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "note",
+            json!({"text": words, "server_busy": true}),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_is_told_whether_helpers_run_beside_it() {
+        let one = agent_note(Serving {
+            at_once: 1,
+            room: Some(131_072),
+        });
+        assert!(one.contains("one request at a time"), "{one}");
+        assert!(one.contains("does not make it faster"), "{one}");
+        let four = agent_note(Serving {
+            at_once: 4,
+            room: None,
+        });
+        assert!(four.contains("up to 4 requests at once"), "{four}");
+        assert!(four.contains("beyond 4 at once"), "{four}");
+    }
+
+    #[test]
+    fn the_person_is_told_who_shares_the_server() {
+        let s = Serving {
+            at_once: 1,
+            room: None,
+        };
+        let one = busy_words("Qwen on this machine", s, &[(12, "Fix the menu".into())]);
+        assert_eq!(
+            one,
+            "Qwen on this machine answers one agent at a time, and 1 other task uses it now (#12 Fix the menu): \
+             this task's agent takes turns with it, so it will be slower than usual."
+        );
+        let many: Vec<(i64, String)> = (1..=5).map(|i| (i, format!("Task {i}"))).collect();
+        let five = busy_words(
+            "Local",
+            Serving {
+                at_once: 4,
+                room: None,
+            },
+            &many,
+        );
+        assert!(
+            five.starts_with("Local answers 4 agents at a time, and 5 other tasks use it now (#1 Task 1, #2 Task 2, #3 Task 3 and 2 more)"),
+            "{five}"
+        );
+    }
+
+    #[test]
+    fn what_a_server_said_is_kept_a_while() {
+        let server = ModelServer {
+            scheme: agent::server::Scheme::Http,
+            host: "127.0.0.1".into(),
+            port: 9,
+            model: "serving-test-model".into(),
+            key: None,
+            context_tokens: None,
+        };
+        let now = Instant::now();
+        let s = Serving {
+            at_once: 2,
+            room: Some(4096),
+        };
+        lock(&KNOWN).insert(key(&server), (now, Some(s)));
+        assert_eq!(
+            serving(&server),
+            Some(s),
+            "a fresh answer is used, not asked"
+        );
+        // Past its age it is asked again: nothing answers on port 9, so nothing is known now.
+        lock(&KNOWN).insert(key(&server), (now - KEPT - Duration::from_secs(1), Some(s)));
+        assert_eq!(serving(&server), None);
+    }
+}

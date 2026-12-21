@@ -546,7 +546,7 @@ impl Engine {
         head: &str,
         key: &str,
     ) -> CheckEnd {
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let agent = self.project_agent(project);
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
         let prepare = project["check_prepare"].as_str().unwrap_or("");
         let command = project["check_command"].as_str().unwrap_or("");
@@ -652,6 +652,11 @@ impl Engine {
         }
         if let Some(path) = path {
             start.env.insert("PATH".into(), path);
+        }
+        if let Some(dir) = self.packages_shown(agent) {
+            for (name, value) in super::packages::env_for(&dir, true) {
+                start.env.insert(name.into(), value);
+            }
         }
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();

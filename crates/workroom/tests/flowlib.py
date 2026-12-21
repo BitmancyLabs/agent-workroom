@@ -247,14 +247,16 @@ def workflow_yaml(id, start, *steps):
 class ModelServer:
     """A stand-in for a model server of the person's own that speaks Anthropic's Messages API over plain HTTP, as
     llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked.
-    `GET /props` says whether its model reads pictures, as llama.cpp's does, once `vision` is set (True or False);
-    those asks are kept apart, in `props_asked`."""
+    `GET /props` says whether its model reads pictures, as llama.cpp's does, once `vision` is set (True or False), and
+    how many requests it answers at once and the room each gets, once `slots` is set (`total_slots` and
+    `default_generation_settings.n_ctx`, `room`); those asks are kept apart, in `props_asked`."""
     def __init__(self):
         import http.server, threading
         asked = self.asked = []
         props = self.props_asked = []
         me = self
         self.vision = None
+        self.slots, self.room = None, 131072
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -264,7 +266,14 @@ class ModelServer:
                 sent = json.loads(body) if body else {}
                 if self.command == "GET" and self.path.split("?")[0] == "/props":
                     props.append(self.path)
-                    out = None if me.vision is None else {"model_alias": "stand-in-qwen", "modalities": {"vision": me.vision, "audio": False}}
+                    out = None
+                    if me.vision is not None or me.slots is not None:
+                        out = {"model_alias": "stand-in-qwen"}
+                    if me.vision is not None:
+                        out["modalities"] = {"vision": me.vision, "audio": False}
+                    if me.slots is not None:
+                        out["total_slots"] = me.slots
+                        out["default_generation_settings"] = {"n_ctx": me.room}
                     data = json.dumps(out or {"error": {"code": 404, "message": "File Not Found"}}).encode()
                     self.send_response(200 if out else 404)
                     self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))

@@ -111,6 +111,10 @@ pub const ACTIONS: &[Action] = &[
         "set the setup run before an agent starts to {command}",
     ),
     a(
+        "project.packages",
+        "downloaded the project's Python packages ({count} files)",
+    ),
+    a(
         "project.check_prepare",
         "set the check's prepare step to {prepare}",
     ),
