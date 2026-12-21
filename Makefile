@@ -94,7 +94,7 @@ web: web-deps
 	@$(WEB_STATE) > $(WEB_BUILT)
 
 # The committed files are what the source builds, and within the budget, and the page's helpers that need no browser
-# hold (tests/web-lib.mjs). Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
+# hold (tests/web-lib.mjs), as does the extension Pi gets its tools from (tests/pi-tools.mjs). Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
 test-web:
 	@if ! command -v npm >/dev/null; then echo "test-web: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
 	@$(MAKE) --no-print-directory web-deps
@@ -102,6 +102,7 @@ test-web:
 	  echo "test-web: the page's source and built files are as the last make web here left them (not built again)"; \
 	else $(MAKE) --no-print-directory web; fi
 	node crates/workroom/tests/web-lib.mjs
+	node crates/workroom/tests/pi-tools.mjs
 	@git diff --exit-code --stat -- $(WEB_OUT) \
 	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
 	@extra=$$(git ls-files --others --exclude-standard -- 'crates/workroom/web/*.js'); [ -z "$$extra" ] \

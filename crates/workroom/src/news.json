@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-same-tools",
+    "date": "2026-12-21",
+    "title": "Every agent can ask you and use Workroom's tools",
+    "body": "Agents on your own model, and every other kind, now get the same Workroom tools as Claude Code. They can ask you a question, ask for a folder, message each other and suggest tasks. An agent on your own model server also keeps to the model you chose for it.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-plan-usage",
     "date": "2026-12-21",
     "title": "See how much of your Claude and Copilot plans is used",

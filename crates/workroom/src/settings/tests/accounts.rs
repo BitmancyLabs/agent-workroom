@@ -492,6 +492,8 @@ fn a_local_model_account_names_a_server_and_a_model_and_no_sign_in() {
     );
     assert!(local.egress.is_empty(), "no tunnel to any place");
     assert_eq!(local.reaches(), ["127.0.0.1:8010"]);
+    // The agent is not told the server's own address, where nothing answers in its sandbox.
+    assert!(local.told_reaches().is_empty());
     assert_eq!(
         local.server.as_ref().and_then(|s| s.joined()),
         Some(("127.0.0.1".to_string(), 8010))

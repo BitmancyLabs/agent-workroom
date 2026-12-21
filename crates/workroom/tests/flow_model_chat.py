@@ -111,6 +111,9 @@ def model_chat(base, others):
         sent = first.get("body", {})
         check(said[-1:] == ["echo: hello there"] and "think" in kinds,
               "the model's answer and its thinking are shown", json.dumps(v["events"][-8:])[:1200])
+        # It takes 8192 tokens: Workroom's own tools would fill a third of it and more (the `same_tools` part has them).
+        check("too few for Workroom's own tools" in " ".join(e["data"].get("text", "") for e in v["events"] if e["kind"] == "think"),
+              "a model that takes few tokens is given the tools for files and commands alone, and the person reads so")
         check(first.get("path") == "/v1/chat/completions" and sent.get("model") == "stand-in-chat" and sent.get("stream") is True
               and [m["role"] for m in sent.get("messages", [])] == ["system", "user"]
               and {t["function"]["name"] for t in sent.get("tools", [])} == {"read_file", "list_files", "search", "write_file", "edit_file", "run_command"}

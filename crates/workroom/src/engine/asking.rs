@@ -1,6 +1,6 @@
 //! An agent that has no question tool of its own asks the person through Workroom's server (`messages/`): the tool
 //! `ask_user`. Claude Code has one (`AskUserQuestion`, a control request); an ACP agent asks only by ending its turn,
-//! so it is given this tool, on the same server as the message tools, whenever it takes remote tools.
+//! so it is given this tool, on the same server as the message tools.
 //!
 //! The question is a request for the person like any other: it goes through the same steps as Claude Code's question
 //! ([`Engine::ask_person`]: stored, shown with the same card, written as `permission.ask`, noticed), and the person's

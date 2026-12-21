@@ -15,6 +15,9 @@
 //! Pi runs on the account's model server. Workroom writes Pi's model list for the session (`models.json`, one
 //! provider named [`PROVIDER`] with the account's model) and makes it the default (`settings.json`), and sets the
 //! `PI_LOCAL_*` variables a launcher's local-model extension reads ([`server_env`]).
+//!
+//! The adapter is told a conversation's tool servers (`mcpServers`) and passes none on. So Workroom hands the task's
+//! tools to Pi itself, with an extension of its own that starts each server that is a program ([`tools_files`]).
 
 use std::path::{Path, PathBuf};
 
@@ -23,6 +26,14 @@ pub const ADAPTER: &str = "pi-acp";
 
 /// The name of the provider in the model list Workroom writes for Pi.
 pub const PROVIDER: &str = "workroom";
+
+/// Where the sandbox shows the files that give Pi the task's tools ([`tools_files`]), read-only.
+pub const FENCED_TOOLS_DIR: &str = "/opt/workroom/pi";
+/// The launcher the adapter starts when there are tools: the account's own, told to load the extension too.
+const LAUNCH_FILE: &str = "launch";
+const EXTENSION_FILE: &str = "workroom-tools.mjs";
+const SERVERS_FILE: &str = "servers.json";
+const EXTENSION: &str = include_str!("pi_tools.mjs");
 
 /// The runtimes a launcher may name on its first line. Bun runs a Node.js script too, so the adapter runs on the
 /// launcher's runtime.
@@ -69,16 +80,45 @@ impl Install {
     }
 
     /// The variables that start the adapter with this launcher, and keep a Bun runtime from writing compiled files
-    /// beside what it runs.
-    pub fn env(&self) -> Vec<(&'static str, String)> {
-        let mut out = vec![(
-            "PI_ACP_PI_COMMAND",
-            self.launcher.to_string_lossy().into_owned(),
-        )];
+    /// beside what it runs. `with_tools`: the launcher of [`Install::tools_files`] in its place.
+    pub fn env(&self, with_tools: bool) -> Vec<(&'static str, String)> {
+        let launcher = if with_tools {
+            format!("{FENCED_TOOLS_DIR}/{LAUNCH_FILE}")
+        } else {
+            self.launcher.to_string_lossy().into_owned()
+        };
+        let mut out = vec![("PI_ACP_PI_COMMAND", launcher)];
         if self.on_bun() {
             out.push(("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0".into()));
         }
         out
+    }
+
+    /// The files that give Pi the tools of `servers`, for the folder shown at [`FENCED_TOOLS_DIR`]: each one's name,
+    /// what it holds, and whether it is a program. `servers` are the ones that are programs, as
+    /// [`crate::mcp::acp_servers`] gives them.
+    ///
+    /// The launcher is the account's with one more extension, named on its command line (`-e`), which Pi loads even
+    /// where a launcher turns off the extensions Pi finds by itself. Only a conversation is given it (`--mode`): the
+    /// adapter also starts the launcher to ask its version.
+    pub fn tools_files(&self, servers: &[serde_json::Value]) -> [(&'static str, String, bool); 3] {
+        let launcher = self.launcher.to_string_lossy().replace('\'', "'\\''");
+        let launch = format!(
+            "#!/bin/sh\n\
+             case \" $* \" in\n\
+             *\" --mode \"*) exec '{launcher}' \"$@\" -e {FENCED_TOOLS_DIR}/{EXTENSION_FILE} ;;\n\
+             *) exec '{launcher}' \"$@\" ;;\n\
+             esac\n"
+        );
+        [
+            (LAUNCH_FILE, launch, true),
+            (EXTENSION_FILE, EXTENSION.to_string(), false),
+            (
+                SERVERS_FILE,
+                serde_json::Value::from(servers).to_string(),
+                false,
+            ),
+        ]
     }
 
     /// The read-only binds that show the install (source, destination: the same): its folders, and the runtime.
@@ -472,9 +512,23 @@ mod tests {
             ]
         );
         assert_eq!(found.args(), vec![adapter.to_string_lossy().into_owned()]);
-        let env = found.env();
+        let env = found.env(false);
         assert!(env.contains(&("PI_ACP_PI_COMMAND", launcher.to_string_lossy().into_owned())));
         assert!(env.contains(&("BUN_RUNTIME_TRANSPILER_CACHE_PATH", "0".into())));
+        // With tools, the launcher is Workroom's, which starts the account's with the extension that has them.
+        let launch = format!("{FENCED_TOOLS_DIR}/launch");
+        assert!(found
+            .env(true)
+            .contains(&("PI_ACP_PI_COMMAND", launch.clone())));
+        let [(name, script, program), (_, extension, _), (_, servers, _)] =
+            found.tools_files(&[serde_json::json!({"name": "echo", "command": "/bin/echo"})]);
+        assert!(program && launch.ends_with(name));
+        assert!(script.contains(&format!(
+            "exec '{}' \"$@\" -e {FENCED_TOOLS_DIR}/workroom-tools.mjs",
+            launcher.display()
+        )));
+        assert!(extension.contains("registerTool"));
+        assert_eq!(servers, r#"[{"command":"/bin/echo","name":"echo"}]"#);
         assert_eq!(found.binds().len(), 3);
         assert_eq!(found.runtime_dir(), home.join(".bun/bin"));
         assert_eq!(found.problem_now(), None);

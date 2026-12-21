@@ -192,11 +192,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project, with the setting that shows the newest one this machine has in the usual places (uv's and pyenv's Pythons,
    nvm's Node.js) as a tool folder; to you once a project, when a task starts; and to the agent each turn, so it says so
    first instead of trying to install one with no network.
-   An agent is told of Workroom's own tools (`run_check`, the memory's, the project files') only when it has them: an
-   ACP agent that takes no remote tools is not given Workroom's server as an MCP server, so its first prompt does not
-   name them; it is told of the `run-check` command instead. Workroom's own path still answers in its sandbox (a
-   program there that speaks HTTP can call the same tools), so that is no boundary: what bounds an agent is its task's
-   settings, which decide the tools the path offers.
+   Every kind of agent is given Workroom's own tools (`run_check`, the memory's, the project files', `ask_user`), the
+   way its program takes tools (`agent::acp_servers`, `chat_agent/servers.rs`, `agent/src/pi_tools.mjs`): over HTTP, or
+   as a program in the sandbox, `workroom-tools` (`tools_bridge.rs`), which is this program shown read-only and passes
+   each request on to Workroom's own path. It adds nothing an agent could not reach before (a program in the sandbox
+   that speaks HTTP can call the same path): what bounds an agent is its task's settings, which decide the tools the
+   path offers. `crates/workroom/tests/flow_same_tools.py` holds that each kind is given the same ones.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
@@ -759,9 +760,15 @@ What is promised of it:
   bridge) as its server, and the proxy joins a connection that opens with a plain request to the proxy itself (a path
   and no host) to the account's server, whatever the request says. The fenced program never learns or names the
   server's address, so it cannot choose another; a request that names a place is refused as before, and so is every
-  plain request in a session without a model server. For such a server the proxy still adds and removes nothing. Each connection is
+  plain request in a session without a model server. Each connection is
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
+- **It is asked for one model.** For a plain HTTP server the proxy reads each request (`proxy/src/server.rs`) and
+  passes on, unchanged but for `Connection: close`, one that names the account's model or none. One that names
+  another, whose body is not a JSON object, or that manages the server's models (load, unload, pull, delete) is
+  refused with 403, and each connection carries one request, so none passes unread behind another. It is a bound on
+  the server's memory, not on what is said to it. An HTTPS server is reached by a tunnel, which is not read, so it
+  has no such bound; nor has an account with a key. Tests in `crates/proxy/src/tests/server.rs` hold it.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
   address, or the host the page was started on (for a page started on every address, any address of this machine's
   interfaces, its address on the network among them), or a name that resolves to one of these, is refused when the
@@ -813,6 +820,10 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   (`pi_confirm_as_call` in `engine/acp.rs`); every other question is asked of the person, and no question can widen
   what the rules allow, since a command or write read so is judged by the same rules as any other. Unit test
   `a_pi_launchers_question_is_asked_as_the_call_it_is_about` and three checks in `flow_pi_flow.py` hold it.
+- **Its tools come through Workroom's extension.** The adapter drops MCP servers, so Workroom starts the launcher with
+  one more extension, bound read-only with the list of servers it may start; the servers run in the same fence. A
+  call of a tool the person added is a confirm, asked as that tool. The agent could start the same programs from its
+  shell, so the confirm is a courtesy of the tool and not a boundary, as with any program in the fence.
 
 Model only (`workroom/src/chat_agent.rs`) runs only on such an account too. Its program is Workroom's own, started
 as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its
@@ -826,7 +837,9 @@ whole setup. What is promised:
   the same fence, on the work copy, so they see and reach only what the sandbox shows. A write, an edit and a command
   are asked about first with `session/request_permission`, so the task's rules and the person answer them as they
   answer any ACP agent; reading, listing and searching ask nothing, as in the other agents. Each call is shown with
-  what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It offers no MCP servers.
+  what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It starts
+  the MCP servers it is given that are programs (`chat_agent/servers.rs`), inside the same fence: Workroom's own, whose
+  tools ask as they do for any agent, and the person's, each call of which is asked about first.
   Its conversation file is named by an id it made (hex only), in the session's own folder. `flow_model_chat.py` holds
   the asking, a refusal that changes nothing, and a server that refuses tools.
 

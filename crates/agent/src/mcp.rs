@@ -36,6 +36,9 @@ pub const RESERVED: [&str; 4] = ["workspace", "claude-in-chrome", "computer-use"
 pub const WORKROOM: &str = "workroom";
 /// Where Workroom's own server is reached from inside the sandbox: the bridge's second port, on the proxy's own path.
 pub const WORKROOM_URL: &str = "http://127.0.0.1:8081/.workroom/mcp";
+/// The same server as a program, for an agent that takes no remote tools: where the sandbox shows it
+/// (`workroom/src/tools_bridge.rs`).
+pub const WORKROOM_BRIDGE: &str = "/opt/workroom/bin/workroom-tools";
 
 /// How a server is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,14 +454,16 @@ pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
 
 /// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1), and the ids left out. Every
 /// agent takes a program (stdio); a remote server is given only to an agent that said it takes them
-/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) is remote too: an agent that takes
-/// none is not given it, and it is not among the ids left out, which are the person's tools.
+/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) is given to every agent: over HTTP
+/// to one that takes that, else as a program ([`WORKROOM_BRIDGE`]).
 pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> (Vec<Value>, Vec<String>) {
     let (mut out, mut left_out) = (Vec::new(), Vec::new());
-    if messages && http {
-        out.push(json!({
-            "type": "http", "name": WORKROOM, "url": WORKROOM_URL, "headers": [],
-        }));
+    if messages {
+        out.push(if http {
+            json!({"type": "http", "name": WORKROOM, "url": WORKROOM_URL, "headers": []})
+        } else {
+            json!({"name": WORKROOM, "command": WORKROOM_BRIDGE, "args": [], "env": []})
+        });
     }
     for one in servers {
         match &one.server.transport {
@@ -710,8 +715,13 @@ mod tests {
         let (with_messages, _) = acp_servers(&used, true, true);
         assert_eq!(with_messages[0]["name"], "workroom");
         assert_eq!(with_messages.len(), 3);
+        // An agent that takes no remote tools is given Workroom's all the same, as a program.
         let (given, left_without_http) = acp_servers(&[], false, true);
-        assert!(given.is_empty() && left_without_http.is_empty());
+        assert_eq!(
+            given,
+            vec![json!({"name": "workroom", "command": WORKROOM_BRIDGE, "args": [], "env": []})]
+        );
+        assert!(left_without_http.is_empty());
         let (all, none_left) = acp_servers(&used, true, false);
         assert_eq!(
             all,

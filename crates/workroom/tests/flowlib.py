@@ -7,6 +7,8 @@ WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
 # Workroom's own server, as the stand-ins say it: every agent but a quick chat's is given it (`messages`).
 OWN_SERVER = "workroom (http http://127.0.0.1:8081/.workroom/mcp)"
+# The same server as a program, for an agent that takes no remote tools.
+OWN_PROGRAM = "workroom (stdio /opt/workroom/bin/workroom-tools)"
 FAKE_ACP = str(pathlib.Path(__file__).resolve().parent / "fake_acp.py")
 
 

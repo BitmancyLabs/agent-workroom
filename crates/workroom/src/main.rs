@@ -37,6 +37,7 @@ mod setup;
 mod task_state;
 #[cfg(test)]
 mod test_script;
+mod tools_bridge;
 mod words;
 mod workflows;
 mod yaml;
@@ -81,6 +82,8 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("chat-agent", None, chat_agent::main),
     // Workroom's run_check tool as a command, inside a task's sandbox (`run_check_cli.rs`).
     ("run-check", None, run_check_cli::main),
+    // Workroom's own tools as a program, inside a task's sandbox, for an agent that takes no remote tools.
+    ("workroom-tools", None, tools_bridge::main),
 ];
 
 /// How `workroom` is used, as a wrong call prints it.
@@ -94,6 +97,9 @@ fn main() -> ExitCode {
     // Shown in a task's sandbox as `run-check`, it is that command and nothing else.
     if run_check_cli::called_so(std::env::args().next().as_deref()) {
         return run_check_cli::main(&args);
+    }
+    if tools_bridge::called_so(std::env::args().next().as_deref()) {
+        return tools_bridge::main(&args);
     }
     match args.first().map(String::as_str) {
         Some("--version") => {

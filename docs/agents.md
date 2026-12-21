@@ -262,14 +262,16 @@ context_tokens = 131072
   account has no sign-in, and a sign-in is never sent to another server.
 - A task on it reaches that server and no other place: not Anthropic's service and not your `agent.egress` list
   either. A plain HTTP server is reached through the sandbox's own address, which the proxy outside joins to your
-  server; the agent is never told the server's address. An HTTPS server is the one place on the task's network list,
+  server; the agent is never told the server's address. The proxy reads each request to it and passes on only those
+  for the account's own model: one that names another model, or that asks the server to load, fetch or drop one, is
+  refused (403), so an agent does not fill your server's memory with a second model beside the one you chose. An HTTPS server is the one place on the task's network list,
   and its certificate must be one Claude Code accepts (it carries its own list of authorities, so a self-signed
   certificate does not pass). A server on this machine is named by its address (`127.0.0.1`) or `localhost`:
   another name that resolves to this machine is not joined to it.
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
-  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so the server is asked for the one model: a model a task or
+  `..._HAIKU_MODEL`, `..._FABLE_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so the server is asked for the one model: a model a task or
   its named agent chooses is not passed to Claude Code (`--model`) on such an account. So the Model menus (New task's
   and the reply box's) offer that one model alone, as the default, said as free on your own server, and not Claude
   Code's own list with its prices; the same holds for a key account that names a model, billed to its key. None of
@@ -808,8 +810,16 @@ tools to call (a search of your documents, a tracker, a database). Workroom give
 agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
 Besides these, every agent but a quick chat's is given Workroom's own server, `workroom`, for messages between
 agents ([messages.md](messages.md)) and for reading other items' sessions
-([messages.md](messages.md#reading-other-sessions)), unless `messages.reach` and `sessions.reach` are both `off`. An ACP agent is given it only when it says it
-takes servers over HTTP, and its calls of these tools go by its rules like any tool's: ACP names a tool call by
+([messages.md](messages.md#reading-other-sessions)), unless `messages.reach` and `sessions.reach` are both `off`. Every kind of agent gets the same tools of that server,
+each the way its program takes tools:
+
+| Agent | How it gets Workroom's tools |
+|---|---|
+| Claude Code, an ACP agent that takes servers over HTTP | As a remote server on the sandbox's own proxy address |
+| An ACP agent that takes none over HTTP (Hermes Agent), Model only | As a program in the sandbox, `workroom-tools` (this program, shown read-only under that name), which passes each request on to the same server |
+| [Pi](#pi) | Through an extension Workroom adds to its launcher, which starts that same program |
+
+An ACP agent's calls of these tools go by its rules like any tool's: ACP names a tool call by
 its kind, not by its server, so the rule that lets Claude Code's calls of them pass does not reach them yet.
 
 **The machine says what a tool is.** Each is a table of the settings file, named by a short id (lower-case letters,
@@ -881,7 +891,7 @@ no tools it gets `--strict-mcp-config` alone, and so no server. There is no sett
 `.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
 gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
 agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
-offered to that program.
+offered to that program. Pi and Model only get the tools that are programs, not the remote ones.
 
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
@@ -1079,7 +1089,13 @@ folder, a dangerous command), and the adapter sends that to Workroom as a permis
 about a command (`Allow: COMMAND?`) Workroom answers it as that command, and when it is about a write or an edit
 (`Allow write on PATH?`) as that write: your rules for commands and edits decide, as for the agent's own calls, so a
 command your rules allow is not asked of you a second time, and one they refuse is declined. Any other question of an
-extension is asked of you as before. Pi takes no MCP servers, so a task on it has no tools beyond its own.
+extension is asked of you as before.
+
+**Its tools.** The adapter drops the MCP servers it is given, so Workroom hands them over itself: the launcher is
+started with one more extension (`-e /opt/workroom/pi/workroom-tools.mjs`, read-only in the sandbox), which starts
+Workroom's own server and each [tool](#tools-mcp-servers) of the named agent that is a program, and gives Pi their
+tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
+that does not start is said in the task, and the rest of the tools are given all the same.
 
 ## Model only
 
@@ -1089,8 +1105,10 @@ comes back as it is written. Over the OpenAI chat API the model also gets tools:
 files, write or edit a file, and run a command, all in the task's sandbox. A write, an edit and a command are asked
 about first, so your rules (and you) answer them as for any agent. It needs nothing installed, so a person with only
 a model server, or only a key for OpenAI, Gemini or another provider, can have the model do simple work. It stays the
-bare model with a basic tool loop, not an agent program: no planning, memory or other tools of its own, as Claude
-Code or Hermes Agent bring. A server that does
+bare model with a basic tool loop, not an agent program: no planning or other tools of its own, as Claude
+Code or Hermes Agent bring. It also gets Workroom's own tools (to ask you a question, for one) and the
+[tools](#tools-mcp-servers) of its named agent that are programs, unless their descriptions would take more than a
+third of the account's `context_tokens`: they are then left out, and the reply's thinking says so. A server that does
 not take tools (llama.cpp started without `--jinja`, say), or one that speaks only Anthropic's Messages API, gets the
 conversation alone, and the task says so once.
 

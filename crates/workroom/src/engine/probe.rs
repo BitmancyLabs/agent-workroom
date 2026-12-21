@@ -104,7 +104,7 @@ pub(super) fn probe(
     }
     if let Some(install) = &agent.pi {
         // As in a turn: the launcher the adapter would start. Only `initialize` is asked, which starts no launcher.
-        cmd.envs(install.env());
+        cmd.envs(install.env(false));
     }
     if agent.hermes.is_some() {
         // As in a turn: its own folder, and a folder for its install's state, so it repairs and builds nothing.

@@ -5,6 +5,7 @@
 //
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { ownToolWords } from "../lib/ownTools";
 import { capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
 import { plainWhy } from "../lib/plain";
@@ -74,10 +75,8 @@ const PLAN_FILE = /\/login\/s\d+\/plans\/[^/]+\.md$/;
 export function stepWords(name: string | undefined, input: any, kind?: string | null): { done: string; doing: string; cat: string; same?: string } {
   const i = input ?? {};
   const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
-  // Workroom's own run_check, as Claude Code names it and as an ACP agent (Antigravity CLI: "MCP Tool run_check") does.
-  if (name === "mcp__workroom__run_check" || name === "MCP Tool run_check") {
-    return { done: "Ran tests in the check's sandbox", doing: "running tests in the check's sandbox", cat: "run" };
-  }
+  const own = ownToolWords(name, i);
+  if (own) return own;
   if (kind?.startsWith("acp:")) {
     // An agent that titles a call with the tool's bare name (Pi's adapter: "read", "edit"), or a command with the
     // command itself, is shown as Workroom shows those: the file, or the program that ran.
@@ -110,10 +109,6 @@ export function stepWords(name: string | undefined, input: any, kind?: string | 
     case "WebSearch": return { done: `Searched the web for ${quoted(i.query)}`, doing: "searching the web", cat: "web" };
     case "TodoWrite": return { done: "Updated its to-do list", doing: "planning", cat: "plan" };
     case "Task": case "Agent": return { done: `Handed part of the work to a helper${i.description ? `: ${i.description}` : ""}`, doing: "working with a helper", cat: "other" };
-    // Workroom's own message tools (docs/messages.md).
-    case "mcp__workroom__send_message": return { done: `Sent a message to item ${i.to ?? "?"}${i.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
-    case "mcp__workroom__list_peers": return { done: "Looked at the items it can message", doing: "looking at the items it can message", cat: "other" };
-    case "mcp__workroom__read_messages": return { done: "Read its messages", doing: "reading its messages", cat: "other" };
     case "ExitPlanMode": return { done: "Asked to start work on its plan", doing: "starting work on its plan", cat: "plan" };
     default: return { done: `Used ${name ?? "a tool"}`, doing: `using ${name ?? "a tool"}`, cat: "other" };
   }

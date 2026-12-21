@@ -86,8 +86,7 @@ pub(super) struct AcpTurn {
     sent_choices: i64,
     /// The task's tools as `mcpServers` of `session/new` and `session/load`: those the agent said it takes.
     mcp: Vec<Value>,
-    /// The agent is given Workroom's own tools (its server), as far as is known: from the settings until the agent
-    /// answers `initialize`, then from whether it takes remote tools.
+    /// The agent is given Workroom's own tools (its server).
     workroom_tools: bool,
     /// The agent's mode when the turn's choices were made, before any was sent. With the modes Workroom itself
     /// chooses (plan and `default`), the modes the agent may be in during the turn.
@@ -367,8 +366,9 @@ impl Engine {
         argv.extend(agent.args.iter().map(OsString::from));
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         if agent.kind == AgentKind::Model {
-            // Model only tells its model itself where its tools work (`chat_agent/tools.rs`), and has none of
-            // Workroom's own: it is told only who it is and what the project asks, when anyone said.
+            // Model only tells its model itself where its tools work (`chat_agent/tools.rs`), and what the task's tool
+            // servers say of theirs, Workroom's own among them: here it is told only who it is and what the project
+            // asks, when anyone said.
             let mut preamble = String::new();
             for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
                 .into_iter()
@@ -384,10 +384,10 @@ impl Engine {
             };
             return argv;
         }
-        // Workroom's own tools are given only to an agent that says it takes remote tools, which is known once it
-        // answers `initialize`: until then the notes are written as if it does, and written again there if not.
+        // Every agent is given Workroom's own tools: over HTTP, or as a program where it takes no remote tools
+        // (`agent::mcp::acp_servers`).
         end.acp.workroom_tools = self.workroom_server_for(ctx.task_id);
-        self.acp_preamble(ctx, &agent.reaches(), end);
+        self.acp_preamble(ctx, &agent.told_reaches(), end);
         argv
     }
 
@@ -399,7 +399,10 @@ impl Engine {
         let note = format!(
             "{}{}{}{}",
             with_network(
-                &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
+                &with_decide(
+                    &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
+                    tools && self.asks_here(ctx.task_id),
+                ),
                 reaches
             ),
             if ctx.read_only { READER_NOTE } else { "" },
@@ -550,8 +553,7 @@ impl Engine {
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
-                // Workroom's own server (its message tools, `ask_user`) is a remote server too: an agent that takes
-                // none is not given it.
+                // Workroom's own server (its message tools, `ask_user`): every agent is given it.
                 let messages = self.workroom_server_for(task_id);
                 // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
                 // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
@@ -603,17 +605,13 @@ impl Engine {
                     self.note(task_id, "workroom", "session.network_opened", json!({"session": sid, "places": places,
                         "why": "the task's remote tools, which the agent program said it takes (mcpCapabilities.http)"}));
                 }
-                // An agent that takes no remote tools is not given Workroom's: what it is told is written again
-                // without them, before it is sent with the first prompt.
-                if end.acp.workroom_tools && !(messages && takes_http) {
-                    end.acp.workroom_tools = false;
-                    self.acp_preamble(ctx, &entry.reaches(), end);
-                }
-                if messages && !takes_http {
-                    self.emit(task_id, sid, "note", json!({"text": format!(
-                        "{name} does not take remote tools (MCP servers over HTTP), so it is not given Workroom's message tools in this task."
-                    )}));
-                }
+                // Pi's adapter takes the list and passes nothing on: Pi was started with the tools instead
+                // (`agent::pi`, `Install::tools_files`).
+                let servers = if ctx.kind == AgentKind::Pi {
+                    Vec::new()
+                } else {
+                    servers
+                };
                 if !left_out.is_empty() {
                     self.emit(task_id, sid, "note", json!({"text": format!(
                         "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
@@ -1366,9 +1364,10 @@ impl Engine {
 /// A question a Pi extension asks before a call (a launcher's permission gate: "Dangerous command", "Bash write
 /// outside working directory", "Write outside working directory"), as the pi-acp adapter sends it: a tool call of
 /// kind `other`, id `pi-ui-N`, whose `rawInput` is the extension's `confirm` with its title and message. When the
-/// message names a command (`Allow: COMMAND?`) it is given back as that command (`execute`), and when it names a
-/// write of a file (`Allow write on PATH?`) as that write (`edit`); any other question stays as it is, which the rule
-/// for other tools answers.
+/// message names a command (`Allow: COMMAND?`) it is given back as that command (`execute`), when it names a write of
+/// a file (`Allow write on PATH?`) as that write (`edit`), and when it names a tool the person added
+/// (`Allow tool NAME with INPUT?`) as that tool's call; any other question stays as it is, which the rule for other
+/// tools answers.
 fn pi_confirm_as_call(call: &Value) -> Option<Value> {
     let raw = &call["rawInput"];
     if !call["toolCallId"]
@@ -1392,6 +1391,16 @@ fn pi_confirm_as_call(call: &Value) -> Option<Value> {
         });
     }
     let rest = message.strip_prefix("Allow ")?.strip_suffix('?')?;
+    // Workroom's own extension, before a tool the person added (`agent/src/pi_tools.mjs`).
+    if let Some((tool, input)) = rest
+        .strip_prefix("tool ")
+        .and_then(|r| r.split_once(" with "))
+    {
+        let input = serde_json::from_str::<Value>(input).ok()?;
+        return tool.starts_with("mcp__").then(|| {
+            json!({"toolCallId": id, "kind": "other", "status": "pending", "title": tool, "rawInput": input})
+        });
+    }
     let (tool, path) = rest.split_once(" on ")?;
     if !matches!(tool, "write" | "edit" | "hashline_edit") || path.trim().is_empty() {
         return None;
@@ -1431,6 +1440,17 @@ mod tests {
                 write["locations"][0]["path"].as_str()
             ),
             (Some("edit"), Some("/tmp/x.txt"))
+        );
+        let tool = pi_confirm_as_call(&confirm(
+            "Use a tool",
+            r#"Allow tool mcp__echo__say with {"text":"a with b?"}?"#,
+        ))
+        .unwrap();
+        assert_eq!(tool["title"], "mcp__echo__say");
+        assert_eq!(tool["rawInput"], json!({"text": "a with b?"}));
+        assert!(
+            pi_confirm_as_call(&confirm("Use a tool", "Allow tool mcp__echo__say with x?"))
+                .is_none()
         );
         // Anything else is left as the question it is: another wording, another kind of dialog, another program's call.
         assert!(pi_confirm_as_call(&confirm("Pick one", "Shall I go on?")).is_none());

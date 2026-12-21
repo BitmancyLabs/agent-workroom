@@ -1,7 +1,7 @@
 """The flow check's `mcp_tools` part, in a Workroom of its own: `flow.py WORKROOM --only mcp_tools` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, shutil, signal, sqlite3, subprocess, time
-from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_SERVER, record_of, says, Workroom
+from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_PROGRAM, OWN_SERVER, record_of, says, Workroom
 
 
 FAKE_MCP = str(pathlib.Path(__file__).resolve().parent / "fake_mcp.py")
@@ -295,10 +295,11 @@ def mcp_tools(base, others):
                 ha.ok("POST", f"/api/tasks/{t}/start")
                 seen[title] = ha.wait(t, idle)
             said, notes = says(seen["Tools"]), [e["data"].get("text", "") for e in seen["Tools"]["events"] if e["kind"] == "note"]
-            given = "mcp servers: " + (f"{OWN_SERVER}, " if http else "") + "echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py)" + (f", far (http {url})" if http else "")
-            none = f"mcp servers: {OWN_SERVER}" if http else "mcp servers: none"
+            own = OWN_SERVER if http else OWN_PROGRAM
+            given = f"mcp servers: {own}, " + "echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py)" + (f", far (http {url})" if http else "")
+            none = f"mcp servers: {own}"
             check(given in "\n".join(said).splitlines() and any(none in x.splitlines() for x in says(seen["None"])),
-                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given {'both servers and Workroom' if http else 'the program alone'}, and a task without tools {'Workroom' if http else 'none'}",
+                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given {'both servers' if http else 'the server that is a program'} and Workroom's, and a task without tools Workroom's alone",
                   str(said) + str(says(seen["None"])))
             left_out = [n for n in notes if "does not take remote tools" in n and "far is not offered" in n]
             check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
