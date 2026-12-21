@@ -250,12 +250,13 @@ def accounts(base, others):
               and any("Stop asked" in (e["data"].get("text") or "") for e in vbusy["events"] if e["kind"] == "note"),
               "the turn running as the removed account is stopped, and the answer says what was stopped and moved", gone["said"])
         # Removed without a move, a named agent of it is listed with its fields and why, so the page can mend that one choice.
-        h.ok("POST", "/api/accounts", {"id": "m", "kind": "claude", "login_dir": "~/logins/m"})
-        (agents_dir / "mover.md").write_text(mover.replace("account: b", "account: m"))
-        h.ok("POST", "/api/accounts/m/remove")
+        # (Another id: one whose removed account's conversations items still hold is not given to a new account.)
+        h.ok("POST", "/api/accounts", {"id": "gone", "kind": "claude", "login_dir": "~/logins/gone"})
+        (agents_dir / "mover.md").write_text(mover.replace("account: b", "account: gone"))
+        h.ok("POST", "/api/accounts/gone/remove")
         broken = next(a for a in h.ok("GET", "/api/orgs/default/agents")["agents"] if a["id"] == "mover")
         mended = h.ok("POST", "/api/orgs/default/agents/mover", {**broken, "account": "b"})
-        check(broken["ok"] is False and broken.get("account_gone") is True and broken["name"] == "Mover" and broken["account"] == "m"
+        check(broken["ok"] is False and broken.get("account_gone") is True and broken["name"] == "Mover" and broken["account"] == "gone"
               and "not in the settings file" in broken["problem"] and mended["agent"]["account"] == "b",
               "an agent whose account was removed is listed with its fields and account_gone, and one change of its login mends it", str(broken)[:400])
         (agents_dir / "mover.md").unlink()
