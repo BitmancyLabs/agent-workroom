@@ -5,7 +5,8 @@ import { getAppState } from "./appState";
 import { restEnds } from "./time";
 
 export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
-export const lower1 = (s: unknown) => String(s ?? "").replace(/^./, (c) => c.toLowerCase());
+// A word in capitals at the start (MCP, URL) is kept as it is.
+export const lower1 = (s: unknown) => String(s ?? "").replace(/^.(?![A-Z])/, (c) => c.toLowerCase());
 export const quoted = (s: unknown) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : (s ?? "")}”`;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);

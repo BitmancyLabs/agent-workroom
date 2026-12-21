@@ -95,8 +95,15 @@ fn failed_test(line: &str) -> Option<&str> {
     if let Some(rest) = lead.strip_prefix("FAIL [") {
         return rest.split_once("] ").map(|(_, name)| name);
     }
+    // A file with a line after it (`FAIL docs/a.md:1: ...`) is a finding of a lint, not a test: a test prints such
+    // lines when it tests a lint.
     if let Some(rest) = lead.strip_prefix("FAIL ") {
-        return Some(rest);
+        let first = rest.split_whitespace().next().unwrap_or("");
+        let at_line = first
+            .split(':')
+            .nth(1)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        return (!at_line).then_some(rest);
     }
     // Python's unittest: `FAIL: test_add (tests.test_calc.CalcTest)`, `ERROR: ...`
     if let Some(rest) = lead
@@ -822,6 +829,14 @@ mod tests {
         assert_eq!(
             failures("  ✕ adds numbers (5 ms)\n  × works\n FAIL  src/a.test.ts > a\n").tests,
             ["adds numbers", "works", "src/a.test.ts > a"]
+        );
+        // A lint's finding that a test of the lint prints is not a test that failed.
+        assert!(failures("FAIL docs/a.md:1: [phrase] 'a word'\nOK\n")
+            .tests
+            .is_empty());
+        assert_eq!(
+            failures("FAIL src/b.test.ts (5.1 s)\n").tests,
+            ["src/b.test.ts (5.1 s)"]
         );
         assert_eq!(
             failures("not ok 3 - it opens\nok 4 - fine\nnot ok 5 it closes # TODO\n").tests,
