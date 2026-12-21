@@ -75,15 +75,15 @@ try {
     "an organization's limit is set from its Edit dialog, said on its card, and holds the project's own allow to ask", await b.text(`[data-org=${ORG}]`));
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
-  const LV = "#ps-levels-list [data-key='rules.commands']";
+  const LV = "#ps-levels-list [data-level-key='rules.commands']";
   await b.wait(LV, 10000);
   const lv = await b.evaluate(`(() => { const e = document.querySelector("${LV}"); return { from: e.dataset.from, use: e.dataset.inUse,
     on: [...e.querySelectorAll('[data-level]')].filter((c) => c.dataset.on !== undefined).map((c) => c.dataset.level), levels: [...e.querySelectorAll('[data-level]')].map((c) => c.dataset.level) }; })()`);
   ok(lv.from === "org" && lv.use === "ask" && JSON.stringify(lv.on) === '["org"]' && JSON.stringify(lv.levels) === '["builtin","computer","org","project"]'
     && /Field notes desk holds this/.test(await b.text(LV)) && /Field notes desk holds this/.test(await b.text('#project-settings .setting[data-key="rules.commands"]')),
     "the project's settings show each level of a value left to right, mark the organization's limit as the one in use, and say so by the rule", JSON.stringify(lv) + await b.text(LV));
-  ok(/New work runs as/.test(await b.text("#ps-levels-list [data-key='new_work']")) && /In use:/.test(await b.text("#ps-levels-list [data-key='new_work']")),
-    "the levels start with which agent new work runs as, and from which level", await b.text("#ps-levels-list [data-key='new_work']"));
+  ok(/New work runs as/.test(await b.text("#ps-levels-list [data-level-key='new_work']")) && /In use:/.test(await b.text("#ps-levels-list [data-level-key='new_work']")),
+    "the levels start with which agent new work runs as, and from which level", await b.text("#ps-levels-list [data-level-key='new_work']"));
   await b.evaluate("document.querySelector('#ps-levels')?.scrollIntoView()"); await w.shot("levels.png");
   await b.click("#ps-close");
   await post(`/api/orgs/${ORG}`, { limits: { "rules.commands": "" } });

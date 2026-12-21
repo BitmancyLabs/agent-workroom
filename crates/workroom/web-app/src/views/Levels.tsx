@@ -20,7 +20,7 @@ function Chain({ r, org }: { r: LevelRow; org: string }) {
   const levels: Level[] = ["builtin", "computer", "org", "project"];
   const wouldWin: Level = r.levels.project !== null ? "project" : r.levels.computer !== null ? "computer" : "builtin";
   return (
-    <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-key={r.key} data-from={r.from} data-in-use={r.in_use ?? ""}>
+    <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key={r.key} data-from={r.from} data-in-use={r.in_use ?? ""}>
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
         <span className="text-sm font-medium">{r.label}</span>
         <span className="text-sm">{r.in_use === null ? "not set" : <>In use: <b>{valueWords(r, r.in_use)}</b></>}</span>
@@ -50,7 +50,7 @@ export function WhereFrom({ lv }: { lv: Levels | undefined }) {
     <section className="settings-sec" data-section="levels" id="ps-levels"><h3 className="text-balance">Where each value comes from</h3>
       <p className="dim small">{`Each value passes through the same levels, left to right: Workroom's default, this computer's settings, the organization (${org}), this project. The nearest one that sets it wins. An organization only holds values back, never loosens them. Change a value in its own place: this computer's in Settings, the organization's on Organizations, this project's below.`}</p>
       <ul id="ps-levels-list" className="divide-y">
-        <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-key="new_work" data-from={nw.from}>
+        <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key="new_work" data-from={nw.from}>
           <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
             <span className="text-sm font-medium">New work runs as</span>
             <span className="text-sm">{nw.in_use ? <>In use: <b>{nw.in_use}</b></> : "nothing set up yet: add an agent on Accounts"}</span>
