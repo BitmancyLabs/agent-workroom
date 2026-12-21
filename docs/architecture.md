@@ -724,6 +724,12 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   their place, so what the agent wrote in them in one turn is gone in the next; a program kept ready between turns
   that may have read what it wrote ends, and the turn starts it afresh. They name the server as the sandbox reaches
   it and nothing else; the program can reach no other place, whatever they say.
+- **A launcher's questions are judged as the calls they are about.** A confirm of a launcher's extension, which the
+  adapter sends as a permission request of kind `other`, is read as a command when it says `Allow: COMMAND?` and as
+  a write when it says `Allow write|edit on PATH?`, and the person's rules decide it as they decide that call
+  (`pi_confirm_as_call` in `engine/acp.rs`); every other question is asked of the person, and no question can widen
+  what the rules allow, since a command or write read so is judged by the same rules as any other. Unit test
+  `a_pi_launchers_question_is_asked_as_the_call_it_is_about` and three checks in `flow_pi_flow.py` hold it.
 
 Model only (`workroom/src/chat_agent.rs`) runs only on such an account too. Its program is Workroom's own, started
 as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its

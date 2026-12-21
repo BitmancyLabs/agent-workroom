@@ -227,6 +227,7 @@ def agy_edit(sid, rest):
 
 
 def run_prompt(msg):
+    global next_id
     sid = msg["params"]["sessionId"]
     blocks = msg["params"]["prompt"]
     prompt = "".join(p.get("text", "") for p in blocks if p.get("type") == "text")
@@ -280,6 +281,25 @@ def run_prompt(msg):
             else:
                 done(sid, tid, "refused", True); last = f"not allowed to write {name}"
             say(sid, last)
+        elif verb == "piconfirm":
+            # A Pi extension's confirm, as the pi-acp adapter asks it: no tool call first, id pi-ui-N, kind other,
+            # the extension's title and message in rawInput, and Yes / No.
+            title, _, message = (p.strip() for p in rest.partition("|"))
+            next_id += 1
+            rid = next_id
+            out({"jsonrpc": "2.0", "id": rid, "method": "session/request_permission",
+                 "params": {"sessionId": sid, "toolCall": {"toolCallId": f"pi-ui-{rid}", "title": title, "kind": "other", "status": "pending",
+                                                           "rawInput": {"method": "confirm", "title": title, "message": message}},
+                            "options": [{"optionId": "yes", "name": "Yes", "kind": "allow_once"}, {"optionId": "no", "name": "No", "kind": "reject_once"}]}})
+            while True:
+                got = read()
+                if got is None:
+                    sys.exit(0)
+                if got.get("id") == rid and "method" not in got:
+                    outcome = (got.get("result") or {}).get("outcome") or {}
+                    break
+                handle(got)
+            last = f"{title}: " + ("confirmed" if outcome.get("optionId") == "yes" else "declined"); say(sid, last)
         elif verb == "agyedit":
             tid, ok, path = agy_edit(sid, rest)
             if ok:

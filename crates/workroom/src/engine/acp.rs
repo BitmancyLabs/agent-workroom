@@ -954,17 +954,103 @@ impl Engine {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        // Decided as Claude Code's request is, by the one gate (`gate.rs`).
-        let asked = gate::asked_of_acp(&id, &v["params"]);
+        // Decided as Claude Code's request is, by the one gate (`gate.rs`). A Pi launcher's own question about a
+        // command or a write is asked as that command or write, so the person's rules answer it as they would the
+        // call itself, and nobody is asked twice.
+        let params = match (ctx.kind, pi_confirm_as_call(&v["params"]["toolCall"])) {
+            (AgentKind::Pi, Some(call)) => {
+                let mut p = v["params"].clone();
+                p["toolCall"] = call;
+                p
+            }
+            _ => v["params"].clone(),
+        };
+        let asked = gate::asked_of_acp(&id, &params);
         self.gate_permission(live, &ctx.gate(), asked, &|allowed, _| {
             let _ = self.send(live, ctx, &answer(&id, &options, allowed));
         });
     }
 }
 
+/// A question a Pi extension asks before a call (a launcher's permission gate: "Dangerous command", "Bash write
+/// outside working directory", "Write outside working directory"), as the pi-acp adapter sends it: a tool call of
+/// kind `other`, id `pi-ui-N`, whose `rawInput` is the extension's `confirm` with its title and message. When the
+/// message names a command (`Allow: COMMAND?`) it is given back as that command (`execute`), and when it names a
+/// write of a file (`Allow write on PATH?`) as that write (`edit`); any other question stays as it is, which the rule
+/// for other tools answers.
+fn pi_confirm_as_call(call: &Value) -> Option<Value> {
+    let raw = &call["rawInput"];
+    if !call["toolCallId"]
+        .as_str()
+        .is_some_and(|i| i.starts_with("pi-ui-"))
+        || raw["method"] != "confirm"
+    {
+        return None;
+    }
+    let title = raw["title"].as_str().unwrap_or("").trim();
+    let message = raw["message"].as_str()?.trim();
+    let id = call["toolCallId"].clone();
+    if let Some(command) = message
+        .strip_prefix("Allow: ")
+        .and_then(|m| m.strip_suffix('?'))
+    {
+        let command = command.trim();
+        return (!command.is_empty()).then(|| {
+            json!({"toolCallId": id, "kind": "execute", "status": "pending",
+                   "title": format!("{title}: {command}"), "rawInput": {"command": command}})
+        });
+    }
+    let rest = message.strip_prefix("Allow ")?.strip_suffix('?')?;
+    let (tool, path) = rest.split_once(" on ")?;
+    if !matches!(tool, "write" | "edit" | "hashline_edit") || path.trim().is_empty() {
+        return None;
+    }
+    let path = path.trim();
+    Some(
+        json!({"toolCallId": id, "kind": "edit", "status": "pending", "title": format!("{title}: {tool} {path}"),
+                "locations": [{"path": path}], "rawInput": {"path": path}}),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pi_launchers_question_is_asked_as_the_call_it_is_about() {
+        let confirm = |title: &str, message: &str| {
+            json!({"toolCallId": "pi-ui-3", "kind": "other", "title": title,
+                   "rawInput": {"method": "confirm", "title": title, "message": message}})
+        };
+        let run =
+            pi_confirm_as_call(&confirm("Dangerous command", "Allow: rm -rf target?")).unwrap();
+        assert_eq!(
+            (run["kind"].as_str(), run["rawInput"]["command"].as_str()),
+            (Some("execute"), Some("rm -rf target"))
+        );
+        assert_eq!(run["toolCallId"], "pi-ui-3");
+        let write = pi_confirm_as_call(&confirm(
+            "Write outside working directory",
+            "Allow write on /tmp/x.txt?",
+        ))
+        .unwrap();
+        assert_eq!(
+            (
+                write["kind"].as_str(),
+                write["locations"][0]["path"].as_str()
+            ),
+            (Some("edit"), Some("/tmp/x.txt"))
+        );
+        // Anything else is left as the question it is: another wording, another kind of dialog, another program's call.
+        assert!(pi_confirm_as_call(&confirm("Pick one", "Shall I go on?")).is_none());
+        assert!(pi_confirm_as_call(&confirm("Odd", "Allow delete on /tmp/x?")).is_none());
+        let mut select = confirm("Dangerous command", "Allow: ls?");
+        select["rawInput"]["method"] = json!("select");
+        assert!(pi_confirm_as_call(&select).is_none());
+        let mut other = confirm("Dangerous command", "Allow: ls?");
+        other["toolCallId"] = json!("call_1");
+        assert!(pi_confirm_as_call(&other).is_none());
+    }
 
     fn options() -> Vec<Value> {
         vec![

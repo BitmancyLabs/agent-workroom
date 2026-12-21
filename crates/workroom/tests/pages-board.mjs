@@ -125,7 +125,13 @@ try {
   // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
   // not carried along to the next page.
   await b.evaluate("document.querySelector('#cp-move').scrollIntoView({ block: 'center' })");
-  await b.tap("[aria-label^='To:']"); await choose("To do");
+  // The panel may draw itself anew as the last answer's record comes in, and a tap that lands as it does opens no menu:
+  // a person taps again, and so does the test.
+  for (let i = 0; i < 3; i++) {
+    await b.tap("[aria-label^='To:']");
+    if (await b.until("!!document.querySelector('[data-slot=popover-content]')", "the step menu", 3000).then(() => true, () => false)) break;
+  }
+  await choose("To do");
   await b.tap("#cp-move-go");
   await b.until("/Moved to To do/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note of the move", 10000);
   await b.key("Escape");
