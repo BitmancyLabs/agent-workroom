@@ -1,6 +1,6 @@
 """The flow check's `check_fix` part, in a Workroom of its own: `flow.py WORKROOM --only check_fix` runs it alone.
 What the parts share is in flowlib.py."""
-import json
+import json, os
 from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
@@ -31,7 +31,8 @@ def check_fix(base, others):
     # Tests that always fail, each time with a new step for the agent, so that each round commits work again.
     (repo / "never.sh").write_text('echo "--- FAIL: TestNever (0.00s)"\necho "writenow n.txt $(date +%s%N)"\nexit 1\n')
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "tests")
-    h = Workroom(home, extra_env={"PLAYWRIGHT_BROWSERS_PATH": str(browsers)}).start(); others.append(h)
+    # Named with a / at its end, as a person may write it: a sandbox binds it whole, so it is read so first.
+    h = Workroom(home, extra_env={"PLAYWRIGHT_BROWSERS_PATH": str(browsers) + "/"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     checks = lambda v: [e["data"] for e in v["events"] if e["kind"] == "check" and e["data"]["state"] != "running"]
     sent = lambda v: [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_fix")]
@@ -128,6 +129,20 @@ def check_fix(base, others):
     out = checks(shown)[-1].get("output", "")
     check("playwright-folder" in out and "fonts-there" in out and "playwright-chromium-ran" in out and checks(shown)[-1]["state"] == "passed",
           "with it, the check reads the machine's Playwright browsers folder and the fonts, and its Chromium is first on the PATH", out[-300:])
+    # The agent's own sandbox gets the same browsers, so it can drive a page itself, and the sandbox's description
+    # names them and run_check.
+    seen = len([e for e in shown["events"] if e["kind"] == "say"])
+    h.prompt(t3, "env PLAYWRIGHT_BROWSERS_PATH")
+    agent = h.wait(t3, lambda v: idle(v) and len([e for e in v["events"] if e["kind"] == "say"]) > seen, secs=60)
+    said = [e["data"].get("text", "") for e in agent["events"] if e["kind"] == "say"][seen:]
+    lines = [l for e in agent["events"] if e["kind"] == "note" for l in e["data"].get("lines", [])]
+    real = os.path.realpath(browsers)
+    check(any(x.strip().endswith(f"PLAYWRIGHT_BROWSERS_PATH={real}") for x in said)
+          and any(l.startswith(f"browsers: this machine's Playwright browsers, read-only at {real} ") for l in lines)
+          and any("Chromium first on the PATH" in l for l in lines)
+          and any(l.startswith("check: Workroom's own tool run_check") for l in lines),
+          "the agent's sandbox has the browsers the check has, and its description names them and run_check",
+          f"{said[-3:]} | {[l for l in lines if l.startswith(('browsers', 'check'))]}")
     port = h.url.rsplit(":", 1)[1]
     net = f"(python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
     nested = f'bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp true && echo nested-sandbox-started; {net}'

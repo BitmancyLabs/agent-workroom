@@ -394,6 +394,18 @@ def acp_flow(base, others):
         told = next((x for x in "\n".join(says(h.wait(t, idle))).splitlines() if x.startswith("preamble: ")), "")
         check("(its AGENTS.md), which you follow:" in told and "acp-agents-rule" in told,
               "a project's AGENTS.md is passed to an ACP agent ahead of its first prompt, named as such", told[-300:])
+        # The project's note on its work goes again into a conversation that goes on, once, when it changed: here the
+        # person gives the project a check, and with it the agent gets run_check.
+        preambles = lambda v: [x for x in "\n".join(says(v)).splitlines() if x.startswith("preamble: ")]
+        h.ok("POST", f"/api/projects/{pn}/check-command", {"command": "sh acp-notes-check.sh"})
+        h.prompt(t, "preamble")
+        again = preambles(h.wait(t, lambda v: idle(v) and len(preambles(v)) >= 2))[-1]
+        h.prompt(t, "preamble")
+        third = preambles(h.wait(t, lambda v: idle(v) and len(preambles(v)) >= 3))[-1]
+        check("changed since this conversation began" in again and "`sh acp-notes-check.sh`" in again and "run_check" in again
+              and "acp-agents-rule" not in again and third == "preamble: preamble",
+              "a conversation that goes on is told the project's note on its work again when it changed (a check, and "
+              "run_check with it), once, and not the rest of what its first prompt had", f"{again[-400:]} | {third}")
 
     def caches():
         """a read-only bind of a tool's packages in the sandbox's home folder reaches an ACP agent's commands (#260)"""
@@ -622,6 +634,25 @@ def acp_flow(base, others):
               "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
+    def warm_note():
+        """a conversation kept open between turns (agent.warm_minutes) is told the project's note again when it changed"""
+        w = Workroom(base / "h-acp-warm", {**env, "WORKROOM_CONFIG": str(base / "acp-warm-settings" / "config.toml"),
+                                           "WORKROOM_TEST_MINUTE_SECS": "20"}).start(); others.append(w)
+        w.ok("POST", "/api/settings", {"key": "agent.warm_minutes", "value": "1"})
+        pw = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-warm"))})["id"]
+        w.ok("POST", f"/api/projects/{pw}/check-command", {"command": "sh first-check.sh", "when": "asked"})
+        t = w.new_task(pw, "preamble", title="Warm note", start=True)
+        w.wait(t, idle)
+        w.ok("POST", f"/api/projects/{pw}/check-command", {"command": "sh second-check.sh", "when": "asked"})
+        w.prompt(t, "pid\npreamble")
+        said = "\n".join(says(w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2))).splitlines()
+        run = next((x for x in said if x.startswith("process ")), "")
+        told = [x for x in said if x.startswith("preamble: ")]
+        check("prompt 2 of this run" in run and len(told) == 2 and "`sh first-check.sh`" in told[0]
+              and "changed since this conversation began" in told[1] and "`sh second-check.sh`" in told[1],
+              "a program kept between turns is told the project's note again when the person changed its check", f"{run} | {told[-1][-300:]}")
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note):
         part(fn)
     h.kill(signal.SIGTERM)

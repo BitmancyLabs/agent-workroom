@@ -56,6 +56,13 @@ pub(super) struct AcpTurn {
     tools: HashSet<String>,
     /// Workroom's note and the project's instructions, sent ahead of the first prompt of a new conversation.
     preamble: String,
+    /// The project's note on how its work gets done around the agent's turns (`setup.rs`), as it is for this turn;
+    /// and, once it is in the text sent, its digest, kept for the conversation when the prompt has gone
+    /// (`sessions.told_work`).
+    work_note: Option<String>,
+    told: Option<String>,
+    /// The agent is told the project's note on its work at all (every kind but Model only, which has no tools).
+    tells_work: bool,
     /// The agent takes images in a prompt.
     images: bool,
     /// Requests that set the task's choices, still to be sent before the prompt, and how many were sent.
@@ -71,6 +78,7 @@ pub(super) struct AcpTurn {
 /// Where an ACP agent's conversation stands after a turn whose program is kept ready (`warm.rs`): what the next turn
 /// in it goes on from, in place of `initialize` and `session/load`.
 pub(super) struct AcpKept {
+    tells_work: bool,
     session: String,
     cwd: String,
     images: bool,
@@ -82,6 +90,7 @@ impl AcpTurn {
     /// What a kept program's next turn goes on from.
     pub(super) fn kept(&self) -> AcpKept {
         AcpKept {
+            tells_work: self.tells_work,
             session: self.session.clone(),
             cwd: self.cwd.clone(),
             images: self.images,
@@ -302,8 +311,11 @@ impl Engine {
         if let Some(text) = self.shares_note(ctx) {
             preamble.push_str(&text);
         }
-        if let Some(text) = self.work_note_for(ctx) {
-            preamble.push_str(&text);
+        end.acp.tells_work = true;
+        end.acp.work_note = self.work_note_for(ctx);
+        if let Some(text) = &end.acp.work_note {
+            preamble.push_str(text);
+            end.acp.told = Some(ledger::hex::sha256_hex(text.as_bytes()));
         }
         preamble.push_str(&self.project_notes(ctx));
         end.acp.preamble = preamble;
@@ -522,6 +534,7 @@ impl Engine {
                 }
                 end.acp.session = ctx.resume.clone();
                 end.acp.preamble.clear();
+                self.work_note_again(ctx, end);
                 self.acp_offered(ctx, &v["result"], end);
                 self.acp_open(live, ctx, end);
             }
@@ -769,7 +782,39 @@ impl Engine {
         if let Err(e) = self.send(live, ctx, &prompt) {
             end.error = Some(e);
             self.close_after_result(live, ctx);
+        } else if let Some(told) = end.acp.told.take() {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE sessions SET told_work = ?1 WHERE id = ?2",
+                    params![told, ctx.sid],
+                )
+            });
         }
+    }
+
+    /// A conversation that goes on (loaded again, or kept open) was told the project's note on its work when it
+    /// began: what Workroom does around the agent's turns (its setup, its check and the `run_check` tool, what
+    /// Finish does). When that note is not what the conversation was last told (the person changed the project's
+    /// settings, or Workroom gave the agent something new), it goes ahead of this prompt, said to be the note as it
+    /// is now, so the agent does not go on by the old one.
+    fn work_note_again(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
+        let Some(note) = end.acp.work_note.clone() else {
+            return;
+        };
+        let digest = ledger::hex::sha256_hex(note.as_bytes());
+        let told = self
+            .row("sessions", ctx.sid)
+            .map(|s| s["told_work"].as_str().unwrap_or("").to_string())
+            .unwrap_or_default();
+        if told == digest {
+            return;
+        }
+        end.acp.preamble = format!(
+            "[Workroom] What Workroom does around your turns changed since this conversation began; this is how it \
+             is now, and it replaces what you were told before.{note}"
+        );
+        end.acp.told = Some(digest);
     }
 
     /// A turn in a program kept ready since the last one: its conversation is open, with the task's choices made
@@ -788,8 +833,16 @@ impl Engine {
         end.acp.images = kept.images;
         end.acp.mcp = kept.mcp;
         end.acp.mode_start = kept.mode_start;
-        // The note and the project's instructions go ahead of a conversation's first prompt only.
+        // The note and the project's instructions go ahead of a conversation's first prompt only; the project's note
+        // on its work again when it changed since the conversation was last told it.
         end.acp.preamble.clear();
+        end.acp.tells_work = kept.tells_work;
+        end.acp.work_note = if kept.tells_work {
+            self.work_note_for(ctx)
+        } else {
+            None
+        };
+        self.work_note_again(ctx, end);
         end.acp.choices.clear();
         end.acp.sent_choices = 0;
         self.acp_prompt(live, ctx, end);
