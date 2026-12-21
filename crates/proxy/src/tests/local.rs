@@ -117,7 +117,11 @@ fn workroom_s_own_path_is_answered_here_and_goes_to_no_place() {
     let proxy = Proxy::start_local(
         &sock,
         vec![],
-        Some(("127.0.0.1".into(), port)),
+        Some(Server {
+            host: "127.0.0.1".into(),
+            port,
+            model: None,
+        }),
         None,
         Some(local_echo()),
     )

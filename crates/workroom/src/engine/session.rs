@@ -961,7 +961,11 @@ impl Engine {
             // path is answered by Workroom's message tools, as this session's agent.
             let server = match keyed {
                 Some(_) => None,
-                None => agent.server.as_ref().and_then(|s| s.joined()),
+                None => agent.server.as_ref().and_then(|s| {
+                    let (host, port) = s.joined()?;
+                    let model = Some(s.model.clone()).filter(|m| !m.is_empty());
+                    Some(proxy::Server { host, port, model })
+                }),
             };
             let local = messages.then(|| self.workroom_local(sid));
             let started = Proxy::start_local(&sock, agent.egress.clone(), server, keyed, local);

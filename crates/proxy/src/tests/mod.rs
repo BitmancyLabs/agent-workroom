@@ -2,6 +2,7 @@ use super::*;
 
 mod keyed;
 mod local;
+mod server;
 
 use std::net::TcpListener;
 
