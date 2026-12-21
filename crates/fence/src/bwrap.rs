@@ -18,7 +18,9 @@
 //!   `PATH`; another bubblewrap is named in the request, never by the environment
 //! - where the bubblewrap in use has `--bind-fd`, the work copy and the login folder are opened once, checked
 //!   through the open handle, and bound by that handle, so a folder swapped after the check cannot be mounted
-//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own
+//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own, unless the request
+//!   asks for `nested` (a project's check that the person let make sandboxes of its own, such as tests that start
+//!   bubblewrap or a browser's own sandbox); everything else stays as it is
 //! - when a status file is given, bubblewrap records the start and the end of the fenced program in it
 //!
 //! It refuses a work copy and a login folder inside one another, a
@@ -595,6 +597,9 @@ pub struct Spec {
     /// With the bridge, listen on its second port too ([`SANDBOX_WORKROOM_URL`]), for Workroom's own tools. Only a
     /// session that has them asks: the port is then taken inside the fence. Needs the bridge.
     pub workroom_port: bool,
+    /// Leave `--disable-userns` out: the fenced program may make user namespaces, and so sandboxes, of its own. Only
+    /// for a project's check whose person asked for it; an agent's own fence never has it.
+    pub nested: bool,
     /// Wrap the whole thing in a systemd scope with limits.
     pub scope: Option<Scope>,
     /// A `node` program to show inside the fence at `/usr/local/bin/node`: the real, absolute path of a file
@@ -677,6 +682,9 @@ impl Spec {
         }
         if self.workroom_port {
             add(&["--workroom-port".as_ref()]);
+        }
+        if self.nested {
+            add(&["--nested".as_ref()]);
         }
         if let Some(node) = &self.node_bin {
             add(&["--node-bin".as_ref(), node.as_os_str()]);
@@ -923,6 +931,12 @@ pub fn build_argv(
     if spec.workroom_port && !spec.socat_bridge {
         return refused("the bridge's second port needs the bridge".to_string());
     }
+    // A program that may make namespaces of its own is a project's check: it has no way to the network.
+    if spec.nested && spec.relay.is_some() {
+        return refused(
+            "a fence that may make sandboxes of its own has no relay to the network".to_string(),
+        );
+    }
     let bwrap = spec.bwrap_path();
     if !bwrap.is_absolute() {
         return refused(format!(
@@ -957,7 +971,7 @@ pub fn build_argv(
 
     argv.push(bwrap.into_os_string());
     argv.push("--unshare-all".into());
-    if caps.disable_userns {
+    if caps.disable_userns && !spec.nested {
         // bubblewrap's manual: "This option requires --unshare-user" (--unshare-all only tries to unshare it).
         push(&mut argv, &["--unshare-user", "--disable-userns"]);
     }
@@ -1819,6 +1833,48 @@ mod tests {
             !no_file.iter().any(|a| a == "--json-status-fd"),
             "no status file was given"
         );
+    }
+
+    #[test]
+    fn only_a_fence_with_no_relay_may_be_let_make_sandboxes_of_its_own() {
+        let work = scratch("nested");
+        let all = Caps {
+            bind_fd: true,
+            disable_userns: true,
+            json_status_fd: true,
+        };
+        let nested = Spec {
+            nested: true,
+            ..spec(&work)
+        };
+        let argv = list(&nested, &["/bin/true"], &fds(), &all).expect("a list");
+        assert!(
+            !argv.iter().any(|a| a == "--disable-userns"),
+            "a nested fence may make user namespaces"
+        );
+        for kept in [
+            "--unshare-all",
+            "--die-with-parent",
+            "--new-session",
+            "--cap-drop",
+        ] {
+            assert!(argv.iter().any(|a| a == kept), "{kept} stays");
+        }
+        let plain = list(&spec(&work), &["/bin/true"], &fds(), &all).expect("a list");
+        assert!(
+            plain.iter().any(|a| a == "--disable-userns"),
+            "and no other fence may"
+        );
+        let with_relay = Spec {
+            relay: Some(Relay {
+                dir: work.clone(),
+                name: "relay.sock".into(),
+            }),
+            ..nested.clone()
+        };
+        assert!(why(list(&with_relay, &["/bin/true"], &fds(), &all)).contains("no relay"));
+        assert!(nested.to_options().iter().any(|o| o == "--nested"));
+        assert!(!spec(&work).to_options().iter().any(|o| o == "--nested"));
     }
 
     #[test]

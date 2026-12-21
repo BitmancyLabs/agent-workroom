@@ -1,0 +1,78 @@
+// A failed check, as a person sees it: its line names the tests that failed, Workroom says it sent the failure to the
+// agent, the agent fixes it and the next check passes; with no rounds the check offers a button that sends it; and the
+// project's settings have how many times in a row, and what the check may use.
+//   node pages-check-fix.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-check-fix");
+const { b, ok, get, post } = w;
+const pid = w.project.id;
+const repo = w.project.path;
+// The sample project's tests, in pytest's words: they fail while calc.txt says "bug", and print a line the stand-in
+// agent takes as a step (it writes calc.txt fixed).
+fs.writeFileSync(path.join(repo, "check.sh"), 'if grep -q bug calc.txt 2>/dev/null; then echo "FAILED tests/test_calc.py::test_add - assert 3 == 4"; echo "writenow calc.txt fixed"; exit 1; fi; echo "1 passed"\n');
+execFileSync("git", ["-C", repo, "add", "-A"]);
+execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "tests"]);
+const checks = (v) => v.events.filter((e) => e.kind === "check" && e.data.state !== "running").map((e) => e.data);
+
+try {
+  // The settings: a failure goes back twice in a row unless the person says otherwise; nothing more is used.
+  await w.open("tasks");
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-check-command", 10000);
+  ok(await b.evaluate("document.querySelector('#ps-check-fix').value") === "2"
+    && await b.evaluate("document.querySelector('#ps-check-nested').checked") === false
+    && await b.evaluate("document.querySelector('#ps-check-browsers').checked") === false
+    && /Send a failure back to the agent/.test(await b.text("#ps-check")),
+  "the check's settings say a failure goes back to the agent twice in a row, and that it uses no sandbox or browser of its own",
+  await b.text("#ps-check"));
+  await b.type("#ps-check-command", "sh check.sh");
+  await b.click("#ps-check-browsers");
+  await b.click("#ps-check-save");
+  await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_command === "sh check.sh" && p?.check_needs === "browsers"; }, "the check to be saved", 10000);
+  ok(true, "the check is saved with what it may use");
+  await w.shot("check-fix-settings.png");
+  await b.click("#ps-check-browsers");
+  await b.click("#ps-check-save");
+  await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid)?.check_needs === "", "browsers to be taken back", 10000);
+
+  // A task whose work fails the check: Workroom sends it back, the agent fixes it, the check passes.
+  const id = (await post("/api/tasks", { project_id: pid, title: "Calc", prompt: "writenow calc.txt bug", mode: "accept-edits" })).id;
+  await post(`/api/tasks/${id}/start`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${id}`); return v.task.state === "idle" && checks(v).at(-1)?.state === "passed"; }, "the check to pass after the fix", 60000);
+  await b.goto(`${w.url}#task-${id}`);
+  await b.wait(`#t-key[data-id="${id}"]`, 20000);
+  await b.until("document.querySelectorAll('#stream .event.check').length >= 2", "both checks in the conversation");
+  const first = await b.text("#stream .event.check");
+  ok(/The project's check failed/.test(first) && /1 test failed: tests\/test_calc\.py::test_add/.test(first)
+    && await b.evaluate("document.querySelector('#stream .event.check .check-failing li')?.textContent") === "tests/test_calc.py::test_add",
+  "the failed check's line names the test that failed, listed below it", first);
+  const stream = await b.text("#stream");
+  ok(/Workroom sent the failed check to the agent to fix \(1 of 2/.test(stream) && /The check passed/.test(stream)
+    && !(await b.evaluate("!!document.querySelector('#stream .check-send')")),
+  "the conversation says Workroom sent it to the agent, and the next check passed; a check already sent has no button", stream.slice(-1500));
+  await w.shot("check-fix-sent.png");
+
+  // No rounds: the failed check offers to send it, and where the check is set.
+  await post(`/api/projects/${pid}/check-command`, { command: "sh check.sh", fix_rounds: 0 });
+  const id2 = (await post("/api/tasks", { project_id: pid, title: "Calc again", prompt: "writenow calc.txt bug", mode: "accept-edits" })).id;
+  await post(`/api/tasks/${id2}/start`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${id2}`); return v.task.state === "idle" && checks(v).length === 1; }, "the failed check");
+  await b.goto(`${w.url}#task-${id2}`);
+  await b.wait(`#t-key[data-id="${id2}"]`, 20000);
+  await b.wait("#stream .check-send", 20000);
+  ok(/Where the check is set/.test(await b.text("#stream .event.check")), "a failed check says where the check is set");
+  await w.shot("check-fix-button.png");
+  await b.click("#stream .check-send");
+  await waitFor(async () => { const v = await get(`/api/tasks/${id2}`); return v.task.state === "idle" && checks(v).at(-1)?.state === "passed"; }, "the agent's fix and a check that passed", 60000);
+  const v2 = await get(`/api/tasks/${id2}`);
+  ok(v2.events.filter((e) => e.kind === "prompt" && e.data.by === "person").at(-1)?.data.text.includes("- tests/test_calc.py::test_add"),
+    "the button sent the agent the failed tests as the person's message, and the agent's fix passed");
+  await b.click("#stream .check-settings");
+  await b.wait("#ps-check", 10000);
+  ok(true, "Where the check is set opens the project's check settings");
+} catch (e) { await w.done(e); }
+await w.done();

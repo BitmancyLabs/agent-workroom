@@ -185,10 +185,10 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  // The settings of the table a project may set, and beside them its check's three boxes (`check.*`).
+  // The settings of the table a project may set, and beside them its check's boxes and switches (`check.*`).
   // The panel's parts come in as they are read: wait for all of them, not for its first setting alone.
   const projectSettingsShown = "document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"]):not([data-key=\"after_finish\"]):not([data-key=\"task_setup\"]):not(#ps-coordinator .setting):not(#ps-new-tasks .setting)').length === 10"
-    + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 4"
+    + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 7"
     + " && /inherits every project's: Deny/.test(document.querySelector('#ps-body')?.textContent ?? '')";
   await b.until(projectSettingsShown, "the project's settings to be shown whole", 10000).catch(() => {});
   ok(await b.evaluate(projectSettingsShown),

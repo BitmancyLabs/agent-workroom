@@ -215,6 +215,12 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // when the check runs by itself: empty or `turn`, after each turn that moved the task's commit; `asked`, only
         // when the person asks for it
         ("projects", "check_when"),
+        // how many times in a row Workroom sends a failed check back to the agent by itself: empty is 2, 0 never
+        // (`engine/check_fix.rs`)
+        ("projects", "check_fix"),
+        // what the check may use besides its files, by commas: `nested` (sandboxes of its own), `browsers` (the
+        // machine's Playwright browsers, read-only); empty is neither
+        ("projects", "check_needs"),
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),

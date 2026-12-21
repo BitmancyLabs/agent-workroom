@@ -12,6 +12,9 @@ use super::*;
 
 /// The longest a check may run before Workroom ends it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
+/// project's whole verification, page tests in a browser included.
+const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
@@ -254,6 +257,8 @@ impl Engine {
                 ))
             }
         };
+        // How often a failed check goes back to the agent, and what the check may use, when they are sent.
+        let extras = Self::check_extras(body)?;
         // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
         let when = match &body["when"] {
             Value::Null => None,
@@ -340,6 +345,7 @@ impl Engine {
             })?;
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
+        self.set_check_extras(&project, extras)?;
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
         }
@@ -453,7 +459,7 @@ impl Engine {
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
-    fn check_once(&self, task_id: i64, by: &str) {
+    fn check_once(self: &Arc<Self>, task_id: i64, by: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -511,12 +517,21 @@ impl Engine {
             json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
+        let failed = check_fix::failures(&output);
         self.emit(
             task_id,
             0,
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000)}),
+                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by,
+                   "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
+        );
+        self.after_failed_check(
+            task_id,
+            (by, &head),
+            (end.state, &end.why),
+            &command,
+            &output,
         );
     }
 
@@ -535,6 +550,7 @@ impl Engine {
         let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
         let prepare = project["check_prepare"].as_str().unwrap_or("");
         let command = project["check_command"].as_str().unwrap_or("");
+        let needs = check_fix::check_needs(project);
         // The check runs on the commit, not on the worktree: see `check_copy`.
         let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
             Err(e) => CheckEnd {
@@ -551,7 +567,7 @@ impl Engine {
                     &agent,
                     &copy,
                     (repo, head),
-                    (prepare, command),
+                    (prepare, command, &needs),
                 );
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
@@ -582,7 +598,7 @@ impl Engine {
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
-        (prepare, command): (&str, &str),
+        (prepare, command, needs): (&str, &str, &[&str]),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
@@ -615,16 +631,45 @@ impl Engine {
                 }
             }
         }
-        if let Some(path) = agent.fenced_path() {
+        let mut path = agent.fenced_path();
+        // What the person let the check use besides its files (`check_fix.rs`): sandboxes of its own, and the
+        // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
+        start.nested = needs.contains(&"nested");
+        if needs.contains(&"browsers") {
+            if let Some(browsers) = check_fix::playwright_browsers() {
+                let b = browsers.to_string_lossy().into_owned();
+                start.ro_binds.push((b.clone(), b.clone()));
+                start.env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b);
+                // Its Chromium first on the PATH, as `chromium` and `chromium-browser`.
+                let links = check_fix::newest_chromium(&browsers)
+                    .and_then(|chrome| check_fix::chromium_on_path(&self.home, &chrome));
+                if let Some(links) = links {
+                    let l = links.to_string_lossy().into_owned();
+                    start.ro_binds.push((l.clone(), l.clone()));
+                    let rest = path
+                        .clone()
+                        .unwrap_or_else(|| agent::entry::FENCED_PATH.to_string());
+                    path = Some(format!("{l}:{rest}"));
+                }
+            }
+            if std::fs::symlink_metadata("/etc/fonts").is_ok_and(|m| m.is_dir()) {
+                start
+                    .ro_binds
+                    .push(("/etc/fonts".into(), "/etc/fonts".into()));
+            }
+        }
+        if let Some(path) = path {
             start.env.insert("PATH".into(), path);
         }
+        // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
+        let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists()
         {
             start.scope = Some(Scope {
                 unit: None,
-                memory_max: "4G".to_string(),
-                tasks_max: 512,
+                memory_max: if heavy { "8G" } else { "4G" }.to_string(),
+                tasks_max: if heavy { 4096 } else { 512 },
                 extra_props: Vec::new(),
             });
         }
@@ -641,7 +686,12 @@ impl Engine {
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
-                self.prepare_and_run(&mut fence, prepare, command)
+                let limit = if heavy {
+                    HEAVY_CHECK_TIMEOUT
+                } else {
+                    CHECK_TIMEOUT
+                };
+                self.prepare_and_run(&mut fence, prepare, command, limit)
             }
         };
         fence.stop();
@@ -671,11 +721,17 @@ impl Engine {
 
     /// The prepare step, when the project has one, then the check. A prepare step that does not end with 0 (an
     /// install or a build that failed) means the work was not checked: the check "could not run", which is not "failed".
-    fn prepare_and_run(&self, fence: &mut Session, prepare: &str, command: &str) -> CheckEnd {
+    fn prepare_and_run(
+        &self,
+        fence: &mut Session,
+        prepare: &str,
+        command: &str,
+        limit: Duration,
+    ) -> CheckEnd {
         if prepare.is_empty() {
-            return self.run_fenced(fence, command);
+            return self.run_fenced(fence, command, limit);
         }
-        let ready = self.run_fenced(fence, prepare);
+        let ready = self.run_fenced(fence, prepare, limit);
         let said = format!("$ {prepare}\n{}", ready.output);
         if ready.state != "passed" {
             return CheckEnd {
@@ -688,7 +744,7 @@ impl Engine {
                 ),
             };
         }
-        let mut end = self.run_fenced(fence, command);
+        let mut end = self.run_fenced(fence, command, limit);
         end.output = format!(
             "{}\n$ {command}\n{}",
             tail(&said, MAX_CHECK_OUTPUT / 4),
@@ -697,12 +753,12 @@ impl Engine {
         end
     }
 
-    fn run_fenced(&self, fence: &mut Session, command: &str) -> CheckEnd {
+    fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
         let argv: Vec<OsString> = ["/bin/sh", "-c", command]
             .iter()
             .map(OsString::from)
             .collect();
-        let ran = self.run_in_fence(fence, &argv, CHECK_TIMEOUT, MAX_CHECK_OUTPUT, None);
+        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None);
         let output = ran.output;
         let outcome = match ran.end {
             FencedEnd::NotStarted(why) => {
@@ -728,7 +784,7 @@ impl Engine {
                     output,
                     why: format!(
                         "it ran longer than {} minutes and was ended",
-                        CHECK_TIMEOUT.as_secs() / 60
+                        limit.as_secs() / 60
                     ),
                 }
             }
@@ -759,7 +815,8 @@ impl Engine {
             Outcome::Program(code) => CheckEnd {
                 state: "failed",
                 why: format!(
-                    "it ended with {code}{}",
+                    "it ended with {code}{}{}",
+                    check_fix::failures_words(&check_fix::failures(&output)),
                     offline_hint(&output).unwrap_or_default()
                 ),
                 exit_code: Some(code),

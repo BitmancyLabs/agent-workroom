@@ -40,6 +40,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
 | `project.check_when` | set when the check runs to {when} | Workroom |
+| `project.check_fix` | set how many times in a row a failed check goes back to the agent to {rounds} | Workroom |
+| `project.check_needs` | let the check use {needs} | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |

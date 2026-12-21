@@ -118,6 +118,11 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.check_when", "set when the check runs to {when}"),
     a(
+        "project.check_fix",
+        "set how many times in a row a failed check goes back to the agent to {rounds}",
+    ),
+    a("project.check_needs", "let the check use {needs}"),
+    a(
         "project.rule_removed",
         "took back an \"always allow\" of {tool} in a project",
     ),

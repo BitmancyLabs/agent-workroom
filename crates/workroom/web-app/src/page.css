@@ -438,7 +438,7 @@ table.projects td { vertical-align:middle; }
 .setup .step { display:flex; gap:8px; margin:3px 0; } .setup .step::before { content:"✓"; color:var(--ok); }
 .setup .step.bad::before { content:"✕"; color:var(--bad); } .setup .step.bad { color:var(--bad); }
 .setup .sub { color:var(--wb-dim); font-size:12px; margin-left:18px; }
-.event.check > summary { cursor:pointer; list-style:none; } .event.check > summary::-webkit-details-marker { display:none; }
+.event.check .check-output > summary { cursor:pointer; } .event.check .check-failing { margin:4px 0 2px 18px; padding:0; }
 .event.check .step-out { margin-left:0; }
 .event { margin:6px 0 6px 40px; font-size:12.5px; color:var(--wb-muted); }
 .msg .event { margin-left:0; }

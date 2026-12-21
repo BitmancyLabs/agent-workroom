@@ -44,7 +44,7 @@ pub const SYSTEM_CERTS: [&str; 4] = [
     "/etc/pki/ca-trust/extracted",
 ];
 /// The programs' places inside the fence when there are no tool folders (the fence sets the same).
-const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+pub const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// The one folder of `/usr` the fence does not show: it puts an empty folder of its own there (`fence::bwrap`). A
 /// program of this machine's `/usr/local/bin` is not found in the fence by that path.
 const UNSHOWN_SYSTEM_DIR: &str = "/usr/local/bin";

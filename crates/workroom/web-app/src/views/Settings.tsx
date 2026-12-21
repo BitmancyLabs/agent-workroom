@@ -465,7 +465,7 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         {project ? <ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /> : null}
-        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
+        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}`} p={project} /> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares"><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />
@@ -494,13 +494,23 @@ function ProjectCheck({ p }: { p: any }) {
   const [prepare, setPrepare] = useState(p.check_prepare ?? "");
   const [carry, setCarry] = useState(p.check_carry ?? "");
   const [asked, setAsked] = useState(p.check_when === "asked");
+  // How many times in a row a failed check goes back to the agent (empty in the row: 2), and what it may use.
+  const savedRounds = p.check_fix === undefined || p.check_fix === null || p.check_fix === "" ? "2" : String(p.check_fix);
+  const [rounds, setRounds] = useState(savedRounds);
+  const savedNeeds = String(p.check_needs ?? "").split(",").filter(Boolean);
+  const [nested, setNested] = useState(savedNeeds.includes("nested"));
+  const [browsers, setBrowsers] = useState(savedNeeds.includes("browsers"));
   const [why, setWhy] = useState("");
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked");
+    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers");
   const save = async () => {
     setWhy("");
     try {
-      await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn" });
+      // The rounds and the needs go only when changed, so a save of the command alone records nothing more.
+      const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
+      await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn",
+        ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
+        ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}) });
       toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.");
       await loadState().catch(() => {});
@@ -523,6 +533,19 @@ function ProjectCheck({ p }: { p: any }) {
       <div className="setting" data-key="check.when">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Only when asked</label><div className="setting-help">Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.</div></div>
         <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
+      </div>
+      <div className="setting" data-key="check.fix">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-fix">Send a failure back to the agent</label><div className="setting-help">When the check fails after a turn, Workroom sends the agent the tests that failed and the end of the output, and the agent fixes them. This many times in a row; your own message starts the count again. 0: never.</div></div>
+        <div className="setting-control"><select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); setWhy(""); }}>
+          {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{n === "0" ? "Never" : n === "1" ? "Once" : `${n} times`}</option>)}</select></div>
+      </div>
+      <div className="setting" data-key="check.nested">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-nested">It starts sandboxes of its own</label><div className="setting-help">For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox, which lets the code it runs reach more of this machine's kernel; it still has no network and no sign-in. Turn it on only for a project whose tests need it.</div></div>
+        <div className="setting-control"><Switch id="ps-check-nested" checked={nested} onCheckedChange={(on) => { setNested(on); setWhy(""); }} aria-label="The check starts sandboxes of its own" /></div>
+      </div>
+      <div className="setting" data-key="check.browsers">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-browsers">It uses a browser</label><div className="setting-help">Shows the check this machine's Playwright browsers, read-only (PLAYWRIGHT_BROWSERS_PATH), and its fonts, for page tests.</div></div>
+        <div className="setting-control"><Switch id="ps-check-browsers" checked={browsers} onCheckedChange={(on) => { setBrowsers(on); setWhy(""); }} aria-label="The check uses a browser" /></div>
       </div>
       <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
       {why && <p className="del small" role="alert">{why}</p>}

@@ -117,6 +117,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
+   A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
+   on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP, RSpec, or a compiler's
+   errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
+   and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
+   project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
+   and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
+   is how the project's work is verified, and not to ask you to run tests or checks.
+   What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
+   `--disable-userns` is left out of the check's sandbox only, which has no relay to the network; the agent's sandbox
+   never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run
+   4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and

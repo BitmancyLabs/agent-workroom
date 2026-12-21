@@ -399,9 +399,35 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
         } else {
             format!(" after `{prepare}`")
         };
+        let needs = super::check_fix::check_needs(project);
+        let may = match (needs.contains(&"nested"), needs.contains(&"browsers")) {
+            (true, true) => {
+                " (it may start sandboxes of its own and use this machine's Playwright browsers)"
+            }
+            (true, false) => " (it may start sandboxes of its own)",
+            (false, true) => " (it may use this machine's Playwright browsers)",
+            (false, false) => "",
+        };
+        let asked = super::check::check_when(project) == "asked";
+        let when = if asked {
+            "When the person asks for it"
+        } else {
+            "After a turn that commits work"
+        };
+        let rounds = super::check_fix::fix_rounds(project);
+        let back = if rounds > 0 && !asked {
+            format!(
+                " When it fails, Workroom sends you the tests that failed and the end of its output (up to {rounds} \
+                 times in a row): fix the work and end your turn, and it runs again."
+            )
+        } else {
+            String::new()
+        };
         lines.push(format!(
-            "- After a turn that commits work, Workroom runs the project's check on the commit, in a sandbox of its \
-             own with no network, and shows the person the result: `{check}`{first}."
+            "- {when}, Workroom runs the project's check on the commit, in a sandbox of its \
+             own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
+             project's work is verified: never ask the person to run tests, builds or checks for you. A test your own \
+             sandbox cannot run is left to it; name the test in one line."
         ));
     }
     lines.push(match after.is_empty() {
@@ -409,12 +435,13 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
             "- When the person presses Finish, Workroom merges the task into {base} and then runs `{after}` in the \
              project folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, \
              a pull request, its own checks, a deploy). You do not push or open pull requests yourself. A check your \
-             sandbox cannot run is left to that step: say which ones you did not run, and why, then end your turn."
+             sandbox cannot run is left to that step: say which ones you did not run, and why, then end your turn; do \
+             not ask the person to run them."
         ),
         true => format!(
             "- The person delivers the work: Finish merges it into {base}, and the task's page has Push branch and \
-             Open draft PR. You do not push or open pull requests yourself. A check your sandbox cannot run is left to \
-             them: say which ones you did not run, and why, then end your turn."
+             Open draft PR. You do not push or open pull requests yourself. A check your sandbox cannot run: say which \
+             ones you did not run, and why, then end your turn; do not ask the person to run them."
         ),
     });
     Some(format!(
@@ -546,9 +573,26 @@ mod tests {
             "merges the task into main and then runs `ship-it`",
             "You do not push",
             "say which ones you did not run",
+            "up to 2 times in a row",
+            "never ask the person to run tests, builds or checks",
         ] {
             assert!(all.contains(said), "{said:?} in {all}");
         }
+        assert!(!all.contains("Playwright") && !all.contains("sandboxes of its own"));
+        let heavy = work_note(&json!({"check_command": "make ci", "check_fix": "0", "check_needs": "nested,browsers"}))
+            .unwrap();
+        assert!(heavy.contains(
+            "it may start sandboxes of its own and use this machine's Playwright browsers"
+        ));
+        assert!(
+            !heavy.contains("times in a row"),
+            "no rounds: nothing is sent back"
+        );
+        let asked = work_note(&json!({"check_command": "make ci", "check_when": "asked"})).unwrap();
+        assert!(
+            asked.contains("When the person asks for it, Workroom runs the project's check")
+                && !asked.contains("times in a row")
+        );
     }
 
     #[test]

@@ -29,7 +29,7 @@ export type Block =
   | { t: "event"; key: string; kind: string; text: string; cls?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
-  | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string }
+  | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
@@ -276,6 +276,11 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // The base was brought up to date: the notes before it say so, and offer it no more.
         for (const b of blocks) if (b.t === "behind") b.done = true;
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
+      } else if (k === "note" && (d.check_fix || d.check_fix_done)) {
+        // Workroom sent the failed check back to the agent, or stopped doing so: said on a line of its own. A check
+        // already sent offers its button no more.
+        if (d.check_fix) for (const b of blocks) if (b.t === "check") b.sent = true;
+        alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.check_fix_done ? { cls: "warn" } : {}), text: d.text ?? "" });
       } else if (k === "note" && d.after_finish) {
         // The project's command after Finish: its start and how it ended are each a line of their own, never folded.
         // One that failed offers to run it again; a later start offers it no more.
@@ -319,8 +324,12 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         if (d.state === "running") alone({ t: "event", key: `e${e.id}`, kind: k, text: "Workroom is running the project's check…" });
         else {
           const passed = d.state === "passed";
-          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? `✕ The check failed${d.exit_code != null ? ` (exit ${d.exit_code})` : ""}` : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
-          alone({ t: "check", key: `e${e.id}`, passed, words, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "" });
+          // Only the newest check offers to send itself: an older one's button would send the newest.
+          for (const b of blocks) if (b.t === "check") b.sent = true;
+          // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
+          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? "✕ The project's check failed" : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
+          alone({ t: "check", key: `e${e.id}`, passed, words, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "",
+            failing: d.state === "failed" && Array.isArray(d.failing) ? d.failing.map(String) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: d.state !== "failed" });
         }
       }
     } catch (err) { console.error("an event the conversation could not show", e, err); }
