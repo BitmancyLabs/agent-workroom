@@ -6,7 +6,7 @@ from flowlib import check, idle, ModelServer, new_repo, record_of, says, Workroo
 
 class KeyServer:
     """A stand-in for a provider that wants a key, over TLS: Anthropic's Messages API as far as the stand-in program
-    speaks it. Its certificate is signed by an authority made for this run (with the `openssl` program), which
+    speaks it, and the OpenAI chat API (`POST .../chat/completions`, streamed) as Model only asks it. Its certificate is signed by an authority made for this run (with the `openssl` program), which
     Workroom is told to trust beside the machine's own. It calls no model and keeps the headers it was sent. A
     streamed answer is two events, the second a while after the first."""
     GAP = 1.5
@@ -32,6 +32,16 @@ class KeyServer:
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 sent = json.loads(body) if body else {}
                 asked.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}})
+                if self.path.endswith("/chat/completions"):
+                    self.send_response(200)
+                    self.send_header("content-type", "text/event-stream"); self.send_header("transfer-encoding", "chunked")
+                    self.end_headers()
+                    for event in ({"choices": [{"delta": {"content": "pong from the place with a key"}}]},
+                                  {"choices": [{"delta": {}, "finish_reason": "stop"}]}, "[DONE]"):
+                        line = f"data: {event if isinstance(event, str) else json.dumps(event)}\n\n".encode()
+                        self.wfile.write(f"{len(line):x}\r\n".encode() + line + b"\r\n"); self.wfile.flush()
+                    self.wfile.write(b"0\r\n\r\n")
+                    return
                 if sent.get("stream"):
                     self.send_response(200)
                     self.send_header("content-type", "text/event-stream"); self.send_header("transfer-encoding", "chunked")
@@ -85,7 +95,7 @@ def api_keys(base, others):
         refused = []
         for body, why in (({"api": "anthropic", "base_url": url}, "in place of api"),
                           ({"api": "anthropic", "login_dir": "~/logins/x"}, "not both"),
-                          ({"api": "openai"}, "known by name"),
+                          ({"api": "nowhere"}, "known by name"),
                           ({"api": "anthropic", "kind": "copilot"}, "account of Claude Code"),
                           ({"base_url": f"http://127.0.0.1:{other.port}", "key_header": "x-api-key"}, "HTTPS only"),
                           ({"key_header": "x-api-key"}, "also needs base_url"),
@@ -249,6 +259,36 @@ def api_keys(base, others):
         removed = h.ok("POST", "/api/accounts/anth/remove")
         check("Its key is removed" in removed["said"] and list(folder.iterdir()) == [] and asked_after == len(server.asked),
               "removing an account removes its key with it", removed["said"][:300] + str(list(folder.iterdir())))
+
+        # A provider that speaks the OpenAI chat API (OpenAI, Gemini, OpenRouter, ...) is run by Model only, which
+        # names its model; Claude Code does not take it. A gateway of the person's own may be Model only's too.
+        apis = {a["word"]: a for a in h.ok("GET", "/api/accounts").get("apis", [])}
+        check({"anthropic", "openai", "gemini", "openrouter"} <= set(apis) and apis["anthropic"]["kind"] == "claude"
+              and apis["openai"]["kind"] == "model" and apis["openai"]["keys_page"].startswith("https://"),
+              "the providers a key can be for are listed, each with the program that speaks its API and where a key is made", json.dumps(apis)[:500])
+        refused = [h.call("POST", "/api/accounts", {"id": "oa", **body}) for body in (
+            {"kind": "claude", "api": "openai"}, {"kind": "model", "api": "openai"}, {"kind": "model", "api": "nowhere", "model": "m"})]
+        check([r[0] for r in refused] == [400, 400, 400] and "is an account of Model only" in refused[0][1].get("error", "")
+              and "names its model" in refused[1][1].get("error", "") and "openai" in refused[2][1].get("error", ""),
+              "a provider of the OpenAI chat API is Model only's, which names a model, and an unknown provider is refused", str(refused)[:600])
+        h.ok("POST", "/api/accounts", {"id": "oa", "kind": "model", "label": "OpenAI", "api": "openai", "model": "some-model"})
+        h.ok("POST", "/api/accounts", {"id": "gm", "kind": "model", "label": "Chat gateway", "base_url": url, "key_header": "authorization", "model": "stand-in"})
+        rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
+        check(rows["oa"]["api"] == "openai" and rows["oa"]["api_name"] == "OpenAI" and rows["oa"]["base_url"] == "https://api.openai.com:443"
+              and rows["oa"]["key_header"] == "authorization" and rows["gm"]["kind"] == "model" and rows["gm"]["key_header"] == "authorization",
+              "an OpenAI key account and a Model only gateway are added, with their place and header", json.dumps([rows["oa"], rows["gm"]])[:700])
+        h.ok("POST", "/api/accounts/gm/key", {"key": key})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "gate,gm"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        before = len(server.asked)
+        tg = h.new_task(project, "hello there", title="Model only with a key", kind="gm", start=True)
+        vg = h.wait(tg, idle, secs=90)
+        chats = [a for a in server.asked[before:] if a["method"] == "POST"]
+        check(says(vg)[-1:] == ["pong from the place with a key"] and len(chats) == 1 and chats[0]["path"] == "/v1/chat/completions"
+              and chats[0]["headers"].get("authorization") == f"Bearer {key}" and placeholder not in json.dumps(chats),
+              "Model only on a key account asks the chat API, and the key goes in its header as Bearer KEY, added outside the sandbox",
+              (str(says(vg)[-3:]) + json.dumps(chats)).replace(key, "THE KEY")[:700])
+        h.ok("POST", "/api/accounts/gm/key/remove")
 
         # `workroom doctor` says that more certificate authorities are trusted, and for which account a key is missing.
         doc = subprocess.run([WORKROOM, "doctor", "--json", "--home", str(home)], env=h.env, capture_output=True, text=True)

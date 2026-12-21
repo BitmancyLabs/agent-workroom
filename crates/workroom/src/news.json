@@ -1,5 +1,29 @@
 [
   {
+    "id": "2026-12-21-setup-sign-in",
+    "date": "2026-12-21",
+    "title": "Sign in and install from setup",
+    "body": "Setup's accounts step now has a Sign in button for a program that is installed but not signed in, and an Install button for one that is missing: no terminal needed. The first screens speak plainer too, and any folder can be a project.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-model-only-tools",
+    "date": "2026-12-21",
+    "title": "Your own model can now do work, not just chat",
+    "body": "Model only now gives the model tools: it reads, searches and changes the task's files and runs commands, in the task's sandbox, asking you first for a change or a command as other agents do. With only a model server, or only an API key, you have an agent with nothing to install.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-more-api-keys",
+    "date": "2026-12-21",
+    "title": "API keys for OpenAI, Gemini, OpenRouter and more",
+    "body": "Add account > API key now takes a key for OpenAI, Google Gemini, OpenRouter, Groq, Mistral or DeepSeek beside the Claude API, with a link to where you make one. The key stays outside every sandbox, as before.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-task-panel-every-size",
     "date": "2026-12-21",
     "title": "The same task panel on every screen",

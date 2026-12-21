@@ -42,7 +42,7 @@ export function modelNotListed(model: string | null | undefined, offers: string[
 export type Account = {
   id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
   version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
-  signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
+  signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null; api_name?: string | null;
   key_header: string | null; context_tokens: number | null;
   /** An open ACP agent's account (a named profile): the words that start its program and its network list. */
   args?: string; egress?: string; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
@@ -63,7 +63,10 @@ export type Account = {
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
 };
-export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[] };
+export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[]; apis?: ApiFacts[] };
+/** A provider a key account can name (`api`), as GET /api/accounts gives it: the program that speaks its API, and the
+ *  page where a person makes a key. */
+export type ApiFacts = { word: string; name: string; short: string; host: string; kind: string; keys_page: string };
 
 /** What Workroom knows of an agent program's kind, as GET /api/accounts and GET /api/agent-programs give it: the ways
  *  an account of it reaches its model, whether a second login of it has a folder of its own (with that folder's
