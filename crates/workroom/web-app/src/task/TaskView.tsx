@@ -32,6 +32,10 @@ import { carry, progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
+import { logAction } from "@/components/workbench/log";
+import { Button } from "@/components/ui/button";
+import { PanelRightClose, PanelRightOpen } from "lucide-react";
+import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
 
 export type Tab = "session" | "changes" | "record" | "messages";
 
@@ -109,6 +113,27 @@ function useDiff(id: number, head: string | undefined, on: boolean) {
   return useQuery({ queryKey: ["diff", id, head ?? ""], queryFn: () => api("GET", `/api/tasks/${id}/diff`), enabled: on });
 }
 
+// Whether the page beside the side column is too narrow for the details to sit beside the conversation: 760 px, as
+// page.css's container rule says, or a phone's 640 px window.
+const NARROW_PX = 760;
+function useNarrow(frame: HTMLElement) {
+  const [narrow, setNarrow] = useState(() => isNarrow(frame));
+  useLayoutEffect(() => {
+    const look = () => setNarrow(isNarrow(frame));
+    const ro = new ResizeObserver(look);
+    const main = frame.closest("[data-slot=sidebar-inset]") ?? frame;
+    ro.observe(main);
+    window.addEventListener("resize", look);
+    look();
+    return () => { ro.disconnect(); window.removeEventListener("resize", look); };
+  }, [frame]);
+  return narrow;
+}
+function isNarrow(frame: HTMLElement) {
+  const main = frame.closest("[data-slot=sidebar-inset]") ?? frame;
+  return window.innerWidth <= 640 || main.clientWidth <= NARROW_PX;
+}
+
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
   const st = useAppState();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
@@ -120,7 +145,18 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
   // A quick chat has no Messages tab: asked for it, the conversation shows.
   useEffect(() => { if (v?.chat && tab === "messages") setTab("session"); }, [v?.chat, tab]);
+  // The details beside the conversation, as Claude's app has its side panel: where the page is wide enough for both,
+  // they sit beside it, shown or hidden by the button in the task's head or Ctrl Alt B, and this browser remembers which.
+  // Where it is not (under 760 px beside the side column, or a phone), they open over the conversation from the same
+  // button and close again, and never push the conversation up or go under it.
+  const [docked, setDocked] = useKeptOpen(DETAILS_KEY);
   const [info, setInfo] = useState(false);
+  const narrow = useNarrow(frame);
+  const detailsShown = narrow ? info : docked;
+  const toggleDetails = useCallback(() => {
+    logAction("task.details", { open: !detailsShown, over: narrow });
+    if (narrow) setInfo((x) => !x); else setDocked((x) => !x);
+  }, [narrow, detailsShown, setDocked]);
   const [looked, setLooked] = useState<string | null>(null);
   const task = v?.task;
   const diff = useDiff(id, task?.head_sha, !!task);
@@ -137,12 +173,25 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
 
   // The frame around the task (#task) says which tab shows and whether the details are open over it (a phone).
   useEffect(() => { frame.classList.toggle("reviewing", tab === "changes"); }, [frame, tab]);
-  useEffect(() => { frame.classList.toggle("info-open", info); }, [frame, info]);
+  useEffect(() => { frame.classList.toggle("info-open", info && narrow); }, [frame, info, narrow]);
+  useEffect(() => { frame.classList.toggle("details-shut", !docked); }, [frame, docked]);
+  // Opened over a narrow page, the details close when the page grows wide enough for them to sit beside it.
+  useEffect(() => { if (!narrow) setInfo(false); }, [narrow]);
   useEffect(() => {
     const close = (e: MouseEvent) => { if (e.target === frame) setInfo(false); };
     frame.addEventListener("click", close);
-    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "info-open"); };
+    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "info-open", "details-shut"); };
   }, [frame]);
+  // Ctrl Alt B (Cmd Option B) shows or hides them; Escape closes them where they are open over the conversation, unless
+  // a menu or a dialog is open and takes its own Escape.
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if (isDetailsKeys(e)) { e.preventDefault(); toggleDetails(); return; }
+      if (e.key === "Escape" && info && narrow && !document.querySelector(".overlay:not([hidden]), [data-slot$=-content][data-open]")) setInfo(false);
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, [toggleDetails, info, narrow]);
 
   // The reply box keeps one bridge for its life; each call goes to what this render knows.
   const latest = useRef<Bridge | null>(null);
@@ -328,6 +377,12 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
+          {/* Review & finish has no details beside it: no button for them there. */}
+          <Button id="t-panel" hidden={tab === "changes"} variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground max-[640px]:hidden" aria-controls="details" aria-expanded={detailsShown}
+            aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
+            onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
+            {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
+          </Button>
           <button id="t-info" className="phone-only" type="button" aria-controls="details" aria-expanded={info} onClick={() => setInfo(!info)}><Icon name="info" />Info</button>
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>

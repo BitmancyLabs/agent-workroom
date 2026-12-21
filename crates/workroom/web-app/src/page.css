@@ -369,7 +369,7 @@ table.projects td { vertical-align:middle; }
    under its head, so what was said scrolls on its own and the message box stays docked at the bottom. */
 #main.room { display:flex; flex-direction:column; padding-bottom:20px; }
 #main.room > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
-#task { display:grid; grid-template-columns:minmax(0, 1fr) 290px; width:100%; min-height:0; }
+#task { display:grid; grid-template-columns:minmax(0, 1fr) 290px; width:100%; min-height:0; position:relative; }
 .task-main { display:flex; flex-direction:column; min-width:0; min-height:0; padding:18px 26px 16px; overflow-y:auto; }
 .task-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .task-head .crumbs { margin:0; }
@@ -584,10 +584,25 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .details-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .details-actions button { flex:1 1 auto; }
 #pane-changes, #pane-review, #pane-record { padding-bottom:20px; }
-/* A narrower window keeps the details beside the conversation, only narrower; below that they go under it. */
+/* Hidden by the button in the task's head (or Ctrl Alt B), the details leave the whole width to the conversation. */
+#task.details-shut { grid-template-columns:minmax(0, 1fr); }
+#task.details-shut .details { display:none; }
+/* A narrower window keeps the details beside the conversation, only narrower. */
 @container main (max-width: 844px) { #task { grid-template-columns:minmax(0, 1fr) 240px; } .task-main { padding:16px 18px 14px; } }
-/* The conversation wants about 480 px beside the details' 240, so below 760 the details go under it. */
-@container main (max-width: 760px) { #task { grid-template-columns:minmax(0, 1fr); } .details { border-left:0; border-top:1px solid var(--wb-hairline); } #main.full { overflow-y:auto; display:block; } }
+/* The conversation wants about 480 px beside the details' 240, so below 760 the details leave its side and open over it
+   from the right, from the same button, as a panel the conversation stays under (a phone has its own sheet, below). */
+@container main (max-width: 760px) {
+  #task, #task.details-shut { grid-template-columns:minmax(0, 1fr); }
+  #task .details, #task.details-shut .details { display:none; }
+  @media (min-width: 641px) {
+    #task.info-open .details { display:flex; position:absolute; top:0; right:0; bottom:0; width:min(320px, calc(100% - 48px)); z-index:9;
+      border-left:1px solid var(--wb-panelborder); box-shadow:-12px 0 30px var(--shadow); animation:details-in var(--wb-dur) var(--ease-wb, ease-out); }
+    #task.info-open::before { content:""; position:absolute; inset:0; background:var(--scrim); z-index:8; }
+    #task.info-open .details-head.phone-only { display:flex !important; align-items:center; gap:8px; margin-bottom:6px; }
+  }
+}
+@keyframes details-in { from { transform:translateX(24px); opacity:0; } }
+@media (prefers-reduced-motion: reduce) { #task.info-open .details { animation:none; } }
 
 /* ------------------------------------------------------------ review and finish */
 #task.reviewing { grid-template-columns:minmax(0, 1fr); }
