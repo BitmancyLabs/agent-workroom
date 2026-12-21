@@ -19,12 +19,12 @@ concurrency:
 
 jobs:
   pr-title:
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-title.yml@3a1b42e2c3318c7f8cf6f0438ee0368079e6bf26
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-title.yml@084799655e13dc8a769b9648b55e7dedfd45a376
   agent-footer:
     permissions:
       contents: read
       pull-requests: write
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-agent-footer.yml@3a1b42e2c3318c7f8cf6f0438ee0368079e6bf26
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-agent-footer.yml@084799655e13dc8a769b9648b55e7dedfd45a376
   pr-body:
     needs: agent-footer
     # !cancelled(): still runs when agent-footer skips (pull requests from forks).
@@ -32,6 +32,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-body.yml@3a1b42e2c3318c7f8cf6f0438ee0368079e6bf26
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-pr-body.yml@084799655e13dc8a769b9648b55e7dedfd45a376
     secrets:
       forbidden_words: ${{ secrets.PR_FORBIDDEN_WORDS }}
