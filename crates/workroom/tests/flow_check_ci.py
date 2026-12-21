@@ -132,3 +132,32 @@ def check_ci(base, others):
     check(got["check_ci"] == "" and here["in_ci"] is False and here["state"] == "passed"
           and "project's CI" not in checks(v)[-1]["output"] and record_of(h, t, "check.run")[0]["in_ci"] is True,
           "turned off, the check runs on this machine again, and the record says where each one ran", json.dumps(here))
+
+    # On again, with a commit on the local base that is not on the remote (a Finish not yet pushed, by the agent): the
+    # check pushes the task's files on the remote's base, so that commit does not go along.
+    h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh check.sh", "in_ci": True})
+    (repo / "local-only.txt").write_text("not pushed\n"); git(repo, "add", "-A")
+    git(repo, "-c", "user.name=Agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", "a turn of the agent's")
+    local_only = git(repo, "rev-parse", "HEAD").strip()
+    remote_main = git(remote, "rev-parse", "main").strip()
+    t4 = h.new_task(project, "writenow calc.txt fine", title="On the remote's base", mode="accept-edits", start=True)
+    v = h.wait(t4, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    sha = re.search(r"pushed as ([0-9a-f]{10})", end["output"])
+    parent = git(remote, "log", "-1", "--format=%P", sha.group(1)).strip() if sha else ""
+    there = subprocess.run(["git", "-C", str(remote), "cat-file", "-e", f"{local_only}^{{commit}}"]).returncode == 0
+    check(end["state"] == "passed" and parent == remote_main and not there,
+          "the commit pushed for the check sits on the remote's base: a commit of the local base not on the remote "
+          "does not go along", json.dumps([end["state"], parent, remote_main, there]))
+
+    # The project's own pre-push check refuses: the check says so in one line, and what it said is below.
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\necho 'leak-gate: REFUSE' >&2\necho 'pre-push: refused; a stand-in check' >&2\nexit 1\n"); hook.chmod(0o755)
+    t5 = h.new_task(project, "writenow calc.txt fine again", title="Refused push", mode="accept-edits", start=True)
+    v = h.wait(t5, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    check(end["state"] == "error" and "\n" not in end["why"]
+          and end["why"] == "The commit to check was not pushed: the project's own pre-push check refused it (pre-push: refused; a stand-in check). Its words are below."
+          and "leak-gate: REFUSE" in end["output"],
+          "a push the project's pre-push check refuses is said in one plain line, with its words below", json.dumps(end)[:600])
+    hook.unlink()
