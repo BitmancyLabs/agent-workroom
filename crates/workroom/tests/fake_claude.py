@@ -23,6 +23,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   plannone                 call ExitPlanMode with no plan file, as when the plan could not be written: the request's
                            input is empty
   sleep SECONDS
+  sleepfirst SECONDS       sleep only in the conversation's first turn: a turn started again after a restart cut it
+                           (the same conversation, resumed) does what was asked without sleeping again
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   plain TARGET             send the proxy a plain request, `GET TARGET HTTP/1.1`, and say the first line that came back
   model TEXT               send TEXT to the model server it was pointed at (ANTHROPIC_BASE_URL, with ANTHROPIC_AUTH_TOKEN
@@ -429,7 +431,9 @@ while True:
             else:
                 result_of(tid, got, True); last = f"still planning: {got}"
             say(last)
-        elif verb in ("sleep", "sleeplate"):
+        elif verb == "sleepfirst" and state["turns"] > 1:
+            pass
+        elif verb in ("sleep", "sleeplate", "sleepfirst"):
             # Asleep, it still takes in what the host sends, as the real program does while a tool runs.
             lateness["on"] = verb == "sleeplate"
             until = time.time() + float(rest)

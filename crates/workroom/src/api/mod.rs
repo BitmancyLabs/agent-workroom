@@ -497,12 +497,10 @@ pub(crate) fn listening_port() -> Option<u16> {
 }
 
 /// Start this program again, in this process, with the same words and environment, so that saved settings are used.
-/// Refused while an agent or a check is at work, and when the settings would stop the next start: the page would
-/// then be gone until someone starts it in a terminal. Answers first, then replaces the process.
+/// Refused when the settings would stop the next start: the page would then be gone until someone starts it in a
+/// terminal. Work under way does not stop it: a cut turn goes on and a cut check runs again after the start
+/// (`engine/restart.rs`). Answers first, then replaces the process.
 fn restart(engine: &Arc<Engine>) -> R<Value> {
-    if let Some(busy) = engine.restart_blocked()? {
-        return Err(no(409, format!("Not restarted: {busy}.")));
-    }
     let (words, listening) = STARTED.get().cloned().ok_or(no(
         500,
         "Not restarted: how this program was started is not known",

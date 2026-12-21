@@ -31,7 +31,8 @@
 //!   person (`workflow.flag`).
 //! - **Nothing is run again after a restart.** What the workflow is doing on a task is written to the task's row
 //!   before it starts. A Workroom that starts and finds such a note leaves the task where it is, waiting for the
-//!   person.
+//!   person. An agent's turn the workflow started is not run again either: it goes on, in its own conversation, as
+//!   every turn a restart cuts does (`recover.rs`), and the workflow carries out what follows its end.
 //!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
