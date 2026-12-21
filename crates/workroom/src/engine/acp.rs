@@ -54,6 +54,11 @@ pub(super) struct AcpTurn {
     thought: String,
     /// The tool calls already shown, so that an update is not shown as a second call.
     tools: HashSet<String>,
+    /// The tool calls begun and not yet ended, in the order they began.
+    open_calls: Vec<String>,
+    /// A Pi extension's question waiting for the person (its request's id), with the tool call it holds: when that
+    /// call ends, the extension stopped waiting for the answer (it gives up after a while and goes on as if refused).
+    held: Vec<(Value, String)>,
     /// Workroom's note and the project's instructions, sent ahead of the first prompt of a new conversation.
     preamble: String,
     /// The project's note on how its work gets done around the agent's turns (`setup.rs`), as it is for this turn;
@@ -386,7 +391,9 @@ impl Engine {
         let method = v["method"].as_str();
         let has_id = v.get("id").is_some_and(|id| !id.is_null());
         match (method, has_id) {
-            (Some("session/request_permission"), true) => self.on_acp_permission(live, ctx, &v),
+            (Some("session/request_permission"), true) => {
+                self.on_acp_permission(live, ctx, &v, end)
+            }
             (Some(_), true) => {
                 // Workroom offered no file system and no terminal, and has nothing else to give.
                 let refuse = json!({"jsonrpc": "2.0", "id": v["id"], "error": {"code": NO_SUCH_METHOD,
@@ -987,12 +994,17 @@ impl Engine {
                 }
                 if matches!(u["status"].as_str(), Some("completed" | "failed")) {
                     self.acp_tool_done(ctx, u);
+                    self.acp_call_ended(live, ctx, &id, end);
+                } else if !end.acp.open_calls.contains(&id) {
+                    end.acp.open_calls.push(id);
                 }
             }
             "tool_call_update" => {
                 if matches!(u["status"].as_str(), Some("completed" | "failed")) {
                     self.flush_acp(ctx, end);
                     self.acp_tool_done(ctx, u);
+                    let id = u["toolCallId"].as_str().unwrap_or("").to_string();
+                    self.acp_call_ended(live, ctx, &id, end);
                 }
             }
             "plan" => {
@@ -1039,7 +1051,7 @@ impl Engine {
     }
 
     /// The agent asks before a tool call. A rule or the role answers at once; otherwise a person is asked in the page.
-    fn on_acp_permission(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value) {
+    fn on_acp_permission(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
         let id = v["id"].clone();
         let options: Vec<Value> = v["params"]["options"]
             .as_array()
@@ -1048,18 +1060,86 @@ impl Engine {
         // Decided as Claude Code's request is, by the one gate (`gate.rs`). A Pi launcher's own question about a
         // command or a write is asked as that command or write, so the person's rules answer it as they would the
         // call itself, and nobody is asked twice.
-        let params = match (ctx.kind, pi_confirm_as_call(&v["params"]["toolCall"])) {
-            (AgentKind::Pi, Some(call)) => {
+        let pi_call = match (ctx.kind, pi_confirm_as_call(&v["params"]["toolCall"])) {
+            (AgentKind::Pi, Some(call)) => Some(call),
+            _ => None,
+        };
+        let params = match &pi_call {
+            Some(call) => {
                 let mut p = v["params"].clone();
-                p["toolCall"] = call;
+                p["toolCall"] = call.clone();
                 p
             }
-            _ => v["params"].clone(),
+            None => v["params"].clone(),
         };
         let asked = gate::asked_of_acp(&id, &params);
         self.gate_permission(live, &ctx.gate(), asked, &|allowed, _| {
             let _ = self.send(live, ctx, &answer(&id, &options, allowed));
         });
+        // A Pi extension's question still waiting for the person holds the call the agent is making now.
+        if pi_call.is_some() && self.acp_waiting(live, &id).is_some() {
+            if let Some(call) = end.acp.open_calls.last() {
+                end.acp.held.push((id, call.clone()));
+            }
+        }
+    }
+
+    /// The person's question waiting for the agent's request `id`, if one is.
+    fn acp_waiting(&self, live: &Arc<Live>, id: &Value) -> Option<i64> {
+        lock(&live.turn).as_ref().and_then(|h| {
+            h.pending
+                .iter()
+                .find(|(_, p)| matches!(p, Pending::Acp { id: r, .. } if r == id))
+                .map(|(perm, _)| *perm)
+        })
+    }
+
+    /// A tool call ended. A Pi extension's question that held it no longer has anyone waiting for its answer: the
+    /// question is taken away, and the person is told why, rather than left with a card nobody reads.
+    fn acp_call_ended(&self, live: &Arc<Live>, ctx: &TurnCtx, call: &str, end: &mut TurnEnd) {
+        end.acp.open_calls.retain(|c| c != call);
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut end.acp.held)
+            .into_iter()
+            .partition(|(_, c)| c == call);
+        end.acp.held = kept;
+        for (id, _) in gone {
+            let Some(perm_id) = self.acp_waiting(live, &id) else {
+                continue;
+            };
+            let options = match lock(&live.turn)
+                .as_mut()
+                .and_then(|h| h.pending.remove(&perm_id))
+            {
+                Some(Pending::Acp { options, .. }) => options,
+                _ => continue,
+            };
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
+                    params![now(), perm_id],
+                )
+            });
+            let tool = self
+                .row("permissions", perm_id)
+                .map(|r| r["tool"].clone())
+                .unwrap_or(Value::Null);
+            // Its request is closed too, though nothing waits for the answer any more.
+            let _ = self.send(live, ctx, &answer(&id, &options, false));
+            let why = "The agent stopped waiting for your answer: its own permission check gives up after a while and goes on as if you had said no.";
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "answer",
+                json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom", "message": why}),
+            );
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "permission.gone",
+                json!({"session": ctx.sid, "permission": perm_id, "why": why}),
+            );
+        }
     }
 }
 
