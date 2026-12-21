@@ -7,7 +7,7 @@ export type Level = "builtin" | "computer" | "org" | "project";
 export type LevelRow = {
   key: string; label: string; section: string; choice_labels?: Record<string, [string, string]>;
   levels: Record<Level, string | null>; computer_by: string; variable: string;
-  in_use: string | null; from: Level | "none"; held: boolean; project_can: boolean; org_can: boolean;
+  in_use: string | null; from: Level | "none"; held: boolean; project_can: boolean; org_can: boolean; list?: boolean;
 };
 export type Levels = {
   order: Level[]; org: { id: string; name: string }; rows: LevelRow[];
@@ -31,4 +31,10 @@ export function valueWords(r: { choice_labels?: Record<string, [string, string]>
 // "allow" (and "goal" for a reach) hold nothing back, so they are "No limit".
 export function limitChoices(key: string, words: string[]): string[] {
   return key.endsWith(".reach") ? words.filter((w) => w !== "goal") : words.filter((w) => w !== "allow");
+}
+
+// How strict a rule's word is: an organization's limit lets through its own word and stricter ones.
+const RANK: Record<string, number> = { allow: 2, ask: 1, deny: 0 };
+export function looserThan(word: string, limit: string | null | undefined): boolean {
+  return !!limit && (RANK[word] ?? 0) > (RANK[limit] ?? 0);
 }
