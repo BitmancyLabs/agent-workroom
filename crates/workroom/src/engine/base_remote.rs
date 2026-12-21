@@ -16,6 +16,12 @@
 //!   its work is at rest. With `base.check_remote = "update"` the fast-forward (never the merge) is done by itself
 //!   before the task's worktree is made, and before Update from the base merges, instead of the look; where it cannot
 //!   be done, the task says why, with the button.
+//! - Commits of the base's own whose change the remote has already (a pull request that was squashed) hold nothing
+//!   back: the base moves to the remote branch, by itself too, and they stay on a branch (`worktree::landed`).
+//! - Where both sides changed the same lines there is nothing to merge without a choice: the refusal names what was
+//!   finished here and the files (`api.clash`), and the person may take the remote's version, with the base's own
+//!   commits set aside on a branch (`set_aside` in the request, `worktree::set_aside`).
+//! - What a person reads says none of this in git's words; those are the note's `output`, folded under Details.
 
 use super::*;
 
@@ -33,23 +39,44 @@ pub(super) enum Look {
     UpdateUpToDate,
 }
 
-/// The note a task gets when its project's `base` is `n` commits behind `branch` of `remote`.
-fn behind_words(look: Look, base: &str, remote: &str, branch: &str, n: u64) -> String {
-    let changes = changes(n);
+/// The note a task gets when its project's base is `n` commits behind its remote branch. "Online" is that branch.
+fn behind_words(look: Look, n: u64) -> String {
     let head = format!(
-        "This project's {base} is {changes} behind {remote}'s {branch} (fetched just now)."
+        "A newer version of this project is online, with {} that the copy here does not have.",
+        changes(n)
     );
     match look {
-        Look::Start => format!(
-            "{head} The work starts from the older copy; Update {base} moves the project's {base} forward and updates this task too."
-        ),
-        Look::Update => format!(
-            "{head} The update brought in the older copy; Update {base} moves the project's {base} forward and updates this task too."
-        ),
-        Look::UpdateUpToDate => format!(
-            "{head} This task already matches this project's older {base}; Update {base} moves the project's {base} forward and updates this task too."
-        ),
+        Look::Start => format!("{head} This task started from the older copy."),
+        Look::Update => format!("{head} This task was updated from the older copy."),
+        Look::UpdateUpToDate => format!("{head} This task has everything the older copy has."),
     }
+}
+
+/// The same in git's words, for Details: which branches, how far, and why the base did not move, where it was tried.
+fn behind_git_words(base: &str, upstream: &str, n: u64, why: Option<&str>) -> String {
+    let head = format!(
+        "{base} is {} behind {upstream}, fetched just now.",
+        commits(n)
+    );
+    match why {
+        Some(why) => format!("{head} It was not moved: {why}."),
+        None => head,
+    }
+}
+
+/// How many of the base's own commits a refusal names.
+const OWN_NAMED: usize = 6;
+
+/// A commit's first line as the name of finished work: Workroom's own "Merge task T28: NAME (Workroom)" is NAME.
+fn work_name(subject: &str) -> String {
+    let name = subject
+        .strip_prefix("Merge task T")
+        .and_then(|rest| rest.split_once(": "))
+        .filter(|(n, _)| n.bytes().all(|b| b.is_ascii_digit()))
+        .map_or(subject, |(_, name)| {
+            name.strip_suffix(" (Workroom)").unwrap_or(name)
+        });
+    clip(name.trim(), 120)
 }
 
 impl Engine {
@@ -125,7 +152,7 @@ impl Engine {
             task_id,
             session_id,
             "note",
-            json!({"text": behind_words(look, base, &up.remote, up.branch.strip_prefix("refs/heads/").unwrap_or(&up.branch), behind), "warn": true,
+            json!({"text": behind_words(look, behind), "output": behind_git_words(base, &upstream, behind, None), "warn": true,
                 "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}}),
         );
     }
@@ -163,24 +190,18 @@ impl Engine {
             // Quiet, as the look is: the work goes on from the base as it is.
             return Some(Value::Null);
         }
-        let branch = up
-            .branch
-            .strip_prefix("refs/heads/")
-            .unwrap_or(&up.branch)
-            .to_string();
-        Some(match worktree::fast_forward(repo, base, &up) {
+        let done = worktree::forward_or_landed(repo, base, &up);
+        Some(match done {
             Ok(worktree::FastForward::UpToDate) => Value::Null,
-            Ok(worktree::FastForward::Moved { from, to, count }) => {
-                self.base_moved(
-                    task_id, project_id, base, &upstream, &from, &to, count, "workroom",
-                );
-                json!({"text": format!(
-                    "Brought the project's {base} up to date with {}'s {branch} first ({}; now at {}).",
-                    up.remote, changes(count), &to[..to.len().min(10)]
-                )})
+            Ok(moved) => {
+                self.base_changed(task_id, project_id, base, &upstream, &moved, "workroom");
+                let starts = match look {
+                    Look::Start => " This task starts from it.",
+                    Look::Update | Look::UpdateUpToDate => "",
+                };
+                json!({"text": format!("{}{starts}", came_in(&moved, false)),
+                    "output": moved_git_words(base, &upstream, &moved)})
             }
-            // fast_forward never merges.
-            Ok(worktree::FastForward::Merged { .. }) => Value::Null,
             Err(why) => {
                 let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
                 // By itself Workroom only moves the base forward. Commits of the base's own that the remote lacks
@@ -189,84 +210,103 @@ impl Engine {
                     worktree::commits_between(repo, &up.tracking, &format!("refs/heads/{base}"))
                         .unwrap_or(0);
                 let how = if own > 0 {
-                    format!(" Update {base} merges {upstream} into it and keeps its own commits.")
+                    " It was not brought in by itself, because work finished here is not online yet."
                 } else {
-                    String::new()
+                    " It could not be brought in by itself."
                 };
-                json!({"text": format!(
-                    "{} It could not be brought up to date by itself: {why}.{how}",
-                    behind_words(look, base, &up.remote, &branch, behind)
-                ), "warn": true,
+                json!({"text": format!("{}{how}", behind_words(look, behind)),
+                    "output": behind_git_words(base, &upstream, behind, Some(&why)), "warn": true,
                     "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}})
             }
         })
     }
 
-    /// The base was moved forward: the record has it, by `actor` (the person's button, or Workroom by the setting).
-    #[allow(clippy::too_many_arguments)]
-    fn base_moved(
+    /// The base was moved, by `actor` (the person's button, or Workroom by the setting): the record has it.
+    fn base_changed(
         &self,
         task_id: i64,
         project_id: i64,
         base: &str,
         upstream: &str,
-        from: &str,
-        to: &str,
-        count: u64,
+        moved: &worktree::FastForward,
         actor: &str,
     ) {
+        use worktree::FastForward::*;
+        let (from, to, count) = match moved {
+            UpToDate => return,
+            Moved { from, to, count }
+            | Merged {
+                from, to, count, ..
+            }
+            | Replaced {
+                from, to, count, ..
+            } => (from, to, count),
+        };
+        let action = match moved {
+            Merged { .. } => "project.base_merge",
+            Replaced { .. } => "project.base_replace",
+            _ => "project.base_update",
+        };
+        let mut what = json!({"project": project_id, "base": base, "upstream": upstream, "from": from, "to": to, "commits": count});
+        if let Merged { own, .. } | Replaced { own, .. } = moved {
+            what["own"] = json!(own);
+        }
+        if let Replaced { kept, .. } = moved {
+            what["kept"] = json!(kept);
+        }
         let subject = if task_id > 0 {
             subject(task_id)
         } else {
             format!("project/{project_id}")
         };
-        if let Err(e) = self.rec(
-            actor,
-            "project.base_update",
-            &subject,
-            json!({"project": project_id, "base": base, "upstream": upstream, "from": from, "to": to, "commits": count}),
-        ) {
-            eprintln!("workroom: NOT RECORDED (project.base_update): {e}");
+        if let Err(e) = self.rec(actor, action, &subject, what) {
+            eprintln!("workroom: NOT RECORDED ({action}): {e}");
         }
     }
 
-    /// The base had commits of its own, so the person's Update merged the remote branch into it: the record has it.
-    #[allow(clippy::too_many_arguments)]
-    fn base_merged(
+    /// The base and its remote branch changed the same lines: what the person is told, and what the page needs to ask
+    /// whether to take the remote's version (`api.clash`): the work finished here that it would be without, the
+    /// files, and the commit the base is at, which the answer names again.
+    fn base_clash(
         &self,
-        task_id: i64,
-        project_id: i64,
+        repo: &Path,
         base: &str,
-        upstream: &str,
-        from: &str,
-        to: &str,
-        count: u64,
-        own: u64,
-    ) {
-        let subject = if task_id > 0 {
-            subject(task_id)
-        } else {
-            format!("project/{project_id}")
-        };
-        if let Err(e) = self.rec(
-            "person",
-            "project.base_merge",
-            &subject,
-            json!({"project": project_id, "base": base, "upstream": upstream, "from": from, "to": to, "commits": count, "own": own}),
-        ) {
-            eprintln!("workroom: NOT RECORDED (project.base_merge): {e}");
-        }
+        up: &worktree::Upstream,
+        files: &[String],
+    ) -> R<Refusal> {
+        let head = worktree::head_of(repo, base).map_err(|e| no(409, e))?;
+        let own = worktree::commits_between(repo, &up.tracking, &head).map_err(|e| no(409, e))?;
+        let work: Vec<String> = worktree::own_work(repo, base, up, OWN_NAMED)
+            .unwrap_or_default()
+            .iter()
+            .map(|s| work_name(s))
+            .collect();
+        Ok(Refusal {
+            status: 409,
+            text: format!(
+                "The newest version was not brought in, and nothing changed. Work finished here and the version online \
+                 changed the same {}, each in its own way: {}",
+                if files.len() == 1 { "file" } else { "files" },
+                files.join(", ")
+            ),
+            api: Some(json!({"clash": {"head": head, "files": files, "work": work, "commits": own,
+                "kept": worktree::aside_branch(base, &head)}})),
+        })
     }
 
     /// The person's Update BASE, from the note that a project's base is behind its remote branch: fetch that branch
     /// again and move the base forward to it, as a fast-forward where it can be one; where the base has commits of its
     /// own the remote lacks, the remote branch is merged into it instead, keeping them (`worktree::bring_up_to_date`).
-    /// With `task` (the task whose note it was), that
-    /// task is then brought up to date from the base too, when its work is at rest; else its conversation says how.
+    /// With `task` (the task whose note it was), that task is then brought up to date from the base too, when its work
+    /// is at rest; else its conversation says how. With `set_aside` (the commit the base is at, from the refusal's
+    /// `api.clash.head`), the base takes the remote branch as it is and its own commits stay on a branch beside it.
     pub fn update_base(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
         let project = self.row("projects", project_id)?;
         if project["kind"] == chats::CHATS {
-            return Err(no(400, "quick chats have no base branch"));
+            return Err(no(
+                400,
+                "a quick chat has no project copy to bring up to date",
+            ));
         }
         if super::kept::is_kept(&project) {
             return Err(no(
@@ -282,56 +322,36 @@ impl Engine {
         let base = project["base_branch"].as_str().unwrap_or("");
         let repo = Path::new(dir);
         let up = worktree::upstream_of(repo, base).ok_or_else(|| {
-            no(409, format!("{base} follows no remote branch, so there is nothing to bring it up to date with"))
+            no(
+                409,
+                "this project has no copy online, so there is no newer version to bring in",
+            )
         })?;
         let upstream = up.short();
         worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT).map_err(|why| {
             no(
                 409,
-                format!("{upstream} could not be fetched: {}", clip(&why, 400)),
+                format!(
+                    "The newest version could not be read from online: {}",
+                    clip(&why, 400)
+                ),
             )
         })?;
-        let branch = up
-            .branch
-            .strip_prefix("refs/heads/")
-            .unwrap_or(&up.branch)
-            .to_string();
-        let moved = worktree::bring_up_to_date(repo, base, &up)
-            .map_err(|why| no(409, format!("{base} was not moved: {why}")))?;
-        let mut said = match &moved {
-            worktree::FastForward::UpToDate => {
-                format!(
-                    "The project's {base} already has everything from {}'s {branch}.",
-                    up.remote
-                )
-            }
-            worktree::FastForward::Moved { from, to, count } => {
-                self.base_moved(
-                    task_id, project_id, base, &upstream, from, to, *count, "person",
-                );
-                format!(
-                    "Brought the project's {base} up to date with {}'s {branch}: {}, now at {}.",
-                    up.remote,
-                    changes(*count),
-                    &to[..to.len().min(10)]
-                )
-            }
-            worktree::FastForward::Merged {
-                from,
-                to,
-                count,
-                own,
-            } => {
-                self.base_merged(task_id, project_id, base, &upstream, from, to, *count, *own);
-                format!(
-                    "Merged {}'s {branch} into the project's {base}, which keeps its {}: {} came in, now at {}.",
-                    up.remote,
-                    worktree::own_commits(*own),
-                    changes(*count),
-                    &to[..to.len().min(10)]
-                )
-            }
+        let not_moved =
+            |why: String| no(409, format!("The newest version was not brought in: {why}"));
+        let moved = match body["set_aside"].as_str() {
+            Some(seen) => worktree::set_aside(repo, base, &up, seen).map_err(not_moved)?,
+            None => match worktree::bring_up_to_date(repo, base, &up) {
+                Ok(moved) => moved,
+                Err(worktree::NotMerged::Clash(files)) => {
+                    return Err(self.base_clash(repo, base, &up, &files)?)
+                }
+                Err(worktree::NotMerged::Other(why)) => return Err(not_moved(why)),
+            },
         };
+        self.base_changed(task_id, project_id, base, &upstream, &moved, "person");
+        let mut said = came_in(&moved, body["set_aside"].is_string());
+        let git_words = moved_git_words(base, &upstream, &moved);
         if task_id > 0 {
             let task = self.task(task_id)?;
             let made = !task.worktree.is_empty() && Path::new(&task.worktree).is_dir();
@@ -340,29 +360,102 @@ impl Engine {
             let closed = TaskState::parse(&task.state).is_some_and(TaskState::closed);
             if made && at_rest {
                 match self.update(task_id) {
-                    Ok(_) => said.push_str(&format!(" The task was updated from {base} too.")),
-                    Err(e) => {
-                        said.push_str(&format!(" The task was not updated from it: {}.", e.text))
-                    }
+                    Ok(_) => said.push_str(" This task is on the newest version too."),
+                    Err(e) => said.push_str(&format!(
+                        " This task could not be updated from it: {}.",
+                        e.text
+                    )),
                 }
             } else if made && !closed {
                 // Its turn runs: the task is updated when it ends, before anything else goes to it.
                 match self.update_after_turn(task_id, "person") {
-                    Ok(_) => said.push_str(&format!(" The task is updated from {base} when its turn ends, before anything else goes to it.")),
-                    Err(e) => said.push_str(&format!(" The task still has the older copy ({}): use Update from {base} once its turn has ended.", e.text)),
+                    Ok(_) => said.push_str(" This task gets the newest version when the agent's turn ends, before anything else goes to the agent."),
+                    Err(e) => said.push_str(&format!(" This task still has the older copy ({}): use Update from {base} once its turn has ended.", e.text)),
                 }
             }
             self.emit(
                 task_id,
                 0,
                 "note",
-                json!({"text": said, "base_updated": true}),
+                json!({"text": said, "output": git_words, "base_updated": true}),
             );
         }
         Ok(
             json!({"ok": true, "said": said, "moved": !matches!(moved, worktree::FastForward::UpToDate),
-                "merged": matches!(moved, worktree::FastForward::Merged { .. })}),
+                "merged": matches!(moved, worktree::FastForward::Merged { .. }),
+                "kept": match &moved { worktree::FastForward::Replaced { kept, .. } => json!(kept), _ => Value::Null }}),
         )
+    }
+}
+
+/// What bringing the newest version in did, for a person. `chosen`: they took it over the work finished here.
+fn came_in(moved: &worktree::FastForward, chosen: bool) -> String {
+    use worktree::FastForward::*;
+    match moved {
+        UpToDate => "The copy here is the newest version already.".to_string(),
+        Moved { count, .. } => format!("Brought in the newest version: {}.", changes(*count)),
+        Merged { count, .. } => format!(
+            "Brought in the newest version: {}. The work finished here that is not online yet was kept.",
+            changes(*count)
+        ),
+        Replaced { count, kept, .. } if chosen => format!(
+            "Brought in the newest version: {}. The work finished here was set aside, not deleted: it is kept as \
+             {kept}, and an agent can bring back anything you miss from there.",
+            changes(*count)
+        ),
+        Replaced { count, .. } => format!(
+            "Brought in the newest version: {}. The work finished here is in it already.",
+            changes(*count)
+        ),
+    }
+}
+
+/// The same in git's words, for Details.
+fn moved_git_words(base: &str, upstream: &str, moved: &worktree::FastForward) -> String {
+    use worktree::FastForward::*;
+    let at = |s: &str| s[..s.len().min(10)].to_string();
+    match moved {
+        UpToDate => format!("{base} has every commit of {upstream}."),
+        Moved { from, to, count } => format!(
+            "{base} moved forward to {upstream}: {}, from {} to {}.",
+            commits(*count),
+            at(from),
+            at(to)
+        ),
+        Merged {
+            from,
+            to,
+            count,
+            own,
+        } => format!(
+            "{upstream} was merged into {base}, which keeps its {}: {} came in, from {} to {}.",
+            worktree::own_commits(*own),
+            commits(*count),
+            at(from),
+            at(to)
+        ),
+        Replaced {
+            from,
+            to,
+            count,
+            own,
+            kept,
+        } => format!(
+            "{base} is {upstream} now: {} came in, from {} to {}. Its {} are on the branch {kept}.",
+            commits(*count),
+            at(from),
+            at(to),
+            worktree::own_commits(*own)
+        ),
+    }
+}
+
+/// "1 commit", "37 commits".
+fn commits(n: u64) -> String {
+    if n == 1 {
+        "1 commit".to_string()
+    } else {
+        format!("{n} commits")
     }
 }
 
@@ -379,22 +472,76 @@ fn changes(n: u64) -> String {
 mod tests {
     use super::*;
 
+    /// Words of git that mean nothing to someone who does not use it. They belong under Details.
+    fn plain(text: &str) {
+        for word in ["origin", "main", "commit", "merge", "branch", "fetch"] {
+            assert!(!text.to_lowercase().contains(word), "{word} in: {text}");
+        }
+    }
+
     #[test]
-    fn the_note_names_the_branches_and_how_far_behind() {
+    fn the_note_says_a_newer_version_is_online_and_git_words_are_details() {
+        let text = behind_words(Look::Start, 753);
         assert_eq!(
-            behind_words(Look::Start, "main", "origin", "main", 753),
-            "This project's main is 753 changes behind origin's main (fetched just now). The work starts from the \
-             older copy; Update main moves the project's main forward and updates this task too."
+            text,
+            "A newer version of this project is online, with 753 changes that the copy here does not have. This task \
+             started from the older copy."
         );
+        plain(&text);
+        plain(&behind_words(Look::Update, 1));
+        plain(&behind_words(Look::UpdateUpToDate, 9));
         assert_eq!(
-            behind_words(Look::Update, "dev", "up", "release/2", 1),
-            "This project's dev is 1 change behind up's release/2 (fetched just now). The update brought in the \
-             older copy; Update dev moves the project's dev forward and updates this task too."
+            behind_git_words("dev", "up/release/2", 1, None),
+            "dev is 1 commit behind up/release/2, fetched just now."
         );
+    }
+
+    #[test]
+    fn what_came_in_is_said_plainly_too() {
+        use worktree::FastForward::*;
+        let (from, to) = ("a".repeat(40), "b".repeat(40));
+        for moved in [
+            UpToDate,
+            Moved {
+                from: from.clone(),
+                to: to.clone(),
+                count: 3,
+            },
+            Merged {
+                from: from.clone(),
+                to: to.clone(),
+                count: 3,
+                own: 1,
+            },
+        ] {
+            plain(&came_in(&moved, false));
+        }
+        let kept = worktree::aside_branch("trunk", &from);
+        let replaced = Replaced {
+            from,
+            to,
+            count: 37,
+            own: 4,
+            kept: kept.clone(),
+        };
+        let landed = came_in(&replaced, false);
+        plain(&landed);
+        assert!(landed.ends_with("is in it already."), "{landed}");
+        let chosen = came_in(&replaced, true);
+        plain(&chosen);
+        assert!(
+            chosen.contains("37 changes") && chosen.contains(&kept),
+            "{chosen}"
+        );
+    }
+
+    #[test]
+    fn finished_work_is_named_as_the_person_named_it() {
         assert_eq!(
-            behind_words(Look::UpdateUpToDate, "main", "origin", "main", 9),
-            "This project's main is 9 changes behind origin's main (fetched just now). This task already matches \
-             this project's older main; Update main moves the project's main forward and updates this task too."
+            work_name("Merge task T28: a possible bug (Workroom)"),
+            "a possible bug"
         );
+        assert_eq!(work_name("Merge task Two: x"), "Merge task Two: x");
+        assert_eq!(work_name("fix the menu"), "fix the menu");
     }
 }

@@ -6,10 +6,11 @@ import { hm, spentWords } from "../lib/time";
 import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
-import { act, api } from "../lib/api";
+import { act, api, type ApiError } from "../lib/api";
 import { openProjectSettings } from "../views/Settings";
 import { toast } from "../shell/toast";
 import { Said } from "@/components/app/said";
+import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
 import { plainWhy } from "../lib/plain";
 
 function StepRow({ s }: { s: Step }) {
@@ -74,23 +75,57 @@ function ItemView({ item }: { item: Item }) {
   }
 }
 
-// The note that the project's base is behind its remote branch, and its button: Workroom fetches again and moves the
-// base forward (only as a fast-forward), then updates this task from it when its work is at rest. What it did, or why
-// not, comes back in the server's words.
+// The note that a newer version of the project is online, and its button: Workroom fetches again and brings the
+// project's copy up to date, then this task from it when its work is at rest. What it did, or why not, comes back in the
+// server's words. Where work finished here and the newest version changed the same things, the person is asked whether
+// to take the newest: the server then sets the finished work aside, and only from the version named in the question.
+type Clash = { head: string; files: string[]; work: string[]; commits: number; kept: string };
+
 function Behind({ b }: { b: Block & { t: "behind" } }) {
   const [busy, setBusy] = useState(false);
+  const [dialog, confirm] = useConfirm();
   const go = async () => {
     setBusy(true);
-    const r = await act(() => api<{ said: string }>("POST", `/api/projects/${b.project}/update-base`, b.task ? { task: b.task } : {}));
+    let clash = undefined as Clash | undefined;
+    const update = (more = {}) => api<{ said: string }>("POST", `/api/projects/${b.project}/update-base`, { ...(b.task ? { task: b.task } : {}), ...more });
+    let r = await act(() => update().catch((e: ApiError) => {
+      clash = e.api?.clash as Clash | undefined;
+      if (clash) return null;
+      throw e;
+    }));
+    if (clash && await confirm(clashAsk(clash))) {
+      const { head } = clash;
+      r = await act(() => update({ set_aside: head }));
+    }
     setBusy(false);
     if (r?.said) toast(r.said);
   };
   return <div className="event warn behind" data-kind="note">
-    <span>{b.text}</span>
-    {b.done ? null : <>{" "}<button type="button" className="link base-update" disabled={busy} onClick={() => void go()}
-      title={`Fetches again and moves the project's ${b.base} forward to it, only where nothing of yours is lost (as git pull --ff-only), then updates this task from it (when its turn ends, if one runs)`}>
-      {busy ? `Updating ${b.base}…` : `Update ${b.base}`}</button></>}
+    <Said text={b.text} more={b.more} max={NOTE_MAX} />
+    {b.done ? null : <button type="button" className="link base-update" disabled={busy} onClick={() => void go()}
+      title="Brings the newer changes into this project, and into this task (when the agent's turn ends, if one runs)">
+      {busy ? "Getting it…" : "Get the newest version"}</button>}
+    {dialog}
   </div>;
+}
+
+// What is asked before the newest version takes the place of work finished here.
+function clashAsk(c: Clash): ConfirmAsk {
+  const more = c.commits - c.work.length;
+  const list = (items: string[]) => <span className="my-2 block">{items.map((x, i) => <span key={i} className="block break-words">• {x}</span>)}</span>;
+  return {
+    name: "newest-version",
+    title: "Use the newest version instead of the work finished here?",
+    body: <>
+      <span className="block">This was finished here and is not online:</span>
+      {list(more > 0 && c.work.length >= 6 ? [...c.work, `and ${more} more`] : c.work)}
+      <span className="block">The newest version changed the same {c.files.length === 1 ? "file" : "files"} in its own way, so Workroom cannot join the two:</span>
+      {list(c.files.length > 6 ? [...c.files.slice(0, 6), `and ${c.files.length - 6} more`] : c.files)}
+      <span className="block">If you use the newest version, the work finished here is set aside, not deleted. It is kept as {c.kept}, and an agent can bring back anything you miss.</span>
+    </>,
+    yes: "Use the newest version",
+    no: "Leave it as it is",
+  };
 }
 
 // The longest line of a note in the conversation: the server's notes are a few sentences of its own on purpose (where

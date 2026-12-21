@@ -195,6 +195,16 @@ pub enum FastForward {
         count: u64,
         own: u64,
     },
+    /// The base moved from `from` to `to` without its `own` commits, which are on the branch `kept`: what they changed
+    /// was in the remote branch already ([`bring_up_to_date`], [`forward_or_landed`]), or the person chose the remote's
+    /// version ([`set_aside`]). `count` commits came in.
+    Replaced {
+        from: String,
+        to: String,
+        count: u64,
+        own: u64,
+        kept: String,
+    },
 }
 
 /// Bring `base` up to the commit the remote-tracking ref of `up` holds, the way `git pull --ff-only` does: only when
@@ -303,15 +313,31 @@ pub fn own_commits(n: u64) -> String {
     }
 }
 
+/// [`fast_forward`], and the same where the base's own commits need not stay: the remote branch has their change
+/// already ([`landed`]), as after a pull request that was squashed. They are kept on a branch all the same
+/// ([`set_aside`]). Nothing is merged.
+pub fn forward_or_landed(repo: &Path, base: &str, up: &Upstream) -> Result<FastForward, String> {
+    let from = head_of(repo, base)?;
+    if commits_between(repo, &from, &up.tracking)? > 0
+        && commits_between(repo, &up.tracking, &from)? > 0
+        && landed(repo, &from, &up.tracking)?
+    {
+        return set_aside(repo, base, up, &from);
+    }
+    fast_forward(repo, base, up)
+}
+
 /// [`fast_forward`] where it can be one. Where the base has commits of its own that the remote lacks (work merged into
 /// it here and not yet on the remote, say), the remote branch is merged into the base instead, with a merge commit in
 /// the project folder `repo`, which must have the base checked out: the way `git pull --no-rebase` does it, so the
-/// base's own commits stay as they are and the remote's come in beside them. A change not committed that the merge
-/// would write over, a merge or rebase of the person's own under way, and a conflict refuse it with words to act on;
-/// a merge that does not go through is taken back, and the base is where it was. No hook runs. Fetch first.
-pub fn bring_up_to_date(repo: &Path, base: &str, up: &Upstream) -> Result<FastForward, String> {
+/// base's own commits stay as they are and the remote's come in beside them. Where the remote has the change of those
+/// commits already, there is nothing to merge: the base moves there ([`forward_or_landed`]). A change not committed
+/// that the merge would write over, a merge or rebase of the person's own under way, and a conflict refuse it with
+/// words to act on; a merge that does not go through is taken back, and the base is where it was. No hook runs. Fetch
+/// first.
+pub fn bring_up_to_date(repo: &Path, base: &str, up: &Upstream) -> Result<FastForward, NotMerged> {
     if !up.tracking.starts_with("refs/remotes/") {
-        return Err(format!("{} is not a remote-tracking ref", up.tracking));
+        return Err(format!("{} is not a remote-tracking ref", up.tracking).into());
     }
     let from = head_of(repo, base)?;
     let to = one_line(
@@ -324,29 +350,22 @@ pub fn bring_up_to_date(repo: &Path, base: &str, up: &Upstream) -> Result<FastFo
     )?;
     let count = commits_between(repo, &from, &to)?;
     let own = commits_between(repo, &to, &from)?;
-    if count == 0 || own == 0 {
-        return fast_forward(repo, base, up);
+    if count == 0 || own == 0 || landed(repo, &from, &to)? {
+        return Ok(forward_or_landed(repo, base, up)?);
     }
     if let Some(what) = busy_on(repo, &format!("refs/heads/{base}"))? {
         return Err(format!(
             "a {what} on {base} is not finished in one of the project's worktrees; finish or abort it first"
-        ));
+        )
+        .into());
     }
-    let short = up.short();
     let merged = merge_in(
         repo,
         base,
         &to,
-        &format!("Merge {short} into {base}"),
-        &short,
+        &format!("Merge {} into {base}", up.short()),
         "press Update again",
-    )
-    .map_err(|why| {
-        format!(
-            "{base} has {} that {short} does not have, so {short} was to be merged into it: {why}",
-            own_commits(own)
-        )
-    })?;
+    )?;
     Ok(FastForward::Merged {
         from,
         to: merged,
@@ -357,7 +376,7 @@ pub fn bring_up_to_date(repo: &Path, base: &str, up: &Upstream) -> Result<FastFo
 
 /// A rebase or a bisect on `branch` (a full ref name) in any worktree of the repository: what it is, if there is one.
 /// The branch is not checked out then, but the end of either would set it again.
-fn busy_on(repo: &Path, branch: &str) -> Result<Option<&'static str>, String> {
+pub(crate) fn busy_on(repo: &Path, branch: &str) -> Result<Option<&'static str>, String> {
     let common = one_line(repo, &["rev-parse", "--git-common-dir"])?;
     let common = repo.join(common);
     let mut dirs = vec![common.clone()];

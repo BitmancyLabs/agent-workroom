@@ -835,7 +835,13 @@ impl Engine {
                 "`choices` is only for a plain folder whose history Workroom keeps",
             ));
         } else {
-            let sha = self.merge_repo(folder, base, &head, &message)?;
+            let sha = self.merge_repo(
+                folder,
+                base,
+                task["base_sha"].as_str().unwrap_or(""),
+                &head,
+                &message,
+            )?;
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
             if let Err(e) = worktree::keep_finished(folder, &name, &head) {
@@ -901,8 +907,15 @@ impl Engine {
     }
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
-    fn merge_repo(&self, repo: &Path, base: &str, head: &str, message: &str) -> R<String> {
-        worktree::merge(repo, base, head, message).map_err(|e| {
+    fn merge_repo(
+        &self,
+        repo: &Path,
+        base: &str,
+        was: &str,
+        head: &str,
+        message: &str,
+    ) -> R<String> {
+        worktree::merge(repo, base, was, head, message).map_err(|e| {
             if e.contains("conflicts with") {
                 no(409, format!("{e}. Press \"Update from {base}\": Workroom merges {base} into the task's branch and the agent resolves the conflicts; then merge again."))
             } else {
@@ -961,6 +974,7 @@ impl Engine {
                     .map_err(|e| no(409, e))?;
             let outcome = worktree::merge_base_in(
                 wt,
+                task["base_sha"].as_str().unwrap_or(""),
                 base,
                 &format!("Merge {base} into {branch} (Workroom)"),
             )

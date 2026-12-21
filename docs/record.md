@@ -36,6 +36,7 @@ prints it as it is. Another document that names an action names one of these.
 | `folder.save` | saved the person's own changes to {path} before {before} | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
+| `project.base_replace` | moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept} | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |

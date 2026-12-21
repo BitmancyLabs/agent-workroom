@@ -19,7 +19,7 @@ fn a_worktree_a_commit_a_diff_and_a_merge() {
         !dir.join("b.txt").exists(),
         "the project folder is untouched before the merge"
     );
-    let merged = merge(&dir, "main", &sha, "Merge task 1").unwrap();
+    let merged = merge(&dir, "main", "", &sha, "Merge task 1").unwrap();
     assert_ne!(merged, sha);
     assert!(dir.join("b.txt").exists());
 }
@@ -37,7 +37,7 @@ fn a_task_lands_as_one_commit_and_what_a_turn_wrote_and_a_later_one_took_away_is
     std::fs::remove_dir_all(wt.join("scratch")).unwrap();
     std::fs::write(wt.join("b.txt"), "two\n").unwrap();
     let tip = commit_all(&wt, "turn 2", "agent").unwrap().unwrap();
-    let merged = merge(&dir, "main", &tip, "Merge task T1: the work (Workroom)").unwrap();
+    let merged = merge(&dir, "main", "", &tip, "Merge task T1: the work (Workroom)").unwrap();
     assert_eq!(
         git(&dir, &["rev-list", "--parents", "-n", "1", &merged])
             .unwrap()
@@ -79,7 +79,7 @@ fn a_merge_that_conflicts_is_taken_back() {
         .unwrap()
         .unwrap_or(before);
     std::fs::write(dir.join("notes.txt"), "not committed\n").unwrap();
-    let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
     assert!(why.contains("taken back"), "{why}");
     assert_eq!(head(&dir).unwrap(), before);
     assert_eq!(
@@ -134,7 +134,7 @@ fn a_merge_over_the_persons_uncommitted_edits_names_them_and_says_what_to_do() {
     // An edit the merge does not touch is not named.
     std::fs::write(dir.join("a.txt"), "mine\n").unwrap();
 
-    let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
     assert!(
         !why.contains("Please commit your changes"),
         "git's own words: {why}"
@@ -179,7 +179,7 @@ fn a_merge_over_the_persons_uncommitted_edits_names_them_and_says_what_to_do() {
     )
     .unwrap();
     std::fs::remove_file(dir.join("new.txt")).unwrap();
-    merge(&dir, "main", &sha, "Merge").unwrap();
+    merge(&dir, "main", "", &sha, "Merge").unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("__pycache__/app.pyc")).unwrap(),
         "task"
@@ -224,7 +224,7 @@ fn the_persons_own_merge_in_progress_is_left_alone() {
     git(&dir, &["add", "a.txt"]).unwrap();
     let theirs = merge_head(&dir).expect("the person's merge is in progress");
 
-    let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
     assert!(why.contains("a merge of its own in progress"), "{why}");
     assert_eq!(
         merge_head(&dir),
@@ -244,7 +244,7 @@ fn a_merged_task_branch_starts_again_from_the_base_and_a_removed_worktree_comes_
     worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     std::fs::write(wt.join("b.txt"), "task\n").unwrap();
     let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
-    let merged = merge(&dir, "main", &work, "Merge task").unwrap();
+    let merged = merge(&dir, "main", "", &work, "Merge task").unwrap();
     keep_finished(&dir, "T1-0", &work).unwrap();
     // The branch's work is on the base as one commit, and its own commits are kept apart: it starts again at the
     // base's tip, with no commit of its own.
@@ -281,7 +281,7 @@ fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
     let (_temp, dir, wt) = repo("update");
     worktree_add(&dir, &wt, "task/t1", "main").unwrap();
     assert_eq!(
-        merge_base_in(&wt, "main", "Update").unwrap(),
+        merge_base_in(&wt, "", "main", "Update").unwrap(),
         Updated::UpToDate
     );
     std::fs::write(dir.join("new.txt"), "from main\n").unwrap();
@@ -289,7 +289,7 @@ fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
     std::fs::write(wt.join("b.txt"), "task\n").unwrap();
     commit_all(&wt, "task", "agent").unwrap().unwrap();
     assert!(matches!(
-        merge_base_in(&wt, "main", "Update").unwrap(),
+        merge_base_in(&wt, "", "main", "Update").unwrap(),
         Updated::Merged(_)
     ));
     assert!(wt.join("new.txt").exists());
@@ -299,7 +299,7 @@ fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
     std::fs::write(wt.join("a.txt"), "task says\n").unwrap();
     commit_all(&wt, "task edits a", "agent").unwrap().unwrap();
     assert_eq!(
-        merge_base_in(&wt, "main", "Update").unwrap(),
+        merge_base_in(&wt, "", "main", "Update").unwrap(),
         Updated::Conflicts(vec!["a.txt".to_string()])
     );
     assert!(std::fs::read_to_string(wt.join("a.txt"))
@@ -309,7 +309,7 @@ fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
     std::fs::write(wt.join("a.txt"), "both say\n").unwrap();
     let sha = commit_all(&wt, "resolved", "agent").unwrap().unwrap();
     assert_eq!(merge_head(&wt), None);
-    merge(&dir, "main", &sha, "Merge task").unwrap();
+    merge(&dir, "main", "", &sha, "Merge task").unwrap();
     assert_eq!(
         std::fs::read_to_string(dir.join("a.txt")).unwrap(),
         "both say\n"
@@ -325,9 +325,9 @@ fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
     std::fs::write(wt.join("later.txt"), "later\n").unwrap();
     commit_all(&wt, "later", "agent").unwrap().unwrap();
     for name in ["task/t1", "--abort", ""] {
-        let why = merge(&dir, "main", name, "Merge").unwrap_err();
+        let why = merge(&dir, "main", "", name, "Merge").unwrap_err();
         assert!(why.contains("not the full hash"), "{why}");
     }
-    merge(&dir, "main", &read, "Merge").unwrap();
+    merge(&dir, "main", "", &read, "Merge").unwrap();
     assert!(dir.join("read.txt").exists() && !dir.join("later.txt").exists());
 }

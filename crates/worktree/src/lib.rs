@@ -315,6 +315,8 @@ pub fn ignored_untracked(dir: &Path, path: &str) -> bool {
 }
 
 // The parts of the crate, whose items are named as the crate's own.
+mod aside;
+pub use aside::*;
 mod changes;
 pub use changes::*;
 mod clone;

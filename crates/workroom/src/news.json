@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-newest-version",
+    "date": "2026-12-21",
+    "title": "Getting the newest version no longer gets stuck",
+    "body": "When a newer version of a project is online, the task says so in plain words with a button, Get the newest version (it was Update main). If work finished here changed the same files, Workroom shows you which work and asks before it uses the newest version. Your work is then set aside, not deleted.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-levels-card",
     "date": "2026-12-21",
     "title": "Where settings come from, redesigned",

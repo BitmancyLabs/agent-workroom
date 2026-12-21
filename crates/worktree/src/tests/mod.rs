@@ -1,5 +1,6 @@
 use super::*;
 
+mod aside;
 mod changes;
 mod clone;
 mod commit;
