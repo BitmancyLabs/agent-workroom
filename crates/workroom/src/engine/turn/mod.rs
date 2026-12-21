@@ -1,13 +1,17 @@
 //! A turn: one run of the agent program, from the prompt to the commit of what it wrote. Here: its start (the row
 //! written, the session readied, the waiting message taken in) and what the parts share. The parts, in the turn's
-//! order: `spawn` starts the program, `stream` reads what it says, `finish` brings the work back and commits it.
+//! order: `spawn` starts the program, `stream` reads what it says, `keep_work` brings the work back and commits it, and
+//! `finish` says how the turn went and what follows it.
 
 use super::*;
 use std::sync::atomic::AtomicU64;
 
 mod finish;
+mod keep_work;
 mod spawn;
 mod stream;
+
+pub(super) use keep_work::still_marked;
 
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
@@ -39,10 +43,10 @@ impl Watching {
     }
 }
 
-/// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 /// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
 const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
 
+/// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 const OFFER_REQUEST: &str = "workroom-offer";
 /// How much of a plan the person is shown with the request to start work on it.
 pub(super) const PLAN_SHOWN: usize = 60_000;
@@ -712,11 +716,6 @@ impl Engine {
     }
 }
 
-/// The message of the commit Workroom makes of a turn's work: the item's title, then the step of its workflow
-/// the turn ran in (an item on the built-in workflow has none to name) and the turn's number in the item's
-/// session. The item's number is in the body, so the first line reads as what the work is. An item that was merged
-/// and reopened by a message (`again`) does new work on top of what was merged: its first line is that message's,
-/// and the body names the item it adds to.
 /// A prompt that is the agent's own command to summarise its conversation (`/compact`, with or without words for the
 /// summary), which Claude Code and Pi's adapter both take: the model reads the whole conversation to write it.
 pub(in crate::engine) fn is_compact(prompt: &str) -> bool {
@@ -724,50 +723,6 @@ pub(in crate::engine) fn is_compact(prompt: &str) -> bool {
     p == "/compact"
         || p.strip_prefix("/compact")
             .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-}
-
-pub(super) fn commit_message(
-    task_id: i64,
-    title_in: &str,
-    again: Option<&str>,
-    step: Option<&str>,
-    turn_no: i64,
-) -> String {
-    let again = again.map(str::trim).filter(|a| !a.is_empty());
-    let named = again.unwrap_or(title_in);
-    let title = match subject_line(named, 60) {
-        t if t.is_empty() => format!("Item T{task_id}"),
-        t => t,
-    };
-    let step = step.map(|s| subject_line(s, 40)).filter(|s| !s.is_empty());
-    let at = match &step {
-        Some(step) => format!("{step}, turn {turn_no}"),
-        None => format!("turn {turn_no}"),
-    };
-    // A title cut for the first line is in the body whole, so the log keeps what the item is called.
-    let whole = title_whole(named);
-    let mut full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
-        format!("{whole}\n\n")
-    } else {
-        String::new()
-    };
-    if again.is_some() {
-        let item = title_whole(title_in);
-        full.push_str(&format!(
-            "More work on {}, after it was merged.\n\n",
-            if item.is_empty() {
-                format!("item T{task_id}")
-            } else {
-                format!("\"{item}\"")
-            }
-        ));
-    }
-    format!("{title} ({at})\n\n{full}Workroom item T{task_id}, turn {turn_no}.")
-}
-
-/// The first line of an item's title, whole.
-fn title_whole(title: &str) -> String {
-    title.lines().next().unwrap_or("").trim().to_string()
 }
 
 /// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
@@ -779,17 +734,6 @@ pub(super) fn turn_cost(total: f64, before: f64) -> f64 {
     } else {
         total
     }
-}
-
-/// While a merge is in progress: the files that still have both sides marked.
-pub(super) fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
-    if worktree::merge_head(wt).is_none() {
-        return Ok(Vec::new());
-    }
-    Ok(worktree::unmerged(wt)?
-        .into_iter()
-        .filter(|f| has_conflict_markers(&wt.join(f)))
-        .collect())
 }
 
 /// Close the program's input so it ends; one that stays anyway is ended after a grace period.
@@ -851,71 +795,6 @@ fn close_turn_input(live: &Arc<Live>, (stdin, child, unit): TurnInput) {
     });
 }
 
-/// The lines of a take-back's note, most needed first: each file left out with why, then each file of the work
-/// written or removed, then one line for each build-output folder (`worktree::BUILD_OUTPUT`), which is not
-/// committed and is said as a count, not file by file. A build writes hundreds of files there in every turn, and
-/// listed one by one they hid the file that was left out. At most 40 lines of each kind.
-fn takeback_lines(
-    wt: &Path,
-    written: &[String],
-    removed: &[String],
-    left_out: &[(String, String)],
-) -> Vec<String> {
-    let mut seen = BTreeMap::new();
-    let mut folders: BTreeMap<String, (usize, usize)> = BTreeMap::new();
-    let mut own = Vec::new();
-    for (path, wrote) in written
-        .iter()
-        .map(|p| (p, true))
-        .chain(removed.iter().map(|p| (p, false)))
-    {
-        match worktree::build_output_of(wt, path, &mut seen) {
-            Some(folder) => {
-                let n = folders.entry(folder).or_default();
-                if wrote {
-                    n.0 += 1;
-                } else {
-                    n.1 += 1;
-                }
-            }
-            None => own.push(format!(
-                "{} {path}",
-                if wrote { "wrote" } else { "removed" }
-            )),
-        }
-    }
-    let count = |n: usize, what: &str| (n > 0).then(|| format!("{what} {n}"));
-    left_out
-        .iter()
-        .take(40)
-        .map(|(p, why)| format!("left out {p}: {why}"))
-        .chain(own.into_iter().take(40))
-        .chain(folders.into_iter().take(40).map(|(folder, (w, r))| {
-            let did: Vec<String> = [count(w, "wrote"), count(r, "removed")]
-                .into_iter()
-                .flatten()
-                .collect();
-            format!(
-                "{} files in {folder}/ (build output, not committed)",
-                did.join(" and ")
-            )
-        }))
-        .collect()
-}
-
-/// What to add to a failed turn's words that name the sandbox's bridge as where the model server is: on a
-/// model server of the person's own, Claude Code says to check "your inference gateway (127.0.0.1:8080)", which
-/// is the bridge inside the sandbox, not the server. None when the words do not name it or the turn had no
-/// server of its own.
-fn bridge_named(said: &str, server_url: &str) -> Option<String> {
-    let bridge = fence::bwrap::SANDBOX_PROXY_URL.trim_start_matches("http://");
-    (!server_url.is_empty() && said.contains(bridge)).then(|| {
-        format!(
-            ". {bridge} is the sandbox's own way out to your model server: the server is {server_url}, and its log says more"
-        )
-    })
-}
-
 /// What the agent is told before its next prompt when its last turn's files were put back for holding something
 /// shaped like a sign-in token: which ones, and that they are as they were. Without it the agent goes on as if its
 /// change were there (it saw the token's text replaced wherever it printed it, so it cannot see the cause). It is
@@ -967,7 +846,7 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 mod tests {
     use super::Watching;
     use super::{begin_in_db, TurnRow};
-    use super::{bridge_named, commit_message, model_flag, said_of, takeback_lines, turn_cost};
+    use super::{model_flag, said_of, turn_cost};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1341,149 +1220,11 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {
-        let said = "the agent program ended with code 1; it reported: API Error: 500 Jinja Exception · check your inference gateway (127.0.0.1:8080)";
-        let told = bridge_named(said, "http://127.0.0.1:8010").unwrap();
-        assert!(
-            told.contains("the server is http://127.0.0.1:8010"),
-            "{told}"
-        );
-        assert!(
-            told.contains("127.0.0.1:8080 is the sandbox's own way out"),
-            "{told}"
-        );
-        // On a sign-in, or when the words do not name the bridge, nothing is added.
-        assert_eq!(bridge_named(said, ""), None);
-        assert_eq!(
-            bridge_named("API Error: 500", "http://127.0.0.1:8010"),
-            None
-        );
-    }
-
-    #[test]
-    fn a_turns_commit_is_named_after_the_item_and_its_step() {
-        assert_eq!(
-            commit_message(7, "Add a dark mode", None, Some("Building"), 2),
-            "Add a dark mode (Building, turn 2)\n\nWorkroom item T7, turn 2."
-        );
-        // An item on the built-in workflow has no step of the person's to name.
-        assert_eq!(
-            commit_message(7, "Add a dark mode\nand more", None, None, 1),
-            "Add a dark mode (turn 1)\n\nWorkroom item T7, turn 1."
-        );
-        // A long title is cut, so the first line stays one line of a log; an empty one names the item.
-        let long = commit_message(3, &"x".repeat(200), None, Some("Review"), 1);
-        assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
-        // It is cut between words, never inside one, and the body has it whole.
-        let title = "Write the named-agent docs so a person can make one from the page without reading code";
-        let made = commit_message(4, title, None, None, 1);
-        let first = made.lines().next().unwrap();
-        assert_eq!(
-            first,
-            "Write the named-agent docs so a person can make one from the… (turn 1)"
-        );
-        assert!(
-            made.contains(&format!("\n\n{title}\n\nWorkroom item T4, turn 1.")),
-            "{made}"
-        );
-        // A title that fits is not said twice.
-        assert_eq!(
-            commit_message(5, "Short", None, None, 1)
-                .matches("Short")
-                .count(),
-            1
-        );
-        assert!(commit_message(3, " ", None, None, 1).starts_with("Item T3 (turn 1)"));
-    }
-
-    #[test]
-    fn a_reopened_items_commit_is_named_after_the_message_that_reopened_it() {
-        // Seen in a run: a docstring asked for after the merge was committed as "Fix slugify trailing dash".
-        let made = commit_message(
-            7,
-            "Fix slugify trailing dash",
-            Some("Add a docstring to slugify"),
-            Some("Building"),
-            3,
-        );
-        assert_eq!(
-            made,
-            "Add a docstring to slugify (Building, turn 3)\n\nMore work on \"Fix slugify trailing dash\", after it was \
-             merged.\n\nWorkroom item T7, turn 3."
-        );
-        // A long message is cut on the first line and whole in the body; an empty one leaves the title.
-        let long = "Also handle the case where the input is nothing but dashes and spaces and say so in the docs";
-        let made = commit_message(7, "Fix slugify", Some(long), None, 4);
-        assert!(made.lines().next().unwrap().chars().count() < 80, "{made}");
-        assert!(
-            made.contains(&format!("\n\n{long}\n\nMore work on \"Fix slugify\"")),
-            "{made}"
-        );
-        assert!(commit_message(7, "Fix slugify", Some("  "), None, 4)
-            .starts_with("Fix slugify (turn 4)"));
-    }
-
-    #[test]
     fn a_resumed_conversation_is_charged_only_what_the_turn_added() {
         // Seen in a real run: the first turn reported 0.33, the resumed second 0.40 in all.
         assert!((turn_cost(0.40, 0.33) - 0.07).abs() < 1e-9);
         assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
         // A total below what came before is a conversation that counts from nothing again.
         assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
-    }
-
-    #[test]
-    fn a_take_backs_note_says_what_was_left_out_first_and_build_output_as_a_count() {
-        let wt =
-            std::env::temp_dir().join(format!("workroom-takeback-lines-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&wt);
-        std::fs::create_dir_all(&wt).unwrap();
-        let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
-                .args(args)
-                .current_dir(&wt)
-                .env_remove("GIT_DIR")
-                .output()
-                .unwrap()
-                .status
-                .success();
-            assert!(ok, "git {args:?}");
-        };
-        git(&["init", "-q"]);
-        std::fs::write(wt.join("Cargo.toml"), "[package]\n").unwrap();
-        git(&["add", "-A"]);
-        git(&[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "-m",
-            "first",
-        ]);
-        let written: Vec<String> = [
-            "target/debug/a",
-            "src/lib.rs",
-            "target/debug/b",
-            "node_modules/x/y.js",
-        ]
-        .map(String::from)
-        .to_vec();
-        let removed = vec!["target/debug/c".to_string()];
-        let left_out = vec![(
-            "src/key.rs".to_string(),
-            "changed on the host since it was handed in".to_string(),
-        )];
-        assert_eq!(
-            takeback_lines(&wt, &written, &removed, &left_out),
-            [
-                "left out src/key.rs: changed on the host since it was handed in",
-                "wrote src/lib.rs",
-                "wrote 1 files in node_modules/ (build output, not committed)",
-                "wrote 2 and removed 1 files in target/ (build output, not committed)",
-            ]
-        );
-        std::fs::remove_dir_all(&wt).unwrap();
     }
 }
