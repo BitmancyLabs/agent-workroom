@@ -11,7 +11,9 @@
 import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-messages");
+// Each answer waits a second after it has gone to the agent before Workroom writes it down: the calls an agent drops on a
+// no then come before the no, as they did by chance on a busy machine.
+const w = await startWorkroom("pages-messages", { env: { WORKROOM_TEST_ANSWER_SENT_PAUSE_MS: "1000" } });
 const { b, ok, get, post, answer, pick } = w;
 const pid = w.project.id;
 const box = (id) => get(`/api/tasks/${id}/messages`);
@@ -191,7 +193,7 @@ try {
   const stoppedRight = "!/The turn failed/.test(document.querySelector('#stream')?.textContent ?? 'The turn failed') && document.querySelectorAll('#stream .step[data-state=stopped]').length === 2 && document.querySelectorAll('#stream .step[data-state=failed]').length === 0";
   await b.until(stoppedRight, "the stopped turn's two dropped calls to read not run", 10000).catch(() => {});
   ok(await b.evaluate(stoppedRight),
-    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800));
+    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800)));
 
   // ---------------------------------------------------------------------------------------------- a proposed task
   // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
