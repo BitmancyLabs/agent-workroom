@@ -1,10 +1,13 @@
 // Where values come from. `LevelsPicture` is the one order every setting passes through, drawn as a row of steps with
-// the place you are on marked (Settings: this computer; a project's settings: the project), and a few worked examples
-// folded under it. `WhereFrom`, in a project's settings, lists each setting with every level left to right and the one
-// in use marked; each level's chip opens the place where that level's value is changed. An organization's limit only
-// holds a value back, so its chip says "at most". The server works out which level wins (GET /api/projects/N/settings,
-// `levels`).
+// the place you are on marked, and a few worked examples; both pages fold it under "How levels work". `WhereFrom`, in a
+// project's settings, is short on purpose: which agent new work runs as and why, then only the settings something has
+// changed from Workroom's defaults, each with a badge saying where it comes from. "Show levels" on one of them shows
+// every level left to right, the one in use marked; each level's chip opens the place where it is changed. An
+// organization's limit only holds a value back, so its chip says "at most". The server works out which level wins
+// (GET /api/projects/N/settings, `levels`).
+import { useState } from "react";
 import { ChevronRight, Lock } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { levelName, valueWords, type Level, type LevelRow, type Levels } from "../lib/levels";
 
@@ -67,11 +70,7 @@ function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen })
   const levels: Level[] = ["builtin", "computer", "org", "project"];
   const wouldWin: Level = r.levels.project !== null ? "project" : r.levels.computer !== null ? "computer" : "builtin";
   return (
-    <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key={r.key} data-from={r.from} data-in-use={r.in_use ?? ""}>
-      <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
-        <span className="text-sm font-medium">{r.label}</span>
-        <span className="text-sm">{r.in_use === null ? "not set" : <>In use: <b>{valueWords(r, r.in_use)}</b></>}</span>
-      </div>
+    <div className="levels-chain flex min-w-0 flex-col gap-1 rounded-lg border px-2 py-1.5">
       <div className="flex min-w-0 flex-wrap items-center gap-1">
         {levels.filter((l) => (l !== "org" || r.org_can) && (l !== "project" || r.project_can)).map((l, i) => {
           const v = r.levels[l];
@@ -90,35 +89,72 @@ function Chain({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen })
       {r.list && r.project_can ? <div className="levels-list-note text-xs text-muted-foreground">{r.levels.project !== null
         ? "This project's list takes the place of this computer's list: it does not add to it."
         : "Uses this computer's list. A list set for this project would take its place, not add to it."}</div> : null}
+    </div>
+  );
+}
+
+// Where a level's value came from, in a few words for a badge.
+function fromWords(r: LevelRow, org: string): string {
+  if (r.held) return `held back by ${org}`;
+  if (r.from === "project") return "set for this project";
+  if (r.from === "computer") return r.computer_by === "environment" ? `set by ${r.variable}` : r.computer_by === "flag" ? "set when Workroom started" : "set on this computer";
+  return "Workroom's default";
+}
+
+// One setting that something other than Workroom's default decides: its value, where it comes from, and on demand
+// every level of it left to right.
+function Decided({ r, org, open }: { r: LevelRow; org: string; open?: LevelOpen }) {
+  const [shown, setShown] = useState(false);
+  return (
+    <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key={r.key} data-from={r.from} data-in-use={r.in_use ?? ""}>
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-sm font-medium">{r.label}</span>
+        <span className="text-sm">{valueWords(r, r.in_use)}</span>
+        <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs", r.held ? "border-primary/50" : "text-muted-foreground")} data-badge={r.from}>
+          {r.held ? <Lock className="size-3" aria-hidden /> : null}{fromWords(r, org)}
+        </span>
+        <span className="grow" />
+        <Button type="button" variant="ghost" size="sm" data-levels-toggle aria-expanded={shown} onClick={() => setShown((x) => !x)}>{shown ? "Hide levels" : "Show levels"}</Button>
+      </div>
+      {shown ? <Chain r={r} org={org} open={open} /> : null}
     </li>
   );
 }
 
 // `prefix` keeps its ids apart where it is shown twice at once (the project's Settings tab, and its window over it).
+// Only what something other than Workroom's default decides is listed; the rest is counted, and folded.
 export function WhereFrom({ lv, open, prefix = "ps" }: { lv: Levels | undefined; open?: LevelOpen; prefix?: string }) {
   if (!lv) return null;
   const org = lv.org.name;
   const nw = lv.new_work;
+  const decided = lv.rows.filter((r) => r.held || (r.from !== "builtin" && r.from !== "none" && r.in_use !== null));
+  const defaults = lv.rows.filter((r) => !decided.includes(r) && r.in_use !== null);
+  const unset = lv.rows.length - decided.length - defaults.length;
+  const nwFrom = nw.from === "project" ? "chosen for this project" : nw.from === "computer" ? "chosen on this computer (New work runs as, in Settings)"
+    : nw.from === "builtin" ? "the one agent program found on this computer" : "";
+  const here = decided.filter((r) => r.from === "project").length;
+  const computer = decided.filter((r) => r.from === "computer").length;
+  const held = decided.filter((r) => r.held).length;
+  const counts = [here ? `${here} set for this project` : "", computer ? `${computer} set on this computer` : "", held ? `${held} held back by ${org}` : ""].filter(Boolean);
   return (
-    <section className="settings-sec" data-section="levels" id={`${prefix}-levels`}><h3 className="text-balance">Where each value comes from</h3>
-      <LevelsPicture here="project" id={`${prefix}-levels-picture`} />
-      <p className="dim small">{`Below, each of this project's values at each level, left to right: Workroom's default, this computer, its organization (${org}), this project. Tap a level to change it there.`}</p>
-      <ul id={`${prefix}-levels-list`} className="divide-y">
-        <li className="levels-row flex min-w-0 flex-col gap-1 py-2" data-level-key="new_work" data-from={nw.from}>
-          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3">
-            <span className="text-sm font-medium">New work runs as</span>
-            <span className="text-sm">{nw.in_use ? <>In use: <b>{nw.in_use}</b></> : "nothing set up yet: add an agent on Accounts"}</span>
-          </div>
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {(["builtin", "computer", "project"] as Level[]).map((l, i) => {
-              const words = l === "builtin" ? (nw.levels.builtin ? `${nw.levels.builtin} (the default login)` : "") : nw.levels[l] ?? "";
-              return <span key={l} className="inline-flex items-center gap-1">{i ? <ChevronRight className="size-3 text-muted-foreground" aria-hidden /> : null}
-                <Chip level={l} org={org} words={words} on={nw.from === l} open={l !== "builtin" && open ? () => open(l, null) : undefined} /></span>;
-            })}
-          </div>
-        </li>
-        {lv.rows.map((r) => <Chain key={r.key} r={r} org={org} open={open} />)}
-      </ul>
+    <section className="settings-sec" data-section="levels" id={`${prefix}-levels`}><h3 className="text-balance">Where these settings come from</h3>
+      <p className="text-sm" data-level-key="new_work" data-from={nw.from}>
+        {nw.in_use ? <>New work runs as <b>{nw.in_use}</b>{nwFrom ? `, ${nwFrom}` : ""}.</> : "No agent is set up yet: add one on Accounts."}
+      </p>
+      <p className="dim small" id={`${prefix}-levels-summary`}>{counts.length
+        ? `${counts.join(", ")}. Everything else uses Workroom's default.` : "Every setting uses Workroom's default: nothing is changed on this computer, by the organization or here."}</p>
+      {decided.length ? <ul id={`${prefix}-levels-list`} className="divide-y">{decided.map((r) => <Decided key={r.key} r={r} org={org} open={open} />)}</ul>
+        : <ul id={`${prefix}-levels-list`} hidden />}
+      {defaults.length ? (
+        <details className="small" id={`${prefix}-levels-defaults`}>
+          <summary className="cursor-pointer">{`${defaults.length} more use Workroom's default${unset ? `, and ${unset} are not set` : ""}`}</summary>
+          <ul className="mt-1 grid gap-0.5">{defaults.map((r) => <li key={r.key} data-level-key={r.key} data-from={r.from}>{`${r.label}: ${valueWords(r, r.in_use)}`}</li>)}</ul>
+        </details>
+      ) : null}
+      <details className="small" id={`${prefix}-levels-how`}>
+        <summary className="cursor-pointer">How levels work</summary>
+        <div className="mt-2"><LevelsPicture here="project" id={`${prefix}-levels-picture`} /></div>
+      </details>
     </section>
   );
 }

@@ -32,6 +32,7 @@ import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
+import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
 const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
@@ -312,6 +313,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
+      <GettingStarted st={st} />
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
         <h2 className="text-balance">Your agents work, you decide</h2>
         <p className="dim">Add a project, make a task in it, and start the agent. Each task works on a copy of the project of its own, so nothing in your folder changes until you keep the work. The agent runs in a sandbox: it sees only that copy, and reaches the network only where the Sandbox page says.</p>
