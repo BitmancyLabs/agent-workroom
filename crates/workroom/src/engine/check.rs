@@ -514,7 +514,7 @@ impl Engine {
             task_id,
             "workroom",
             "check.run",
-            json!({"check": cid, "by": by, "command": command, "head": head, "state": end.state, "exit_code": end.exit_code,
+            json!({"check": cid, "by": by, "command": command, "in_ci": check_ci::in_ci(&project), "head": head, "state": end.state, "exit_code": end.exit_code,
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
@@ -551,6 +551,10 @@ impl Engine {
         let prepare = project["check_prepare"].as_str().unwrap_or("");
         let command = project["check_command"].as_str().unwrap_or("");
         let needs = check_fix::check_needs(project);
+        // The person's choice: the project's own CI checks the commit, not this machine.
+        if check_ci::in_ci(project) {
+            return self.check_in_ci(project, head, key);
+        }
         // The check runs on the commit, not on the worktree: see `check_copy`.
         let run = |seeded: bool| match self.check_copy(key, repo, head, seeded) {
             Err(e) => CheckEnd {

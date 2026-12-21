@@ -50,7 +50,7 @@ fn line(words: &[String]) -> String {
 }
 
 /// A branch or base name that git or gh could take for something else.
-fn plain(name: &str) -> bool {
+pub(super) fn plain(name: &str) -> bool {
     !name.is_empty() && !name.starts_with('-') && !name.chars().any(char::is_control)
 }
 
