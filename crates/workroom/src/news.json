@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-agents-initiative",
+    "date": "2026-12-21",
+    "title": "Say how much agents decide on their own",
+    "body": "Setup's rules step asks whether agents finish the work and tell you, or check with you first. Your answer goes into your organization's notes, in words you can change. A task also says at the start when nothing checks the project's work.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-example-orgs",
     "date": "2026-12-21",
     "title": "Start an organization from an example",

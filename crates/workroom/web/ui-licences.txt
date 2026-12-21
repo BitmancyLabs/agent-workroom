@@ -1,4 +1,4 @@
-ui.js and ui.css hold code from these packages, each under the licence that follows its name.
+ui.js, ui-graph.js and ui.css hold code from these packages, each under the licence that follows its name.
 
 @assistant-ui/core 0.3.41 (MIT)
 

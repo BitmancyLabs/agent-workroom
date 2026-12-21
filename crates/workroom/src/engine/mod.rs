@@ -59,6 +59,7 @@ mod examples;
 mod gate;
 mod git_view;
 mod goals;
+mod guidance;
 mod health;
 mod instructions;
 mod intake;
