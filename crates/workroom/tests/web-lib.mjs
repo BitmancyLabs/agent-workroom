@@ -149,7 +149,39 @@ try {
     }
   });
   // The working line: what the agent does now, and since when the step still running began.
-  const convo = await load("conversation", { "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";" }, "src/task");
+  // A reason's line: one short plain sentence; what a program printed is never the line (old records included).
+  const plain = await load("plain");
+  // The refusal as it was kept on Dec 21: a person's push check naming every commit's address, all in the reason.
+  const dump = "the push to origin (https://github.com/acme/widget) for the check was refused or failed: `git push` ended with 1: push-check: refused, nothing was pushed (acme/widget is public). "
+    + Array.from({ length: 16 }, (_, i) => `commit ${String(i).padStart(12, "0")} author: [identity] an address that is not on your list (not shown)`).join(" ")
+    + " Change the commits (git commit --amend, git rebase) and push again. error: failed to push some refs to 'https://github.com/acme/widget'";
+  check("a reason that carries a program's words shows only the words before them, and says there is more", () => {
+    const got = plain.plainWhy(dump);
+    assert.equal(got.head, "the push to origin (https://github.com/acme/widget) for the check was refused or failed…");
+    assert.equal(got.more, true);
+  });
+  check("no reason's line is longer than the limit or more than one line, whatever it is", () => {
+    const many = [dump, "x".repeat(5000), `${"word ".repeat(300)}`, "first line\nsecond line", "a: b; ".repeat(200), `it ended with 101: ${"y".repeat(900)}`];
+    for (const text of many) {
+      const { head, more } = plain.plainWhy(text);
+      assert.ok(head.length <= plain.LINE_MAX + 1 && !head.includes("\n") && more, JSON.stringify(head));
+    }
+  });
+  check("a short reason on one line is shown as it is, with nothing under Details", () => {
+    for (const text of ["it ended with 1; 1 test failed: tests/test_calc.py::test_add", "no check of the project's CI started on the pushed commit within 4 minutes"]) {
+      assert.deepEqual(plain.plainWhy(text), { head: text, more: false });
+    }
+    assert.deepEqual(plain.plainWhy(""), { head: "", more: false });
+    assert.deepEqual(plain.plainWhy(undefined), { head: "", more: false });
+  });
+  const convo = await load("conversation", { "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";", "../lib/plain": 'export * from "./plain.mjs";' }, "src/task");
+  check("a check that could not run says its reason's line, and keeps the whole reason for Details", () => {
+    const blocks = convo.buildConversation([{ id: 1, kind: "check", ts: 10, data: { state: "error", by: "workroom", why: dump, command: "make ci", head: "eef0431", duration_ms: 40200 } }], {}, undefined, { task: 19, project: 1 });
+    const c = blocks.find((b) => b.t === "check");
+    assert.equal(c.words, "✕ The check could not run: the push to origin (https://github.com/acme/widget) for the check was refused or failed… · 40.2 s");
+    assert.equal(c.why, dump);
+    assert.equal(c.failed, false);
+  });
   check("a name that starts with a word in capitals keeps it when it starts a phrase", () => {
     assert.equal(words.lower1("MCP Tool fetch"), "MCP Tool fetch");
     assert.equal(words.lower1("Read file"), "read file");

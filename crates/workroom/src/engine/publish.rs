@@ -272,13 +272,23 @@ impl Engine {
                 } else {
                     "press Open draft PR again"
                 };
+                // One plain line; what the commands printed is the note's output, under Details.
                 match push_refused::explain(&said, again) {
-                    Some(h) => format!("Not done: {why}. What it said:\n{said}\n{h}"),
-                    None => format!("Not done: {why}. What it said:\n{said}"),
+                    Some(h) => format!("Not done: {h}"),
+                    None => match push_refused::hook_words(&said) {
+                        Some(h) => format!("Not done: {h}."),
+                        None => format!("Not done: {why}. What it printed is under Details."),
+                    },
                 }
             }
         };
-        self.emit(task_id, 0, "note", json!({"text": text, "warn": !ok}));
+        let output = if ok { String::new() } else { said };
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": text, "warn": !ok, "output": output}),
+        );
     }
 }
 

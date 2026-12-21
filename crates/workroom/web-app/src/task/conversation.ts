@@ -7,6 +7,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
+import { plainWhy } from "../lib/plain";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
 
@@ -26,12 +27,12 @@ export type Item =
 export type Block =
   | { t: "msg"; key: string; who: "you" | "agent" | "reviewer"; role: string; name?: string; session?: string | null; ts?: number; items: Item[] }
   | { t: "setup"; key: string; ts?: number; sum: string; bad: boolean; stop?: string; rows: { key: string; text: string; error: boolean; lines: string[] }[] }
-  | { t: "event"; key: string; kind: string; text: string; cls?: string }
+  | { t: "event"; key: string; kind: string; text: string; cls?: string; more?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
   // `sent`: the button no longer applies (Workroom sent it, a newer check came, or the person sent it). `who`: who has
   // the failure now, in words ("The agent has it: ..." or "Not sent to the agent: ..."), when that is known.
-  | { t: "check"; key: string; ts?: number; passed: boolean; ci: boolean; words: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
+  | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of tests in the check's sandbox (run_check): one line each, the command and output folded.
   | { t: "tried"; key: string; command: string; state: string; secs: number | null; failing: string[]; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
@@ -336,7 +337,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
       } else if (k === "note" && d.warn) {
         // A note the person should read (the base is behind its remote, say): a line of its own, never folded into
         // the setup group, whose line shows only the latest note.
-        alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "" });
+        alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "", more: d.output ? String(d.output) : undefined });
       } else if (k === "note") {
         const b = block("setup", e) as Block & { t: "setup" };
         b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
@@ -369,11 +370,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
           // Only the newest check offers to send itself: an older one's button would send the newest.
           for (const b of blocks) { if (b.t === "check") b.sent = true; if (b.t === "afterEnd" && b.check) b.check.sent = true; }
           // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
-          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? "✕ The project's check failed" : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
+          // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
+          const reason = plainWhy(d.why);
+          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? "✕ The project's check failed" : "✕ The check could not run"}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`;
           const ci = /^in the project's CI/.test(String(d.why ?? ""));
           // A check the person asked for is theirs to send; Workroom sends only its own.
           const who = !passed && d.state === "failed" && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "";
-          const check: Block & { t: "check" } = { t: "check", key: `e${e.id}`, ts: e.ts, passed, ci, words, who, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "",
+          const check: Block & { t: "check" } = { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed: d.state === "failed", ci, words, why: reason.more ? String(d.why).trim() : "", who, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : d.state === "failed" ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
             failing: d.state === "failed" && Array.isArray(d.failing) ? d.failing.map(String) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: d.state !== "failed" };
           // A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice:
           // it is said in that step's block, not in one of its own.

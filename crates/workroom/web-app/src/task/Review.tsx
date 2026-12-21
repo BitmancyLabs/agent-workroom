@@ -5,6 +5,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { plainWhy } from "../lib/plain";
 import { CUT_FINISH, local, seconds, short } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { CheckPill } from "./pills";
@@ -159,7 +160,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
             {!project.check_command ? (ran ? null : <div className="dim">No command tested this work: its workflow ran none, and this project has no check command. Set one in the project's settings, and Workroom runs it on the work after each turn.</div>)
               : !c ? <><div className="dim">Check </div><span className="mono">{project.check_command}</span><span className="dim">: not run yet.</span></>
               : <><div><CheckPill c={{ ...c, current: c.head === diff?.head }} /></div><div className="mono dim">{`$ ${c.command}`}</div>
-                <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`}</div>
+                <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${plainWhy(c.why).head}` : ""}`}</div>
                 {c.output && c.state !== "passed" ? <pre className="step-out">{String(c.output).split("\n").slice(-12).join("\n")}</pre> : null}</>}
           </div>
           </>}

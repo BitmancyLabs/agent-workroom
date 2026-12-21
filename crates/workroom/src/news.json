@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-plain-reasons",
+    "date": "2026-12-21",
+    "title": "Problems say one plain line",
+    "body": "When something goes wrong, such as a check that could not run or a push that was stopped, Workroom now says what happened in one short line. Everything the program printed is still there, folded under Details. Long messages no longer spill over the conversation in smaller windows.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-task-panel-every-size",
     "date": "2026-12-21",
     "title": "The same task panel on every screen",
