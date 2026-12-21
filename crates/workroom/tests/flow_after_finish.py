@@ -59,8 +59,8 @@ def after_finish(base, others):
              "echo broken build >&2; echo 'remote: Permission to acme/app.git denied to someone.' >&2; "
              "echo \"fatal: unable to access 'https://github.com/acme/app/': The requested URL returned error: 403\" >&2; exit 7"})
         t2 = finished("A failing deploy", "c.txt")
-        until(lambda: any("ended with 7" in n for n in notes(t2)), "the failure to be said")
-        n = [x for x in notes(t2) if "ended with 7" in x][0]
+        until(lambda: any("(exit code 7)" in n for n in notes(t2)), "the failure to be said")
+        n = [x for x in notes(t2) if "(exit code 7)" in x][0]
         check("broken build" in n, "a command that fails says its code and what it printed last", n)
         check("has no write access to acme/app" in n and "signed in as someone" in n and "resource owner is acme" in n
               and n.rstrip().endswith("then press Run it again."),
@@ -95,13 +95,13 @@ def after_finish(base, others):
         # each has a folder of its own, and each ending is said.
         h.ok("POST", f"/api/projects/{project}/after-finish", {"command": "echo quick; exit 3"})
         for n in range(4):
-            before = sum("ended with 3" in x for x in notes(t2))
+            before = sum("(exit code 3)" in x for x in notes(t2))
             h.ok("POST", f"/api/tasks/{t2}/after-finish", {})
-            until(lambda: sum("ended with 3" in x for x in notes(t2)) == before + 1, f"run {n + 1} of 4 to be said", secs=10)
+            until(lambda: sum("(exit code 3)" in x for x in notes(t2)) == before + 1, f"run {n + 1} of 4 to be said", secs=10)
         runs = [p.name for p in (home / "after-finish").iterdir() if p.name.startswith(f"t{t2}-")]
-        check(sum("ended with 3" in x for x in notes(t2)) == 4 and len(runs) == len(set(runs)) == 6,
+        check(sum("(exit code 3)" in x for x in notes(t2)) == 4 and len(runs) == len(set(runs)) == 6,
               "runs one right after another each have a folder of their own and each says how it ended", str(sorted(runs)))
-        check(not any("GitHub refused" in x for x in notes(t2) if "ended with 3" in x),
+        check(not any("GitHub refused" in x for x in notes(t2) if "(exit code 3)" in x),
               "a failure that is not GitHub's refusal gets no such explanation")
         h.kill(signal.SIGTERM)
     except Exception as e:
