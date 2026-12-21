@@ -19,7 +19,7 @@ import { isChatProject } from "../lib/chats";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
-import { againWorkflows, type Listed } from "../lib/workflows";
+import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { Page } from "./Page";
@@ -113,13 +113,22 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const [seen, setSeen] = useState(draft);
-  if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); }
+  // A new one may start from an example organization: its words fill the form, and its example workflows come along.
+  const [example, setExample] = useState("");
+  const starts = useWorkflowExamples().data?.orgs ?? [];
+  if (draft !== seen) { setSeen(draft); setD(draft ?? { name: "", about: "", notes: "" }); setMissing(false); setExample(""); }
+  const startFrom = (id: string) => {
+    const x = starts.find((e) => e.id === id);
+    setExample(id); setMissing(false);
+    setD(x ? { ...d, name: x.name, about: x.about, notes: x.notes } : { ...d, name: "", about: "", notes: "" });
+  };
   const save = async () => {
     if (busy) return;
     if (!d.name.trim()) { setMissing(true); document.getElementById("org-name")?.focus(); return; }
     setBusy(true);
-    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes };
-    const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body), d.id ? `Saved ${body.name}.` : `Made ${body.name}.`);
+    const body = { name: d.name.trim(), about: d.about.trim(), notes: d.notes, ...(example && !d.id ? { example } : {}) };
+    const r = await act(() => api("POST", d.id ? `/api/orgs/${d.id}` : "/api/orgs", body),
+      d.id ? `Saved ${body.name}.` : example ? `Made ${body.name}, with example workflows to start from.` : `Made ${body.name}.`);
     setBusy(false);
     if (r) { again(); onClose(); }
   };
@@ -127,7 +136,16 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
     <FormDialog id="org-form" submitId="org-save" open={draft !== null} onOpenChange={(open) => { if (!open) onClose(); }} busy={busy} onSubmit={() => void save()}
       title={d.id ? `Edit ${draft?.name || d.id}` : "New organization"} submit={d.id ? "Save" : "Make it"}
       description={<>A folder for a set of agents and the notes they all work by: a studio, a newsroom, a research desk. You decide
-        how its work goes; it starts with no workflow of its own.</>}>
+        how its work goes{example ? ": it starts with the example's workflows, yours to change." : "; it starts with no workflow of its own."}</>}>
+      {!d.id && starts.length ? (
+        <div id="org-start" role="group" aria-label="Start from" className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-sm text-muted-foreground">Start from</span>
+          {[{ id: "", name: "Nothing" }, ...starts].map((x) => (
+            <Button key={x.id || "none"} type="button" size="sm" variant={example === x.id ? "default" : "outline"} data-start={x.id || "none"}
+              aria-pressed={example === x.id} onClick={() => startFrom(x.id)}>{x.name}</Button>
+          ))}
+        </div>
+      ) : null}
       <Field id="org-name" label="Name" error={missing ? NAME_FIRST : null}>
         {(p) => <TextInput {...p} value={d.name} maxLength={60} autoComplete="off" placeholder="e.g. Newsroom"
           onChange={(e) => { setD({ ...d, name: e.target.value }); setMissing(false); }} />}
