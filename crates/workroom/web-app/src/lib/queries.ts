@@ -66,6 +66,8 @@ export type Checks = { ok: boolean; status: Check["status"]; checks: Check[] };
 /** A named agent as its organization's list gives it: a Markdown file with a short header in the `agents/` folder. */
 export type NamedAgent = {
   id: string; ok: boolean; file?: string; problem?: string;
+  /** A file that reads well but names a login this machine no longer has: picking another login mends it. */
+  account_gone?: boolean;
   name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
   // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
   messages?: string;

@@ -72,10 +72,28 @@ try {
   await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "Ctrl Alt B to show the details");
   ok(await sideState() === "expanded", "Ctrl Alt B shows the details and leaves the side column as it was");
   await w.shot("panels-wide.png");
+  // The panel's tabs, as Claude Code's panes: the conversation stays where it is while the changes, the record or
+  // the messages are read beside it.
+  ok(await b.evaluate("!!document.querySelector('#details > #tabs') && !document.querySelector('.task-main #tabs')"),
+    "beside the conversation, the tabs are at the top of the panel, not above the conversation");
+  ok(/^Overview/.test(await b.text("#details [data-tab=session]")), "the panel's first tab is Overview", await b.text("#details [data-tab=session]"));
+  const narrowPanel = (await box(".details")).width;
   await b.click("[data-tab=changes]");
-  ok(!(await box("#t-panel")).shown, "Review & finish, which has no details beside it, has no details button");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  details = await box(".details"); conv = await box("#pane-session");
+  ok(conv.shown && details.left >= conv.right - 1 && details.width > narrowPanel + 100,
+    "Changes opens in the panel, made wider, and the conversation stays beside it", JSON.stringify({ details, conv, narrowPanel }));
+  ok(!(await box("#d-now")).shown && (await box("#t-panel")).shown, "the cards give the panel to the changes, and the panel's button stays");
+  await press("KeyB", "b", { ctrl: true, alt: true });
+  await b.until("!!document.querySelector('.task-main > #tabs')", "the tabs to move above the conversation");
+  ok(!(await box("#pane-session")).shown && (await box("#pane-changes")).shown && !(await box(".details")).shown,
+    "with the panel hidden, the tabs sit above the conversation and Changes takes its place, as before");
+  await press("KeyB", "b", { ctrl: true, alt: true });
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  ok((await box("#pane-session")).shown, "shown again, the panel has Changes and the conversation is back beside it");
   await b.click("[data-tab=session]");
-  ok((await box("#t-panel")).shown, "back on the conversation the button is there again");
+  await b.until(`document.querySelector('.details').getBoundingClientRect().width <= ${narrowPanel + 1}`, "Overview to narrow the panel again");
+  ok((await box("#d-now")).shown, "Overview shows the cards again, at the panel's usual width");
 
   // ------------------------------------------------- a narrow page: the details open over the conversation
   // 900 px with the side column open leaves the page 644 px: too little for the conversation and the details side by side.
@@ -129,7 +147,7 @@ try {
   await b.viewport(1280, 900, false);
   await b.goto(`${w.url}#task-${done.id}`);
   await b.wait("#d-review", 20000);
-  const firstCard = await b.evaluate("document.querySelector('#details > section')?.id");
+  const firstCard = await b.evaluate("document.querySelector('#details section')?.id");
   ok(firstCard === "d-now", "the details open with where the task stands and what to do next", firstCard);
   ok(/Waiting for you to look it over/.test(await b.text("#d-standing")), "it says where the task stands in a sentence", await b.text("#d-standing"));
   const finishBox = await box("#act-merge"), panel = await box(".details");
@@ -141,8 +159,9 @@ try {
   ok((await box("#d-worktree")).shown && /Branch/.test(await b.text("#d-dev")), "Details for developers opens to show them", await b.text("#d-dev"));
   ok(/notes\.md/.test(await b.text("#d-files")) && /\+1 −0 · 1 file/.test(await b.text("#d-status")), "the Changes card lists what changed", await b.text("#d-status"));
   await b.click("#d-review");
-  await b.until("document.querySelector('[data-tab=changes]').classList.contains('on')", "Review changes to open Review & finish");
-  ok(true, "Review changes opens Review & finish");
+  await b.until("document.querySelector('[data-tab=changes]').classList.contains('on')", "Review changes to open the Changes tab");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  ok((await box("#pane-session")).shown, "Review changes opens Changes in the panel, beside the conversation");
   await b.click("[data-tab=session]");
 
   // ------------------------------------------------------------------------------------- a phone keeps Info

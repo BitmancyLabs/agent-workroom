@@ -29,9 +29,13 @@ function KV({ id, className, pairs }: { id: string; className: string; pairs: Pa
   return <dl id={id} className={className}>{pairs.filter(Boolean).flatMap((p) => { const [k, v, cls] = p as [string, ReactNode, string?]; return [<dt key={`${k}-t`}>{k}</dt>, <dd key={`${k}-d`} className={cls ?? ""}>{v}</dd>]; })}</dl>;
 }
 
-export function Details({ v, st, now, files, diffPending, fileCount, onClose, onReview, primary, more }: {
+export function Details({ v, st, now, files, diffPending, fileCount, onClose, onReview, primary, more, tabs, pane }: {
   v: any; st: any; now: number; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void;
   onReview?: () => void; primary: ReactNode; more: ReactNode;
+  // Beside the conversation the panel has tabs, as Claude Code's panes do: Overview is these cards, the others a pane
+  // (the changes, the record, the messages) shown in their place. The cards stay on the page, hidden, so what is
+  // typed in them and which ones are open is kept when Overview shows again.
+  tabs?: ReactNode; pane?: ReactNode;
 }) {
   const { task, project, sessions } = v;
   const rules = st?.agent?.rules ?? {};
@@ -68,8 +72,11 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const checkTone = !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad";
   const showWork = !chat && task.worktree && !["merged", "discarded"].includes(task.state);
   return (
-    <aside id="details" className="details" aria-label="Details of this task">
+    <aside id="details" className={`details${tabs ? " d-tabbed" : ""}${pane ? " d-pane" : ""}`} aria-label="Details of this task">
       <div className="phone-only details-head"><b>Details</b><span className="grow" /><button id="details-close" className="link" type="button" onClick={onClose}>Close</button></div>
+      {tabs}
+      {pane}
+      <div className="d-body" hidden={!!pane}>
       {/* Where it stands and what to do next come first: the buttons are never under the fold. */}
       <section id="d-now" className="d-now" aria-label="Where it stands">
         <span className="d-label">Where it stands</span>
@@ -142,6 +149,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
               {kept ? <span className="dim small">The task's copy of your folder.</span>
                 : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null]} />
       </details> : null}
+      </div>
     </aside>
   );
 }

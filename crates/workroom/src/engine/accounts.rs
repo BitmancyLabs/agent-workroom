@@ -7,7 +7,8 @@
 //!   one run. Nothing here opens a sign-in file: for a program with no "am I signed in?" only whether the file is
 //!   there is told.
 //! - `POST /api/accounts`, `/api/accounts/ID` and `/api/accounts/ID/remove` write the `[accounts.ID]` table of the
-//!   settings file. A change is checked as a start would check it, written to the file and to the record (by
+//!   settings file. `GET /api/accounts/ID/users` says what uses an account (named agents, open items), so the page
+//!   can ask before it is removed; `{"move_to": LOGIN}` on remove first moves those to another login. A change is checked as a start would check it, written to the file and to the record (by
 //!   "person"); one the record could not take is taken back.
 //! - A local-model account (`base_url` and `model`, `agent::server`) has no sign-in: its program is not asked about
 //!   one, and the list shows its server and model instead.
@@ -761,15 +762,42 @@ impl Engine {
         Ok(v)
     }
 
+    /// What uses the account `id` now: each named agent whose file names it, and each open item that runs as it.
+    pub fn account_users_view(&self, id: &str) -> R<Value> {
+        let s = Settings::load().map_err(unusable)?;
+        self.written(&s, id)?;
+        let users = self.account_users(id)?;
+        Ok(json!({
+            "users": users.iter().map(|u| json!({
+                "words": u.words, "item": u.item, "working": u.working,
+                "agent": u.agent.as_ref().map(|(org, a)| json!({"org": org, "id": a})),
+            })).collect::<Vec<_>>(),
+        }))
+    }
+
     /// An account taken out of the file, and out of `agent.kinds` there. Its login folder and the sign-in in it are
-    /// not touched. A task made to run as it no longer runs: it is not given another login instead.
-    pub fn remove_account(self: &Arc<Self>, id: &str) -> R<Value> {
+    /// not touched. With `{"move_to": LOGIN}` (an account's id, or a program's word for its own login), every named
+    /// agent and open item that runs as it is first moved to that login, so nothing is left that cannot run. Without
+    /// it, a task made to run as it no longer runs: it is not given another login. Either way a turn running as it
+    /// is stopped.
+    pub fn remove_account(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
         let was = self.written(&before, id)?;
         if before.agent_default().as_deref() == Some(id) {
             return Err(no(409, default_named(id)));
         }
+        // A turn running as it now could do nothing more once it is gone (every call it makes is refused), and would
+        // hang there: it is stopped, whether what uses it is moved or not.
+        let users = self.account_users(id)?;
+        let moved = match body["move_to"]
+            .as_str()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            Some(to) => Some(self.move_users(&before, id, to, &users)?),
+            None => None,
+        };
         // agent.kinds as the program reads it: a list in its environment wins over the file's, and Workroom does not
         // change its own environment. Taken out of the file alone, the account would still be named, and the
         // settings refused.
@@ -805,6 +833,7 @@ impl Engine {
         });
         let file =
             self.save_accounts(&before, &after, "settings.account.remove", detail, Some(id))?;
+        let stopped = self.stop_working(&users);
         // A key goes with its account: one left behind would be given to an account of the same name made later.
         let key_said = match keys::remove(&self.home, id) {
             Ok(true) => {
@@ -819,14 +848,120 @@ impl Engine {
             Ok(false) => "",
             Err(_) => " Its key file could not be removed: remove it by hand from the keys folder of the data folder.",
         };
+        let stopped_said = if stopped.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " {} {} stopped: {} could do nothing more without it.",
+                in_words(&stopped),
+                if stopped.len() == 1 { "was" } else { "were" },
+                if stopped.len() == 1 {
+                    "its turn"
+                } else {
+                    "their turns"
+                }
+            )
+        };
+        let after_said = match &moved {
+            Some((to, n)) if *n > 0 => format!(
+                " What ran as it ({n} {}) now runs as {to}.",
+                if *n == 1 {
+                    "agent or item"
+                } else {
+                    "agents and items"
+                }
+            ),
+            Some(_) => String::new(),
+            None => " A task made to run as it does not run until the account is back.".to_string(),
+        };
         Ok(json!({
             "ok": true,
             "said": format!(
-                "Account {id} taken out of {}. Its login folder is left as it is.{key_said} A task made to run as \
-                 it does not run until the account is back.",
+                "Account {id} taken out of {}. Its login folder is left as it is.{key_said}{stopped_said}{after_said}",
                 file.display()
             ),
         }))
+    }
+
+    /// Every named agent and open item of the account `id` moved to the login `to`, before `id` is removed: an agent's
+    /// file names `to`'s program and account (its model and thinking level are left to the new program's default
+    /// when the program changes), and an item runs as `to` from its next turn, which starts a new conversation. The
+    /// login's name, and how many were moved.
+    fn move_users(&self, s: &Settings, id: &str, to: &str, users: &[User]) -> R<(String, usize)> {
+        if to == id {
+            return Err(no(
+                400,
+                format!("move_to names {id} itself: name another login to move what uses it to"),
+            ));
+        }
+        let (kind, account, name) = match AgentKind::of_default_login(to) {
+            Some(k) => (k.word().to_string(), String::new(), k.name().to_string()),
+            None => {
+                let text = s.account_text(to).ok_or_else(|| {
+                    no(
+                        400,
+                        format!("move_to names {to}, which is no login of this machine"),
+                    )
+                })?;
+                let name = if text.label.is_empty() {
+                    to.to_string()
+                } else {
+                    text.label.clone()
+                };
+                (text.kind.clone(), to.to_string(), name)
+            }
+        };
+        let mut n = 0;
+        for u in users {
+            if let Some((org, agent)) = &u.agent {
+                let dir = crate::orgs::root()
+                    .map(|root| crate::orgs::agents_of(&root, org))
+                    .ok_or_else(|| {
+                        no(
+                            409,
+                            "no place for named agents: set HOME or WORKROOM_CONFIG",
+                        )
+                    })?;
+                let mut a = crate::agent_files::load(&dir, agent)
+                    .map_err(|why| no(409, format!("the named agent {agent}: {why}")))?;
+                if a.kind != kind {
+                    a.model.clear();
+                    a.effort.clear();
+                }
+                a.kind = kind.clone();
+                a.account = account.clone();
+                self.change_named_agent(org, agent, &a.json())?;
+                n += 1;
+            }
+        }
+        let word = if account.is_empty() {
+            kind.clone()
+        } else {
+            account.clone()
+        };
+        for t in users.iter().filter_map(|u| u.item) {
+            let changed = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET kind = ?1 WHERE id = ?2 AND kind = ?3",
+                    params![word, t, id],
+                )
+            })?;
+            if changed > 0 {
+                n += 1;
+                self.emit(t, 0, "note", json!({"text": format!(
+                    "The account {id} was removed, so this item now runs as {name}. Its next turn starts a new \
+                     conversation: what was said stays on this page, but the agent is not told it."
+                )}));
+                self.note(
+                    t,
+                    "person",
+                    "task.account_moved",
+                    json!({"from": id, "to": word}),
+                );
+            }
+        }
+        Ok((name, n))
     }
 
     /// The place and header the account's key is for, or why `id` names no key account.
@@ -923,6 +1058,7 @@ impl Engine {
                     format!("item {t} ({title:?})")
                 },
                 item: Some(t),
+                agent: None,
                 working,
             })
             .collect();
@@ -937,6 +1073,7 @@ impl Engine {
                                 format!("the named agent {}/{}", org.id, a.id)
                             },
                             item: None,
+                            agent: Some((org.id.clone(), a.id.clone())),
                             working: false,
                         });
                     }
@@ -944,6 +1081,20 @@ impl Engine {
             }
         }
         Ok(out)
+    }
+
+    /// Stop the turn of each item of `users` that is working, in its words. One whose turn cannot be stopped (it ended
+    /// meanwhile) is left out.
+    fn stop_working(&self, users: &[User]) -> Vec<String> {
+        users
+            .iter()
+            .filter(|u| u.working)
+            .filter_map(|u| {
+                u.item
+                    .filter(|t| self.stop(*t).is_ok())
+                    .map(|_| u.words.clone())
+            })
+            .collect()
     }
 
     /// The account `id` became another program: each of `items` forgets the conversation its sessions of the account
@@ -1018,6 +1169,8 @@ fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, Str
 struct User {
     words: String,
     item: Option<i64>,
+    /// A named agent's organization and id, when it is one.
+    agent: Option<(String, String)>,
     working: bool,
 }
 
