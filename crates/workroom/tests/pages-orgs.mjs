@@ -79,7 +79,7 @@ try {
   await b.wait(LV, 10000);
   // Short by default: only what something changed from Workroom's defaults, each with where it comes from; every level
   // of one setting on demand.
-  ok(/held back by Field notes desk/.test(await b.text(LV)) && !(await b.evaluate(`!!document.querySelector("${LV} [data-level]")`))
+  ok(/Held back by Field notes desk/.test(await b.text(LV)) && !(await b.evaluate(`!!document.querySelector("${LV} [data-level]")`))
     && !(await b.evaluate("!!document.querySelector(\"#ps-levels-list [data-level-key='rules.edits']\")")) && /use Workroom's default/.test(await b.text("#ps-levels-defaults summary")),
     "the project's levels list only what is changed from Workroom's defaults, each with where it comes from, and fold the rest", await b.text("#ps-levels"));
   await b.click(`${LV} [data-levels-toggle]`);
