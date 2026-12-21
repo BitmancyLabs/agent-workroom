@@ -20,15 +20,6 @@ async function openCard(id) {
   await b.wait(`${PANEL}[data-card-panel="${id}"]`, 10000);
   await b.settle();
 }
-// Contrast of the panel's title against the panel: WCAG's ratio of their luminances.
-const CONTRAST = `(() => {
-  const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
-  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  const p = document.querySelector(${JSON.stringify(PANEL)});
-  const t = p.querySelector('h2, [data-slot=sheet-title]');
-  const [a, z] = [lum(rgb(getComputedStyle(t).color)), lum(rgb(getComputedStyle(p).backgroundColor))].sort((x, y) => y - x);
-  return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
-})()`;
 
 try {
   await post("/api/orgs/default/workflows", { text: [
@@ -291,7 +282,7 @@ try {
       await b.settle();
       const dark = await b.evaluate("document.documentElement.classList.contains('dark')");
       ok(dark === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
-      const ratio = await b.evaluate(CONTRAST);
+      const ratio = await w.contrast(`${PANEL} :is(h2, [data-slot=sheet-title])`);
       ok(ratio >= 7, `${size} ${theme}: the panel's title reads against the panel (contrast ${ratio}:1)`, String(ratio));
       const box = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom, innerWidth, innerHeight]; })()`);
       ok(box[0] >= -1 && box[1] <= box[4] + 1 && box[3] <= box[5] + 1, `${size} ${theme}: the panel is inside the screen`, JSON.stringify(box));
