@@ -613,6 +613,17 @@ impl Engine {
         }
         let tools = agent.tool_binds();
         start.ro_binds.extend(tools.iter().cloned());
+        // Workroom's run_check as a command (`run_check_cli.rs`), for an agent program that takes no remote tools:
+        // this program, read-only, under the one name it answers to there, first on the PATH. Not for Claude Code,
+        // which has the tool, and whose commands run with no network; nor when the program is not there to show.
+        let run_check_cmd =
+            !claude && self.check_tool_for(task_id) && self.cfg.program_bin.is_file();
+        if run_check_cmd {
+            start.ro_binds.push((
+                self.cfg.program_bin.to_string_lossy().into_owned(),
+                crate::run_check_cli::FENCED_RUN_CHECK.to_string(),
+            ));
+        }
         // The project's check uses a browser: so may the agent, with the same read-only browsers (`check_fix.rs`).
         let shown_browsers = if browsers {
             check_fix::BrowserParts::find(&self.home)
@@ -757,7 +768,17 @@ impl Engine {
         if let Some(b) = &shown_browsers.browsers {
             env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
         }
-        if let Some(path) = shown_browsers.path(agent.fenced_path()) {
+        let path = shown_browsers.path(agent.fenced_path());
+        let path = if run_check_cmd {
+            Some(format!(
+                "{}:{}",
+                crate::run_check_cli::FENCED_BIN_DIR,
+                path.unwrap_or_else(|| agent::entry::FENCED_PATH.to_string())
+            ))
+        } else {
+            path
+        };
+        if let Some(path) = path {
             env.insert("PATH".into(), path);
         }
         if !agent.egress.is_empty() || !held.is_empty() {
@@ -928,10 +949,19 @@ impl Engine {
             ));
         }
         if self.check_tool_for(task_id) {
+            let command = if run_check_cmd {
+                format!(
+                    "; the same as a command at {} (`run-check [COMMAND]`), for an agent program that takes no \
+                     remote tools",
+                    crate::run_check_cli::FENCED_RUN_CHECK
+                )
+            } else {
+                String::new()
+            };
             lines.push(format!(
                 "check: Workroom's own tool run_check at {}, which runs the project's check, or one command such as \
-                 one test file, on the work copy as it is, in the check's sandbox with what you let the check use",
-                agent::mcp::WORKROOM_URL
+                 one test file, on the work copy as it is, in the check's sandbox with what you let the check use{command}",
+                agent::mcp::WORKROOM_URL,
             ));
         }
         match (&shown_browsers.browsers, &shown_browsers.path_front) {

@@ -129,7 +129,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
    check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
    (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
-   The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
+   An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
+   `run-check [COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
+   the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
+   run passed, 1 when it failed and 2 when it could not run. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
    named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
@@ -166,7 +169,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    nvm's Node.js) as a tool folder; to you once a project, when a task starts; and to the agent each turn, so it says so
    first instead of trying to install one with no network.
    An agent is told of Workroom's own tools (`run_check`, the memory's, the project files') only when it has them: an
-   ACP agent that takes no remote tools is not given Workroom's server, so its first prompt does not name them.
+   ACP agent that takes no remote tools is not given Workroom's server as an MCP server, so its first prompt does not
+   name them; it is told of the `run-check` command instead. Workroom's own path still answers in its sandbox (a
+   program there that speaks HTTP can call the same tools), so that is no boundary: what bounds an agent is its task's
+   settings, which decide the tools the path offers.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and

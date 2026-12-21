@@ -27,6 +27,7 @@ mod paths;
 mod record;
 mod record_actions;
 mod rows;
+mod run_check_cli;
 mod runtimes;
 mod sandbox_tools;
 mod service;
@@ -77,6 +78,8 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("wall-hook", None, wall_hook),
     // Model only: the agent that is nothing but the model, inside the sandbox (docs/agents.md).
     ("chat-agent", None, chat_agent::main),
+    // Workroom's run_check tool as a command, inside a task's sandbox (`run_check_cli.rs`).
+    ("run-check", None, run_check_cli::main),
 ];
 
 /// How `workroom` is used, as a wrong call prints it.
@@ -87,6 +90,10 @@ fn usage_line() -> String {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Shown in a task's sandbox as `run-check`, it is that command and nothing else.
+    if run_check_cli::called_so(std::env::args().next().as_deref()) {
+        return run_check_cli::main(&args);
+    }
     match args.first().map(String::as_str) {
         Some("--version") => {
             println!("workroom {}", env!("CARGO_PKG_VERSION"));

@@ -453,7 +453,12 @@ impl Engine {
 
     /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is now,
     /// in the check's sandbox, and what came of it in words. Said in the conversation and the record.
-    pub(super) fn check_call(&self, task_id: i64, turn_id: i64, args: &Value) -> R<String> {
+    pub(super) fn check_call(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        args: &Value,
+    ) -> R<(String, &'static str)> {
         if !self.check_tool_for(task_id) {
             return Err(no(
                 404,
@@ -544,10 +549,13 @@ impl Engine {
                 "check_try": end.state, "failing": f.tests, "output": check::tail(&output, 4000),
                 "error": end.state != "passed", "command": command, "duration_ms": ms}),
         );
-        Ok(format!(
-            "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
-            failures_list(&f),
-            fenced_end(&output, usize::MAX, RUN_CHECK_OUTPUT)
+        Ok((
+            format!(
+                "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
+                failures_list(&f),
+                fenced_end(&output, usize::MAX, RUN_CHECK_OUTPUT)
+            ),
+            end.state,
         ))
     }
 

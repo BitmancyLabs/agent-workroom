@@ -105,6 +105,21 @@ def guidance(base, others):
               and "find out why it is there" in pre,
               f"an ACP agent {name} remote tools is {'told' if has else 'not told'} of Workroom's run_check and memory "
               "tools, and is told to look before it judges either way", pre[-1500:])
+        if not has:
+            # It is told of the command instead, which its sandbox has first on the PATH: the same run_check, from its
+            # shell, ending with 0 when the run passed and 1 when it failed.
+            check("run `run-check COMMAND` in your shell" in pre, "an ACP agent without remote tools is told of the run-check command", pre[-1500:])
+            w.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash run-check sh -c 'echo ran-in-check; exit 3'; echo exit=$?; run-check true; echo exit=$?"})
+            v = w.wait(t, lambda v: v["permissions"] or idle(v))
+            for p in v["permissions"]:
+                w.ok("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+            v = w.wait(t, idle)
+            out = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "tool_result"][-1:]
+            tried = [e["detail"] for e in w.entries("check.tried", task=t)]
+            check(out and "ran-in-check" in out[0] and "exit=1" in out[0] and "`true` passed" in out[0] and out[0].rstrip().endswith("exit=0")
+                  and [x["state"] for x in tried] == ["failed", "passed"],
+                  "the agent's run-check runs its command in the check's sandbox, says how it ended, and its exit code says so",
+                  json.dumps([out, tried])[:1500])
 
     # A project that asks for a newer Python than the sandbox has: said when the folder is checked, to the person once
     # when a task starts, with the folder of this machine that has one, and to the agent each turn.

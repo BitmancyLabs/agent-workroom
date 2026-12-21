@@ -174,8 +174,10 @@ def check_fix(base, others):
     check(any(x.strip().endswith(f"PLAYWRIGHT_BROWSERS_PATH={real}") for x in said)
           and any(l.startswith(f"browsers: this machine's Playwright browsers, read-only at {real} ") for l in lines)
           and any("Chromium first on the PATH" in l for l in lines)
-          and any(l.startswith("check: Workroom's own tool run_check") for l in lines),
-          "the agent's sandbox has the browsers the check has, and its description names them and run_check",
+          and any(l.startswith("check: Workroom's own tool run_check") for l in lines)
+          and not any("run-check" in l for l in lines) and not any("/opt/workroom/bin" in x for x in said),
+          "the agent's sandbox has the browsers the check has, and its description names them and run_check (and, Claude "
+          "Code having the tool, not the run-check command)",
           f"{said[-3:]} | {[l for l in lines if l.startswith(('browsers', 'check'))]}")
     port = h.url.rsplit(":", 1)[1]
     net = f"(python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
