@@ -62,6 +62,11 @@ New work runs as, nearest first: the project's own choice for new tasks, this co
 are signed in to; Workroom does not pick one maker for you. With none, new work waits until you add an agent on
 Accounts: a program you are signed in to, an API key, or a model server of your own.
 
+On a task's page, "Why it works this way" (folded, on its panel) says the same for that one task: who it runs as, its
+model, thinking and mode (the task's own when it was given one), each rule and the places it may reach, each with the
+level it comes from. `GET /api/tasks/N/levels` gives it: the project's `levels`, with the rules as the task's own
+organization holds them, and `task` (`agent`, `model`, `effort`, `mode`, each `in_use` and `from`, and `network`).
+
 Over the API, `GET /api/projects/N/settings` gives the same view as `levels`: `order`, the organization, and for each
 setting its `levels` (`builtin`, `computer`, `org`, `project`; none where that level does not set it), `in_use`,
 `from` (the level in use) and `held` (whether the organization held it back), plus `new_work`.

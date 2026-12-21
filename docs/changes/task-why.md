@@ -1,0 +1,1 @@
+- A task's panel has "Why it works this way": who it runs as, its model, thinking and mode, each rule and its internet, with the level each comes from (`GET /api/tasks/N/levels`). The panel's "Goes ahead" now reads the task's own project's rules, as its organization holds them, not every project's.

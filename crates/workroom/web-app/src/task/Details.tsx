@@ -13,6 +13,7 @@ import { CopyText } from "@/components/app/copy";
 import { Links } from "./Links";
 import { Requests } from "./Requests";
 import { SharedFolders } from "./Shares";
+import { WhyThis } from "./WhyThis";
 import { LeadOverview } from "../pages/Project";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
@@ -38,7 +39,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   tabs?: ReactNode; pane?: ReactNode;
 }) {
   const { task, project, sessions } = v;
-  const rules = st?.agent?.rules ?? {};
+  // The rules of its project as its organization holds them (each project's own settings), not every project's.
+  const rules = st?.projects?.find((p: any) => p.id === task.project_id)?.agent?.rules ?? st?.agent?.rules ?? {};
   // The same clock and the same count as the working line under the conversation.
   const spent = timeSpent(v, now).total;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
@@ -128,6 +130,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           ["Sees", <span title={sees ? local(sees) : ""}>{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
           ["Blocked", denied ? `${denied} in this task` : "nothing so far", denied ? "bad" : ""]]} />
       </section>
+
+      {chat ? null : <WhyThis taskId={task.id} />}
 
       <section className="d-card d-connected" aria-label="Connected work">
         {chat ? null : <Links taskId={task.id} st={st} />}

@@ -96,6 +96,15 @@ try {
   await b.click(`${LV} button[data-level="org"]`);
   await b.until("location.hash.startsWith('#orgs') && document.querySelector('#project-settings')?.hidden !== false", "Organizations to open from the organization's level");
   ok(true, "a level of the levels view opens the place where it is changed");
+  // A task says why it works as it does: its rule held by the organization, with the level it comes from.
+  const held = await post("/api/tasks", { project_id: pid, title: "Why so", prompt: "argv" });
+  await b.goto(`${w.url}#task-${held.id}`);
+  await b.wait("#d-why summary", 20000);
+  await b.evaluate("document.querySelector('#d-why summary').click()");
+  await b.wait("#d-why [data-why='rules.commands']", 10000);
+  const why = await b.evaluate("(() => { const r = document.querySelector(\"#d-why [data-why='rules.commands']\"); return { from: r.dataset.from, text: r.innerText, agent: document.querySelector(\"#d-why [data-why='agent']\")?.innerText ?? '' }; })()");
+  ok(why.from === "org" && /Field notes desk/.test(why.text) && /Runs as/.test(why.agent),
+    "a task's Why it works this way says who it runs as and that its organization holds its commands to ask", JSON.stringify(why));
   await post(`/api/orgs/${ORG}`, { limits: { "rules.commands": "" } });
   await post(`/api/projects/${pid}/settings`, { key: "rules.commands", unset: true });
   await w.open("orgs");
