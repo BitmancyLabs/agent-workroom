@@ -79,7 +79,9 @@ fn a_merge_that_conflicts_is_taken_back() {
         .unwrap()
         .unwrap_or(before);
     std::fs::write(dir.join("notes.txt"), "not committed\n").unwrap();
-    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(why.contains("taken back"), "{why}");
     assert_eq!(head(&dir).unwrap(), before);
     assert_eq!(
@@ -134,7 +136,9 @@ fn a_merge_over_the_persons_uncommitted_edits_names_them_and_says_what_to_do() {
     // An edit the merge does not touch is not named.
     std::fs::write(dir.join("a.txt"), "mine\n").unwrap();
 
-    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(
         !why.contains("Please commit your changes"),
         "git's own words: {why}"
@@ -224,7 +228,9 @@ fn the_persons_own_merge_in_progress_is_left_alone() {
     git(&dir, &["add", "a.txt"]).unwrap();
     let theirs = merge_head(&dir).expect("the person's merge is in progress");
 
-    let why = merge(&dir, "main", "", &sha, "Merge").unwrap_err();
+    let why = merge(&dir, "main", "", &sha, "Merge")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(why.contains("a merge of its own in progress"), "{why}");
     assert_eq!(
         merge_head(&dir),
@@ -325,7 +331,9 @@ fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
     std::fs::write(wt.join("later.txt"), "later\n").unwrap();
     commit_all(&wt, "later", "agent").unwrap().unwrap();
     for name in ["task/t1", "--abort", ""] {
-        let why = merge(&dir, "main", "", name, "Merge").unwrap_err();
+        let why = merge(&dir, "main", "", name, "Merge")
+            .unwrap_err()
+            .words("the task's branch", "main");
         assert!(why.contains("not the full hash"), "{why}");
     }
     merge(&dir, "main", "", &read, "Merge").unwrap();

@@ -40,6 +40,24 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   };
 }
 
+/** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
+ *  so that one press goes on, where the person was before told to find another button. */
+export type Combine = { base: string; files: string[]; under_way: boolean };
+export function combineAsk({ base, files, under_way }: Combine): { title: string; body: string; yes: string } {
+  const some = files.slice(0, 4).map((f) => f.split("/").pop()).join(", ") + (files.length > 4 ? ` and ${files.length - 4} more` : "");
+  const which = files.length ? ` (${some})` : "";
+  return under_way ? {
+    title: "The two versions are not combined yet",
+    body: `The agent has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
+    yes: "Let the agent go on",
+  } : {
+    title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
+    body: `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}. Nothing was added to ${base}. `
+      + "The agent can combine the two so that both are kept; you finish when it is done.",
+    yes: "Let the agent combine them",
+  };
+}
+
 type Pick = "mine" | "agent" | "both";
 const PICKS: [Pick, string][] = [["mine", "Mine"], ["agent", "The agent's"], ["both", "Both"]];
 
@@ -96,13 +114,21 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
     const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices });
     // Both changed some files of a plain folder: the answer names them, and the person chooses before anything changes.
-    const asked: { files?: string[] } = {};
+    const asked: { files?: string[]; combine?: Combine } = {};
     const merged = await act(() => merge().catch((e: ApiError) => {
       asked.files = e.api?.both_changed as string[] | undefined;
-      if (asked.files) return null;
+      asked.combine = e.api?.combine as Combine | undefined;
+      if (asked.files || asked.combine) return null;
       throw e;
     }), null);
     if (merged) toast(ok);
+    // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
+    if (asked.combine) {
+      if (!(await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" }))) return false;
+      const v: any = await act(() => api("POST", `/api/tasks/${id}/update`, {}), null);
+      if (v) toast(v.task?.state === "working" ? "The agent is combining the two versions. Finish again when it is done." : "The task has the newest version now. You can finish it.");
+      return false;
+    }
     if (merged || !asked.files) return !!merged;
     const picks = await choose(asked.files);
     return !!picks && !!(await act(() => merge(picks), ok));

@@ -395,8 +395,13 @@ impl Engine {
         if asked_only {
             return;
         }
-        let head =
-            worktree::head(Path::new(task["worktree"].as_str().unwrap_or(""))).unwrap_or_default();
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let head = worktree::head(wt).unwrap_or_default();
+        // Nothing of the task's own to check (a turn that only answered, or failed before it did anything): a check
+        // would be of the base, and a failure in it would be sent to an agent that has nothing to do with it.
+        if worktree::same_files(wt, task["base_sha"].as_str().unwrap_or(""), &head) {
+            return;
+        }
         let last = self.last_check(task_id);
         if head.is_empty() || last["head"].as_str() == Some(head.as_str()) {
             return;

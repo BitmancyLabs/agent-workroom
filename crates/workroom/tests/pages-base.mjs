@@ -1,7 +1,9 @@
 // The project's base behind its remote branch, as a person meets it: a task's conversation says a newer version is
 // online, with a button that gets it; pressed, the project's main moves forward to origin's (a fast-forward, files and
 // all), the task is updated from it, the conversation says so, and the button goes. Where work finished here and the
-// newest version changed the same file, the page asks first, and sets that work aside. Checked in git and the API.
+// newest version changed the same file, the page asks first, and sets that work aside. And Finish where main has newer
+// work on the same file: one press has the agent combine the two, and Finish then goes through. Checked in git and the
+// API.
 //   node pages-base.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -129,5 +131,54 @@ try {
   await b.until("!document.querySelector('.behind .base-update')", "the button to go", 10000);
   ok(/set aside, not deleted/.test(await b.text("#stream")), "the conversation says where the finished work is", await b.text("#stream"));
   await w.shot("base-set-aside.png");
+
+  // Finish, where the project got newer work on the file the task changed: the page says so and offers to have the
+  // agent combine the two, in the same place. "Not now" changes nothing; the other answer starts the agent, and Finish
+  // goes through after it. The same at every size.
+  const f = (await post("/api/tasks", { project_id: pid, title: "Combine", prompt: "onclash both.txt both-sides\nwritenow both.txt task-side" })).id;
+  await post(`/api/tasks/${f}/start`);
+  await waitFor(async () => { const x = await get(`/api/tasks/${f}`); return x.task.state === "idle" && x.turns.length === 1; }, "the task's work");
+  fs.writeFileSync(`${w.repo}/both.txt`, "main-side\n");
+  git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "main writes the same file");
+  const mainSide = git(w.repo, "rev-parse", "main").trim();
+  const ASK = '[role="alertdialog"]';
+  // Finish pressed, its own question answered with yes, and what comes after it.
+  const finish = async () => {
+    await b.until("!!document.querySelector('#act-merge') && !document.querySelector('#act-merge').hidden", "Finish to be offered", 20000);
+    await b.click("#act-merge");
+    await b.wait(ASK, 20000);
+    await b.click(`${ASK} button:last-of-type`);
+  };
+  const combine = "/Newer work changed the same file/.test(document.querySelector('[role=\"alertdialog\"]')?.innerText ?? '')";
+  await b.goto(`${w.url}#task-${f}`);
+  for (const [width, height] of [[1440, 900], [950, 865], [710, 865], [390, 844]]) {
+    await b.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 2, mobile: false });
+    await b.reload();
+    if (!(await b.evaluate("(() => { const e = document.querySelector('#act-merge'); return !!e && e.getBoundingClientRect().width > 0; })()"))) await b.settle();
+    await finish();
+    await b.until(combine, `the question at ${width}`, 20000);
+    const inside = await b.evaluate(`(() => { const r = document.querySelector('${ASK}').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`);
+    const said = await b.text(ASK);
+    ok(inside && await w.fits() && /both\.txt/.test(said) && /Nothing was added to main/.test(said) && !/conflict|branch|merge/i.test(said)
+      && await b.text(`${ASK} button:last-of-type`) === "Let the agent combine them",
+      `at ${width} px, Finish says newer work changed the same file, and offers to have the agent combine the two`, said);
+    await w.shot(`finish-combine-${width}.png`);
+    if (width !== 390) {
+      await b.click(`${ASK} button:first-of-type`);
+      await b.until(`!document.querySelector('${ASK}')`, "the question to close", 10000);
+    }
+  }
+  ok(git(w.repo, "rev-parse", "main").trim() === mainSide && (await get(`/api/tasks/${f}`)).turns.length === 1, "Not now changes nothing and starts nothing");
+  await b.click(`${ASK} button:last-of-type`);
+  await waitFor(async () => { const x = await get(`/api/tasks/${f}`); return x.task.state === "idle" && x.turns.length === 2 && x.turns[1].state === "done"; }, "the agent to combine the two");
+  await b.until("/The agent is combining the two versions/.test(document.querySelector('#stream').innerText)", "the conversation to say what the agent does", 10000);
+  await w.shot("combined-390.png");
+  await b.send("Emulation.setDeviceMetricsOverride", { width: 950, height: 865, deviceScaleFactor: 2, mobile: false });
+  await b.reload();
+  await finish();
+  await waitFor(async () => (await get(`/api/tasks/${f}`)).task.state === "merged", "Finish to go through", 30000);
+  ok(fs.readFileSync(`${w.repo}/both.txt`, "utf8") === "both-sides\n", "after it, Finish goes through, with both kept");
+  await b.settle();
+  await w.shot("combined-finished.png");
 } catch (e) { await w.done(e); }
 await w.done();

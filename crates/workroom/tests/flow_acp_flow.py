@@ -265,36 +265,39 @@ def acp_flow(base, others):
         w.ok("POST", "/api/accounts", {"id": "second", "kind": "copilot", "label": "Second plan", "login_dir": "~/logins/second"})
         w.ok("POST", "/api/accounts/second/offer", {"offer": True})
         w.ok("POST", "/api/consent", {"hash": w.ok("GET", "/api/consent")["hash"]})
-        w.ok("POST", f"/api/projects/{pid}/check-command", {"command": "echo broken; exit 1"})
         spent = "spent Error: You have exceeded your monthly quota (Request ID: 0000-test)"
-        t = w.new_task(pid, f"{spent}\nasked\nsay first ask", title="Spent", start=True)
+        # The work the check fails on: a task with no change of its own is not checked.
+        t = w.new_task(pid, "writenow part.txt x\nsay first ask", title="Spent", start=True)
+        w.wait(t, idle)
+        w.ok("POST", f"/api/projects/{pid}/check-command", {"command": "echo broken; exit 1"})
+        w.prompt(t, f"{spent}\nasked\nsay next ask")
         checked = lambda v: idle(v) and [e for e in v["events"] if e["kind"] == "note" and e["data"].get("check_held")]
         v = w.wait(t, checked)
         stop = v["account_stop"] or {}
         check(stop.get("why") == "limit" and stop.get("account") == "copilot" and stop.get("name") == "GitHub Copilot CLI" and v["step_agent"] is None,
               "a task whose account is used up says so, and what it runs as", json.dumps(stop))
         held = checked(v)[-1]["data"]
-        check(held["check_held"] == "account" and "has reached its usage limit" in held["text"] and len(v["turns"]) == 1,
+        check(held["check_held"] == "account" and "has reached its usage limit" in held["text"] and len(v["turns"]) == 2,
               "a failed check is not sent to an agent whose account is used up, which would only fail again", str(held))
         models = [m["value"] for m in json.loads(v["task"]["agent_report"])["models"]]
         check(models == ["fast", "smart"], "a model the agent lists twice is offered once", str(models))
         w.prompt(t, "say second ask\n" + spent)
-        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
-        w.ok("POST", f"/api/tasks/{t}/runs-as", {"runs_as": "second", "go_on": True})
         v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 3)
+        w.ok("POST", f"/api/tasks/{t}/runs-as", {"runs_as": "second", "go_on": True})
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
         said = "\n".join(says(v))
         moved = record_of(w, t, "task.runs_as")[-1]
-        check(v["turns"][-1]["state"] == "done" and "first ask" in said and "second ask" in said and moved["goes_on"] is True and moved["to"] == "second",
+        check(v["turns"][-1]["state"] == "done" and "next ask" in said and "second ask" in said and moved["goes_on"] is True and moved["to"] == "second",
               "moved to another account it goes on at once, with all that the first one left undone", said[-600:])
         check("The person moved this item from GitHub Copilot CLI" in said and "The item: Spent" in said, "and its agent is told what the item is", said[-600:])
         check(v["account_stop"] is None, "and the task says nothing more of the account that is used up")
         # With nothing left undone, going on starts nothing: the next message does.
         w.ok("POST", f"/api/tasks/{t}/runs-as", {"runs_as": "copilot", "go_on": True})
         v = w.task(t)
-        check(idle(v) and len(v["turns"]) == 3 and record_of(w, t, "task.runs_as")[-1]["goes_on"] is False,
+        check(idle(v) and len(v["turns"]) == 4 and record_of(w, t, "task.runs_as")[-1]["goes_on"] is False,
               "a task whose last turn ended well is moved and waits for the next message", str(len(v["turns"])))
         w.prompt(t, "asked")
-        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 5)
         check("The item: Spent" in says(v)[-1] and "first ask" in says(v)[-1], "whose agent is told the item with its text", says(v)[-1][:600])
         # Chosen before the task began: nothing is taken over, and nothing is said of another agent.
         tn = w.new_task(pid, "asked", title="Fresh")

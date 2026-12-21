@@ -240,7 +240,7 @@ pub fn merge(
     was: &str,
     commit: &str,
     message: &str,
-) -> Result<String, String> {
+) -> Result<String, NotMerged> {
     let (_, email) = person_identity(repo);
     let own = own_change(repo, was, base, commit)?;
     let since = match &own {
@@ -263,7 +263,6 @@ pub fn merge(
     };
     let what = own.as_deref().unwrap_or(commit);
     merge_with(repo, base, what, &message, "finish again", how)
-        .map_err(|e| e.words("the task's branch", base))
 }
 
 /// Why a merge into the project did not happen. Nothing changed there.

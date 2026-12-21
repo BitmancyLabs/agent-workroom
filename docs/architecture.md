@@ -34,7 +34,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    does not come back through it. Then the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
-   before that message, and after a restart of Workroom. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
+   before that message, and after a restart of Workroom. The task's agent can ask for it as well, with Workroom's
+   `bring_in_newest` tool, when the person asks it to finish and the base has moved on; it brings the base into the
+   task and nothing into the project. Finish on a task whose base has newer work on the same files changes nothing
+   and says so with the files (`api.combine`): the page asks there, and one press updates the task, where the agent
+   combines the two. Update asked for again while the two are not combined asks the agent again. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
    from the base merges, and says why where it cannot. A fetch that fails is a quiet record entry
    (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does nothing;
    `base.check_remote = "off"` turns the look off.
@@ -132,6 +136,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
+   No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
+   update from the base follows at once: the check is then of what the update made.
    A check that fails after a turn goes back to the agent (`engine/check_fix.rs`): Workroom names the tests it failed
    on, read from the words test programs print (cargo, pytest, Go, Jest and Vitest, TAP, RSpec, or a compiler's
    errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
@@ -631,6 +637,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
   request is decided with the task's tools as the settings have them then: one taken out mid-turn refuses them all.
+- **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
+  allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
+  decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed
+  goes ahead, recorded as `permission.rule`; the rest go on waiting for the person.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.

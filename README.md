@@ -336,10 +336,10 @@ typo) leaves agents with the settings from before, and the panel says why.
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
-   folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it. After the
-   merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
-   with anything in it that is not committed stays; build output such as `__pycache__` does not count); a message to
-   the task makes them again. A discarded task's branch stays.
+   folder. If newer work there changed the same files, Finish says so and offers to have the agent combine the two
+   in the task; then you finish. After the merge the task's worktree is removed and its branch deleted, since the
+   base branch holds the work (a worktree with anything in it that is not committed stays; build output such as
+   `__pycache__` does not count); a message to the task makes them again. A discarded task's branch stays.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
    instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
    and the record keeps what ran. A task's details show its work copy's folder, to open in an editor or a terminal.

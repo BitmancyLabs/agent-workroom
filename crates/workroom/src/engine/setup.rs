@@ -402,9 +402,15 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
             " A check your sandbox cannot run: say which ones you did not run, and why, in the first lines of your \
              reply, before what you found; do not ask the person to run them."
         };
+        let newest = if tools {
+            " If they ask you to finish and their folder has changed since, call Workroom's bring_in_newest tool and end \
+             your turn; do not send them to press anything first."
+        } else {
+            ""
+        };
         lines.push(format!(
             "- Keeping the work is the person's step: Keep the work puts your changes into their folder, beside any \
-             changes of their own{then}.{unrun}"
+             changes of their own{then}.{newest}{unrun}"
         ));
         return Some(format!(
             "\n\nHow this project's work gets done around your turns:\n{}",
@@ -425,6 +431,19 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
              ones you did not run, and why, in the first lines of your reply, before what you found; do not ask the \
              person to run them."
         ),
+    });
+    lines.push(if tools {
+        format!(
+            "- When the person asks you to finish and {base} has newer work than your task, call Workroom's \
+             bring_in_newest tool and end your turn: Workroom merges {base} in, and gives you the files to combine if \
+             both sides changed the same lines. Do not send the person to press Update first, and do not try the merge \
+             out yourself."
+        )
+    } else {
+        format!(
+            "- When {base} has newer work that clashes with yours, Finish tells the person and asks you to combine the \
+             two: do not try the merge out yourself, or send the person through steps for it."
+        )
     });
     Some(format!(
         "\n\nHow this project's work gets done around your turns:\n{}",

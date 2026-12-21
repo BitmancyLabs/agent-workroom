@@ -611,7 +611,10 @@ impl Engine {
                         TurnAfter::WaitsForReset => return,
                         TurnAfter::Done => {
                             // The project's check, on what this turn committed.
-                            me.check_after_turn(ctx.task_id);
+                            // Where an update from the base is made next, the check is of what that makes.
+                            if !me.update_comes(ctx.task_id) {
+                                me.check_after_turn(ctx.task_id);
+                            }
                             // The task's workflow, when its step says what follows a turn.
                             me.flow_turn_end(ctx.task_id, ctx.turn_id, &said, silence);
                             // A team chat's agent: its answer goes into the room, and the next one speaks.
@@ -779,7 +782,7 @@ pub(super) fn turn_cost(total: f64, before: f64) -> f64 {
 }
 
 /// While a merge is in progress: the files that still have both sides marked.
-fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
+pub(super) fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
     if worktree::merge_head(wt).is_none() {
         return Ok(Vec::new());
     }

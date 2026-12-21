@@ -56,6 +56,7 @@ The person actions covered so far, and their tests:
 | Make a task from a chat without saying what to do | `crates/workroom/tests/page.mjs` (carried chat) |
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
+| Finish a task when newer work changed the same file: let the agent combine the two, then finish | `crates/workroom/tests/pages-base.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
 | Preview a changed Markdown, CSV or picture file in Review & finish | `crates/workroom/tests/pages-task.mjs` |

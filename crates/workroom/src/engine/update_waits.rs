@@ -7,8 +7,28 @@
 //! - It is made where a waiting message would go (`send_queued`): when the task is at rest and no workflow acts on it,
 //!   however the turn ended (done, failed, stopped). A task that ends (finished or discarded) meanwhile drops it.
 //! - Asked for again, it is not asked twice; Update from the base asked for at rest makes it at once.
+//! - The task's agent may ask for it too (`bring_in_newest`), when the person asks it to finish and the base has moved
+//!   on: the person is then not sent to press a button first. It only ever brings the project's own base into the
+//!   task's own branch; what goes into the project stays the person's Finish.
 
 use super::*;
+
+/// The tool, as `tools/list` gives it. `kept`: a plain folder, whose person is not told of git.
+pub(super) fn newest_tool(base: &str, kept: bool) -> Value {
+    let (what, clash) = if kept {
+        (
+            "the person's folder as it is now",
+            "their folder and your work both changed the same part of a file",
+        )
+    } else {
+        (base, "both sides changed the same lines")
+    };
+    json!({
+        "name": "bring_in_newest",
+        "description": format!("Bring the newest version of the project ({what}) into your work copy, once this turn ends. Use it when the person wants the task finished, or you need newer work, and the project has moved on since the task started: do not ask the person to press Update. End your turn after it. Where {clash}, Workroom starts a turn of yours with those files marked, and you combine the two; otherwise nothing more is asked of you. Workroom then runs the project's check on the result, if it has one. It puts nothing into the project: that stays the person's step."),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    })
+}
 
 impl Engine {
     /// Keep an update from the base for when the running turn ends. Gives whether it was not kept already.
@@ -43,6 +63,42 @@ impl Engine {
         self.task_view(task_id)
     }
 
+    /// Is `bring_in_newest` offered to the agent of this task: one of a project, with a work copy to bring it into? What
+    /// the tool is told by: the project's base, and whether it is a plain folder.
+    pub(super) fn newest_for(&self, task_id: i64) -> Option<(String, bool)> {
+        let task = self.row("tasks", task_id).ok()?;
+        if self.is_chat(task_id) || task["worktree"].as_str().unwrap_or("").is_empty() {
+            return None;
+        }
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()?;
+        Some((
+            project["base_branch"].as_str().unwrap_or("").to_string(),
+            kept::is_kept(&project),
+        ))
+    }
+
+    /// `bring_in_newest`, called by the task's agent: kept for the end of its turn, as the person's own Update is.
+    pub(super) fn bring_in_newest(&self, task_id: i64) -> R<String> {
+        if self.newest_for(task_id).is_none() {
+            return Err(no(404, "there is no tool \"bring_in_newest\" here"));
+        }
+        let task = self.row("tasks", task_id)?;
+        self.update_when_turn_ends(task_id, &task, &self.agent_actor(task_id))?;
+        Ok("The newest version comes into your work copy when this turn ends. End your turn now: if anything has to be \
+            combined, Workroom starts your next turn and names the files."
+            .to_string())
+    }
+
+    /// Is an update from the base made as soon as the turn that just ended is through?
+    pub(super) fn update_comes(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id).is_ok_and(|t| {
+            !t["update_after"].as_str().unwrap_or("").is_empty()
+                && t["state"].as_str() == Some(TaskState::Idle.as_str())
+        })
+    }
+
     /// Update from the base was made, or is no longer to be made.
     pub(super) fn update_waits_no_more(&self, task_id: i64) {
         let _ = self.db(|c| {
@@ -68,14 +124,26 @@ impl Engine {
             self.update_waits_no_more(task_id);
             return;
         }
-        if state != TaskState::Idle
-            || !matches!(self.running_session(task_id), Ok(None))
-            || self.not_while_flowing(task_id).is_err()
-        {
+        if state != TaskState::Idle || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
+        if self.not_while_flowing(task_id).is_err() {
+            // Its workflow acts first, and may take long over it: the turn's work is checked meanwhile.
+            self.check_after_turn(task_id);
+            return;
+        }
+        let by = task["update_after"]
+            .as_str()
+            .unwrap_or("person")
+            .to_string();
         self.update_waits_no_more(task_id);
-        if let Err(e) = self.update(task_id) {
+        let made = self.update_by(task_id, &by);
+        // The turn's own work, where the update changed nothing or was not made: left to this at the turn's end. A
+        // turn that combines the two is running otherwise, and its end has a check of its own.
+        if matches!(self.running_session(task_id), Ok(None)) {
+            self.check_after_turn(task_id);
+        }
+        if let Err(e) = made {
             self.emit(task_id, 0, "note", json!({
                 "text": format!("The update that waited for the turn to end was not made: {}. Use Update again when the task is ready.", e.text),
                 "warn": true,
