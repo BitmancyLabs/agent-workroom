@@ -123,8 +123,10 @@ def check_ci(base, others):
     # Off again: the next check runs on this machine.
     got = h.ok("POST", f"/api/projects/{project}/check-command", {"command": "true", "in_ci": False})
     ran = len(record_of(h, t, "check.run"))
+    shown = len(checks(h.task(t)))
     h.prompt(t, "writenow other.txt more")
-    v = h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.run")) > ran, secs=60)
+    # Both the record's entry and the task's own check event: the entry can be written a moment before the event.
+    v = h.wait(t, lambda v: idle(v) and len(checks(v)) > shown and len(record_of(h, t, "check.run")) > ran, secs=60)
     here = record_of(h, t, "check.run")[-1]
     check(got["check_ci"] == "" and here["in_ci"] is False and here["state"] == "passed"
           and "project's CI" not in checks(v)[-1]["output"] and record_of(h, t, "check.run")[0]["in_ci"] is True,
