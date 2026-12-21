@@ -1,6 +1,7 @@
-// The project's base behind its remote branch, as a person meets it: a task's conversation says main is behind
-// origin's main, with an Update main button; pressed, the project's main moves forward to origin's (a fast-forward,
-// files and all), the task is updated from it, the conversation says so, and the button goes. Checked in git and the API.
+// The project's base behind its remote branch, as a person meets it: a task's conversation says a newer version is
+// online, with a button that gets it; pressed, the project's main moves forward to origin's (a fast-forward, files and
+// all), the task is updated from it, the conversation says so, and the button goes. Where work finished here and the
+// newest version changed the same file, the page asks first, and sets that work aside. Checked in git and the API.
 //   node pages-base.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -30,8 +31,9 @@ try {
   await post(`/api/tasks/${t}/start`);
   await b.goto(`${w.url}#task-${t}`);
   await b.wait(".behind .base-update", 30000);
-  ok(/main is 2 changes behind origin's main/.test(await b.text(".behind")) && await b.text(".behind .base-update") === "Update main",
-    "the conversation says main is behind origin's main, with an Update main button", await b.text(".behind"));
+  ok(/A newer version of this project is online, with 2 changes/.test(await b.text(".behind .said-line")) && await b.text(".behind .base-update") === "Get the newest version"
+    && !/origin|main|commit/.test(await b.text(".behind .said-line")),
+    "the conversation says a newer version is online, in plain words, with a button that gets it", await b.text(".behind"));
   ok(git(w.repo, "rev-parse", "main").trim() === before, "nothing moved before the person pressed it");
   await waitFor(async () => (await get(`/api/tasks/${t}`)).task.state === "idle", "the task's first turn to end");
   await w.shot("base-behind.png");
@@ -43,7 +45,7 @@ try {
   const v = await get(`/api/tasks/${t}`);
   ok(v.task.base_sha === tip, "the task was updated from the newest main", `${v.task.base_sha} ${tip}`);
   await b.until("!document.querySelector('.behind .base-update')", "the button to go once the base is up to date", 10000);
-  ok(/Brought the project's main up to date with origin's main: 2 changes/.test(await b.text("#stream")) && /The task was updated from main too/.test(await b.text("#stream")),
+  ok(/Brought in the newest version: 2 changes/.test(await b.text("#stream")) && /This task is on the newest version too/.test(await b.text("#stream")),
     "the conversation says what was done, and the button is gone", await b.text("#stream"));
   await w.shot("base-updated.png");
 
@@ -83,11 +85,49 @@ try {
   await b.reload();
   await b.until("[...document.querySelectorAll('.behind')].some((n) => /3 changes behind/.test(n.innerText) && n.querySelector('.base-update'))",
     "the older note to have its button", 20000);
-  ok(await b.evaluate("[...document.querySelectorAll('.behind')].find((n) => /3 changes behind/.test(n.innerText)).querySelector('.base-update').textContent") === "Update main",
-    "a note from an older Workroom, without the button's data, shows Update main too");
+  ok(await b.evaluate("[...document.querySelectorAll('.behind')].find((n) => /3 changes behind/.test(n.innerText)).querySelector('.base-update').textContent") === "Get the newest version",
+    "a note from an older Workroom, without the button's data, has the button too");
   await b.evaluate("[...document.querySelectorAll('.behind')].find((n) => /3 changes behind/.test(n.innerText)).querySelector('.base-update').click()");
   await waitFor(async () => (await get(`/api/tasks/${r}`)).task.base_sha === tip3, "the older note's button to update main and the task", 30000);
   ok(git(w.repo, "rev-parse", "main").trim() === tip3 && fs.existsSync(`${(await get(`/api/tasks/${r}`)).task.worktree}/from-origin-3.txt`),
     "pressed, it brings the project's main up to date with origin's, and the task from it", git(w.repo, "log", "--oneline", "-3"));
+
+  // Work finished here that is not online, and a newest version that changed the same file another way: nothing can be
+  // joined, so the page asks. "Leave it as it is" changes nothing; the other answer takes the newest version, keeps the
+  // finished work on a branch, and brings the task along, which was started from the old copy.
+  fs.writeFileSync(`${w.repo}/from-origin-3.txt`, "finished here\n");
+  git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "Merge task T7: tidy the third file (Workroom)");
+  const own = git(w.repo, "rev-parse", "main").trim();
+  fs.writeFileSync(`${seed}/from-origin-3.txt`, "changed online\n");
+  git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "third, online"); git(seed, "push", "-q", "origin", "main");
+  const tip4 = git(origin, "rev-parse", "main").trim();
+  const c = (await post("/api/tasks", { project_id: pid, title: "Clash", prompt: "say hello" })).id;
+  await post(`/api/tasks/${c}/start`);
+  await b.goto(`${w.url}#task-${c}`);
+  await b.wait(".behind .base-update", 30000);
+  await waitFor(async () => (await get(`/api/tasks/${c}`)).task.state === "idle", "the task's turn to end");
+  await b.click(".behind .base-update");
+  await b.wait('[role="alertdialog"]', 20000);
+  const asked = await b.text('[role="alertdialog"]');
+  ok(/tidy the third file/.test(asked) && !/Merge task T7/.test(asked) && /from-origin-3\.txt/.test(asked) && /set aside, not deleted/.test(asked),
+    "the page asks before the newest version takes the place of finished work, and names that work and the file", asked);
+  await w.shot("base-clash.png");
+  ok(await b.text('[role="alertdialog"] button:first-of-type') === "Leave it as it is" && await b.text('[role="alertdialog"] button:last-of-type') === "Use the newest version",
+    "the question's two answers say what each does");
+  await b.click('[role="alertdialog"] button:first-of-type');
+  await b.until(`!document.querySelector('[role="alertdialog"]')`, "the question to close", 10000);
+  ok(git(w.repo, "rev-parse", "main").trim() === own && git(w.repo, "status", "--porcelain").trim() === "", "left as it is, nothing changed");
+  await b.until("!document.querySelector('.behind .base-update').disabled", "the button to be there again", 10000);
+  await b.click(".behind .base-update");
+  await b.wait('[role="alertdialog"]', 20000);
+  await b.click('[role="alertdialog"] button:last-of-type');
+  await waitFor(async () => (await get(`/api/tasks/${c}`)).task.base_sha === tip4, "the task to be on the newest version", 30000);
+  const moved = await get(`/api/tasks/${c}`);
+  ok(git(w.repo, "rev-parse", "main").trim() === tip4 && git(w.repo, "rev-parse", `kept/main-${own.slice(0, 7)}`).trim() === own
+    && fs.readFileSync(`${moved.task.worktree}/from-origin-3.txt`, "utf8") === "changed online\n" && moved.task.state === "idle",
+    "chosen, the project and the task are on the newest version, and the finished work is kept", git(w.repo, "log", "--oneline", "--all", "-6"));
+  await b.until("!document.querySelector('.behind .base-update')", "the button to go", 10000);
+  ok(/set aside, not deleted/.test(await b.text("#stream")), "the conversation says where the finished work is", await b.text("#stream"));
+  await w.shot("base-set-aside.png");
 } catch (e) { await w.done(e); }
 await w.done();

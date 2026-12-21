@@ -22,7 +22,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`project.base_update`). Where the base has commits of its own the remote lacks (work finished into it here, not
    pushed yet), the remote branch is merged into it instead, in the project folder, with a merge commit under the
    person's name and no hook (`worktree::bring_up_to_date`, as `git pull --no-rebase`; `project.base_merge`): its own
-   commits stay; a conflict is taken back and named. Then the task is updated from it: at once when its
+   commits stay. Two cases need no merge, or cannot have one. When the remote branch holds the change of the base's own
+   commits already, as after a pull request that was squashed (`worktree::landed`, told by the changes themselves, as
+   `git cherry` does), the base moves to the remote branch, with `base.check_remote = "update"` by itself too. When both
+   changed the same lines, the merge is taken back and the refusal names the finished work and the files
+   (`api.clash`); the person can then choose the remote branch as it is (`set_aside` in the request, naming the commit
+   they were shown). Both ways the base's own commits are put on a branch `kept/BASE-COMMIT` before it moves, and a
+   change not committed is never written over (`worktree::set_aside`, `git reset --keep`; `project.base_replace`). A
+   task that started from the base as it was then gets the difference between the old base and the new one, and its
+   Finish brings its own change alone (`worktree::merge_base_in`, `worktree::own_change`), so work that was set aside
+   does not come back through it. Then the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update

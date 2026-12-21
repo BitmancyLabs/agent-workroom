@@ -99,7 +99,7 @@ fn the_base_is_compared_with_the_remote_branch_it_follows_and_stays_where_it_is(
 }
 
 /// A project, its origin, and a seed that pushes `n` more commits each call (one file each), for the fast-forward tests.
-fn behind_by(name: &str) -> (Temp, PathBuf, PathBuf, Upstream, impl Fn(&str)) {
+pub(super) fn behind_by(name: &str) -> (Temp, PathBuf, PathBuf, Upstream, impl Fn(&str)) {
     let (temp, seed, _wt) = repo(name);
     let origin = temp.join("origin.git");
     let o = origin.display().to_string();
@@ -286,14 +286,9 @@ fn a_merge_of_the_remote_that_conflicts_is_taken_back() {
     push("a.txt");
     fetch_upstream(&project, &up, std::time::Duration::from_secs(20)).unwrap();
     let mine = head_of(&project, "main").unwrap();
-    let why = bring_up_to_date(&project, "main", &up).unwrap_err();
-    assert!(
-        why.contains("main has 1 commit of its own that origin/main does not have"),
-        "{why}"
-    );
-    assert!(
-        why.contains("origin/main conflicts with main in: a.txt"),
-        "{why}"
+    assert_eq!(
+        bring_up_to_date(&project, "main", &up).unwrap_err(),
+        NotMerged::Clash(vec!["a.txt".to_string()])
     );
     assert_eq!(head_of(&project, "main").unwrap(), mine);
     assert_eq!(
@@ -306,7 +301,9 @@ fn a_merge_of_the_remote_that_conflicts_is_taken_back() {
     );
     // A change not committed in the way of the merge is said, and nothing is tried.
     std::fs::write(project.join("a.txt"), "edited, not committed\n").unwrap();
-    let why = bring_up_to_date(&project, "main", &up).unwrap_err();
+    let why = bring_up_to_date(&project, "main", &up)
+        .unwrap_err()
+        .words("origin/main", "main");
     assert!(
         why.contains("changes that are in no commit") && why.contains("Then press Update again"),
         "{why}"

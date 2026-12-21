@@ -36,7 +36,7 @@ export type Block =
   // The agent's own runs of tests in the check's sandbox (run_check): one line each, the command and output folded.
   | { t: "tried"; key: string; command: string; state: string; secs: number | null; failing: string[]; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
-  | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean }
+  | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
@@ -176,7 +176,7 @@ function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: str
 
 // The words of the note that the project's base is behind its remote branch, as Workroom writes them. A note written
 // before the note carried what its button needs (`base_behind`) is known by them.
-const BEHIND = /^This project's (\S+) is \d+ changes? behind /;
+const BEHIND = /^This project's \S+ is \d+ changes? behind /;
 
 // `speaker` names the agent's words where no turn of them said who answered (a task from before turns did). `where` is
 // the task's project and the task itself: an older note that the base is behind gets its button from them.
@@ -317,13 +317,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         }
       } else if (k === "note" && d.warn && d.base_behind?.project) {
         const bb = d.base_behind;
-        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: Number(bb.project), task: Number(bb.task ?? 0), base: String(bb.base ?? "main"), done: false });
+        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", more: d.output ? String(d.output) : undefined, project: Number(bb.project), task: Number(bb.task ?? 0), done: false });
       } else if (k === "note" && where?.project && !d.base_behind && BEHIND.test(d.text ?? "")) {
-        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: where.project, task: where.task, base: BEHIND.exec(d.text ?? "")![1], done: false });
+        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: where.project, task: where.task, done: false });
       } else if (k === "note" && d.base_updated) {
         // The base was brought up to date: the notes before it say so, and offer it no more.
         for (const b of blocks) if (b.t === "behind") b.done = true;
-        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
+        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "", more: d.output ? String(d.output) : undefined });
       } else if (k === "note" && (d.check_fix || d.check_held)) {
         // Who has the failed check now: Workroom sent it to the agent, or did not, and why. Said in the check's own
         // block (the newest), not on a line of its own; one sent offers its button no more.

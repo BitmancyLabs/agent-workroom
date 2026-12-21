@@ -99,6 +99,10 @@ pub const ACTIONS: &[Action] = &[
         "merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept)",
     ),
     a(
+        "project.base_replace",
+        "moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept}",
+    ),
+    a(
         "project.check_command",
         "set the check command to {command}",
     ),

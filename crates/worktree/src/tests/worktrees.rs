@@ -12,7 +12,7 @@ fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
         !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
         "not while main lacks its commit"
     );
-    merge(&dir, "main", &tip, "Merge task T1").unwrap();
+    merge(&dir, "main", "", &tip, "Merge task T1").unwrap();
     assert!(
         !remove_branch_if_held(&dir, "task/t1", "main").unwrap(),
         "main holds the work as one commit of its own, not the branch's: not until the branch's commits are kept"

@@ -43,9 +43,13 @@ pub enum Updated {
     Conflicts(Vec<String>),
 }
 
-/// Merge the base branch into the task's branch, in the task's worktree. A conflict is left in place for the
-/// author to resolve; the next commit there concludes the merge.
-pub fn merge_base_in(worktree: &Path, base: &str, message: &str) -> Result<Updated, String> {
+/// Merge `what`, the base branch or a commit made from it, into the task's branch, in the task's worktree. A conflict
+/// is left in place for the author to resolve; the next commit there concludes the merge.
+pub(crate) fn merge_commit_in(
+    worktree: &Path,
+    what: &str,
+    message: &str,
+) -> Result<Updated, String> {
     if let Some(what) = in_progress(worktree) {
         return Err(format!("the task's worktree has {what} in progress"));
     }
@@ -62,7 +66,7 @@ pub fn merge_base_in(worktree: &Path, base: &str, message: &str) -> Result<Updat
             "--no-edit",
             "-m",
             message,
-            &format!("refs/heads/{base}"),
+            what,
         ],
     )?;
     if code == 0 {
@@ -86,7 +90,7 @@ pub fn merge_base_in(worktree: &Path, base: &str, message: &str) -> Result<Updat
 
 /// Start a finished task's branch again from the tip of the base branch, for more work after its merge. A branch the
 /// base already holds (the usual case: it was merged) moves forward to the base's tip with no commit of its own; one
-/// the base does not hold (the base was rewritten, say) gets the base merged in, as [`merge_base_in`] does.
+/// the base does not hold (the base was rewritten, say) gets the base merged in, as [`merge_commit_in`] does.
 pub fn restart_from_base(worktree: &Path, base: &str, message: &str) -> Result<Updated, String> {
     if let Some(what) = in_progress(worktree) {
         return Err(format!("the task's worktree has {what} in progress"));
@@ -120,7 +124,7 @@ pub fn restart_from_base(worktree: &Path, base: &str, message: &str) -> Result<U
         });
     }
     if !held {
-        return merge_base_in(worktree, base, message);
+        return merge_commit_in(worktree, &tip, message);
     }
     let before = head(worktree)?;
     git(worktree, &["merge", "--ff-only", "--no-edit", &tip])?;
@@ -182,12 +186,11 @@ fn some_paths(paths: &[String]) -> String {
     }
 }
 
-/// Why a merge of `commit` into what `repo` has checked out would walk over work of the person's that is in no
-/// commit: the files the merge would write that are changed there (or new there, not ignored), in words that say
-/// what to do. None when nothing is in the way.
-fn in_the_way(repo: &Path, commit: &str, again: &str) -> Result<Option<String>, String> {
-    // What the incoming side changed since it left the base: what the merge writes.
-    let writes = changed_since(repo, &format!("HEAD...{commit}"))?;
+/// Why a merge into what `repo` has checked out would walk over work of the person's that is in no commit: the files
+/// the merge would write (`writes`, two commits as `git diff` takes them) that are changed there (or new there, not
+/// ignored), in words that say what to do. None when nothing is in the way.
+pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Option<String>, String> {
+    let writes = changed_since(repo, writes)?;
     if writes.is_empty() {
         return Ok(None);
     }
@@ -228,9 +231,23 @@ fn in_the_way(repo: &Path, commit: &str, again: &str) -> Result<Option<String>, 
 /// One commit, not the task's own: the task's branch holds a commit for each turn of its agent, Workroom's own
 /// steps, and what one turn wrote and a later one took away (a scratch folder, a file with a secret in it) would stay
 /// in the project's history, and go with every push of it, though the change the person read no longer has it.
-pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<String, String> {
+///
+/// `was` is the commit the task's change is counted from: where the base let go of it, only the change since then goes
+/// onto the base ([`own_change`]), not what the old base held besides.
+pub fn merge(
+    repo: &Path,
+    base: &str,
+    was: &str,
+    commit: &str,
+    message: &str,
+) -> Result<String, String> {
     let (_, email) = person_identity(repo);
-    let others = authors_besides(repo, base, commit, &email).unwrap_or_default();
+    let own = own_change(repo, was, base, commit)?;
+    let since = match &own {
+        Some(_) => was.to_string(),
+        None => format!("refs/heads/{base}"),
+    };
+    let others = authors_besides(repo, &since, commit, &email).unwrap_or_default();
     let message = if others.is_empty() {
         message.to_string()
     } else {
@@ -240,21 +257,58 @@ pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<Str
             .collect();
         format!("{message}\n\n{}", lines.join("\n"))
     };
-    merge_with(
-        repo,
-        base,
-        commit,
-        &message,
-        "the task's branch",
-        "finish again",
-        true,
-    )
+    let how = match own {
+        Some(_) => How::Pick,
+        None => How::Squash,
+    };
+    let what = own.as_deref().unwrap_or(commit);
+    merge_with(repo, base, what, &message, "finish again", how)
+        .map_err(|e| e.words("the task's branch", base))
 }
 
-/// The authors of the commits `base..commit`, as `Name <email>`, first seen first, leaving out `email` (the person).
+/// Why a merge into the project did not happen. Nothing changed there.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotMerged {
+    /// Both sides changed these files, and git could not join them.
+    Clash(Vec<String>),
+    /// In words to act on.
+    Other(String),
+}
+
+impl NotMerged {
+    /// In words, with a name for what was to come in.
+    pub fn words(self, theirs: &str, base: &str) -> String {
+        match self {
+            NotMerged::Clash(files) => format!(
+                "{theirs} conflicts with {base} in: {}. The merge was taken back; nothing changed in the project folder",
+                files.join(", ")
+            ),
+            NotMerged::Other(why) => why,
+        }
+    }
+}
+
+impl From<String> for NotMerged {
+    fn from(why: String) -> Self {
+        NotMerged::Other(why)
+    }
+}
+
+/// How a commit goes onto the base.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum How {
+    /// A merge commit.
+    Merge,
+    /// What a merge would bring, as one new commit.
+    Squash,
+    /// The commit's own change, as one new commit.
+    Pick,
+}
+
+/// The authors of the commits `since..commit`, as `Name <email>`, first seen first, leaving out `email` (the person).
 fn authors_besides(
     repo: &Path,
-    base: &str,
+    since: &str,
     commit: &str,
     email: &str,
 ) -> Result<Vec<String>, String> {
@@ -264,7 +318,7 @@ fn authors_besides(
             "log",
             "--reverse",
             "--format=%an <%ae>",
-            &format!("refs/heads/{base}..{commit}"),
+            &format!("{since}..{commit}"),
         ],
     )?;
     let mut seen: Vec<String> = Vec::new();
@@ -280,69 +334,69 @@ fn authors_besides(
     Ok(seen)
 }
 
-/// A merge commit of `commit` into the base branch, with the words for what comes in (`theirs`) and for what to do
-/// once the way is clear (`again`, "press Update again").
+/// A merge commit of `commit` into the base branch, with the words for what to do once the way is clear (`again`,
+/// "press Update again").
 pub(crate) fn merge_in(
     repo: &Path,
     base: &str,
     commit: &str,
     message: &str,
-    theirs: &str,
     again: &str,
-) -> Result<String, String> {
-    merge_with(repo, base, commit, message, theirs, again, false)
+) -> Result<String, NotMerged> {
+    merge_with(repo, base, commit, message, again, How::Merge)
 }
 
-/// [`merge`] (`squash`: one new commit on the base) or [`merge_in`] (a merge commit).
+/// [`merge`] (one new commit on the base) or [`merge_in`] (a merge commit).
 fn merge_with(
     repo: &Path,
     base: &str,
     commit: &str,
     message: &str,
-    theirs: &str,
     again: &str,
-    squash: bool,
-) -> Result<String, String> {
+    how: How,
+) -> Result<String, NotMerged> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!("{commit:?} is not the full hash of a commit"));
+        return Err(format!("{commit:?} is not the full hash of a commit").into());
     }
     let current = one_line(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     if current != base {
         return Err(format!(
             "the project folder has {} checked out, not the base branch {base}; check out {base} there and {again}",
             if current.is_empty() { "no branch" } else { &current }
-        ));
+        ).into());
     }
     // The project folder is the person's. Whatever they have under way there is not this program's to end.
     if let Some(what) = in_progress(repo) {
         return Err(format!(
             "the project folder has {what} of its own in progress; finish or abort it there, then {again}. Nothing was changed"
-        ));
+        ).into());
     }
     // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
     // person is told which files, and how to go on, before anything is tried.
-    if let Some(why) = in_the_way(repo, commit, again)? {
-        return Err(why);
+    // What the incoming side changed since it left the base is what the merge writes.
+    if let Some(why) = in_the_way(repo, &format!("HEAD...{commit}"), again)? {
+        return Err(NotMerged::Other(why));
     }
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
+    // A pick goes onto what is staged and would commit that with it, where a merge refuses: so it is refused here.
+    if how == How::Pick && run(repo, &["diff", "--cached", "--quiet", "HEAD"])?.0 != 0 {
+        return Err(format!(
+            "the project folder has changes that are staged and in no commit; commit them or unstage them there, then {again}. Nothing was changed"
+        ).into());
+    }
+    let squash = how != How::Merge;
     let result = if squash {
         // The change is staged by git's own merge (so a conflict is found as git finds it), then committed once.
         // `--allow-empty`: work the base already holds still ends in a commit that says the task was finished.
-        git(
-            repo,
-            &[
-                "-c",
-                &user,
-                "-c",
-                &mail,
-                "merge",
-                "--squash",
-                "--no-commit",
-                commit,
-            ],
-        )
-        .and_then(|_| {
+        let staging: &[&str] = match how {
+            How::Pick => &["cherry-pick", "--no-commit"],
+            _ => &["merge", "--squash", "--no-commit"],
+        };
+        let mut args = vec!["-c", &user, "-c", &mail];
+        args.extend(staging);
+        args.push(commit);
+        git(repo, &args).and_then(|_| {
             git(
                 repo,
                 &[
@@ -376,7 +430,7 @@ fn merge_with(
         )
     };
     match result {
-        Ok(_) => one_line(repo, &["rev-parse", "HEAD"]),
+        Ok(_) => Ok(one_line(repo, &["rev-parse", "HEAD"])?),
         Err(why) => {
             // No merge was in progress before this call, so one that is in progress now is this call's own. A
             // squash leaves no MERGE_HEAD: what it staged is taken back the same way, keeping the person's edits.
@@ -387,14 +441,9 @@ fn merge_with(
                 let _ = run(repo, &["reset", "--merge"]);
             }
             if files.is_empty() {
-                Err(format!(
-                    "the merge did not go through and was taken back: {why}"
-                ))
+                Err(format!("the merge did not go through and was taken back: {why}").into())
             } else {
-                Err(format!(
-                    "{theirs} conflicts with {base} in: {}. The merge was taken back; nothing changed in the project folder",
-                    files.join(", ")
-                ))
+                Err(NotMerged::Clash(files))
             }
         }
     }

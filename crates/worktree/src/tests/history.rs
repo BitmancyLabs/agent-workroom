@@ -83,7 +83,7 @@ fn a_task_starts_from_the_persons_newest_files_and_its_work_comes_back_without_l
             .unwrap()
             .is_some()
     );
-    merge(&dir, "main", &work, "Keep the work").unwrap();
+    merge(&dir, "main", "", &work, "Keep the work").unwrap();
     assert_eq!(
         names(&dir),
         vec!["forms.txt", "menu.txt", "shopping.txt", "~$menu.docx"]
@@ -108,7 +108,7 @@ fn a_file_both_changed_is_not_overwritten() {
     let work = commit_all(&wt, "agent", "agent").unwrap().unwrap();
     std::fs::write(dir.join("menu.txt"), "monday: curry\n").unwrap();
     save_folder(&dir, "yours").unwrap().unwrap();
-    let why = merge(&dir, "main", &work, "Keep").unwrap_err();
+    let why = merge(&dir, "main", "", &work, "Keep").unwrap_err();
     assert!(why.contains("menu.txt"), "{why}");
     assert_eq!(
         std::fs::read_to_string(dir.join("menu.txt")).unwrap(),

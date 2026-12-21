@@ -101,7 +101,7 @@ fn names_git_would_quote_come_as_they_are() {
     std::fs::write(dir.join(odd), "main\n").unwrap();
     commit_all(&dir, "main", "person").unwrap().unwrap();
     assert_eq!(
-        merge_base_in(&wt, "main", "Update").unwrap(),
+        merge_base_in(&wt, "", "main", "Update").unwrap(),
         Updated::Conflicts(vec![odd.to_string()])
     );
 }
@@ -118,7 +118,7 @@ fn new_content_is_listed_and_what_a_merge_brought_is_not() {
     }
     commit_all(&dir, "main", "person").unwrap().unwrap();
     assert!(matches!(
-        merge_base_in(&wt, "main", "Update").unwrap(),
+        merge_base_in(&wt, "", "main", "Update").unwrap(),
         Updated::Conflicts(_)
     ));
     std::fs::write(wt.join("a.txt"), "both\n").unwrap();

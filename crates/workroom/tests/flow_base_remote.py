@@ -48,7 +48,7 @@ def base_remote(base, others):
             return [e["data"] for e in h.task(tid)["events"] if e["kind"] == "note"]
 
         def behind_notes(tid):
-            return [n for n in notes(tid) if "fetched just now" in n.get("text", "")]
+            return [n for n in notes(tid) if n.get("base_behind")]
 
         started = time.time()
         t_behind = task_on(behind, "Behind")
@@ -61,8 +61,9 @@ def base_remote(base, others):
 
         said = until(lambda: behind_notes(t_behind), "the note that the project's main is behind", secs=20)
         text = said[0].get("text", "")
-        check(len(said) == 1 and "main is 2 changes behind origin's main" in text and "fetched just now" in text and said[0].get("warn") is True,
-              "a task on a project whose main is 2 commits behind origin's main says so in its conversation, once", json.dumps(said))
+        check(len(said) == 1 and "A newer version of this project is online, with 2 changes" in text and "origin" not in text
+              and said[0].get("output") == "main is 2 commits behind origin/main, fetched just now." and said[0].get("warn") is True,
+              "a task on a project whose main is 2 commits behind origin's main says so in its conversation, once, git's words apart", json.dumps(said))
         rec = until(lambda: h.entries("task.base_behind", task=t_behind), "the record entry of the base behind its remote", secs=10)
         check(len(rec) == 1 and rec[0]["detail"].get("behind") == 2 and rec[0]["detail"].get("upstream") == "origin/main" and rec[0]["detail"].get("base") == "main",
               "the record says how far the base is behind and of which remote branch", json.dumps(rec))
@@ -87,7 +88,7 @@ def base_remote(base, others):
         push(1)
         h.ok("POST", f"/api/tasks/{t_behind}/update")
         again = until(lambda: len(behind_notes(t_behind)) >= 2 and behind_notes(t_behind), "the note after Update from main", secs=20)
-        check("main is 3 changes behind origin's main" in again[-1].get("text", ""),
+        check("with 3 changes that the copy here does not have" in again[-1].get("text", ""),
               "Update from main looks at the remote again, and says how far behind the base is now", json.dumps(again[-1]))
 
         # The note's button, Update main: the project's main moves forward to origin's (a fast-forward, files and
@@ -96,8 +97,7 @@ def base_remote(base, others):
         h.wait(t_behind, idle, secs=60)
         upd = h.ok("POST", f"/api/projects/{pid_behind}/update-base", {"task": t_behind})
         origin_tip = git(origin, "rev-parse", "main").strip()
-        check(upd.get("moved") is True and "Brought the project's main up to date with origin's main: 3 changes" in upd.get("said", "")
-              and "The task was updated from main too" in upd["said"],
+        check(upd.get("moved") is True and upd.get("said") == "Brought in the newest version: 3 changes. This task is on the newest version too.",
               "Update main moves the project's main forward to origin's, and updates the task from it", json.dumps(upd))
         check(git(behind, "rev-parse", "main").strip() == origin_tip and git(behind, "status", "--porcelain").strip() == ""
               and any(p.name.startswith("more") for p in behind.iterdir()),
@@ -107,10 +107,10 @@ def base_remote(base, others):
         check(len(moved) == 1 and moved[0]["actor"] == "person" and moved[0]["detail"].get("commits") == 3 and moved[0]["detail"].get("to") == origin_tip,
               "the record says who moved the base, from where to where", json.dumps(moved)[:600])
         told = [e["data"] for e in h.task(t_behind)["events"] if e["kind"] == "note" and e["data"].get("base_updated")]
-        check(len(told) == 1 and "The task was updated from main too" in told[0]["text"],
+        check(len(told) == 1 and "This task is on the newest version too" in told[0]["text"] and "main moved forward to origin/main: 3 commits" in told[0]["output"],
               "the task's conversation says the base was brought up to date (the page then hides the button)", json.dumps(told))
         again = h.ok("POST", f"/api/projects/{pid_behind}/update-base", {})
-        check(again.get("moved") is False and "already has everything" in again.get("said", ""), "a second press finds nothing to do", json.dumps(again))
+        check(again.get("moved") is False and "is the newest version already" in again.get("said", ""), "a second press finds nothing to do", json.dumps(again))
 
         # A main with commits of its own (a task finished into it, not on origin yet) that is behind origin too: a
         # fast-forward cannot bring it up to date, so Update main merges origin's main into it, keeping its own
@@ -125,7 +125,7 @@ def base_remote(base, others):
         own_now = git(own, "rev-parse", "main").strip()
         parents = git(own, "rev-list", "--parents", "-n", "1", "main").split()[1:]
         check(merged.get("moved") is True and merged.get("merged") is True
-              and "Merged origin's main into the project's main, which keeps its 1 commit of its own: 1 change came in" in merged.get("said", "")
+              and "Brought in the newest version: 1 change. The work finished here that is not online yet was kept." in merged.get("said", "")
               and parents == [own_main, origin_tip] and (own / "own.txt").read_text() == "mine\n"
               and git(own, "rev-list", "--count", "main..refs/remotes/origin/main").strip() == "0"
               and git(own, "status", "--porcelain").strip() == "",
@@ -149,11 +149,36 @@ def base_remote(base, others):
         clash_main = git(clash, "rev-parse", "main").strip()
         pid_clash = h.ok("POST", "/api/projects", {"path": str(clash)})["id"]
         status, refused = h.call("POST", f"/api/projects/{pid_clash}/update-base", {})
-        check(status == 409 and "has 1 commit of its own that origin/main does not have" in refused.get("error", "")
-              and "origin/main conflicts with main in: seed-clash.txt" in refused.get("error", "")
+        check(status == 409 and refused.get("error", "").endswith("changed the same file, each in its own way: seed-clash.txt")
               and git(clash, "rev-parse", "main").strip() == clash_main and git(clash, "status", "--porcelain").strip() == ""
               and len(h.entries("project.base_merge")) == 1,
               "a merge of origin's main that conflicts is taken back, and the refusal names the file", f"{status} {refused}")
+        # ... and says what the person would be without, for the page to ask whether to take origin's version. Taken, the
+        # base is origin's, its own commit is whole on a branch, and a task that started from the old base goes along
+        # with its own change and nothing else of it.
+        asked = refused.get("api", {}).get("clash", {})
+        check(asked.get("head") == clash_main and asked.get("files") == ["seed-clash.txt"] and asked.get("work") == ["own clash"]
+              and asked.get("commits") == 1 and asked.get("kept") == f"kept/main-{clash_main[:7]}",
+              "the refusal has the work finished here, the files, and where that work would be kept", json.dumps(refused))
+        t_clash = h.new_task(pid_clash, "writenow from-task.txt hello", title="On the old copy", start=True)
+        h.wait(t_clash, idle, secs=60)
+        status, stale = h.call("POST", f"/api/projects/{pid_clash}/update-base", {"task": t_clash, "set_aside": "0" * 40})
+        check(status == 409 and "changed meanwhile" in stale.get("error", "") and git(clash, "rev-parse", "main").strip() == clash_main,
+              "it is set aside only from the commit the question named", f"{status} {stale}")
+        took = h.ok("POST", f"/api/projects/{pid_clash}/update-base", {"task": t_clash, "set_aside": clash_main})
+        tip = git(origin, "rev-parse", "main").strip()
+        wt = Path(h.task(t_clash)["task"]["worktree"])
+        check(git(clash, "rev-parse", "main").strip() == tip and (clash / "seed-clash.txt").read_text() == "origin's\n"
+              and git(clash, "status", "--porcelain").strip() == "" and git(clash, "rev-parse", asked["kept"]).strip() == clash_main
+              and "set aside, not deleted" in took.get("said", "") and took.get("kept") == asked["kept"],
+              "chosen, the base is origin's version and the finished work is kept whole on a branch", json.dumps(took))
+        check("This task is on the newest version too" in took["said"] and (wt / "seed-clash.txt").read_text() == "origin's\n"
+              and h.task(t_clash)["task"]["base_sha"] == tip and h.task(t_clash)["task"]["state"] == "idle",
+              "a task that started from the old base is brought along, with no conflict over work that was not its own",
+              json.dumps(notes(t_clash)[-2:]))
+        rec = h.entries("project.base_replace", task=t_clash)
+        check(len(rec) == 1 and rec[0]["actor"] == "person" and rec[0]["detail"].get("own") == 1 and rec[0]["detail"].get("kept") == asked["kept"],
+              "the record says who took origin's version, and where the base's own work is", json.dumps(rec)[:600])
 
         # A task that started on the old copy is brought up to date where it is, also while its turn runs: Update waits
         # for the turn to end and is made then, before a message the person wrote meanwhile goes, so that message goes
@@ -198,7 +223,7 @@ def base_remote(base, others):
         push(1)
         tip = git(origin, "rev-parse", "main").strip()
         upd = h.ok("POST", f"/api/projects/{pid_mid2}/update-base", {"task": t_mid2})
-        check(upd.get("moved") is True and "The task is updated from main when its turn ends" in upd.get("said", "")
+        check(upd.get("moved") is True and "This task gets the newest version when the agent's turn ends" in upd.get("said", "")
               and git(mid2, "rev-parse", "main").strip() == tip,
               "Update main while the task's turn runs moves main now, and says the task follows when its turn ends", json.dumps(upd))
         h.wait(t_mid2, lambda v: idle(v) and v["task"]["base_sha"] == tip, secs=60)
@@ -227,7 +252,7 @@ def base_remote(base, others):
         tip = git(origin, "rev-parse", "main").strip()
         auto_notes = [n.get("text", "") for n in notes(t_auto)]
         check(git(auto, "rev-parse", "main").strip() == tip and h.task(t_auto)["task"]["base_sha"] == tip
-              and any("Brought the project's main up to date with origin's main first (2 changes" in n for n in auto_notes)
+              and any(n == "Brought in the newest version: 2 changes. This task starts from it." for n in auto_notes)
               and behind_notes(t_auto) == [],
               "with update, the base is moved forward before the worktree is made, and the task starts from the newest", json.dumps(auto_notes)[:800])
         by_itself = h.entries("project.base_update", task=t_auto)
@@ -242,14 +267,14 @@ def base_remote(base, others):
         t_dirty = h.new_task(pid_dirty, "say hello", title="Not by itself", start=True)
         h.wait(t_dirty, idle, secs=60)
         why = [n for n in notes(t_dirty) if n.get("base_behind")]
-        check(len(why) == 1 and "could not be brought up to date by itself" in why[0].get("text", "") and why[0].get("warn") is True
+        check(len(why) == 1 and "It could not be brought in by itself." in why[0].get("text", "") and why[0].get("warn") is True
               and git(dirty, "rev-parse", "main").strip() == dirty_main
               and (dirty / changed).read_text() == "a change of the person's, not committed\n",
               "a base that cannot move without overwriting a change of the person's stays, and the task says why, with the button",
               json.dumps(notes(t_dirty))[:800])
 
         # The case met on a real project: work was finished into main and is not on origin yet, and origin moved on.
-        # By itself Workroom only fast-forwards, so the task starts from the base as it is and says the button merges;
+        # By itself Workroom only fast-forwards, so the task starts from the base as it is and says why;
         # the button then merges origin's main in (keeping the finished work) and updates the task from it.
         ahead = clone("br-ahead")
         push(2)
@@ -259,17 +284,34 @@ def base_remote(base, others):
         t_ahead = h.new_task(pid_ahead, "say hello", title="Main has work of its own", start=True)
         h.wait(t_ahead, idle, secs=60)
         why = [n for n in notes(t_ahead) if n.get("base_behind")]
-        check(len(why) == 1 and "main has 1 commit of its own that origin/main does not have" in why[0].get("text", "")
-              and "Update main merges origin/main into it and keeps its own commits." in why[0]["text"]
-              and "yourself" not in why[0]["text"] and git(ahead, "rev-parse", "main").strip() == ahead_main,
-              "with update, a base with commits of its own is not merged by itself, and the note says the button merges", json.dumps(notes(t_ahead))[:800])
+        check(len(why) == 1 and "because work finished here is not online yet" in why[0].get("text", "")
+              and "main has 1 commit of its own that origin/main does not have" in why[0].get("output", "") and git(ahead, "rev-parse", "main").strip() == ahead_main,
+              "with update, a base with commits of its own is not merged by itself, and the note says why", json.dumps(notes(t_ahead))[:800])
         upd = h.ok("POST", f"/api/projects/{pid_ahead}/update-base", {"task": t_ahead})
         ahead_now = git(ahead, "rev-parse", "main").strip()
-        check(upd.get("merged") is True and "The task was updated from main too" in upd.get("said", "")
+        check(upd.get("merged") is True and "This task is on the newest version too" in upd.get("said", "")
               and h.task(t_ahead)["task"]["base_sha"] == ahead_now
               and git(ahead, "rev-list", "--count", "main..refs/remotes/origin/main").strip() == "0"
               and git(ahead, "merge-base", "--is-ancestor", ahead_main, "main") == "",
               "the button merges origin's main into it and the task is updated from the merged main", json.dumps(upd))
+
+        # Work finished here went to origin as one commit under another name (a pull request that was squashed), and more
+        # came after it. Nothing of it is missing there, so by itself the base moves to origin's, and the task starts there.
+        squashed = clone("br-squashed")
+        for n in (1, 2):
+            (squashed / f"part{n}.txt").write_text(f"part {n}\n"); git(squashed, "add", "-A"); git(squashed, "commit", "-q", "-m", f"part {n}")
+            (seed / f"part{n}.txt").write_text(f"part {n}\n")
+        squashed_main = git(squashed, "rev-parse", "main").strip()
+        git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "both parts (#1)")
+        push(1)
+        tip = git(origin, "rev-parse", "main").strip()
+        pid_sq = h.ok("POST", "/api/projects", {"path": str(squashed)})["id"]
+        t_sq = h.new_task(pid_sq, "say hello", title="After a squash", start=True)
+        h.wait(t_sq, idle, secs=60)
+        check(git(squashed, "rev-parse", "main").strip() == tip and h.task(t_sq)["task"]["base_sha"] == tip and behind_notes(t_sq) == []
+              and any("The work finished here is in it already. This task starts from it." in n.get("text", "") for n in notes(t_sq))
+              and git(squashed, "rev-parse", f"kept/main-{squashed_main[:7]}").strip() == squashed_main,
+              "work that origin has already, squashed, does not hold the base back: it moves by itself", json.dumps(notes(t_sq))[:800])
 
         # The setting turns the look off.
         off = clone("br-off")

@@ -1,0 +1,241 @@
+//! A base branch whose own commits stand between it and its remote branch, moved to the remote branch with those
+//! commits set aside on a branch of their own, and the tasks that started from the base as it was.
+//!
+//! Work is finished into the base here, goes to the remote some other way (a pull request that is squashed, changed on
+//! the way or closed for another fix of the same thing), and the base keeps commits the remote never gets. From then
+//! on it cannot move forward, and once both sides changed the same lines it cannot be merged either. Two ways out:
+//!
+//! - what the base's own commits change is in the remote branch already ([`landed`]): nothing of them is missing there;
+//! - it is not, and the person chose the remote's version ([`set_aside`], the one move of a base that is no
+//!   fast-forward or merge). Their commits stay whole on [`aside_branch`], for an agent or a person to take from.
+
+use super::*;
+
+/// The branch that keeps `base`'s own commits, up to `tip`, once the base moved to its remote branch without them.
+pub fn aside_branch(base: &str, tip: &str) -> String {
+    format!("kept/{base}-{}", &tip[..tip.len().min(7)])
+}
+
+/// Whether `a` is `b` or one of the commits `b` came from.
+pub(crate) fn is_ancestor(repo: &Path, a: &str, b: &str) -> Result<bool, String> {
+    match run(repo, &["merge-base", "--is-ancestor", a, b])? {
+        (0, _, _) => Ok(true),
+        (1, _, _) => Ok(false),
+        (_, _, err) => Err(format!("git merge-base failed: {}", err.trim())),
+    }
+}
+
+/// A commit of Workroom's own, on no branch, with the files of `tree_of` and these parents.
+fn loose_commit(
+    repo: &Path,
+    tree_of: &str,
+    parents: &[&str],
+    message: &str,
+) -> Result<String, String> {
+    let tree = format!("{tree_of}^{{tree}}");
+    let (name, email) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
+    let mut args = vec!["-c", &name, "-c", &email, "commit-tree", &tree];
+    for p in parents {
+        args.extend(["-p", p]);
+    }
+    args.extend(["-m", message]);
+    one_line(repo, &args)
+}
+
+/// Whether every change of the commits `base` has and `theirs` lacks is in `theirs` already, under other commits: each
+/// of them was taken over as it is (a rebase, a cherry-pick), or all of them together as one (a squash merge). Told by
+/// the changes themselves, as `git cherry` compares them, so a change that was altered on the way does not count.
+pub(crate) fn landed(repo: &Path, base: &str, theirs: &str) -> Result<bool, String> {
+    let not_there = |tip: &str| -> Result<bool, String> {
+        Ok(git(repo, &["cherry", theirs, tip])?
+            .lines()
+            .any(|l| l.starts_with('+')))
+    };
+    let tree = |c: &str| one_line(repo, &["rev-parse", &format!("{c}^{{tree}}")]);
+    // As one: the whole change since the two parted, as a single commit.
+    let forks = git(repo, &["merge-base", "--all", base, theirs])?;
+    let forks: Vec<&str> = forks.lines().collect();
+    if let [fork] = forks[..] {
+        let whole = loose_commit(repo, base, &[fork], "the base's own change")?;
+        // Changed and changed back: there is nothing the remote could lack.
+        if tree(base)? == tree(fork)? || !not_there(&whole)? {
+            return Ok(true);
+        }
+    }
+    // One by one. A merge is not compared by `git cherry`: one whose files are not those of a parent holds a change of
+    // its own, which nothing here vouches for.
+    let merges = git(
+        repo,
+        &[
+            "rev-list",
+            "--merges",
+            "--parents",
+            &format!("{theirs}..{base}"),
+        ],
+    )?;
+    for line in merges.lines() {
+        let mut commits = line.split_whitespace();
+        let own = tree(commits.next().unwrap_or(""))?;
+        let mut same = false;
+        for p in commits {
+            same |= tree(p)? == own;
+        }
+        if !same {
+            return Ok(false);
+        }
+    }
+    Ok(!not_there(base)?)
+}
+
+/// What `base` has that the remote-tracking ref of `up` lacks, as its history reads: the first line of each commit on
+/// the base itself, newest first, at most `max` of them.
+pub fn own_work(repo: &Path, base: &str, up: &Upstream, max: usize) -> Result<Vec<String>, String> {
+    Ok(git(
+        repo,
+        &[
+            "log",
+            "--first-parent",
+            "--format=%s",
+            &format!("--max-count={max}"),
+            &format!("{}..refs/heads/{base}", up.tracking),
+        ],
+    )?
+    .lines()
+    .map(str::to_string)
+    .collect())
+}
+
+/// Move `base` to the commit the remote-tracking ref of `up` holds, and keep its own commits on [`aside_branch`]. Only
+/// from `seen`, the commit the base was at when this was decided. The branch that keeps them is made first, so there is
+/// no moment at which nothing holds them. Where a worktree has the base checked out it is moved there with `git reset
+/// --keep`, which keeps every change not committed and refuses to write over one. No hook runs. Fetch first.
+pub fn set_aside(
+    repo: &Path,
+    base: &str,
+    up: &Upstream,
+    seen: &str,
+) -> Result<FastForward, String> {
+    if !up.tracking.starts_with("refs/remotes/") {
+        return Err(format!("{} is not a remote-tracking ref", up.tracking));
+    }
+    let name = format!("refs/heads/{base}");
+    let from = head_of(repo, base)?;
+    if from != seen {
+        return Err(format!("{base} changed meanwhile; look again"));
+    }
+    let to = one_line(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{}^{{commit}}", up.tracking),
+        ],
+    )?;
+    let own = commits_between(repo, &to, &from)?;
+    if own == 0 {
+        return fast_forward(repo, base, up);
+    }
+    let count = commits_between(repo, &from, &to)?;
+    if let Some(what) = busy_on(repo, &name)? {
+        return Err(format!(
+            "a {what} on {base} is not finished in one of the project's worktrees; finish or abort it first"
+        ));
+    }
+    let checked_out = checked_out_at(repo, base)?;
+    if let Some(wt) = &checked_out {
+        if let Some(what) = in_progress(wt) {
+            return Err(format!(
+                "the project folder has {what} of its own in progress; finish or abort it there, then try again"
+            ));
+        }
+        if let Some(why) = in_the_way(wt, &format!("HEAD..{to}"), "try again")? {
+            return Err(why);
+        }
+    }
+    let kept = aside_branch(base, &from);
+    if branch_exists(repo, &kept) {
+        if head_of(repo, &kept)? != from {
+            return Err(format!("there is a branch {kept} already, with other work"));
+        }
+    } else {
+        git(repo, &["branch", "--no-track", &kept, &from])?;
+    }
+    match checked_out {
+        None => {
+            git(
+                repo,
+                &[
+                    "update-ref",
+                    "-m",
+                    &format!("moved to {}; its own work is on {kept}", up.short()),
+                    &name,
+                    &to,
+                    &from,
+                ],
+            )?;
+        }
+        Some(wt) => {
+            git(&wt, &["reset", "--keep", "--quiet", &to])?;
+        }
+    }
+    Ok(FastForward::Replaced {
+        from,
+        to,
+        count,
+        own,
+        kept,
+    })
+}
+
+/// Whether a task whose change is counted from `was` started from a base that no longer holds that commit: the base was
+/// moved to its remote branch with its own commits set aside, or rewritten by hand. Git would then count the commits
+/// the base let go of as the task's own, and bring them back with it.
+fn base_let_go_of(repo: &Path, was: &str, tip: &str, work: &str) -> Result<bool, String> {
+    Ok(!was.is_empty()
+        && is_ancestor(repo, was, work)?
+        && !is_ancestor(repo, was, tip)?
+        && !is_ancestor(repo, tip, work)?)
+}
+
+/// Bring the base branch into the task's branch ([`merge_commit_in`]). `was` is the commit the task's change is counted
+/// from. Where the base let go of it, what comes in is the difference between the base as it was and as it is, not the
+/// two histories: a commit with the base's files that follows both is merged, so the task keeps its own change and
+/// nothing else of the old base; a task with no commit of its own yet starts again at the base.
+pub fn merge_base_in(
+    worktree: &Path,
+    was: &str,
+    base: &str,
+    message: &str,
+) -> Result<Updated, String> {
+    let tip = head_of(worktree, base)?;
+    if base_let_go_of(worktree, was, &tip, "HEAD")? {
+        // Nothing of its own yet: the branch starts again at the base, and the old base's commits do not go along.
+        if head(worktree)? == was && in_progress(worktree).is_none() {
+            git(worktree, &["reset", "--keep", "--quiet", &tip])?;
+            return Ok(Updated::Merged(tip));
+        }
+        let both = loose_commit(
+            worktree,
+            &tip,
+            &[was, &tip],
+            &format!("{base} as it is now, after the {base} this work started from"),
+        )?;
+        return merge_commit_in(worktree, &both, message);
+    }
+    merge_commit_in(worktree, &format!("refs/heads/{base}"), message)
+}
+
+/// The task's own change as one commit on `was`, where the base let go of the commit the task's change is counted from
+/// ([`base_let_go_of`]): what goes onto the base then. None when a merge of `work` itself brings the same.
+pub(crate) fn own_change(
+    repo: &Path,
+    was: &str,
+    base: &str,
+    work: &str,
+) -> Result<Option<String>, String> {
+    let tip = head_of(repo, base)?;
+    if !base_let_go_of(repo, was, &tip, work)? {
+        return Ok(None);
+    }
+    loose_commit(repo, work, &[was], "the task's own change").map(Some)
+}
