@@ -509,6 +509,12 @@ impl Engine {
             return None;
         }
         let mut note = work_note(&project, tools)?;
+        // A language version the project asks for that the sandbox has only older: said before the agent finds out
+        // from a failed test.
+        for gap in self.runtime_gaps(ctx) {
+            note.push('\n');
+            note.push_str(&gap.agent_line());
+        }
         // The setup of this turn's sandbox did not end with 0: what it installs may be missing or half there.
         let unset = lock(&self.live)
             .get(&ctx.sid)

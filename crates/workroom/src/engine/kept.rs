@@ -10,6 +10,16 @@ use super::*;
 use std::collections::BTreeMap;
 
 impl Engine {
+    /// Whether a task's project is a plain folder Workroom keeps the history of: what the task says is then said
+    /// without git words.
+    pub(super) fn task_is_kept(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(|t| t["project_id"].as_i64())
+            .and_then(|p| self.row("projects", p).ok())
+            .is_some_and(|p| is_kept(&p))
+    }
+
     /// Whether Workroom would keep `dir`'s history itself: never the whole file system, the home folder, Workroom's
     /// own data or a folder holding an account's sign-in, and never a folder that is in a git repository already (it
     /// is added as that repository).

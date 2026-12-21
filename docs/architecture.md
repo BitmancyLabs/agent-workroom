@@ -160,6 +160,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    asks it once in plain words (`POST /api/orgs/ID/initiative`) and writes the answer as one paragraph of the
    organization's notes, which they change on the Organization page like any other. A git project with no check tells
    you once, when its first task starts, that nothing checks its work; a plain folder never does.
+   A project that asks for a newer Python or Node.js than the sandbox shows (`requires-python`, `.python-version`,
+   `.nvmrc`, `.node-version`, `engines.node`) is said so (`runtimes.rs`): when the folder is checked before it is a
+   project, with the setting that shows the newest one this machine has in the usual places (uv's and pyenv's Pythons,
+   nvm's Node.js) as a tool folder; to you once a project, when a task starts; and to the agent each turn, so it says so
+   first instead of trying to install one with no network.
    An agent is told of Workroom's own tools (`run_check`, the memory's, the project files') only when it has them: an
    ACP agent that takes no remote tools is not given Workroom's server, so its first prompt does not name them.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
