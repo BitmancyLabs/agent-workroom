@@ -10,7 +10,9 @@ pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM tasks \
 
 impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left
-    /// where it is, waiting for the person. Nothing is run again.
+    /// where it is, waiting for the person. Nothing of the workflow is run again. A turn the workflow had started
+    /// that the restart cut goes on by itself (`recover.rs`, after which this runs): the workflow waits for its end
+    /// as it did, and carries out what follows it then.
     pub(in crate::engine) fn flow_recover(&self) {
         let rows = self
             .db(|c| {
@@ -28,6 +30,13 @@ impl Engine {
                 continue;
             }
             let task_id = task["id"].as_i64().unwrap_or(0);
+            if running["action"] == "start_agent"
+                && self
+                    .author_session(task_id)
+                    .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)))
+            {
+                continue;
+            }
             let what = match running["action"].as_str().unwrap_or("") {
                 "start_agent" => "a turn the workflow had started".to_string(),
                 "run_command" => "a command of the workflow".to_string(),

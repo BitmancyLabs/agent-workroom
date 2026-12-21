@@ -24,6 +24,14 @@ if m and args[3:4] == ["--jq"]:
         looks += 1
         open(seen, "w").write(str(looks))
     calc = subprocess.run(["git", "-C", remote, "show", sha + ":calc.txt"], capture_output=True, text=True).stdout
+    if "lintbug" in calc:
+        # lint fails at once while page runs on, never ending by itself: GitHub Actions jobs of run 77.
+        if what == "runs":
+            print("21\tlint\tcompleted\tfailure\thttps://github.com/acme/widget/actions/runs/77/job/21")
+            print("22\tpage\tin_progress\t\thttps://github.com/acme/widget/actions/runs/77/job/22")
+        else:
+            print("in_progress")
+        sys.exit(0)
     page = "failure" if "bug" in calc else "cancelled" if "cancel" in calc else "success"
     runs = [(11, "lint", "completed", "success")] + ([(12, "page", "completed", page)] if looks >= 2 else [])
     if what == "runs":
@@ -31,6 +39,12 @@ if m and args[3:4] == ["--jq"]:
             print(f"{i}\t{name}\t{status}\t{end}\thttps://ci.example/{i}")
     else:
         print("completed" if looks >= 2 else "in_progress")
+    sys.exit(0)
+if args == ["api", "-X", "POST", "repos/acme/widget/actions/runs/77/cancel"]:
+    print("{}")
+    sys.exit(0)
+if path == "repos/acme/widget/actions/jobs/21/logs":
+    print("2026-12-21T00:20:22.0000000Z FAILED tests/test_lint.py::test_style - line too long")
     sys.exit(0)
 if path == "repos/acme/widget/actions/jobs/12/logs":
     print("2026-12-21T00:20:21.0252745Z ok     the menu opens")
@@ -110,6 +124,20 @@ def check_ci(base, others):
           and not fixes(v), "a cancelled run in CI is an error for the person, and nothing goes to the agent",
           json.dumps(end)[:500])
 
+    # One failed job decides the check: the agent hears at once, not when the slowest job has ended too, and what still
+    # runs of that commit's workflow is stopped. Here page would never end by itself.
+    t4 = h.new_task(project, "writenow calc.txt lintbug", title="Fails fast in CI", mode="accept-edits", start=True)
+    v = h.wait(t4, lambda v: checks(v), secs=60)
+    end = checks(v)[0]
+    asked = [json.loads(line) for line in calls.read_text().splitlines()]
+    check(end["state"] == "failed" and "1 of 2 checks did not pass (lint)" in end["why"] and "page stopped" in end["output"]
+          and "stopped what still ran: page" in end["output"] and "test_style" in end["output"]
+          and ["api", "-X", "POST", "repos/acme/widget/actions/runs/77/cancel"] in asked,
+          "a failed job ends the check at once, with its log, and the commit's runs that still go are stopped",
+          json.dumps(end)[:700])
+    # The failure goes back to the agent, whose turn changes nothing here, so nothing is checked again.
+    h.wait(t4, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+
     # A commit that changes .github/ (what the CI runs, and gives a run) is never pushed.
     before = len(calls.read_text().splitlines())
     sent = git(remote, "count-objects", "-v")
@@ -132,3 +160,32 @@ def check_ci(base, others):
     check(got["check_ci"] == "" and here["in_ci"] is False and here["state"] == "passed"
           and "project's CI" not in checks(v)[-1]["output"] and record_of(h, t, "check.run")[0]["in_ci"] is True,
           "turned off, the check runs on this machine again, and the record says where each one ran", json.dumps(here))
+
+    # On again, with a commit on the local base that is not on the remote (a Finish not yet pushed, by the agent): the
+    # check pushes the task's files on the remote's base, so that commit does not go along.
+    h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh check.sh", "in_ci": True})
+    (repo / "local-only.txt").write_text("not pushed\n"); git(repo, "add", "-A")
+    git(repo, "-c", "user.name=Agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "-m", "a turn of the agent's")
+    local_only = git(repo, "rev-parse", "HEAD").strip()
+    remote_main = git(remote, "rev-parse", "main").strip()
+    t4 = h.new_task(project, "writenow calc.txt fine", title="On the remote's base", mode="accept-edits", start=True)
+    v = h.wait(t4, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    sha = re.search(r"pushed as ([0-9a-f]{10})", end["output"])
+    parent = git(remote, "log", "-1", "--format=%P", sha.group(1)).strip() if sha else ""
+    there = subprocess.run(["git", "-C", str(remote), "cat-file", "-e", f"{local_only}^{{commit}}"]).returncode == 0
+    check(end["state"] == "passed" and parent == remote_main and not there,
+          "the commit pushed for the check sits on the remote's base: a commit of the local base not on the remote "
+          "does not go along", json.dumps([end["state"], parent, remote_main, there]))
+
+    # The project's own pre-push check refuses: the check says so in one line, and what it said is below.
+    hook = repo / ".git" / "hooks" / "pre-push"
+    hook.write_text("#!/bin/sh\necho 'leak-gate: REFUSE' >&2\necho 'pre-push: refused; a stand-in check' >&2\nexit 1\n"); hook.chmod(0o755)
+    t5 = h.new_task(project, "writenow calc.txt fine again", title="Refused push", mode="accept-edits", start=True)
+    v = h.wait(t5, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    check(end["state"] == "error" and "\n" not in end["why"]
+          and end["why"] == "The commit to check was not pushed: the project's own pre-push check refused it (pre-push: refused; a stand-in check). Its words are below."
+          and "leak-gate: REFUSE" in end["output"],
+          "a push the project's pre-push check refuses is said in one plain line, with its words below", json.dumps(end)[:600])
+    hook.unlink()

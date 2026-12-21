@@ -201,32 +201,61 @@ def flow(h, home, repo):
     check(len(before) > 0 and processes_of(home, h) == [], "stopping leaves none of the session's processes", str(processes_of(home, h)))
     check((pathlib.Path(v["task"]["worktree"]) / "kept.txt").exists(), "what the agent had written before the stop is kept")
 
-    # 6b. kill Workroom while a turn runs, start it again
+    # 6b. kill Workroom while a turn runs, start it again: what the agent wrote is brought back and committed, and the
+    # cut turn goes on by itself in the same conversation, so an update never has to wait for agents to be done
     k = h.new_task(project["id"], "writenow before-kill.txt x\nsleep 120", title="Survive a kill", start=True)
     h.wait(k, lambda v: any(e["kind"] == "tool_result" for e in v["events"]))
     check(len(processes_of(home, h)) > 0, "before the kill the agent's processes are there")
-    h.kill(signal.SIGKILL)
-    until(lambda: not processes_of(home), "the killed Workroom's processes to end", 10, 0.1)
-    check(processes_of(home) == [], "after Workroom is killed no process of its sessions is left", str(processes_of(home)))
-    h2 = Workroom(home).start()
-    h.proc, h.url = h2.proc, h2.url
+
+    def cut_and_start():
+        h.kill(signal.SIGKILL)
+        until(lambda: not processes_of(home), "the killed Workroom's processes to end", 10, 0.1)
+        check(processes_of(home) == [], "after Workroom is killed no process of its sessions is left", str(processes_of(home)))
+        h2 = Workroom(home).start()
+        h.proc, h.url = h2.proc, h2.url
+
+    cut_and_start()
     state = h.ok("GET", "/api/state")
     check(len(state["tasks"]) == 7 and len(state["projects"]) == 1, "after the restart the projects and tasks are still there")
+    d = h.ok("GET", f"/api/tasks/{k}/diff")
+    check([f["path"] for f in d["files"]] == ["before-kill.txt"], "what the agent had written before the kill was brought back and committed")
+    check(len(h.task(t1)["events"]) > 20 and "+hi" in h.ok("GET", f"/api/tasks/{t1}/diff")["patch"], "history and diffs of earlier tasks are still there")
+    v = h.wait(k, lambda v: len(v["turns"]) == 2 and v["turns"][-1]["state"] == "running"
+               and sum(e["kind"] == "tool_result" for e in v["events"]) >= 2, secs=30)
+    again = v["turns"][1]["prompt"]
+    check(v["turns"][0]["state"] == "interrupted" and again.startswith("Workroom was restarted while you worked on your last turn")
+          and "kept and committed" in again and again.endswith("The request was:\n\nwritenow before-kill.txt x\nsleep 120")
+          and v["turns"][1]["request"] == "writenow before-kill.txt x\nsleep 120" and v["turns"][1]["by"] == "person",
+          "the cut turn starts again by itself, for whoever started it, with what it asked first", json.dumps(v["turns"])[:600])
+    check("the agent goes on with the turn by itself" in " ".join(e["data"].get("text", "") for e in v["events"] if e["kind"] == "note")
+          and not [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == k],
+          "the item says it goes on by itself, and the bell asks nothing of the person")
+    rec = record_of(h, k, "workroom.recover")
+    check([r["starts_again"] for r in rec] == [True], "the record says the cut turn starts again", str(rec))
+
+    # Cut again, and once more: a third cut in a row is left to the person (something about the turn may be what
+    # stops Workroom), and the bell tells of it.
+    cut_and_start()
+    v = h.wait(k, lambda v: len(v["turns"]) == 3 and v["turns"][-1]["state"] == "running"
+               and sum(e["kind"] == "tool_result" for e in v["events"]) >= 3, secs=30)
+    check(v["turns"][2]["prompt"].endswith("The request was:\n\nwritenow before-kill.txt x\nsleep 120") and v["turns"][2]["prompt"].count("Workroom was restarted") == 1,
+          "a start again of a start again asks what was asked first, not the words around it", v["turns"][2]["prompt"][:400])
+    cut_and_start()
     v = h.task(k)
-    check(v["task"]["state"] == "idle" and v["turns"][-1]["state"] == "interrupted", "the turn that was running is marked interrupted")
+    check(v["task"]["state"] == "idle" and len(v["turns"]) == 3 and v["turns"][-1]["state"] == "interrupted"
+          and [r["starts_again"] for r in record_of(h, k, "workroom.recover")] == [True, True, False],
+          "the third turn in a row a restart cuts does not start again by itself", json.dumps(v["turns"])[-400:])
     # The bell tells of it, once, as a turn cut by the restart (not as one that ended and waits for the person); the
     # state's list says the same of the item's last turn, which the page words as interrupted.
     cut = [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == k]
     check([(n["kind"], n["key"]) for n in cut] == [("interrupted", f"interrupted-{v['turns'][-1]['id']}")] and "interrupted by a restart" in cut[0]["title"]
           and "follow-up" in cut[0]["body"], "the bell tells that the restart cut the turn", json.dumps(cut)[:400])
+    state = h.ok("GET", "/api/state")
     check(next(t for t in state["tasks"] if t["id"] == k)["last_turn"]["state"] == "interrupted", "the state's list says the item's last turn was interrupted")
     check(not [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == st], "a turn the person stopped tells the bell nothing")
-    d = h.ok("GET", f"/api/tasks/{k}/diff")
-    check([f["path"] for f in d["files"]] == ["before-kill.txt"], "what the agent had written before the kill was brought back and committed")
-    check(len(h.task(t1)["events"]) > 20 and "+hi" in h.ok("GET", f"/api/tasks/{t1}/diff")["patch"], "history and diffs of earlier tasks are still there")
     h.ok("POST", f"/api/tasks/{k}/prompt", {"text": "say back again"})
     v = h.wait(k, idle)
-    check("turn 2 of this conversation (resumed)" in says(v) and "back again" in says(v), "after the restart the session is resumed in its own conversation")
+    check("turn 4 of this conversation (resumed)" in says(v) and "back again" in says(v), "after the restart the session is resumed in its own conversation", str(says(v))[-300:])
 
     # 6c. Workroom stops while it writes an entry: the next start cuts the part that reached the file, keeps it beside
     # the record, and says so in the record.

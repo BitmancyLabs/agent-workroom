@@ -305,8 +305,10 @@ def step_options(base, others):
 
         # --- A turn that only reads, cut off by a stop of Workroom: the next start brings nothing of it back and
         # commits nothing, as its end would not have. Here a file a person left in the worktree meanwhile, which
-        # bringing work back would have committed in the agent's name, stays where it is, not committed.
-        prompt("peek.md", "say peeking\nsleep 120\noutcome done\n")
+        # bringing work back would have committed in the agent's name, stays where it is, not committed. The cut turn,
+        # which the workflow had started, goes on by itself, still only reading, and the workflow carries out what
+        # follows its end as if it had not been cut.
+        prompt("peek.md", "say peeking\nsleepfirst 120\noutcome done\n")
         add(workflow_yaml("peeks", "todo",
             step_yaml("todo", "To do", "backlog"),
             step_yaml("peek", "Peeking", "active", agent="reader", prompt="prompts/peek.md", access="read",
@@ -321,16 +323,23 @@ def step_options(base, others):
         (wt / "by-the-person.txt").write_text("not for the agent to commit\n")
         h.kill()
         h.start()
-        v = h.wait(pk, lambda v: v["turns"][0]["state"] != "running" and rested(v), secs=60)
+        v = h.wait(pk, at("end"), secs=60)
         recovered = h.entries("workroom.recover", task=pk)
         work = h.home / "sessions" / f"s{sid}" / "work"
         check(v["turns"][0]["state"] == "interrupted" and v["turns"][0]["commit_sha"] == "" and head(wt) == before
               and git(wt, "status", "--porcelain").strip() == "?? by-the-person.txt"
               and len(recovered) == 1 and recovered[0]["detail"]["read_only"] is True and recovered[0]["detail"]["recovered_commit"] == ""
+              and recovered[0]["detail"]["starts_again"] is True
               and not (work.exists() and any(work.iterdir())),
               "a turn that only reads and was cut off by a stop of Workroom brings nothing back at the next start and commits nothing: its copy is removed",
               json.dumps({"turn": v["turns"][0], "head": [before, head(wt)], "status": git(wt, "status", "--porcelain"),
                           "recover": [e["detail"] for e in recovered]})[:700])
+        check(len(v["turns"]) == 2 and v["turns"][1]["read_only"] == 1 and v["turns"][1]["state"] == "done"
+              and v["turns"][1]["prompt"].startswith("Workroom was restarted") and "What you had written" not in v["turns"][1]["prompt"]
+              and v["turns"][1]["by"].startswith("workflow:") and not h.entries("workflow.interrupted", task=pk),
+              "the workflow's cut turn goes on by itself, as the workflow's, still only reading, and its outcome moves the item on",
+              json.dumps([{"state": t["state"], "read_only": t["read_only"], "by": t["by"], "prompt": t["prompt"][:120]} for t in v["turns"]]
+                         + [e["action"] for e in h.entries("workflow.interrupted", task=pk)]))
         # --- independent_of: a step whose agent may not be the one that worked the item in another step. The same
         # named agent is refused, and so is the same model where both are known; another agent goes ahead.
         (root / "agents" / "checker.md").write_text("---\nname: Checker\nkind: claude\n---\ncheck-rule\n")

@@ -985,7 +985,7 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
-        engine.forget_running_checks();
+        let cut_checks = engine.forget_running_checks();
         engine.drop_base_check_leftovers();
         engine.recover();
         engine.flow_recover();
@@ -997,6 +997,7 @@ impl Engine {
         engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
+        engine.checks_after_restart(cut_checks);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
         let warm = Arc::clone(&engine);
         let _ = std::thread::Builder::new()

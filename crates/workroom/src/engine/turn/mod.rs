@@ -100,6 +100,12 @@ pub(super) struct TurnRow<'a> {
     pub queued: Option<i64>,
     /// The person starts it (their message): an item whose workflow waits for them waits no more.
     pub by_person: bool,
+    /// Who starts it (the record's actor) and who set that off (the record's principal; empty when nothing did).
+    pub by: &'a str,
+    pub principal: &'a str,
+    /// What was asked first, when the turn starts a cut one again with words around it; empty when the prompt is the
+    /// request.
+    pub request: &'a str,
 }
 
 /// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
@@ -140,8 +146,10 @@ pub(super) fn begin_in_db(
     let allowed = take_allowed(&tx)?;
     let turn_id = db::insert(
         &tx,
-        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only) VALUES (?1, ?2, 'running', ?3, ?4, ?5)",
-        params![row.sid, prompt, now(), row.head, row.read_only],
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request) \
+         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![row.sid, prompt, now(), row.head, row.read_only, row.by, row.principal,
+            if row.request.is_empty() { prompt } else { row.request }],
     )?;
     db::exec(
         &tx,
@@ -360,6 +368,7 @@ impl Engine {
         self.git_view_to(sid, &task, &live, &head);
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
+        let principal = actions::acting_for().unwrap_or_default();
         let row = TurnRow {
             sid,
             task_id,
@@ -368,6 +377,9 @@ impl Engine {
             read_only,
             queued: extra.queued,
             by_person: by == "person",
+            by,
+            principal: &principal,
+            request: &extra.request,
         };
         let begun = self
             .db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))
@@ -438,7 +450,12 @@ impl Engine {
         let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
         // A start again after its account's usage limit goes on along the cut turn's chain of messages, so the hop
         // count of what it sends holds.
-        if let Some(a) = extra.after_limit.as_ref().filter(|a| a.chain > 0) {
+        if let Some(a) = extra
+            .after_limit
+            .as_ref()
+            .or(extra.after_restart.as_ref())
+            .filter(|a| a.chain > 0)
+        {
             self.resume_chain(turn_id, a.chain, a.hop);
         }
         extra.mentions =
@@ -501,7 +518,7 @@ impl Engine {
             "prompt.send",
             json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
                 "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
-                "after_limit": ctx.extra.after_limit.is_some()}),
+                "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some()}),
         );
         // The task was set working with the turn, above; pages hear it here, after the prompt.
         self.emit(
@@ -1010,6 +1027,9 @@ mod tests {
             read_only: false,
             queued,
             by_person: false,
+            by: "workroom",
+            principal: "",
+            request: "",
         }
     }
 

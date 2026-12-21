@@ -45,6 +45,25 @@ pub struct AfterLimit {
     pub hop: i64,
 }
 
+/// What a turn asked: its prompt, or, for a turn that started a cut one again with words around it, what was asked
+/// first.
+pub(super) fn asked(ctx: &TurnCtx) -> &str {
+    if ctx.extra.request.is_empty() {
+        &ctx.prompt
+    } else {
+        &ctx.extra.request
+    }
+}
+
+/// Why a cut turn was to start again, as a note about it begins.
+fn why_again(restart: bool) -> &'static str {
+    if restart {
+        "Workroom has started again after a restart"
+    } else {
+        "The account's usage limit has reset"
+    }
+}
+
 /// What the agent is told when the turn its account's usage limit cut starts again.
 pub fn again_prompt(request: &str, moved: bool) -> String {
     if moved {
@@ -266,6 +285,18 @@ impl Engine {
         .is_ok_and(|r| !r.is_empty())
     }
 
+    /// The session's turn was cut by a restart of Workroom and goes on by itself (`recover.rs`).
+    pub(super) fn goes_on_after_restart(&self, sid: i64) -> bool {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT 1 FROM resume_after_limit WHERE session_id = ?1 AND why = 'restart'",
+                params![sid],
+            )
+        })
+        .is_ok_and(|r| !r.is_empty())
+    }
+
     /// A turn starts on the item: no cut turn of it starts again later.
     pub(super) fn drop_resume(&self, task_id: i64) {
         let _ = self.db(|c| {
@@ -316,7 +347,7 @@ impl Engine {
         // started it again around it.
         let again = ctx.extra.after_limit.is_none();
         if again {
-            let request = &ctx.prompt;
+            let request = asked(ctx);
             let (chain, hop) = self.chain_of(ctx.turn_id);
             let _ = self.db(|c| {
                 db::exec(
@@ -357,7 +388,7 @@ impl Engine {
     }
 
     /// The chain of messages between agents a turn is on, and how far along: (0, 0) when none.
-    fn chain_of(&self, turn_id: i64) -> (i64, i64) {
+    pub(super) fn chain_of(&self, turn_id: i64) -> (i64, i64) {
         self.db(|c| {
             db::one(
                 c,
@@ -380,6 +411,7 @@ impl Engine {
         let (chain, hop) = self.chain_of(ctx.turn_id);
         composer::Extra {
             after_limit: Some(AfterLimit { chain, hop }),
+            request: asked(ctx).to_string(),
             ..Default::default()
         }
     }
@@ -414,7 +446,7 @@ impl Engine {
         let Ok(due) = self.db(|c| {
             db::rows(
                 c,
-                "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries,
+                "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
                    t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
@@ -461,9 +493,11 @@ impl Engine {
                 }
             }
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
-            // A row from before the request was kept has only the prompt to send.
+            let restart = r["why"] == "restart";
+            // A row from before the request was kept has only the prompt to send; one a restart wrote has its own
+            // words (`recover.rs`).
             let request = text("request");
-            let prompt = if request.is_empty() {
+            let prompt = if request.is_empty() || restart {
                 text("prompt")
             } else {
                 again_prompt(&request, false)
@@ -472,11 +506,14 @@ impl Engine {
                 by if by.is_empty() => "workroom".to_string(),
                 by => by,
             };
+            let cut = AfterLimit {
+                chain: r["chain"].as_i64().unwrap_or(0),
+                hop: r["hop"].as_i64().unwrap_or(0),
+            };
             let extra = composer::Extra {
-                after_limit: Some(AfterLimit {
-                    chain: r["chain"].as_i64().unwrap_or(0),
-                    hop: r["hop"].as_i64().unwrap_or(0),
-                }),
+                after_limit: (!restart).then(|| cut.clone()),
+                after_restart: restart.then_some(cut),
+                request: request.clone(),
                 ..Default::default()
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
@@ -492,7 +529,11 @@ impl Engine {
                         task_id,
                         sid,
                         "note",
-                        json!({"text": "The account's usage limit has reset: Workroom started the cut turn again."}),
+                        json!({"text": if restart {
+                            "Workroom has started again: the agent goes on with the turn the restart cut."
+                        } else {
+                            "The account's usage limit has reset: Workroom started the cut turn again."
+                        }}),
                     );
                 }
                 Err(e) => {
@@ -503,7 +544,7 @@ impl Engine {
                             task_id,
                             sid,
                             "note",
-                            json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", e.text), "error": true}),
+                            json!({"text": format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text), "error": true}),
                         );
                     } else {
                         let _ = self.db(|c| {
@@ -519,7 +560,7 @@ impl Engine {
                                 task_id,
                                 sid,
                                 "note",
-                                json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", e.text, RETRY_SECS / 60, MOST_TRIES - tries), "error": true}),
+                                json!({"text": format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries), "error": true}),
                             );
                         }
                     }

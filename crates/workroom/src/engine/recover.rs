@@ -1,6 +1,28 @@
 //! What happens at a start after the last one ended while agents were working.
+//!
+//! A restart (an update, a crash, a restart from the page) ends the agents' programs: their input and output were
+//! this process's. What each had written is brought back and committed, and the cut turn starts again by itself as
+//! soon as Workroom is up, in the same conversation, with the request as it first was (`resume_after_limit` with
+//! `why = 'restart'`, started by `resume_tick`). So an update never has to wait for agents to finish, and nobody has
+//! to notice and send a follow-up. A turn that restarts cut [`MOST_CUTS_IN_A_ROW`] times in a row is not started
+//! again by itself (something about it may be what stops Workroom): the person is told, as before.
 
 use super::*;
+
+/// How many turns of one conversation in a row a restart may cut before the last of them is left to the person.
+pub const MOST_CUTS_IN_A_ROW: i64 = 3;
+
+/// What the agent is told when the turn a restart of Workroom cut starts again.
+pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String {
+    let kept = if read_only {
+        ""
+    } else if committed {
+        " What you had written so far was kept and committed."
+    } else {
+        " What you had written so far was kept."
+    };
+    format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
+}
 
 impl Engine {
     /// Turns that were running when the last Workroom ended: end what is left of them, bring back what the agent had
@@ -66,7 +88,19 @@ impl Engine {
                     params![now(), turn],
                 )
             });
-            let text = if author && read_only {
+            // The cut turn starts again by itself, unless restarts cut this conversation too often in a row, or it
+            // is a team chat's (its room says what follows, `rooms.rs`).
+            let again = author
+                && self.again_after_restart(turn, sid, task_id, read_only, !commit.is_empty());
+            let text = if author && again {
+                if read_only {
+                    "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself as soon as Workroom is up."
+                } else {
+                    "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself as soon as Workroom is up."
+                }
+            } else if author && self.cut_in_a_row(sid) >= MOST_CUTS_IN_A_ROW {
+                "Workroom was stopped while this turn ran, the third turn in a row that a stop cut, so Workroom does not start it again by itself. What the agent had written was brought back. Send a follow-up to go on."
+            } else if author && read_only {
                 "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
             } else if author {
                 "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
@@ -79,16 +113,21 @@ impl Engine {
                 "workroom",
                 "workroom.recover",
                 json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
-                    "read_only": read_only}),
+                    "read_only": read_only, "starts_again": again}),
             );
             self.set_task(
                 task_id,
                 TaskState::Idle,
-                "interrupted by a restart of Workroom",
+                if again {
+                    "interrupted by a restart of Workroom; the agent goes on by itself"
+                } else {
+                    "interrupted by a restart of Workroom"
+                },
             );
-            // The bell tells of it: nobody stopped this turn, and the item does not wait as one whose turn ended.
-            // A team chat's agent tells nothing of its own (its room does).
-            if author {
+            // The bell tells of a turn that waits for a follow-up: nobody stopped it, and the item does not wait as
+            // one whose turn ended. One that goes on by itself needs nobody. A team chat's agent tells nothing of
+            // its own (its room does).
+            if author && !again {
                 self.notice_interrupted(task_id, turn, read_only);
             }
         }
@@ -108,6 +147,67 @@ impl Engine {
                 [],
             )
         });
+    }
+
+    /// How many of the conversation's last turns in a row a stop of Workroom cut.
+    fn cut_in_a_row(&self, sid: i64) -> i64 {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT state FROM turns WHERE session_id = ?1 ORDER BY id DESC LIMIT ?2",
+                params![sid, MOST_CUTS_IN_A_ROW],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .take_while(|t| t["state"] == "interrupted")
+        .count() as i64
+    }
+
+    /// Write the start again of a turn a restart cut, at once, with what it asked first, for whoever started it and
+    /// along its chain of messages. Not for a team chat's agent (its room decides who speaks), nor for a
+    /// conversation restarts cut [`MOST_CUTS_IN_A_ROW`] times in a row. Says whether it was written.
+    fn again_after_restart(
+        &self,
+        turn_id: i64,
+        sid: i64,
+        task_id: i64,
+        read_only: bool,
+        committed: bool,
+    ) -> bool {
+        let in_room = self.task(task_id).map_or(true, |t| !t.room.is_empty());
+        if in_room || self.cut_in_a_row(sid) >= MOST_CUTS_IN_A_ROW {
+            return false;
+        }
+        let Ok(Some(t)) = self.db(|c| {
+            db::one(
+                c,
+                "SELECT prompt, request, by, principal FROM turns WHERE id = ?1",
+                params![turn_id],
+            )
+        }) else {
+            return false;
+        };
+        let text = |k: &str| t[k].as_str().unwrap_or("").to_string();
+        // A turn from before these were kept: its prompt is the request, and Workroom starts it again.
+        let request = Some(text("request"))
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| text("prompt"));
+        let by = Some(text("by"))
+            .filter(|b| !b.is_empty())
+            .unwrap_or_else(|| "workroom".to_string());
+        let (chain, hop) = self.chain_of(turn_id);
+        let at = now();
+        self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why) \
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart')",
+                params![sid, task_id, at, restart_prompt(&request, read_only, committed), request, by, text("principal"),
+                    chain, hop, turn_id],
+            )
+        })
+        .is_ok()
     }
 
     /// What an interrupted author turn left in its work copy comes back through the fence's own copy-out command,

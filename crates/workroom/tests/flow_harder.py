@@ -1076,18 +1076,28 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.kill(signal.SIGTERM)
 
     def part28():
-        """a restart from the page: refused while an agent works, then the same program again with the saved settings"""
+        """a restart from the page: taken while an agent works, whose turn goes on after it; then the same program again
+        with the saved settings"""
         cfg = base / "settings28" / "config.toml"
         cfg.parent.mkdir()
         w = Workroom(base / "h28", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
         pid, url = w.proc.pid, w.url
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        t = w.new_task(p, "sleep 4\nsay done", title="Slow", mode="accept-edits", start=True)
+        t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
         w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
-        status, d = w.call("POST", "/api/restart")
-        check(status == 409 and "working in “Slow”" in d.get("error", "") and f"T{t}" not in d.get("error", ""),
-              "a restart is refused while an agent works, and names the task by its title", str(d))
-        w.wait(t, idle)
+        r = w.ok("POST", "/api/restart")
+        check(r.get("restarting") is True, "a restart is taken while an agent works", str(r))
+
+        def answers():
+            try:
+                return w.call("GET", "/api/state")[0] == 200
+            except Exception:
+                return False
+        time.sleep(0.5)
+        until(answers, "the page to answer again after the restart", 30, 0.2)
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+        check([x["state"] for x in v["turns"]] == ["interrupted", "done"] and "done" in says(v) and w.proc.pid == pid,
+              "the turn the restart cut goes on by itself in the program started again, and ends", json.dumps([x["state"] for x in v["turns"]]))
         check(w.ok("GET", "/api/settings")["restart"] is False, "with nothing saved, nothing waits for a restart")
         w.ok("POST", "/api/settings", {"key": "rules.commands", "value": "deny"})
         check(w.ok("GET", "/api/settings")["restart"] is False and w.ok("GET", "/api/state")["agent"]["rules"]["commands"] == "deny",

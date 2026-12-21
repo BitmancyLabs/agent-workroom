@@ -112,6 +112,26 @@ def check_fix(base, others):
     status, said = h.call("POST", f"/api/tasks/{t}/check-fix")
     check(status == 409, "a task whose last check passed has nothing to send", str(said))
 
+    # A restart while a check runs: the check runs again by itself once Workroom is up, for whoever asked for it, so
+    # what follows a check still follows and nobody has to notice. Here the check waits while fast.txt is missing; the
+    # person commits it while Workroom is stopped, so the run again ends at once.
+    slow = "test -e fast.txt || sleep 120; echo slow-check-ended"
+    h.ok("POST", f"/api/projects/{project}/check-command", {"command": slow, "fix_rounds": 0})
+    h.ok("POST", f"/api/tasks/{t3}/check")
+    h.wait(t3, lambda v: any(e["kind"] == "check" and e["data"]["state"] == "running" and e["data"].get("command") == slow for e in v["events"]), secs=60)
+    h.kill()
+    wt3 = v3["task"]["worktree"]
+    with open(os.path.join(wt3, "fast.txt"), "w") as f:
+        f.write("fast\n")
+    git(wt3, "add", "fast.txt"); git(wt3, "commit", "-q", "-m", "fast")
+    h.start()
+    again = h.wait(t3, lambda v: idle(v) and checks(v) and checks(v)[-1]["command"] == slow, secs=60)
+    last = checks(again)[-1]
+    notes = [e["data"].get("text", "") for e in again["events"] if e["kind"] == "note"]
+    check(last["state"] == "passed" and last["by"] == "person" and "slow-check-ended" in last.get("output", "")
+          and "Workroom was restarted while the check ran: it runs again." in notes,
+          "a check a restart cut runs again by itself, as the check of whoever asked for it", json.dumps([last, notes[-3:]])[:700])
+
     # What the check may use: the machine's Playwright browsers and its own sandboxes, only when the person says so.
     # The folder by its own path as well as by the variable: without the choice it is not in the sandbox at all.
     look = (f'cat "$PLAYWRIGHT_BROWSERS_PATH/marker" 2>/dev/null || echo no-browsers; cat {browsers}/marker 2>/dev/null || echo no-folder;'
