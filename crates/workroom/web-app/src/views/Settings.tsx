@@ -468,7 +468,7 @@ export function ProjectSettingsDialog() {
       <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
-        <WhereFrom lv={v.levels} open={(level, row) => {
+        <WhereFrom lv={v.levels} bare open={(level, row) => {
           // Each level opens where its value is changed: Settings for this computer, Organizations, or the row below.
           if (level === "computer") { hide("project-settings"); void openSettings(row?.section ?? "agent"); }
           else if (level === "org") { hide("project-settings"); go(place("orgs")); }

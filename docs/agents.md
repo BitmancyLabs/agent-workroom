@@ -605,7 +605,7 @@ runs with its own value or the limit, whichever is stricter. With `rules.command
 `sessions.reach: family` no agent of the organization reads past its own item's family, whatever the settings say. A
 limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at each request, so a change holds for the
 next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. A
-project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; "Show levels" on one of them shows each level's value and which one holds
+project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; opening one shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
 
 **A file that is wrong is said and not used, never half-used.**
