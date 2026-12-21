@@ -37,10 +37,10 @@ def guidance(base, others):
           "to decide alone that the person did not say; a project with no finished task names none", told[-1500:])
     unset = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("initiative_unset")]
     check(len(unset) == 1 and "have not been told how much to decide on their own" in unset[0]["text"]
-          and "Run setup again" in unset[0]["text"] and "say what you ran or read that shows it" in told
+          and "Run setup again" in unset[0]["text"] and "say what you ran or read" not in told
           and "look kept unchanged on purpose" not in told,
           "with nothing said of how much agents decide, the person is told so when the first task starts, and where to "
-          "say it; the agent is told to say what shows a claim, and of no pinned part in a project with none",
+          "say it; the agent is told of no pinned part in a project with none",
           json.dumps([unset, told[-800:]])[:1500])
     argv_of(first, 2)
     check(len(no_check_notes(first)) == 1, "the person is told once a task, not every turn", json.dumps(no_check_notes(first)))

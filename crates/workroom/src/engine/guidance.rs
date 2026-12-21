@@ -38,8 +38,7 @@ const LOOK_NOTE: &str = "\n\nBefore you call something unused, wrong, or safe to
 it is there: search the work for what uses it, {history}read the project's own notes, and look for signs that it is kept \
 on purpose, such as a copy of other work kept unchanged, a pinned checksum, or part of a plan that is not finished yet. \
 Where you cannot tell, say so instead of calling it dead. Before you say two things are the same, or differ only in one \
-way, compare them in full and name every difference in what they do; a difference you cannot rule out is one to name. \
-When you say a thing is kept on purpose, unused, safe to change, or checked, say what you ran or read that shows it.";
+way, compare them in full and name every difference in what they do; a difference you cannot rule out is one to name.";
 
 /// [`LOOK_NOTE`] for a git project (`git`) or a plain folder.
 pub(super) fn look_note(git: bool) -> String {
@@ -436,7 +435,6 @@ mod tests {
             "a copy of other work kept unchanged",
             "part of a plan that is not finished yet",
             "name every difference in what they do",
-            "say what you ran or read that shows it",
         ] {
             assert!(told.contains(said), "{said:?}");
         }
