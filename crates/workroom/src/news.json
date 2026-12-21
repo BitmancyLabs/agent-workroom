@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-venv-links-come-back",
+    "date": "2026-12-21",
+    "title": "An agent's Python environment survives a restart",
+    "body": "A .venv or node_modules folder an agent set up keeps working after Workroom restarts. Links that stay inside the project, or point at the system's or a tool folder's programs, now come back with the work. Any other link is still left out.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-project-settings-tab",
     "date": "2026-12-21",
     "title": "Find a project's settings in its Settings tab",
