@@ -352,6 +352,23 @@ pub(super) fn crc32(data: &[u8]) -> u32 {
     })
 }
 
+/// Which page this program serves: a short sum of the files the page is made of. The page carries the one it was
+/// loaded with and `GET /api/state` says the one served now, so a tab left open across an update can say that it still
+/// shows the page from before (`web-app/src/shell/Updated.tsx`). The same files give the same sum: a restart that
+/// changed nothing on the page asks nobody to load it again.
+pub(super) fn page_build() -> &'static str {
+    static BUILD: OnceLock<String> = OnceLock::new();
+    BUILD.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let mut all = Sha256::new();
+        for file in [INDEX_HTML, UI_JS, UI_GRAPH_JS, UI_CSS] {
+            all.update(file.as_bytes());
+            all.update([0]);
+        }
+        ledger::hex::hex(&all.finalize()[..8])
+    })
+}
+
 /// The page itself, with a fresh number used once (a nonce) for this response. The page's components may add
 /// `<style>` elements (a menu's scroll lock, for one); only elements carrying this response's nonce are applied.
 /// Inline `style="…"` attributes stay refused.
@@ -361,7 +378,10 @@ pub(super) fn page_with_nonce(nonce: &str) -> (String, String) {
         &format!("style-src 'self'; style-src-elem 'self' 'nonce-{nonce}';"),
         1,
     );
-    (INDEX_HTML.replace("__CSP_NONCE__", nonce), rules)
+    let page = INDEX_HTML
+        .replace("__CSP_NONCE__", nonce)
+        .replace("__PAGE_BUILD__", page_build());
+    (page, rules)
 }
 
 pub(super) fn respond_page(stream: &mut Conn) {

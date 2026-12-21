@@ -43,7 +43,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     };
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
-        ("GET", ["api", "state"]) => engine.state(),
+        ("GET", ["api", "state"]) => engine.state().map(|mut state| {
+            state["page_build"] = json!(page_build());
+            state
+        }),
         ("POST", ["api", "projects"]) => engine.add_project(&body),
         ("POST", ["api", "projects", "check"]) => engine.check_project(&body),
         ("POST", ["api", "projects", "scan"]) => engine.scan_projects(&body),

@@ -900,7 +900,8 @@ The page is React. Its program is in `crates/workroom/web-app` (React, TypeScrip
 its `hidden` away. The built files are committed, so building Workroom still needs no Node; `make web` builds them
 again, and CI fails when the committed files are not what the source builds, or when they weigh more than the budget in
 the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
-event that changes it. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
+event that changes it. The page and that answer each carry `page_build`, a short sum of the page's files: when they differ,
+Workroom was updated under an open tab, and a line under the top bar offers the reload. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
 which view shows. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
 a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
