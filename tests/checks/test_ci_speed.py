@@ -165,7 +165,100 @@ class WorkflowTest(unittest.TestCase):
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         checks = text[text.index("\n  checks:"):text.index("\n  secrets:")]
         self.assertLess(checks.index("Every part of make ci passed"), checks.index("passed-tree-"))
-        self.assertIn("needs: [tested, lint, flow, page, phone, old-git]", checks)
+        self.assertIn("needs: [tested, names, lint, flow, page, phone, old-git]", checks)
+
+
+class SecretJobsRunNoChangeCodeTest(unittest.TestCase):
+    """A pull request's own code may be an agent's: a job that holds a secret runs no file of the change.
+
+    Such a job may run only files from a checkout of main, or hand the secret to a reusable workflow of another
+    repository pinned to a commit. The change itself may be checked out only into a folder of its own, as data."""
+
+    @staticmethod
+    def jobs(text):
+        """The jobs of a workflow as {name: text}, read from the text (two-space job keys under `jobs:`)."""
+        lines = text.splitlines()
+        if "jobs:" not in lines:
+            return {}
+        out, name = {}, None
+        for line in lines[lines.index("jobs:") + 1:]:
+            m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+            if m:
+                name = m.group(1)
+                out[name] = []
+            elif line and not line.startswith(" "):
+                break
+            elif name:
+                out[name].append(line)
+        return {k: "\n".join(v) for k, v in out.items()}
+
+    @staticmethod
+    def steps(job):
+        """Each step of a job as its text."""
+        return [s for s in re.split(r"\n(?=      - )", job) if s.lstrip().startswith("- ")]
+
+    def problems(self, job):
+        """What lets the job's secret reach code from the change, as a list of reasons (empty: none)."""
+        if not re.search(r"secrets\.|secrets: inherit", job):
+            return []
+        reusable = re.search(r"^    uses: (\S+)", job, re.M)
+        if reusable:
+            where = reusable.group(1)
+            return [] if re.fullmatch(r"[\w.-]+/[\w.-]+/\S+@[0-9a-f]{40}", where) else [f"hands a secret to {where}"]
+        trusted, out = [], []
+        for step in self.steps(job):
+            if "actions/checkout@" in step:
+                path = re.search(r"^\s+path: (\S+)", step, re.M)
+                if re.search(r"^\s+ref: main\s*$", step, re.M) and path:
+                    trusted.append(path.group(1))
+                elif not path:
+                    out.append("checks the change out into the workspace itself, where a command would run it")
+            elif re.search(r"^\s+(- )?uses: \./", step, re.M):
+                out.append("runs an action from the change")
+        for step in self.steps(job):
+            run = re.search(r"^\s+run: ?(.*)$", step, re.M)
+            if not run:
+                continue
+            script = step[run.start():]
+            for word in ("make", "npm", "npx", "node", "cargo", "bash", "sh", "source"):
+                if re.search(rf"(^|[\s;&|(]){word}\s", script):
+                    out.append(f"runs `{word}`")
+            for file in re.findall(r"(\S+\.(?:py|sh|mjs|js))\b", script):
+                if not any(f"/{p}/" in file or file.startswith(f"{p}/") for p in trusted):
+                    out.append(f"runs {file}, which is not main's")
+            if re.search(r"(^|\s)\./", script):
+                out.append("runs a file by ./")
+        return out
+
+    def test_no_job_that_holds_a_secret_runs_the_changes_code(self):
+        held = 0
+        for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            text = path.read_text()
+            head = text.split("\njobs:", 1)[0]
+            self.assertNotIn("secrets.", head, f"{path.name}: a secret outside a job reaches every job")
+            for name, job in self.jobs(text).items():
+                held += bool(re.search(r"secrets\.|secrets: inherit", job))
+                self.assertEqual(self.problems(job), [], f"{path.name}, job {name}")
+        self.assertGreaterEqual(held, 2, "the check found no job that holds a secret: it no longer reads the files")
+
+    def test_the_rule_refuses_what_it_should(self):
+        co = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        env = "        env:\n          X: ${{ secrets.X }}\n"
+        def job(*steps):
+            return "    runs-on: ubuntu-24.04\n    steps:\n" + "".join(steps)
+        main = f"      - uses: {co}\n        with:\n          ref: main\n          path: checker\n"
+        tree = f"      - uses: {co}\n        with:\n          path: tree\n"
+        plain = f"      - uses: {co}\n"
+        ok = job(main, tree, "      - name: c\n" + env + '        run: python3 -I "$GITHUB_WORKSPACE/checker/scripts/c.py" tree\n')
+        self.assertEqual(self.problems(ok), [])
+        self.assertTrue(self.problems(job(plain, "      - name: c\n" + env + "        run: make public\n")))
+        self.assertTrue(self.problems(job(main, tree, "      - name: c\n" + env + "        run: python3 tree/scripts/c.py\n")))
+        self.assertTrue(self.problems(job(main, tree, "      - name: c\n" + env + "        run: |\n          cd tree && make lint\n")))
+        self.assertTrue(self.problems(job(main, tree, "      - uses: ./.github/actions/x\n" + env)))
+        self.assertTrue(self.problems("    uses: ./.github/workflows/x.yml\n    secrets: inherit\n"))
+        self.assertTrue(self.problems("    uses: o/r/.github/workflows/x.yml@main\n    secrets:\n      a: ${{ secrets.A }}\n"))
+        self.assertEqual(self.problems("    uses: o/r/.github/workflows/x.yml@" + "a" * 40 + "\n    secrets:\n      a: ${{ secrets.A }}\n"), [])
+        self.assertEqual(self.problems(job(plain, "      - run: make ci\n")), [], "a job with no secret may run anything")
 
 
 class CheckBranchSecretsTest(unittest.TestCase):
