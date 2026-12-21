@@ -32,6 +32,8 @@ const CI_WAIT: Duration = Duration::from_secs(45 * 60);
 const CI_START: Duration = Duration::from_secs(4 * 60);
 /// How long a push or one gh call may take.
 const CI_CALL: Duration = Duration::from_secs(300);
+/// How the words of a check whose CI never started begin.
+const NO_START: &str = "no check of the project's CI started on the pushed commit";
 /// How many times in a row gh may fail to answer before the check gives up (GitHub refuses a call now and then).
 const GH_TRIES: u32 = 4;
 /// The ends of a check run that the code it ran can have caused: sent back to the agent.
@@ -295,12 +297,31 @@ impl Engine {
                 "the push to {remote} ({url}) for the check was refused or failed: {e}"
             ));
         }
-        let end = self.ci_read(
+        let mut end = self.ci_read(
             &dir,
             (&owner, &repo),
             &commit,
             &format!("to {branch} on {remote} ({url})"),
         );
+        // GitHub runs the workflows of the pushed commit itself: a task branched before its base's CI ran on these
+        // branches has workflows that do not, and only bringing the base in (Update) changes that.
+        if end.why.starts_with(NO_START) {
+            let named = git(&[
+                "grep",
+                "-l",
+                "-F",
+                "workroom-check",
+                &commit,
+                "--",
+                ".github/workflows",
+            ]);
+            if !named.is_ok_and(|n| !n.trim().is_empty()) {
+                end.why.push_str(
+                    ". GitHub runs the workflows of the pushed commit, and this commit's .github/workflows do not name \
+                     workroom-check: when the base branch's do, bring the base into the task (Update) and check again",
+                );
+            }
+        }
         // Read: the branch goes, so a task's last commit is not left on the remote. Its checks keep their pages.
         let _ = git(&["push", "--quiet", &remote, &format!(":refs/heads/{branch}")]);
         end
@@ -366,7 +387,7 @@ impl Engine {
                 return ended(
                     "error",
                     format!(
-                        "no check of the project's CI started on the pushed commit within {} minutes: its CI must run on pushes to {CI_BRANCH}* branches",
+                        "{NO_START} within {} minutes: its CI must run on pushes to {CI_BRANCH}* branches",
                         CI_START.as_secs() / 60
                     ),
                     &said,
