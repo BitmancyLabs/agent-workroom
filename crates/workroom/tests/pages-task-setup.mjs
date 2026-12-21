@@ -4,9 +4,15 @@
 //   node pages-task-setup.mjs WORKROOM [PICTURE-FOLDER]
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-task-setup");
+// A newer Python on this computer, where uv keeps them, for when the project asks for one.
+const pythons = fs.mkdtempSync(path.join(os.tmpdir(), "wr-uv-pythons-"));
+fs.mkdirSync(`${pythons}/cpython-3.99.1-linux-x86_64-gnu/bin`, { recursive: true });
+fs.writeFileSync(`${pythons}/cpython-3.99.1-linux-x86_64-gnu/bin/python3`, "#!/bin/sh\necho Python 3.99.1\n", { mode: 0o755 });
+const w = await startWorkroom("pages-task-setup", { env: { UV_PYTHON_INSTALL_DIR: pythons } });
 const { b, ok, get, post } = w;
 const pid = w.project.id;
 const COMMAND = "mkdir -p deps && echo installed-before-the-agent > deps/lib.txt";
@@ -70,8 +76,11 @@ print(hashlib.sha256(open(out, "rb").read()).hexdigest())`, index]).toString().t
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
   await b.wait("#ps-packages-get", 10000);
   const before = await b.text("#ps-packages");
-  ok(/requirements-ci\.txt/.test(before) && /no network/.test(before) && /Not downloaded yet/.test(before),
-    "a project with a list of Python packages is offered their download, saying why and that nothing is downloaded yet", before);
+  ok(/1 package from requirements-ci\.txt, for Python 3\.\d+\.\d+, the one agents have/.test(before) && /no network/.test(before)
+    && /Not downloaded yet/.test(before) && !(await b.evaluate("document.querySelector('#ps-packages-list').open")),
+    "a project with a list of Python packages is offered their download, saying what it would download, for which Python, why, and that nothing is downloaded yet", before);
+  await b.click("#ps-packages-list summary");
+  ok(/demo-pkg 0\.1/.test(await b.text("#ps-packages-list")), "the packages it would download are listed by name and version", await b.text("#ps-packages-list"));
   await b.click("#ps-packages-get");
   await b.until("/1 file,/.test(document.querySelector('#ps-packages-said')?.textContent ?? '')", "the download to be said", 60000);
   const after = await b.text("#ps-packages-said");
@@ -79,6 +88,38 @@ print(hashlib.sha256(open(out, "rb").read()).hexdigest())`, index]).toString().t
   ok(/for Python \d+\.\d+/.test(after) && rec.length === 1 && rec[0].actor === "person" && rec[0].detail.ok === true
     && /Download again/.test(await b.text("#ps-packages-get")),
     "pressing it downloads the packages, says how many and for which Python, and the record says who did it", `${after} ${JSON.stringify(rec)}`);
+  await b.evaluate("document.querySelector('#ps-packages').scrollIntoView({ block: 'start' })");
   await w.shot("task-setup-packages.png");
+
+  // A list whose checksum is not the file's: one plain sentence, with what pip printed folded away behind Details.
+  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `--find-links ${index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:${"0".repeat(64)}\n`);
+  await b.click("#ps-packages-get");
+  await b.wait("#ps-packages-failed", 60000);
+  const failed = await b.evaluate("document.querySelector('#ps-packages-failed p').textContent");
+  ok(/did not work/.test(failed) && /demo-pkg 0\.1: the file for Python/.test(failed) && !/sha256|http|ERROR/.test(failed)
+    && !(await b.evaluate("document.querySelector('#ps-packages-failed details').open"))
+    && /sha256/.test(await b.evaluate("document.querySelector('#ps-packages-failed pre').textContent")),
+    "a failed download says what went wrong in one plain sentence, with what pip printed folded away behind Details", failed);
+  await b.evaluate("document.querySelector('#ps-packages').scrollIntoView({ block: 'start' })");
+  await w.shot("task-setup-packages-failed.png");
+  execFileSync("git", ["-C", w.repo, "checkout", "--", "requirements-ci.txt"]);
+
+  // A project that asks for a newer Python than agents have: the download waits, and one button shows the newer
+  // Python this computer has to agents.
+  fs.writeFileSync(`${w.repo}/pyproject.toml`, '[project]\nname = "x"\nrequires-python = ">=3.99"\n');
+  await b.click("#ps-close");
+  await b.reload();
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-packages-gap", 10000);
+  const gap = await b.text("#ps-packages-gap");
+  ok(/asks for Python 3\.99 or newer/.test(gap) && /would not fit/.test(gap) && /Python 3\.99\.1 is on this computer/.test(gap)
+    && await b.evaluate("document.querySelector('#ps-packages-get').disabled"),
+    "a project asking for a newer Python than agents have says so, and the download waits", gap);
+  await b.evaluate("document.querySelector('#ps-packages').scrollIntoView({ block: 'start' })");
+  await w.shot("task-setup-packages-python.png");
+  await b.click("#ps-packages-python");
+  await b.until("!document.querySelector('#ps-packages-gap') && /for Python 3\\.99\\.1/.test(document.querySelector('#ps-packages-what')?.textContent ?? '')", "the newer Python to be shown to agents", 20000);
+  const tools = (await get(`/api/projects/${pid}/settings`)).settings.find((r) => r.key === "agent.tools");
+  ok(String(tools.value).includes("cpython-3.99.1"), "one button adds that Python to the project's tool folders", JSON.stringify(tools));
 } catch (e) { await w.done(e); }
 await w.done();
