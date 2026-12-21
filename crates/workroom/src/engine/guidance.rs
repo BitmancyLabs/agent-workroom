@@ -38,7 +38,8 @@ const LOOK_NOTE: &str = "\n\nBefore you call something unused, wrong, or safe to
 it is there: search the work for what uses it, {history}read the project's own notes, and look for signs that it is kept \
 on purpose, such as a copy of other work kept unchanged, a pinned checksum, or part of a plan that is not finished yet. \
 Where you cannot tell, say so instead of calling it dead. Before you say two things are the same, or differ only in one \
-way, compare them in full and name every difference in what they do; a difference you cannot rule out is one to name.";
+way, compare them in full and name every difference in what they do; a difference you cannot rule out is one to name. \
+When you say a thing is kept on purpose, unused, safe to change, or checked, say what you ran or read that shows it.";
 
 /// [`LOOK_NOTE`] for a git project (`git`) or a plain folder.
 pub(super) fn look_note(git: bool) -> String {
@@ -55,6 +56,12 @@ pub(super) fn look_note(git: bool) -> String {
 /// What the person is told when a task starts in a project with no check.
 pub(super) const NO_CHECK_NOTICE: &str = "Nothing checks this project's work by itself yet, so the agent will tell you \
 what it could and could not test. To have Workroom test every change, add a check in the project's settings.";
+
+/// What the person is told when a task starts and nothing says how much agents decide on their own.
+pub(super) const INITIATIVE_NOTICE: &str = "Agents here have not been told how much to decide on their own, so each \
+goes by what the task says: one may finish the work and tell you what it did, another may stop at a list of choices for you. \
+To say it once for every task, choose Run setup again in the menu and answer \"How much agents decide on their own\", \
+or write it in your organization's notes.";
 
 /// The start of the paragraph of an organization's standing notes that says how much its agents decide on their own,
 /// as setup writes it: the person's own words once written, changed or taken out on the Organization page.
@@ -131,6 +138,11 @@ impl Engine {
             .and_then(|t| self.row("projects", t.project_id).ok())
             .is_some_and(|p| !super::kept::is_kept(&p));
         let mut out = look_note(git);
+        if !ctx.worktree.as_os_str().is_empty() {
+            if let Some(text) = crate::pinned::agent_note(&crate::pinned::pinned(&ctx.worktree)) {
+                out.push_str(&text);
+            }
+        }
         if let Some(text) = self.earlier_note(ctx) {
             out.push_str(&text);
         }
@@ -237,6 +249,44 @@ impl Engine {
         }
     }
 
+    /// Tell the person, when a task's first turn starts, that nobody has said how much agents decide on their own:
+    /// the organization's notes the task took have no such paragraph. Once an organization; not in a quick chat.
+    pub(in crate::engine) fn initiative_notice(&self, ctx: &TurnCtx) {
+        if ctx.turn_no != 1 || ctx.read_only || self.is_chat(ctx.task_id) {
+            return;
+        }
+        let Ok(task) = self.task(ctx.task_id) else {
+            return;
+        };
+        // Said already: in the organization's notes as setup writes it, or in the named agent's own sections.
+        if !initiative_of(&task.org_notes).is_empty() || says_decision_rights(&task.agent_notes) {
+            return;
+        }
+        let earlier = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
+                     WHERE COALESCE(t.org, '') = (SELECT COALESCE(org, '') FROM tasks WHERE id = ?1) \
+                     AND e.kind = 'note' AND e.data LIKE '%\"initiative_unset\":true%'",
+                    params![ctx.task_id],
+                )
+            })
+            .ok()
+            .flatten()
+            .and_then(|r| r["n"].as_i64())
+            .unwrap_or(0);
+        if earlier > 0 {
+            return;
+        }
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "note",
+            json!({"text": INITIATIVE_NOTICE, "initiative_unset": true}),
+        );
+    }
+
     /// Tell the person, when a task's first turn starts, that nothing will check its work: its git project has no
     /// check. Once a project; not in a quick chat or a plain folder.
     pub(in crate::engine) fn no_check_notice(&self, ctx: &TurnCtx) {
@@ -284,6 +334,21 @@ impl Engine {
             json!({"text": NO_CHECK_NOTICE, "no_check": true}),
         );
     }
+}
+
+/// Whether a named agent's instructions hold its decision-rights sections (`## Decides alone`, `## Asks you about`)
+/// with a line written under one.
+fn says_decision_rights(notes: &str) -> bool {
+    let mut under = false;
+    for line in notes.lines().map(str::trim) {
+        if line.starts_with('#') {
+            let head = line.trim_start_matches('#').trim().to_ascii_lowercase();
+            under = head == "decides alone" || head == "asks you about";
+        } else if under && !line.trim_start_matches(['-', '*']).trim().is_empty() {
+            return true;
+        }
+    }
+    false
 }
 
 /// What the person is told of a language version agents lack, after the gap itself.
@@ -371,9 +436,25 @@ mod tests {
             "a copy of other work kept unchanged",
             "part of a plan that is not finished yet",
             "name every difference in what they do",
+            "say what you ran or read that shows it",
         ] {
             assert!(told.contains(said), "{said:?}");
         }
+    }
+
+    #[test]
+    fn a_named_agents_own_sections_say_how_much_it_decides_only_with_a_line_under_them() {
+        assert!(!says_decision_rights(""));
+        assert!(!says_decision_rights(
+            "## Decides alone\n- \n\n## Asks you about\n- \n\n## Never\n- \n"
+        ));
+        assert!(says_decision_rights(
+            "## Decides alone\n- small fixes\n\n## Never\n- \n"
+        ));
+        assert!(says_decision_rights(
+            "### Asks you about\nAnything outside the task"
+        ));
+        assert!(!says_decision_rights("## Never\n- push"));
     }
 
     #[test]

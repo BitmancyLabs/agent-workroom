@@ -167,31 +167,37 @@ pub fn version_in_name(name: &str) -> Option<Version> {
     }
 }
 
-/// The version of a language's program at `exe`: Python's from the name it leads to (`python3` -> `python3.10`),
-/// else by asking it.
+/// The version of a language's program at `exe`, by asking it; Python's minor version from the name it leads to
+/// (`python3` -> `python3.10`), which a shim that answers for another Python cannot change.
 pub fn version_of(kind: &str, exe: &Path) -> Option<Version> {
-    if kind == "Python" {
-        let real = std::fs::canonicalize(exe).ok()?;
-        if let Some(v) = real
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| n.starts_with("python3."))
-            .and_then(version_in_name)
-        {
-            return Some(v);
-        }
-    }
-    let out = std::process::Command::new(exe)
+    let named = (kind == "Python")
+        .then(|| std::fs::canonicalize(exe).ok())
+        .flatten()
+        .and_then(|real| {
+            real.file_name()
+                .and_then(|n| n.to_str())
+                .filter(|n| n.starts_with("python3."))
+                .and_then(version_in_name)
+        });
+    // The name says the minor version only (`python3.10`): the program says its patch, where it runs and agrees.
+    let asked = std::process::Command::new(exe)
         .arg("--version")
         .stdin(std::process::Stdio::null())
         .output()
-        .ok()?;
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    version_in_name(text.trim())
+        .ok()
+        .and_then(|out| {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            version_in_name(text.trim())
+        });
+    match (named, asked) {
+        (Some(n), Some(a)) if (n.0, n.1) == (a.0, a.1) => Some(a),
+        (Some(n), _) => Some(n),
+        (None, a) => a,
+    }
 }
 
 /// The program of a language the sandbox would run, and its version: the first of the tool folders that has it, as
