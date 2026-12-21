@@ -182,6 +182,16 @@ try {
   ok((await view(fresh.id)).task.model === "sonnet", "a task started from the box runs with the project's model", (await view(fresh.id)).task.model);
   await waitFor(async () => (await view(fresh.id)).task.state !== "working", "its turn to end");
   await openPage();
+  // A model saved earlier that the agent no longer offers is said in amber where it is chosen.
+  await post(`/api/projects/${pid}/new-tasks`, { kind: "", model: "retired-model", effort: "" });
+  await openPage();
+  await b.click("#pp-new-tasks .pp-edit");
+  await b.wait("#ps-new-tasks #ps-new-model-missing", 10000).catch(() => {});
+  ok(/retired-model is not one of the models this agent offers now/.test(await b.text("#ps-new-tasks")),
+    "a saved model the agent no longer offers is said in amber", await b.text("#ps-new-tasks"));
+  await b.click("#ps-close");
+  await post(`/api/projects/${pid}/new-tasks`, { kind: "", model: "sonnet", effort: "" });
+  await openPage();
 
   // Pause, from the project's settings: the box gives way to a banner, Resume brings it back.
   await b.click("#pp-settings");
@@ -251,7 +261,7 @@ try {
   // each value comes from.
   await b.click("#pp-tab-settings");
   await b.wait("#pp-settings-parts [data-part=rules]", 10000);
-  await b.wait("#pp-levels-list [data-level-key='rules.commands']", 10000);
+  await b.wait("#pp-levels [data-level-key='new_work']", 10000);
   const parts = await b.evaluate("[...document.querySelectorAll('#pp-settings-parts [data-part]')].map((e) => e.dataset.part)");
   ok(["levels", "instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
     "the project's Settings tab lists every part of its settings, and where each value comes from", JSON.stringify(parts));
@@ -261,6 +271,12 @@ try {
   await b.click("#ps-close");
   await b.click("#pp-tab-tasks");
   await b.wait("#pp-threads", 10000);
+
+  // With a project and a task that has run, the Overview no longer shows the way in.
+  await b.evaluate("location.hash = '#overview'");
+  await b.wait("#overview-sum", 10000); await b.settle();
+  ok(!(await b.evaluate("!!document.querySelector('#getting-started')")), "once a project has a task that ran, the getting-started steps are gone from the Overview");
+  await openPage();
 
   // On a phone the page fits its width.
   await b.viewport(390, 844);

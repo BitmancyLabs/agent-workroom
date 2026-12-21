@@ -213,6 +213,13 @@ def workflow_actions(base, others):
               and h.acted(p, "create_items")[0]["detail"]["made"] == [k["id"] for k in kids] and h.acted(p, "create_items")[0]["detail"]["by"] == "create",
               "a task made into a step that says create_items makes its items, in the same project, each in the first step of its own workflow, and the record says which item made them",
               json.dumps(kids))
+        # Made items work as the item that made them: its agent, model, thinking level and mode.
+        q = h.new_task(pa, "say hi", title="Fans out with a model", workflow="fan", model="opus", effort="high", mode="plan")
+        qk = h.wait(q, at("gather"))["workflow"]["children"]
+        took = [(row(k["id"])["kind"], row(k["id"])["model"], row(k["id"])["effort"], row(k["id"])["mode"]) for k in qk]
+        mine = row(q)
+        check(len(took) == 2 and took == [(mine["kind"], "opus", "high", "plan")] * 2,
+              "made items work as the item that made them: its agent, model, thinking level and mode", json.dumps([took, [mine["kind"], mine["model"], mine["effort"], mine["mode"]]]))
         move(kids[0]["id"], "closed")
         time.sleep(0.5)  # the parent must NOT move on one item ended: give a move the time to show
         still = row(p)["step"]

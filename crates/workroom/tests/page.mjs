@@ -55,6 +55,12 @@ try {
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && document.querySelector('#consent-banner').hidden", "the acceptance");
   await b.goto(url); await b.wait("#project-path", 5000); await b.settle();
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
+  // A first run shows the way in as three steps, each with its time, ticked from what is there.
+  await b.evaluate("location.hash = '#overview'");
+  await b.wait("#getting-started [data-step=task]", 10000);
+  const started = await b.evaluate("[...document.querySelectorAll('#getting-started [data-step]')].map((s) => s.dataset.step + (s.dataset.done === 'yes' ? '' : ':' + (/about \\d+ minutes?/.test(s.innerText) ? 'timed' : 'untimed'))).join(',')");
+  ok(/^agent(:timed)?,project:timed,task:timed$/.test(started) && /Get started in about 5 minutes/.test(await b.text("#getting-started")),
+    "a first run shows the way in: an agent, a project and a first task, each with about how long it takes", started);
 
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
@@ -70,6 +76,8 @@ try {
     "Settings shows the levels as a picture with this computer marked, and each setting's source as a chip");
   ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
+  ok(/takes this list's place: it does not add to it/.test(await b.evaluate(`document.querySelector('[data-key="agent.tools"]').textContent`)),
+    "a list a project can set says a project's own list takes its place, not adds to it", await b.evaluate(`document.querySelector('[data-key="agent.tools"]').textContent`));
   await b.click('#settings-nav [data-section="agent"]');
   await b.type('[data-key="agent.tools"] input', `${base}/tools`); await b.click('[data-key="agent.tools"] .setting-list button[data-fid$=":addbtn"]');
   await b.until("!document.querySelector('#settings-consent').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");

@@ -365,7 +365,8 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
       from: BY_WORDS[r.by]?.(r) ?? r.by, source: r.by === "default" ? "builtin" : "computer", resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
+      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote
+        : r.list && r.project_can ? "Every project uses this list unless it sets its own, which takes this list's place: it does not add to it." : null,
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
     // agent.kinds is shown as switches, with what is installed: the server lists what it can name.
@@ -386,7 +387,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
       <div id="settings-levels-note" className="dim small">
         <p>{"These are this computer's settings, for every project. A project's own settings, and each value's level, are in that project's settings."}</p>
-        <LevelsPicture here="computer" id="settings-levels-picture" />
+        <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>
       <Unusable problem={v.problem} />
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
