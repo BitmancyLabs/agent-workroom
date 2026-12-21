@@ -1,7 +1,7 @@
 """The flow check's `check_fix` part, in a Workroom of its own: `flow.py WORKROOM --only check_fix` runs it alone.
 What the parts share is in flowlib.py."""
 import json
-from flowlib import check, git, idle, new_repo, record_of, Workroom
+from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
 def check_fix(base, others):
@@ -54,13 +54,31 @@ def check_fix(base, others):
     fix = [p for p in prompts(v) if p.get("by") == "workroom"]
     check(len(sent(v)) == 1 and sent(v)[0]["check_fix"] == 1 and sent(v)[0]["of"] == 2 and len(fix) == 1
           and "- tests/test_calc.py::test_add" in fix[0]["text"] and "Do not ask the person" in fix[0]["text"]
-          and "`sh check.sh`" in fix[0]["text"],
+          and "`sh check.sh`" in fix[0]["text"] and "run_check" in fix[0]["text"],
           "Workroom sent the failure to the agent by itself: the command, the test that failed, and not to ask the person",
           json.dumps([sent(v), fix])[:900])
     check(last["state"] == "passed" and "1 passed" in last.get("output", "") and len(v["turns"]) == 2
           and (git(repo, "show", f"{v['task']['branch']}:calc.txt").strip() == "fixed"),
           "the agent fixed the work in a turn of its own, and the check passed on its commit: no step of the person's",
           json.dumps([len(v["turns"]), last])[:600])
+
+    # The agent runs only what failed itself, on its work copy as it is now (not committed), in the check's sandbox:
+    # the tool says how it ended and names the failed tests, and the conversation and the record say it ran.
+    one = 'grep -q bug calc.txt && { echo "FAILED tests/test_calc.py::test_add - assert 3 == 4"; exit 1; } || echo "1 passed"'
+    h.prompt(t, "writenow calc.txt bug again\nwr run_check " + json.dumps({"command": one}) + "\nwritenow calc.txt fixed\nwr run_check {}")
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 3 and checks(v)[-1]["state"] == "passed", secs=90)
+    said = [x for x in says(v) if "run_check" in x or "passed" in x or "failed" in x]
+    tried = record_of(h, t, "check.tried")
+    check(len(tried) == 2 and tried[0]["state"] == "failed" and tried[0]["command"] == one and tried[0]["whole"] is False
+          and tried[1]["state"] == "passed" and tried[1]["whole"] is True and tried[1]["command"] == "sh check.sh",
+          "the agent's run_check runs its own command, or the whole check, and the record says how each ended", json.dumps(tried)[:800])
+    told = json.dumps(says(v))
+    check("1 test failed: tests/test_calc.py::test_add" in told and "- tests/test_calc.py::test_add" in told and "passed (it ended with 0)" in told,
+          "the tool tells the agent how it ended and which test failed, on the work copy before it was committed", told[-900:])
+    notes = [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_try")]
+    check([n["check_try"] for n in notes] == ["running", "failed", "running", "passed"] and notes[1]["failing"] == ["tests/test_calc.py::test_add"],
+          "the conversation says each run of the agent's, and the tests it failed on", json.dumps(notes)[:600])
+    check(not [x for x in sent(v) if x["check_fix"] > 1], "a turn whose own runs passed ends with a check that passes: nothing more is sent", json.dumps(sent(v)))
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})

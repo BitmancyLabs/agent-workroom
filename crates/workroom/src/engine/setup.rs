@@ -426,8 +426,9 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
         lines.push(format!(
             "- {when}, Workroom runs the project's check on the commit, in a sandbox of its \
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
-             project's work is verified: never ask the person to run tests, builds or checks for you. A test your own \
-             sandbox cannot run is left to it; name the test in one line."
+             project's work is verified: never ask the person to run tests, builds or checks for you. To run it, or \
+             only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, use Workroom's \
+             run_check tool."
         ));
     }
     lines.push(match after.is_empty() {
