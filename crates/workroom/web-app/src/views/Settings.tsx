@@ -15,8 +15,9 @@ import { byId, hide, show } from "../lib/overlay";
 import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
-import { valueWords, type LevelRow } from "../lib/levels";
-import { WhereFrom } from "./Levels";
+import { looserThan, valueWords, type LevelRow } from "../lib/levels";
+import { LevelsPicture, WhereFrom } from "./Levels";
+import { Lock } from "lucide-react";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago, dateTime } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
@@ -30,7 +31,7 @@ import { intakeReplaceAsk } from "../lib/workflows";
 import { SharedFolders } from "../task/Shares";
 import { useNamedAgents } from "./NewTask";
 import { ProjectNewTasks, ProjectPauseArchive } from "../pages/ProjectControls";
-import { go } from "../lib/route";
+import { go, place } from "../lib/route";
 import { SettingsChanges } from "./SettingsChanges";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
@@ -47,7 +48,10 @@ const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reac
 //   own       the value set here (the file's for every project, the project's for one), null when not set
 //   inherited the value in force when nothing is set here
 //   save(v)   v null takes the value out
-type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; resetWords: string; unsetWords: string; means?: string; note?: string | null; save: (v: string | null) => void };
+// `source`: the level the value in use comes from, for its chip (lib/levels.ts). `limit`: an organization's limit over a
+// rule, whose looser words are locked here, with `limitBy` naming the organization.
+type Scope = { id: string; own: string | null; inherited: string | null; readonly?: boolean; from: string; source?: string; resetWords: string; unsetWords: string;
+  means?: string; note?: string | null; limit?: string | null; limitBy?: string; save: (v: string | null) => void };
 type Marks = { busy: string | null; saved: Record<string, number>; errors: Record<string, string | null> };
 
 // What a dialog's rows share: which one is saving, which saved a moment ago, and what was refused where.
@@ -159,8 +163,13 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
   } else if (r.choices && r.key.startsWith("rules.")) {
     // A rule: its words side by side, the one in force pressed.
     control = <div className="seg setting-seg" role="group" aria-label={label}>
-      {r.choices.map((c: string) => <button key={c} type="button" data-value={c} data-fid={fid(c)} aria-pressed={String(shown === c) as "true" | "false"} className={shown === c ? "on" : undefined} disabled={busy}
-        onClick={() => { if (own !== c) scope.save(c); }}>{CHOICE_WORDS[c] ?? c}</button>)}</div>;
+      {r.choices.map((c: string) => {
+        // A word looser than the organization's limit could not be used here: it is locked, and says why.
+        const locked = looserThan(c, scope.limit);
+        return <button key={c} type="button" data-value={c} data-fid={fid(c)} data-locked={locked ? "" : undefined} aria-pressed={String(shown === c) as "true" | "false"}
+          className={shown === c ? "on" : undefined} disabled={busy || locked} title={locked ? `${scope.limitBy} allows at most ${CHOICE_WORDS[scope.limit ?? ""] ?? scope.limit} here` : undefined}
+          onClick={() => { if (own !== c) scope.save(c); }}>{locked ? <Lock className="mr-1 inline size-3" aria-hidden /> : null}{CHOICE_WORDS[c] ?? c}</button>;
+      })}</div>;
   } else if (r.choices) {
     const def = scope.inherited;
     const options: Option[] = [["", def ? `${scope.unsetWords.replace(/ \(.*\)$/, "")} (${choiceLabel(r, def)[0]})` : scope.unsetWords, def ? choiceLabel(r, def)[1] : ""],
@@ -193,7 +202,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
       <div className="setting-text">
         <div className="setting-label">{label}{saved ? <span className="saved">{`✓ Saved${savedWhen(r)}`}</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start of Workroom">after restart</span> : null}</div>
         <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
-        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}{scope.from}
+        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}<span className="setting-source rounded-full border px-2 py-0.5" data-source={scope.source ?? ""}>{scope.from}</span>
           {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
         {scope.note ? <div className="setting-note">{scope.note}</div> : null}
         {error ? <div className="setting-error" role="alert">{error}</div> : null}
@@ -354,7 +363,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     const shown = r.file_value ?? (wins ? r.value : r.choices ? def : r.value ?? def);
     const scope: Scope = {
       id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
-      from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
+      from: BY_WORDS[r.by]?.(r) ?? r.by, source: r.by === "default" ? "builtin" : "computer", resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
       note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
@@ -375,7 +384,10 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <button id="settings-close" className="primary" type="button" onClick={() => hide("settings")}>Done</button></div>
       <RestartBar id="settings-restart" waiting={waiting.length} />
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
-      <p id="settings-levels-note" className="dim small">{"This computer's settings, for every project. Each value passes through the same levels: Workroom's default, then this computer (here), then a project's organization, which can only make it stricter, then the project itself. A project's settings show where each of its values comes from."}</p>
+      <div id="settings-levels-note" className="dim small">
+        <p>{"These are this computer's settings, for every project. A project's own settings, and each value's level, are in that project's settings."}</p>
+        <LevelsPicture here="computer" id="settings-levels-picture" />
+      </div>
       <Unusable problem={v.problem} />
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
@@ -452,7 +464,15 @@ export function ProjectSettingsDialog() {
       <ConsentNote id="ps-consent" needed={!!v.consent_needed} before={closeSettings} />
       <Unusable problem={v.problem} />
       <div id="ps-body" className="settings-body" key={v.project}>
-        <WhereFrom lv={v.levels} />
+        <WhereFrom lv={v.levels} open={(level, row) => {
+          // Each level opens where its value is changed: Settings for this computer, Organizations, or the row below.
+          if (level === "computer") { hide("project-settings"); void openSettings(row?.section ?? "agent"); }
+          else if (level === "org") { hide("project-settings"); go(place("orgs")); }
+          else {
+            const at = row ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${row.key}"]`) : byId("ps-new-tasks");
+            at?.scrollIntoView({ block: "center" }); at?.querySelector<HTMLElement>("button, input")?.focus();
+          }
+        }} />
         {project ? <ProjectInstructions key={project.id} p={project} /> : null}
         {project ? <ProjectNewTasks key={`nt${project.id}`} p={project} st={st} /> : null}
         {project ? <ProjectCoordinator key={`${project.id}\n${project.lead_on}\n${project.lead_agent}\n${project.lead_may}\n${project.lead_wakes}`} p={project} st={st} /> : null}
@@ -466,7 +486,10 @@ export function ProjectSettingsDialog() {
               const scope: Scope = {
                 id: `p${v.project}`, own: r.value, inherited: every,
                 from: r.value === null ? `inherits every project's: ${words(every)}` : "this project's own",
-                note: lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.` : null,
+                source: r.value === null ? (lr?.levels.computer !== null && lr?.levels.computer !== undefined ? "computer" : "builtin") : "project",
+                limit: lr?.levels.org ?? null, limitBy: v.levels?.org?.name,
+                note: lr?.held ? `${v.levels.org.name} holds this to ${valueWords(lr, lr.in_use)} for every project in it, so ${valueWords(lr, r.value ?? every)} is not used here.`
+                  : lr?.list ? (r.value !== null ? "This list takes the place of this computer's list: it does not add to it." : "Uses this computer's list. A list set here takes its place, not adds to it.") : null,
                 resetWords: "Use every project's", unsetWords: `As every project (${words(every)})`,
                 means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
                 save: (value) => void save(`p${v.project}:${r.key}`, async () => { setV(await api("POST", `/api/projects/${v.project}/settings`, value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),

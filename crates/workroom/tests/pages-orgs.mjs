@@ -84,8 +84,18 @@ try {
     "the project's settings show each level of a value left to right, mark the organization's limit as the one in use, and say so by the rule", JSON.stringify(lv) + await b.text(LV));
   ok(/New work runs as/.test(await b.text("#ps-levels-list [data-level-key='new_work']")) && /In use:/.test(await b.text("#ps-levels-list [data-level-key='new_work']")),
     "the levels start with which agent new work runs as, and from which level", await b.text("#ps-levels-list [data-level-key='new_work']"));
+  const RULE = '#project-settings .setting[data-key="rules.commands"]';
+  const lock = await b.evaluate(`(() => { const r = document.querySelector('${RULE}'); const btn = (v) => r.querySelector('button[data-value="' + v + '"]');
+    return { allow: btn("allow").disabled && btn("allow").dataset.locked !== undefined, ask: btn("ask").disabled, deny: btn("deny").disabled,
+      source: r.querySelector('.setting-source')?.dataset.source, here: document.querySelector('#ps-levels-picture [aria-current=step]')?.dataset.step,
+      list: document.querySelector("#ps-levels-list [data-level-key='agent.egress'] .levels-list-note")?.textContent ?? "" }; })()`);
+  ok(lock.allow && !lock.ask && !lock.deny && lock.source === "project" && lock.here === "project" && /takes its place|take its place/.test(lock.list),
+    "under a limit the looser choice is locked, the setting's chip says it is the project's own, the picture marks the project, and a list says it takes the place of this computer's", JSON.stringify(lock));
   await b.evaluate("document.querySelector('#ps-levels')?.scrollIntoView()"); await w.shot("levels.png");
-  await b.click("#ps-close");
+  // Each level opens where it is changed: the organization's chip goes to Organizations.
+  await b.click(`${LV} button[data-level="org"]`);
+  await b.until("location.hash.startsWith('#orgs') && document.querySelector('#project-settings')?.hidden !== false", "Organizations to open from the organization's level");
+  ok(true, "a level of the levels view opens the place where it is changed");
   await post(`/api/orgs/${ORG}`, { limits: { "rules.commands": "" } });
   await post(`/api/projects/${pid}/settings`, { key: "rules.commands", unset: true });
   await w.open("orgs");

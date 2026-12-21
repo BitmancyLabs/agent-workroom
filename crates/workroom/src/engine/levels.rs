@@ -76,6 +76,8 @@ impl Engine {
                     "from": if held { "org" } else { from },
                     "held": held,
                     "project_can": one.project,
+                    // A list a project sets takes the place of this computer's list; it does not add to it.
+                    "list": matches!(one.shape, settings::Shape::List(_)),
                     "org_can": crate::orgs::LIMIT_KEYS.contains(&key),
                 })
             })

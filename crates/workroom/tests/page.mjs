@@ -65,6 +65,9 @@ try {
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
   ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
     && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");
+  ok(await b.evaluate("document.querySelector('#settings-levels-picture [aria-current=step]')?.dataset.step === 'computer' && document.querySelectorAll('#settings-levels-picture [data-step]').length === 5")
+    && await b.evaluate("[...document.querySelectorAll('#settings .setting-source')].every((c) => ['builtin', 'computer'].includes(c.dataset.source))"),
+    "Settings shows the levels as a picture with this computer marked, and each setting's source as a chip");
   ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
   await b.click('#settings-nav [data-section="agent"]');
