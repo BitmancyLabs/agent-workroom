@@ -299,11 +299,13 @@ impl Engine {
             .filter(|d| !d.why.is_empty())
             .map(|d| d.name.as_str())
             .collect();
-        self.emit(
+        self.tell_failed(
             task_id,
             sid,
-            "note",
-            json!({"text": format!("Not saved in the work copy, so the agent cannot open it: {}.", names.join(", ")), "error": true}),
+            &format!(
+                "Not saved in the work copy, so the agent cannot open it: {}.",
+                names.join(", ")
+            ),
         );
         self.note(
             task_id,
@@ -335,14 +337,13 @@ impl Engine {
         if names.is_empty() {
             return;
         }
-        self.emit(
+        self.tell(
             task_id,
             sid,
-            "note",
-            json!({"text": format!(
+            &format!(
                 "This agent's model cannot be given pictures, so {} went as a file in the work copy, and the agent was told where.",
                 names.join(", ")
-            )}),
+            ),
         );
     }
 }

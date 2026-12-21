@@ -293,7 +293,7 @@ impl Engine {
         switch: &AgentSwitch,
     ) {
         self.note(task_id, "workroom", "task.agent", switch.recorded.clone());
-        self.emit(task_id, sid, "note", json!({"text": switch.shown}));
+        self.tell(task_id, sid, &switch.shown);
     }
 
     /// Who a message a person writes to the item now would go to, for the item's view: the agent (`agent` is a

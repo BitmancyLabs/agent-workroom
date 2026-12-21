@@ -134,11 +134,13 @@ impl Engine {
                         "text" if synthetic => {
                             let text = block["text"].as_str().unwrap_or("").trim();
                             if !text.is_empty() {
-                                self.emit(
+                                self.tell(
                                     task_id,
                                     sid,
-                                    "note",
-                                    json!({"text": format!("Claude Code wrote, not the model: {}", clip(text, 2000))}),
+                                    &format!(
+                                        "Claude Code wrote, not the model: {}",
+                                        clip(text, 2000)
+                                    ),
                                 );
                             }
                         }
@@ -229,12 +231,7 @@ impl Engine {
                 // (on resuming a conversation whose last turn was stopped, it answers the notice of the helper
                 // agents that stopped with it). Taking this as the end would close the program while the model still
                 // works on the prompt, and the turn would end with no words. The answer comes in a later result.
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": "Claude Code settled something of its own first, without the model; waiting for the answer to this turn's prompt."}),
-                );
+                self.tell(task_id, sid, "Claude Code settled something of its own first, without the model; waiting for the answer to this turn's prompt.");
             }
             "result" => {
                 // Claude Code has more of the person's messages to answer, each its own answer in this turn.

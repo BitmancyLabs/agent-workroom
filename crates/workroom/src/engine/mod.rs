@@ -1173,6 +1173,21 @@ impl Engine {
         id
     }
 
+    /// A line from Workroom itself in a conversation: `session_id` is 0 when it is about the task and no one session.
+    pub(in crate::engine) fn tell(&self, task_id: i64, session_id: i64, text: &str) {
+        self.emit(task_id, session_id, "note", json!({"text": text}));
+    }
+
+    /// The same for something that went wrong: the page shows the line as a failure.
+    pub(in crate::engine) fn tell_failed(&self, task_id: i64, session_id: i64, text: &str) {
+        self.emit(
+            task_id,
+            session_id,
+            "note",
+            json!({"text": text, "error": true}),
+        );
+    }
+
     /// Tells the open pages what is under way now, without keeping it: no number, nothing in the store, nothing
     /// sent again to a page that connects later. For what only matters while it lasts, such as a sandbox being made
     /// for the turn a message is about to start.
@@ -1254,11 +1269,10 @@ impl Engine {
     fn note(&self, task_id: i64, actor: &str, action: &str, detail: Value) {
         if let Err(e) = self.rec(actor, action, &subject(task_id), detail) {
             eprintln!("workroom: NOT RECORDED ({action}): {e}");
-            self.emit(
+            self.tell_failed(
                 task_id,
                 0,
-                "note",
-                json!({"text": format!("This step could not be written to the record ({action}): {e}"), "error": true}),
+                &format!("This step could not be written to the record ({action}): {e}"),
             );
         }
     }

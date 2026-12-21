@@ -440,15 +440,12 @@ impl Engine {
                 let tool = r["tool"].as_str().unwrap_or("");
                 let (owner, subject_of) = if scope == "task" {
                     let task = r["task_id"].as_i64().unwrap_or(0);
-                    self.emit(
-                        task,
-                        0,
-                        "note",
-                        json!({"text": format!(
-                            "The \"always allow\" for commands that start with \"{prefix}\" was taken out: those words let \
-                             any code through. Allow the script or module the agent runs instead (\"python3 -m unittest\", \
-                             \"bash scripts/check.sh\"), or answer each request."), "error": true}),
+                    let said = format!(
+                        "The \"always allow\" for commands that start with \"{prefix}\" was taken out: those words let \
+                         any code through. Allow the script or module the agent runs instead (\"python3 -m unittest\", \
+                         \"bash scripts/check.sh\"), or answer each request."
                     );
+                    self.tell_failed(task, 0, &said);
                     (json!({"task": task}), subject(task))
                 } else {
                     let project = r["project_id"].as_i64().unwrap_or(0);

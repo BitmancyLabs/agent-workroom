@@ -783,12 +783,7 @@ impl Engine {
                 &subject(lead),
                 json!({"project": project_id, "message": id, "wakes": most}),
             );
-            self.emit(
-                lead,
-                0,
-                "note",
-                json!({"text": format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn.")}),
-            );
+            self.tell(lead, 0, &format!("News of the project started the coordinator {most} times in the last day, the most it may: the rest waits for its next turn."));
             return;
         }
         let _ = self.db(|c| {

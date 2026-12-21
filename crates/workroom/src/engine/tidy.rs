@@ -295,7 +295,7 @@ impl Engine {
             if t.worktree_removed || t.branch_removed {
                 done.push(json!({"task": task_id, "worktree_removed": t.worktree_removed, "branch_removed": t.branch_removed}));
                 let text = t.words(branch, base);
-                self.emit(task_id, 0, "note", json!({"text": text.trim()}));
+                self.tell(task_id, 0, text.trim());
             }
         }
         // Only the worktrees in Workroom's own folder whose folder is gone: the person's others stay listed.
