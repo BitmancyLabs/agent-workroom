@@ -64,7 +64,7 @@ export function Links({ taskId, st }: { taskId: number; st: any }) {
             <button type="button" className="link-remove flex-none rounded px-1 text-muted-foreground hover:text-destructive" aria-label={`Take away the link to ${l.task.title}`}
               title="Take this link away" onClick={() => void remove(l.id)}>×</button>
           </div>
-        )) : <div className="dim small">{q.isPending ? "…" : "No links. Link a task in any project that this one waits on, blocks or uses."}</div>}
+        )) : <div className="dim small" title="Link a task in any project that this one waits on, blocks or uses.">{q.isPending ? "…" : "No links yet."}</div>}
         {candidates.length ? (
           <div id="link-new" className="mt-1 flex flex-wrap items-center gap-2">
             <Choose id="link-as" name="link-as" label="This task" icon={Link2} value={as} onChange={setAs} options={AS_OPTIONS} />

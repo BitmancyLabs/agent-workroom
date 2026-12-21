@@ -243,8 +243,13 @@ fn places_in(line: &str) -> Vec<String> {
 /// task can run, with its own. The program's own account is named by the program and reaches the network list.
 fn picture(f: &Facts, new_work: Option<&(String, &str)>) -> Value {
     let own = json!({"name": f.kind.name(), "places": f.network});
+    // A machine with no agent program: the program's own account has none, so no task can run as it.
+    let own_runs = !f.program.is_empty();
     let (first, mut others) = match new_work {
-        Some((who, line)) => (json!({"name": who, "places": places_in(line)}), vec![own]),
+        Some((who, line)) => (
+            json!({"name": who, "places": places_in(line)}),
+            if own_runs { vec![own] } else { vec![] },
+        ),
         None => (own, vec![]),
     };
     let mut named = vec![first["name"].clone()];
@@ -455,8 +460,12 @@ pub fn text(f: &Facts) -> Value {
     } else {
         String::new()
     };
-    // What an agent bills its work to follows the accounts that are there: a sign-in only where one is shown.
+    // What an agent bills its work to follows the accounts that are there: a sign-in only where one is shown. The
+    // program's own account of a machine with no agent program runs nothing, so nothing is said of it when new work
+    // runs as another.
+    let own_runs = !f.program.is_empty() || new_work.is_none();
     match (&f.sign_in, claude) {
+        _ if !own_runs => {}
         (Some(_), true) => can.push(format!(
             "Use your Claude sign-in{chosen}: their work counts against your Claude plan or API account"
         )),
@@ -471,7 +480,8 @@ pub fn text(f: &Facts) -> Value {
             f.kind.name()
         )),
     }
-    if f.network.is_empty() && f.choices.is_empty() {
+    if !own_runs {
+    } else if f.network.is_empty() && f.choices.is_empty() {
         cannot.push(
             "Use the network: they have no network at all, so they can't reach their model either"
                 .into(),
@@ -598,6 +608,7 @@ pub fn text(f: &Facts) -> Value {
                  (agent.login_file): none is meant to be shown, and nothing is missing."
             )
         }
+        None if f.program.is_empty() => "No agent program is on this machine, so no sign-in of one is shown to agents.".to_string(),
         None if !claude => "No sign-in file of the agent program was found, so none is shown to agents.".to_string(),
         Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
                     away from it, but nobody has yet tested that by trying to get past it."

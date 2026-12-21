@@ -416,13 +416,12 @@ pub const SETTINGS: [Setting; 30] = [
         "agent.kind",
         "WORKROOM_AGENT_KIND",
         Shape::Kind,
-        "the agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default claude)",
+        "the agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first)",
     )
-    .default("claude")
     .page(
         "agent",
         "Default login's program",
-        "Which agent program the default login runs, and how Workroom talks to it. New work runs as this login unless New work runs as, below, names another account.",
+        "Which agent program the default login runs, and how Workroom talks to it. Left empty, the one found on this machine. New work runs as this login unless New work runs as, below, names another account.",
     )
     .widening()
     .project()

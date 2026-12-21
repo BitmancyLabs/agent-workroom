@@ -369,7 +369,7 @@ table.projects td { vertical-align:middle; }
    under its head, so what was said scrolls on its own and the message box stays docked at the bottom. */
 #main.room { display:flex; flex-direction:column; padding-bottom:20px; }
 #main.room > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
-#task { display:grid; grid-template-columns:minmax(0, 1fr) 290px; width:100%; min-height:0; position:relative; }
+#task { display:grid; grid-template-columns:minmax(0, 1fr) 320px; width:100%; min-height:0; position:relative; }
 .task-main { display:flex; flex-direction:column; min-width:0; min-height:0; padding:18px 26px 16px; overflow-y:auto; }
 .task-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .task-head .crumbs { margin:0; }
@@ -581,15 +581,37 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 /* What it sees and the places it reaches take the whole row: a host and its port are read on one line. */
 .wall .cell.wide { grid-column:1 / -1; }
 .wall .cell .v.ok { color:var(--ok); } .wall .cell .v.bad { color:var(--bad); }
-.details-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
-.details-actions button { flex:1 1 auto; }
+/* The panel's cards: where it stands and what to do first, then one card per subject. */
+.details { gap:12px; padding:14px 14px 16px; }
+.d-now { display:flex; flex-direction:column; gap:8px; padding:2px 2px 14px; border-bottom:1px solid var(--wb-hairline); }
+.d-label { font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase; color:var(--wb-muted); }
+#d-standing { font-family:var(--wb-font-display); font-size:16px; font-weight:700; line-height:1.3; }
+#d-standing.warn { color:var(--warn); } #d-standing.bad { color:var(--bad); } #d-standing.ok { color:var(--ok); }
+.details-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.details-actions:not(:has(> button:not([hidden]))) { display:none; }
+.details-actions button { flex:0 1 auto; }
+.details-more { display:flex; flex-wrap:wrap; gap:2px 14px; }
+.details-more button { border:0; background:none; padding:2px 0; font-size:12.5px; color:var(--wb-muted); }
+.details-more button:hover { background:none; color:var(--wb-ink); text-decoration:underline; }
+.details-more button.danger { color:var(--bad); }
+.d-card { display:flex; flex-direction:column; gap:8px; border:1px solid var(--wb-hairline); border-radius:12px; background:var(--wb-panel); padding:11px 13px; min-width:0; }
+.d-card-h { display:flex; align-items:center; gap:6px; margin:0; font-size:13px; font-weight:600; }
+.d-card .kv { grid-template-columns:88px minmax(0, 1fr); }
+.d-card .files { gap:3px; }
+.details .d-connected .sec { margin:6px 0 0; font-size:13px; font-weight:600; color:var(--wb-ink); text-transform:none; letter-spacing:0; }
+.details .d-connected .sec:first-child { margin-top:0; }
+.d-dev { padding:0 2px; }
+.d-dev > summary { cursor:pointer; color:var(--wb-muted); font-size:12.5px; padding:2px 0; }
+.d-dev[open] > summary { margin-bottom:8px; }
+/* A branch name or a folder is long: each takes the panel's whole width under its name. */
+.d-dev .kv { grid-template-columns:minmax(0, 1fr); gap:2px; } .d-dev .kv dd { margin-bottom:8px; }
 #pane-changes, #pane-review, #pane-record { padding-bottom:20px; }
 /* Hidden by the button in the task's head (or Ctrl Alt B), the details leave the whole width to the conversation. */
 #task.details-shut { grid-template-columns:minmax(0, 1fr); }
 #task.details-shut .details { display:none; }
 /* A narrower window keeps the details beside the conversation, only narrower. */
-@container main (max-width: 844px) { #task { grid-template-columns:minmax(0, 1fr) 240px; } .task-main { padding:16px 18px 14px; } }
-/* The conversation wants about 480 px beside the details' 240, so below 760 the details leave its side and open over it
+@container main (max-width: 844px) { #task { grid-template-columns:minmax(0, 1fr) 280px; } .task-main { padding:16px 18px 14px; } }
+/* The conversation wants about 480 px beside the details' 280, so below 760 the details leave its side and open over it
    from the right, from the same button, as a panel the conversation stays under (a phone has its own sheet, below). */
 @container main (max-width: 760px) {
   #task, #task.details-shut { grid-template-columns:minmax(0, 1fr); }
@@ -603,6 +625,16 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 }
 @keyframes details-in { from { transform:translateX(24px); opacity:0; } }
 @media (prefers-reduced-motion: reduce) { #task.info-open .details { animation:none; } }
+
+/* Beside the conversation the panel has tabs (Overview, Changes, Record, Messages), as Claude Code's panes: a pane
+   other than Overview widens it, and is laid out by the panel's own width (the "side" container), not the page's. */
+.details { container:side / inline-size; }
+.d-body { display:contents; }
+.details.d-tabbed { padding-top:4px; }
+.details > .tabs { margin:0 0 2px; position:sticky; top:-4px; z-index:2; background:var(--side); flex:none; gap:0; overflow-x:auto; scrollbar-width:none; }
+.details > .tabs button { padding:9px 7px 8px; font-size:13px; white-space:nowrap; flex:none; }
+#task.side-wide { grid-template-columns:minmax(0, 1fr) min(720px, 56%, calc(100% - 400px)); }
+.details.d-pane > section:not([hidden]) { min-width:0; }
 
 /* ------------------------------------------------------------ review and finish */
 #task.reviewing { grid-template-columns:minmax(0, 1fr); }
@@ -633,6 +665,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 #rv-record { color:var(--wb-muted); line-height:1.6; overflow-wrap:anywhere; }
 @container main (max-width: 944px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
 @container main (max-width: 604px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
+@container side (max-width: 944px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
+@container side (max-width: 604px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
 
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }

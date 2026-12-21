@@ -41,11 +41,27 @@ pub(super) fn page_words(s: &Setting) -> Value {
         "section": s.section,
         "label": s.label,
         "help": s.help,
-        "default": s.default,
+        "default": default_of(s),
         "choices": s.choices(),
         "choice_labels": labels,
         "used": used_short(s.key),
     })
+}
+
+/// The value a setting has when nothing sets it. The default login's program is the one found on this machine
+/// (`agent::entry::kind_of`), not always Claude Code: a person with only Copilot CLI reads "copilot" there.
+fn default_of(s: &Setting) -> Option<String> {
+    if s.key != "agent.kind" {
+        return s.default.map(str::to_string);
+    }
+    let settings = Settings::load().ok();
+    let var = |name: &str| match name {
+        "WORKROOM_AGENT_KIND" => None,
+        _ => settings.as_ref().and_then(|s| s.var(name)),
+    };
+    agent::entry::default_kind(crate::paths::user_home().as_deref(), &var)
+        .ok()
+        .map(|k| k.word().to_string())
 }
 
 /// A row of the page's settings: what `fields` say, with the setting's words on the page.

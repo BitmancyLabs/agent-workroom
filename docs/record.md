@@ -81,6 +81,7 @@ prints it as it is. Another document that names an action names one of these.
 | `goal.remove` | removed the goal {id} | Workroom |
 | `task.create` | new task: {title} | Workroom |
 | `task.goal` | put the task in the goal {goal} | Workroom |
+| `task.account_moved` | runs as {to} now: the account {from} it ran as was removed | Workroom |
 | `link.add` | linked task {from} to task {to} ({kind}) | Workroom |
 | `request.make` | asked the goal {name}: {title} | Workroom |
 | `request.answer` | the request {request} was answered ({outcome}) | Workroom |

@@ -79,7 +79,7 @@ try {
   await b.wait(`#t-key[data-id="${id}"]`, 20000);
   await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered");
   await b.until("/Saved this turn's work/.test(document.querySelector('#stream').textContent)", "the turn's save to be said");
-  ok(!/\b(git|branch|commit(ted)?|worktree|diff)\b/i.test(await b.text("#stream")) && /^changes/m.test(await b.text("#d-status")),
+  ok(!/\b(git|branch|commit(ted)?|worktree|diff)\b/i.test(await b.text("#stream")) && /^Changes/m.test(await b.text("#d-status")),
     "the conversation says the turn's work was saved, without a commit or branch, and the details say changes, not diff", `${await b.text("#stream")} | ${await b.text("#d-status")}`);
   const hand = await get(`/api/tasks/${id}/publish`);
   ok(hand.offered === false && /Keep the work/.test(hand.why) && !(await b.evaluate("!!document.querySelector('#fin-push, #fin-draft-pr')")),

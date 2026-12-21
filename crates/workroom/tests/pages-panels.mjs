@@ -2,12 +2,14 @@
 // button at the top bar's left or Ctrl B, takes no Tab while hidden, and stays as it was left after a reload. A task's
 // details on the right hide from the button in the task's head or Ctrl Alt B, and stay as left too. Where the page is
 // too narrow for the details beside the conversation, they no longer go under it: they open over it from the right, from
-// the same button, and close from Close, Escape or a tap beside them. A phone keeps its Info sheet.
+// the same button, and close from Close, Escape or a tap beside them. A phone keeps its Info sheet. The details are cards:
+// where the task stands and its next step first, Finish above the fold, and the branch, base and work copy folded under
+// Details for developers.
 //   node pages-panels.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom } from "./kitpage.mjs";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-panels");
-const { b, ok, post } = w;
+const { b, ok, get, post } = w;
 
 // A key pressed as a person presses it, with Ctrl (2) and Alt (1) held: the browser makes the events.
 const press = async (code, key, { ctrl = false, alt = false } = {}) => {
@@ -26,7 +28,7 @@ const tap = async (x, y) => {
 // escaped too.
 const literal = (text) => JSON.stringify(text).replace(/[<>\/\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 const box = (css) => b.evaluate(`(() => { const e = document.querySelector(${literal(css)}); if (!e) return null; const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
-  return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height), shown: s.display !== "none" && r.width > 0 }; })()`);
+  return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width), height: Math.round(r.height), shown: s.display !== "none" && r.width > 0 && e.checkVisibility() }; })()`);
 const sideState = () => b.evaluate("document.querySelector('[data-slot=sidebar][data-state]')?.dataset.state");
 const sideInert = () => b.evaluate("!!document.querySelector('#side')?.inert");
 
@@ -70,10 +72,28 @@ try {
   await b.until("getComputedStyle(document.querySelector('.details')).display !== 'none'", "Ctrl Alt B to show the details");
   ok(await sideState() === "expanded", "Ctrl Alt B shows the details and leaves the side column as it was");
   await w.shot("panels-wide.png");
+  // The panel's tabs, as Claude Code's panes: the conversation stays where it is while the changes, the record or
+  // the messages are read beside it.
+  ok(await b.evaluate("!!document.querySelector('#details > #tabs') && !document.querySelector('.task-main #tabs')"),
+    "beside the conversation, the tabs are at the top of the panel, not above the conversation");
+  ok(/^Overview/.test(await b.text("#details [data-tab=session]")), "the panel's first tab is Overview", await b.text("#details [data-tab=session]"));
+  const narrowPanel = (await box(".details")).width;
   await b.click("[data-tab=changes]");
-  ok(!(await box("#t-panel")).shown, "Review & finish, which has no details beside it, has no details button");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  details = await box(".details"); conv = await box("#pane-session");
+  ok(conv.shown && details.left >= conv.right - 1 && details.width > narrowPanel + 100,
+    "Changes opens in the panel, made wider, and the conversation stays beside it", JSON.stringify({ details, conv, narrowPanel }));
+  ok(!(await box("#d-now")).shown && (await box("#t-panel")).shown, "the cards give the panel to the changes, and the panel's button stays");
+  await press("KeyB", "b", { ctrl: true, alt: true });
+  await b.until("!!document.querySelector('.task-main > #tabs')", "the tabs to move above the conversation");
+  ok(!(await box("#pane-session")).shown && (await box("#pane-changes")).shown && !(await box(".details")).shown,
+    "with the panel hidden, the tabs sit above the conversation and Changes takes its place, as before");
+  await press("KeyB", "b", { ctrl: true, alt: true });
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  ok((await box("#pane-session")).shown, "shown again, the panel has Changes and the conversation is back beside it");
   await b.click("[data-tab=session]");
-  ok((await box("#t-panel")).shown, "back on the conversation the button is there again");
+  await b.until(`document.querySelector('.details').getBoundingClientRect().width <= ${narrowPanel + 1}`, "Overview to narrow the panel again");
+  ok((await box("#d-now")).shown, "Overview shows the cards again, at the panel's usual width");
 
   // ------------------------------------------------- a narrow page: the details open over the conversation
   // 900 px with the side column open leaves the page 644 px: too little for the conversation and the details side by side.
@@ -119,6 +139,30 @@ try {
   conv = await box(".task-main");
   ok(details.shown && details.left >= conv.right - 1, "at 900 px with the side column hidden, the details sit beside the conversation", JSON.stringify({ details, conv }));
   await b.click("#side-toggle");
+
+  // ------------------------------------------- the details as cards: what to do first, developer facts folded
+  const done = await post("/api/tasks", { project_id: w.project.id, title: "Write the album notes", prompt: "writenow notes.md the albums\nsay Wrote the notes." });
+  await post(`/api/tasks/${done.id}/start`);
+  await waitFor(async () => ((await get(`/api/tasks/${done.id}`)).task.state === "idle" ? true : null), "the turn to end", 60000);
+  await b.viewport(1280, 900, false);
+  await b.goto(`${w.url}#task-${done.id}`);
+  await b.wait("#d-review", 20000);
+  const firstCard = await b.evaluate("document.querySelector('#details section')?.id");
+  ok(firstCard === "d-now", "the details open with where the task stands and what to do next", firstCard);
+  ok(/Waiting for you to look it over/.test(await b.text("#d-standing")), "it says where the task stands in a sentence", await b.text("#d-standing"));
+  const finishBox = await box("#act-merge"), panel = await box(".details");
+  ok(finishBox.shown && finishBox.bottom < panel.top + 260, "Finish is at the top of the details, not under the fold", JSON.stringify({ finishBox, panel }));
+  const folded = await b.text("#details");
+  ok(!(await box("#d-worktree")).shown && !/\b(branch|base)\b/i.test(folded),
+    "the branch, the base and the work copy's folder are folded under Details for developers", folded.split("\n").filter((l) => /\b(branch|base)\b/i.test(l)).join(" | "));
+  await b.click("#d-dev > summary");
+  ok((await box("#d-worktree")).shown && /Branch/.test(await b.text("#d-dev")), "Details for developers opens to show them", await b.text("#d-dev"));
+  ok(/notes\.md/.test(await b.text("#d-files")) && /\+1 −0 · 1 file/.test(await b.text("#d-status")), "the Changes card lists what changed", await b.text("#d-status"));
+  await b.click("#d-review");
+  await b.until("document.querySelector('[data-tab=changes]').classList.contains('on')", "Review changes to open the Changes tab");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
+  ok((await box("#pane-session")).shown, "Review changes opens Changes in the panel, beside the conversation");
+  await b.click("[data-tab=session]");
 
   // ------------------------------------------------------------------------------------- a phone keeps Info
   await b.viewport(390, 844, true);

@@ -376,17 +376,20 @@ fn gigabytes(n: u64) -> String {
 /// sign-in that is not there when new work runs as an account that needs none (`no_sign_in_needed`, its id): a
 /// model server of the person's own or an API key.
 fn sign_in_check(
+    kind: agent::kinds::AgentKind,
     login_file: Option<&Path>,
     set: Option<&str>,
     no_sign_in_needed: Option<&str>,
 ) -> Check {
     let meant_none = set.is_some_and(|s| s.trim() == "none");
+    // The program's own sign-in command, for the program that runs: Copilot CLI's is not Claude Code's.
+    let sign_in = kind.sign_in_command().unwrap_or("the program");
     match login_file {
         Some(f) if !f.exists() => check(
             "sign-in",
             Status::Warn,
             format!("the sign-in file {} is not there, so none is shown to the agent", f.display()),
-            vec!["Check the setting agent.login_file, or run `claude` once and sign in.".into()],
+            vec![format!("Check the setting agent.login_file, or sign in: run `{sign_in}` once in a terminal.")],
         ),
         Some(f) => check(
             "sign-in",
@@ -418,7 +421,7 @@ fn sign_in_check(
                 Status::Warn,
                 "no sign-in file for the agent program was found",
                 vec![
-                    "Either sign in: run `claude` once in a terminal. Workroom never asks for your sign-in and never reads it.".into(),
+                    format!("Either sign in: run `{sign_in}` once in a terminal. Workroom never asks for your sign-in and never reads it."),
                     "Or add an account that needs no sign-in, a model server of your own or an API key, and run new work as it: on the page, setup's step Your accounts, or Accounts.".into(),
                     "If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none".into(),
                 ],
@@ -505,11 +508,26 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             "agent program",
             Status::Fail,
             why,
-            vec![
-                "Install Claude Code (https://code.claude.com/docs/en/quickstart):".into(),
-                "  curl -fsSL https://claude.ai/install.sh | bash".into(),
-            ],
+            agent::entry::no_agent_program_fixes(),
         )),
+        // No agent program on this machine, and none set: Workroom starts all the same, and setup's accounts step
+        // offers the ways out. Nothing to warn of when new work runs as a model server of the person's own.
+        Ok(agent) if !agent.program_found() => {
+            out.push(match &no_sign_in_needed {
+                Some(id) => check(
+                    "agent program",
+                    Status::Pass,
+                    format!("no agent program of a plan is on this machine; new work runs as the account {id}, on a model server of your own or with an API key"),
+                    vec![],
+                ),
+                None => check(
+                    "agent program",
+                    Status::Warn,
+                    agent::entry::NO_AGENT_PROGRAM,
+                    agent::entry::no_agent_program_fixes(),
+                ),
+            });
+        }
         Ok(agent) => {
             out.push(
                 match first_line(&agent.program, &["--version"], Duration::from_secs(20)) {
@@ -533,6 +551,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             );
             let set = settings.var("WORKROOM_AGENT_LOGIN_FILE");
             out.push(sign_in_check(
+                agent.kind,
                 agent.login_file.as_deref(),
                 set.as_deref(),
                 no_sign_in_needed.as_deref(),
@@ -1024,16 +1043,22 @@ mod tests {
 
     #[test]
     fn a_sign_in_that_is_none_on_purpose_is_no_warning() {
-        let meant = sign_in_check(None, Some("none"), None);
+        let meant = sign_in_check(agent::kinds::AgentKind::Claude, None, Some("none"), None);
         assert!(
             meant.status == Status::Pass && meant.words.contains("as your settings say"),
             "{}",
             meant.words
         );
         // Nothing set and nothing found is still worth a word, and so is a file that was named and is gone.
-        assert!(sign_in_check(None, None, None).status == Status::Warn);
-        assert!(sign_in_check(None, Some(""), None).status == Status::Warn);
+        assert!(
+            sign_in_check(agent::kinds::AgentKind::Claude, None, None, None).status == Status::Warn
+        );
+        assert!(
+            sign_in_check(agent::kinds::AgentKind::Claude, None, Some(""), None).status
+                == Status::Warn
+        );
         let gone = sign_in_check(
+            agent::kinds::AgentKind::Claude,
             Some(Path::new("/nonexistent/sign-in.json")),
             Some("/nonexistent/sign-in.json"),
             None,
@@ -1049,7 +1074,7 @@ mod tests {
     /// account that needs no sign-in will do too, and once new work runs as one, nothing is missing.
     #[test]
     fn no_sign_in_says_an_account_without_one_will_do() {
-        let warn = sign_in_check(None, None, None);
+        let warn = sign_in_check(agent::kinds::AgentKind::Claude, None, None, None);
         let fix = warn.fix.join("\n");
         assert!(
             warn.status == Status::Warn
@@ -1057,13 +1082,44 @@ mod tests {
                 && fix.contains("Or add an account that needs no sign-in, a model server of your own or an API key"),
             "{fix}"
         );
-        let local = sign_in_check(None, None, Some("local"));
+        let local = sign_in_check(agent::kinds::AgentKind::Claude, None, None, Some("local"));
         assert!(
             local.status == Status::Pass
                 && local.words.contains("new work runs as the account local")
                 && local.fix.is_empty(),
             "{}",
             local.words
+        );
+    }
+
+    /// The sign-in command is the program's own: a person with Copilot CLI is not told to run `claude`.
+    #[test]
+    fn the_sign_in_fix_names_the_programs_own_command() {
+        use agent::kinds::AgentKind;
+        for kind in [
+            AgentKind::Copilot,
+            AgentKind::Antigravity,
+            AgentKind::Claude,
+        ] {
+            let fix = sign_in_check(kind, None, None, None).fix.join("\n");
+            assert!(
+                fix.contains(&format!("run `{}`", kind.sign_in_command().unwrap())),
+                "{fix}"
+            );
+            if kind != AgentKind::Claude {
+                assert!(!fix.contains("claude"), "{fix}");
+            }
+        }
+        let gone = sign_in_check(
+            AgentKind::Copilot,
+            Some(Path::new("/nonexistent/c.json")),
+            None,
+            None,
+        );
+        assert!(
+            gone.fix.join("\n").contains("copilot login"),
+            "{:?}",
+            gone.fix
         );
     }
 

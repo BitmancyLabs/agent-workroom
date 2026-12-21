@@ -540,6 +540,7 @@ impl Engine {
     /// agent the record then names.
     pub(super) fn start_task_as(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
         self.require_consent()?;
+        self.has_a_program(task_id)?;
         let task = self.row("tasks", task_id)?;
         if task["state"] != TaskState::New {
             return Err(no(

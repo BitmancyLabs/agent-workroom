@@ -296,7 +296,8 @@ pub(super) fn program_of(now: &crate::settings::Agents, kind: AgentKind) -> Opti
             .iter()
             .any(|a| a.id == id && a.program.is_some())
     };
-    let all = entries(now).filter(|a| a.kind == kind);
+    // The default login of a machine with no agent program has none to give.
+    let all = entries(now).filter(|a| a.kind == kind && a.program_found());
     all.clone()
         .find(|a| a.id == kind.word())
         .or_else(|| all.clone().find(|a| !own_program(&a.id)))
@@ -521,11 +522,22 @@ impl Engine {
         let here = self.agents();
         let agents: Vec<Value> = agent_files::list(&dir)
             .into_iter()
-            .map(|l| match l.agent.and_then(|a| a.check_here(&here).map(|()| a)) {
+            .map(|l| match l.agent {
                 Ok(a) => {
                     let mut v = a.json();
                     v["file"] = json!(l.file.display().to_string());
                     v["ok"] = json!(true);
+                    // A file that reads well but names a login or a tool this machine has not: it is shown with
+                    // what it says, so the page can mend that one choice. `account_gone` when its login is the
+                    // trouble, which a pick of another login mends.
+                    if let Err(why) = a.check_account(&here.accounts) {
+                        v["ok"] = json!(false);
+                        v["problem"] = json!(why);
+                        v["account_gone"] = json!(true);
+                    } else if let Err(why) = a.check_tools(&here.mcp) {
+                        v["ok"] = json!(false);
+                        v["problem"] = json!(why);
+                    }
                     v
                 }
                 Err(why) => json!({"id": l.id, "file": l.file.display().to_string(), "ok": false, "problem": why}),

@@ -5,12 +5,19 @@ kinds, and a seventh that runs no agent program at all ([Model only](#model-only
 
 | `agent.kind` | Program | How Workroom speaks to it | Started as |
 |---|---|---|---|
-| `claude` (default) | Claude Code | Its own command-line stream | `claude -p --input-format stream-json --output-format stream-json ...` |
+| `claude` | Claude Code | Its own command-line stream | `claude -p --input-format stream-json --output-format stream-json ...` |
 | `antigravity` | Google Antigravity CLI (`agy`), with Gemini and other models | [Agent Client Protocol][acp] version 1 | `agy acp --disable-telemetry` |
 | `copilot` | GitHub Copilot CLI | Agent Client Protocol version 1 | `copilot --acp --stdio --no-auto-update` |
 | `acp` | Any other program that speaks the Agent Client Protocol itself | Agent Client Protocol version 1 | `agent.program` with `agent.args` |
 | `hermes` | Hermes Agent (Nous Research, open source), on a model server of your own | Agent Client Protocol version 1 | `hermes acp`, on its own Python ([below](#hermes-agent)) |
 | `pi` | Pi (open source), or a launcher of your own built on it, on a model server of your own | Agent Client Protocol version 1, through the pi-acp adapter | `pi-acp`, which starts `LAUNCHER --mode rpc` ([below](#pi)) |
+
+With no `agent.kind`, the default login is the first of Claude Code, Copilot CLI and Antigravity CLI that is on
+`PATH`, one whose sign-in file is there before one whose is not; `agent.program` alone keeps Claude Code's words. A
+machine with none of them still starts: its default login has no program and reaches nothing, no task is offered it,
+`workroom doctor` warns (it does not fail) and names each program's install and the way with no program, and a task
+that would run as it is refused before anything is set up. A task that names no agent then runs as what new work runs
+as, and with no `agent.default`, new work runs as the first account offered, such as a model server added in setup.
 
 ```
 workroom config set agent.kind copilot                       # every project

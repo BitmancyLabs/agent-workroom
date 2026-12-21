@@ -304,7 +304,7 @@ try {
   // The task's details: a sheet behind Info, not a long scroll below the conversation.
   ok(await b.evaluate("document.querySelector('#details').offsetParent === null") && await b.visible("#t-info"), "on a phone a task's details are behind an Info button");
   await b.click("#t-info");
-  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Branch/.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
+  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Where it stands/i.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
   await shot("phone-info.png");
   await b.click("#details-close");
   // More: the side column as a sheet, with a box to find a task, Settings at its bottom left, and the record and the
@@ -329,7 +329,8 @@ try {
   await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
   ok(true, "with nothing waiting the title is plain again");
   await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
-  await b.until("/check passed/.test(document.querySelector('#t-check').textContent)", "the check after the turn", 30000);
+  // The chip and the note in the conversation come from separate updates: both are waited for, not the chip alone.
+  await b.until("/check passed/.test(document.querySelector('#t-check').textContent) && /test -f a\\.txt/.test(document.querySelector('#t-check .pill')?.title ?? '') && /The check passed/.test(document.querySelector('#stream').innerText)", "the check after the turn", 30000).catch(() => {});
   ok(/test -f a\.txt/.test(await b.evaluate("document.querySelector('#t-check .pill').title")) && /The check passed/.test(await b.text("#stream")), "after the turn the task shows how the check went, with the command it ran under the pointer", await b.text("#t-check"));
   ok(/<img src=x/.test(await b.text("#stream")) && await b.evaluate("document.querySelectorAll('#stream img, #stream b').length") === 0, "what an agent writes is shown as text, not as markup");
   // The task as a conversation: what you sent under your name, the agent's steps as rows, and a panel of what it changed.
@@ -346,7 +347,7 @@ try {
   await shot("task.png");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
-  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
+  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("!!document.querySelector('#details #pane-changes') && !document.querySelector('#pane-session').hidden"), "Changes, in the panel beside the conversation, lists the files and says what Finish takes", await b.text("#pane-changes"));
   ok(/check passed/.test(await b.text("#rv-tested")) && /test -f a\.txt/.test(await b.text("#rv-tested")) && /the commit you read/.test(await b.text("#rv-tested")), "Review & finish says how the work was tested: the project's check, on the commit read", await b.text("#rv-tested"));
   await shot("changes.png");
   // The branch moves on after the person looked, without the page being told.

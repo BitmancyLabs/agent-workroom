@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useAccounts, type Program } from "@/lib/queries";
-import { kindsFor, modelNotListed, programOption, readiness, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
+import { kindsFor, loginOptions, modelNotListed, preferredLogin, programOption, readiness, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -19,7 +19,7 @@ import { Button } from "@/components/ui/button";
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
-  server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
+  server: { words: "Model server on this machine", icon: Server, about: "Your own model server, such as llama.cpp’s, Ollama’s or LM Studio’s." },
 };
 /** What a change to an account makes the page ask again. */
 export const KEYS = [["accounts"], ["agent-programs"]];
@@ -99,12 +99,27 @@ const signinKinds = (kinds: KindFacts[], programs: Program[]): PickOption[] => k
   return programOption(k.kind, p?.name ?? k.name, p);
 });
 
+// Is a kind's program on this machine? One with no program of its own (Model only) always is; one the page has not
+// heard of yet is taken to be, so nothing is hidden while the programs are still being asked.
+const isHere = (k: KindFacts, programs: Program[]) => !k.program || (programs.find((p) => p.kind === k.kind)?.found ?? true);
+// The kinds a way offers, those on this machine first: a person with no Claude Code is not handed it first.
+const kindsHere = (kinds: KindFacts[], way: Way, programs: Program[]) => {
+  const all = kindsFor(kinds, way);
+  return [...all.filter((k) => isHere(k, programs)), ...all.filter((k) => !isHere(k, programs))];
+};
+
 export function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   useSettingWords();
   // What Workroom knows of each kind: which take a sign-in, a login folder of their own, a key or a model server.
   const kinds: KindFacts[] = useAccounts({ staleTime: 10_000 }).data?.kinds ?? [];
   const editing = account !== null;
-  const start = useMemo(() => (account ? formOf(account) : blank), [account]);
+  // A new account starts as a login of a program that is on this machine; with none here, as a model server.
+  const start = useMemo(() => {
+    if (account) return formOf(account);
+    const login = kindsHere(kinds, "signin", programs).find((k) => k.program && isHere(k, programs));
+    if (login || !programs.length) return { ...blank, kind: login?.kind ?? blank.kind };
+    return { ...blank, way: "server" as Way, kind: kindsHere(kinds, "server", programs)[0]?.kind ?? "model" };
+  }, [account]); // eslint-disable-line react-hooks/exhaustive-deps
   const [f, setF] = useState<Form>(start);
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -241,7 +256,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             const I = WAY[w].icon;
             return (
               <button key={w} type="button" role="radio" aria-checked={f.way === w} data-slot="choice" data-way={w}
-                onClick={() => setF((s) => ({ ...s, way: w, kind: kindsFor(kinds, w).some((k) => k.kind === s.kind) ? s.kind : kindsFor(kinds, w)[0]?.kind ?? s.kind }))}
+                onClick={() => setF((s) => ({ ...s, way: w, kind: kindsHere(kinds, w, programs).some((k) => k.kind === s.kind && isHere(k, programs)) ? s.kind : kindsHere(kinds, w, programs)[0]?.kind ?? s.kind }))}
                 className={cn("wb-press flex items-start gap-3 rounded-xl border p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex-col sm:gap-1.5",
                   f.way === w ? "border-primary bg-primary/5" : "bg-transparent hover:bg-muted")}>
                 <I className={cn("mt-0.5 size-4 shrink-0 sm:mt-0", f.way === w ? "text-primary" : "text-muted-foreground")} />
@@ -311,7 +326,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           <div className="grid gap-1.5">
             <span className="text-sm font-semibold">Program</span>
             <Segmented name="server-kind" label="Program" value={f.kind} onChange={(v) => set("kind", v)}
-              options={kindsFor(kinds, "server").map((k) => ({ value: k.kind, label: k.name }))} />
+              options={kindsHere(kinds, "server", programs).map((k) => ({ value: k.kind, label: isHere(k, programs) ? k.name : `${k.name} (not on this machine)` }))} />
             {f.kind === "model" && (
               <p id="account-model-only" className="text-xs text-muted-foreground">
                 No agent program: each message goes straight to the model, with the conversation so far, and its answer comes back as it writes. It has no tools, so it reads and changes no files. For trying a model, or for building a loop of your own on top of it.
@@ -378,6 +393,48 @@ export function KeyDialog({ account, onClose }: { account: Account; onClose: () 
       <Field label="Key" error={tried && !key.trim() ? "Paste the key." : null} hint="One word of 8 to 512 characters. Give the account a key with a spending limit, made for this use.">
         {(p) => <TextInput {...p} name="key" type="password" mono autoComplete="new-password" spellCheck={false} value={key} onChange={(e) => setKey(e.target.value)} />}
       </Field>
+      <Refusal text={refused} />
+    </FormDialog>
+  );
+}
+
+/** What uses an account: a named agent (with its organization), or an item, in words (GET /api/accounts/ID/users). */
+export type AccountUser = { words: string; item: number | null; working: boolean; agent: { org: string; id: string } | null };
+
+/** Removing an account that agents or items run as: they are listed, and moved to another login first (one on the same
+ *  model server where there is one, else the login new work runs as), so nothing is left that cannot run. Removing it
+ *  anyway leaves them as they are, and says so; keeping it closes the dialog. */
+export function RemoveDialog({ account, users, accounts, onClose }: { account: Account; users: AccountUser[]; accounts: Account[]; onClose: () => void }) {
+  const others = accounts.filter((a) => a.id !== account.id && a.found && !(a.default && !a.found));
+  const sameServer = account.base_url ? others.find((a) => a.base_url === account.base_url && a.model === account.model) ?? others.find((a) => a.base_url === account.base_url) : undefined;
+  const [to, setTo] = useState(sameServer?.id ?? preferredLogin(others)?.id ?? others[0]?.id ?? "");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const working = users.filter((u) => u.working);
+  const remove = async (body: Record<string, unknown>) => {
+    setBusy(true); setRefused(null);
+    const { r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}/remove`, body, [...KEYS, ["org-agents"]]);
+    setBusy(false);
+    if (r) onClose(); else setRefused(error);
+  };
+  const toName = others.find((a) => a.id === to)?.label ?? to;
+  return (
+    <FormDialog id="account-remove-form" open onOpenChange={(o) => !o && onClose()} busy={busy} busyText="Removing…" wide
+      title={`${account.label} is in use`} submit={to ? "Move them and remove" : "Remove anyway"} submitId="account-remove-move" cancel="Keep it"
+      onSubmit={() => void remove(to ? { move_to: to } : { anyway: true })}
+      description={<>Removing it takes it out of the settings file. These run as it now, and could not run without it:</>}
+      extra={to ? <Button type="button" id="account-remove-anyway" variant="ghost" className="h-10 rounded-full px-4 text-destructive hover:text-destructive" disabled={busy}
+        onClick={() => void remove({ anyway: true })}>Remove anyway</Button> : null}>
+      <ul id="account-users" className="grid gap-1 text-sm">
+        {users.map((u) => <li key={u.words} data-user={u.agent ? `agent:${u.agent.id}` : `item:${u.item}`} className="flex items-center gap-2">
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />{u.words}{u.working ? <span className="text-xs text-wb-s-amber">(working now)</span> : null}</li>)}
+      </ul>
+      {others.length ? (
+        <Field label="Move them to" hint={<>Each agent then runs as {toName}, with the program it brings; an item’s next turn starts a new conversation. Remove anyway leaves them unable to run until you pick another login for each.</>}>
+          {() => <div id="account-move-to"><Picker name="account-move-to" className="max-w-none" label="Move them to" options={loginOptions(others)} value={to} onChange={setTo} /></div>}
+        </Field>
+      ) : <p className="text-sm text-muted-foreground">There is no other login to move them to. Add one first, or remove it anyway: they cannot run until it is back.</p>}
+      {working.length > 0 && <p id="account-remove-working" className="text-sm text-wb-s-amber">{working.map((u) => u.words).join(", ")} {working.length === 1 ? "is" : "are"} working now. Removing the account stops {working.length === 1 ? "that turn" : "those turns"}: without it {working.length === 1 ? "it" : "they"} could do nothing more.</p>}
       <Refusal text={refused} />
     </FormDialog>
   );

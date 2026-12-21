@@ -8,6 +8,30 @@
     "moved": []
   },
   {
+    "id": "2026-12-21-task-panel-tabs",
+    "date": "2026-12-21",
+    "title": "Read a task's changes beside its conversation",
+    "body": "The panel beside a task now has tabs: Overview, Changes, Record and Messages. The conversation stays in view while you read the changes or the record beside it, and you can still reply. Hide the panel and the tabs move back above the conversation.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-task-panel-cards",
+    "date": "2026-12-21",
+    "title": "A clearer panel beside each task",
+    "body": "The panel beside a task now starts with where it stands and its next step, so Finish is never below the fold. Below that are short cards for its changes, the task, safety and connected work. The branch and work folder are under Details for developers.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-accounts-in-use",
+    "date": "2026-12-21",
+    "title": "Accounts that share a model server, and removing one safely",
+    "body": "Programs that run on the same model server are shown under that server once. Removing an account now lists the agents and tasks that use it and moves them to another login first. An agent whose login is gone can be fixed from its panel with one pick.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-task-runs-as",
     "date": "2026-12-21",
     "title": "Move a task to another agent where it stopped",
