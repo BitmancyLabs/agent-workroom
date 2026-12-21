@@ -438,6 +438,13 @@ impl Engine {
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));
         }
+        // Making the sandbox copies the work copy in, which takes seconds for a large one (its build output too): the
+        // page says so while it lasts, under the message the person just sent, instead of seeming to do nothing.
+        self.emit_passing(
+            task_id,
+            "preparing",
+            json!({"text": "Getting the sandbox ready: copying the work copy in"}),
+        );
         // A model server's address that is this page: the page answers the agent's own requests, so it is never one.
         if let Some(server) = &agent.server {
             if self.is_this_page(&server.host, server.port) {

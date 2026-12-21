@@ -825,3 +825,15 @@ The page's rules (its Content-Security-Policy) let it load only scripts and styl
 nonce applies (a menu's scroll lock adds one). Scripts never take it. The page's own files are kept by the browser and
 checked by their ETag, and sent gzipped to a browser that takes it.
 
+The live connection is server-sent events, as agent chats commonly use (ChatGPT and Claude stream their replies the
+same way): the page only listens on it and sends with ordinary requests, so a WebSocket would add nothing but a second
+protocol. Each event is one numbered line, written and flushed at once on a socket with Nagle's rule off (`TCP_NODELAY`),
+so events in a row do not wait for the browser's delayed acknowledgement. An event of what is under way now, such as
+a sandbox being made for the turn a message starts, is sent as a passing event: no number, nothing stored, nothing
+sent again to a page that connects later. What the person sends shows at once, before the server answers, marked
+"Sending…" (with what the server says it is doing meanwhile, from a passing event); the server's own copy, from its
+event or its answer, then takes its place, and a refused message goes back into the box. A task's page reads the task
+once whole, then only its newer events (`GET /api/tasks/ID?after=N`); answers of the API longer than a packet go
+gzipped to a browser that takes it. The page's cookie is `SameSite=Strict`, so no other site can have the browser
+fetch an answer with it and watch its size.
+

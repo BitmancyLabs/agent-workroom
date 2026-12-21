@@ -104,7 +104,15 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
-        ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
+        ("GET", ["api", "tasks", id]) => match req.query.get("after") {
+            Some(after) => engine.task_view_after(
+                id_of(id)?,
+                after
+                    .parse()
+                    .map_err(|_| no(400, "after is the number of an event"))?,
+            ),
+            None => engine.task_view(id_of(id)?),
+        },
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
         // One changed file as it was and as it is, for the Changes view's previews.
         ("GET", ["api", "tasks", id, "file"]) => engine.task_file(
@@ -327,8 +335,15 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
     }
     let mut last = after;
     let put = |stream: &mut Conn, id: i64, text: &str| -> bool {
+        // An event that is not kept (numbered 0: what is under way now, such as a sandbox being made) carries no
+        // number, so the browser's place in the stream stays at the last kept one.
+        let line = if id == 0 {
+            format!("data: {text}\n\n")
+        } else {
+            format!("id: {id}\ndata: {text}\n\n")
+        };
         stream
-            .write_all(format!("id: {id}\ndata: {text}\n\n").as_bytes())
+            .write_all(line.as_bytes())
             .and_then(|_| stream.flush())
             .is_ok()
     };

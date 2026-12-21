@@ -361,6 +361,14 @@ impl Engine {
     }
 
     pub fn task_view(&self, task_id: i64) -> R<Value> {
+        self.task_view_after(task_id, 0)
+    }
+
+    /// The task's view with only its events after `after` (0: its last [`MAX_VIEW_EVENTS`], as `task_view`). The page
+    /// keeps the events it has and asks for the new ones alone, so following a task with a long conversation reads
+    /// kilobytes, not its whole conversation each time. `events_after` says which events the answer starts after;
+    /// `events_cut` that more came than an answer holds, and the page reads the whole view instead.
+    pub fn task_view_after(&self, task_id: i64, after: i64) -> R<Value> {
         // The task, its turns and the messages that wait in it are read in one go, as they are written (a waiting
         // message leaves the line as its turn begins and the task works): a view never shows a turn running in a task
         // read a moment before as idle, with the message it sends gone from the line.
@@ -381,11 +389,19 @@ impl Engine {
                      FROM permissions p WHERE p.task_id = ?1 AND p.state = 'pending' ORDER BY p.id",
                     params![task_id],
                 )?,
-                db::rows(
-                    c,
-                    &format!("SELECT * FROM (SELECT * FROM events WHERE task_id = ?1 ORDER BY id DESC LIMIT {MAX_VIEW_EVENTS}) ORDER BY id"),
-                    params![task_id],
-                )?,
+                if after > 0 {
+                    db::rows(
+                        c,
+                        &format!("SELECT * FROM events WHERE task_id = ?1 AND id > ?2 ORDER BY id LIMIT {MAX_VIEW_EVENTS}"),
+                        params![task_id, after],
+                    )?
+                } else {
+                    db::rows(
+                        c,
+                        &format!("SELECT * FROM (SELECT * FROM events WHERE task_id = ?1 ORDER BY id DESC LIMIT {MAX_VIEW_EVENTS}) ORDER BY id"),
+                        params![task_id],
+                    )?
+                },
                 composer::queued_in(c, task_id)?,
                 db::one(
                     c,
@@ -474,6 +490,7 @@ impl Engine {
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
+            "events_after": after,
             "events": Self::parse_events(events),
         }))
     }

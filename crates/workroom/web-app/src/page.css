@@ -381,6 +381,11 @@ table.projects td { vertical-align:middle; }
 .msg { display:grid; grid-template-columns:30px minmax(0, 1fr); gap:10px; margin:14px 0 4px; }
 .avatar { width:28px; height:28px; border-radius:50%; background:var(--hover2); display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; color:var(--wb-muted); }
 .msg.you .avatar { background:var(--wb-tint); color:var(--wb-bright); }
+.msg.you.pending .say { opacity:.72; }
+.msg.you.pending .sending, .queue-list .qi.sending small { animation:wr-sending 1.2s ease-in-out infinite; }
+.msg.you.pending .preparing { margin-top:4px; }
+@keyframes wr-sending { 50% { opacity:.45; } }
+@media (prefers-reduced-motion: reduce) { .msg.you.pending .sending, .queue-list .qi.sending small { animation:none; } }
 .msg.reviewer .avatar { background:var(--violet-soft); color:var(--violet); }
 .msg .who { font-size:12.5px; font-weight:600; } .msg .who span { color:var(--wb-dim); font-weight:400; }
 .msg .body > * { margin-top:6px; }
