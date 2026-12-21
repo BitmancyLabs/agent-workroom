@@ -116,8 +116,8 @@ function AgentCard({ a, kinds, accounts, selected, canStart, project, onOpen, de
         <button type="button" className="ag-open flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={onOpen}>
           <span className="grid size-10 flex-none place-items-center rounded-full bg-destructive/10 text-destructive"><AlertTriangle className="size-4" /></span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate font-semibold">{a.id}</span>
-            <span className="block truncate text-xs text-muted-foreground">{a.problem}</span>
+            <span className="block truncate font-semibold">{a.name || a.id}</span>
+            <span className="block truncate text-xs text-muted-foreground">{a.account_gone ? `It runs as the login “${a.account}”, which is gone: open it to pick another` : a.problem}</span>
           </span>
         </button>
         <span className="inline-flex flex-none rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-semibold text-destructive">Can’t be used</span>
@@ -221,20 +221,47 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   }, [start, chose, defaultKind, newWork?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
+  // The login a broken agent whose login is gone is moved to: one on the same model server first, else new work's.
+  const [fixTo, setFixTo] = useState("");
   const [confirmDialog, confirm] = useConfirm();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const dirty = !same(d, first);
 
   if (start && !start.ok) {
+    const others = (accounts ?? []).filter((x) => x.found);
+    const pick = fixTo || (preferredLogin(others)?.id ?? "");
+    const mend = async () => {
+      const l = accounts && loginOf(pick, accounts);
+      if (!l || busy) return;
+      setBusy(true);
+      const sameKind = l.kind === start.kind;
+      const body = { ...draftOf(start), ...l, model: sameKind ? start.model : "", effort: sameKind ? start.effort : "" };
+      const r = await act(() => api<{ agent: Agent }>("POST", `${agentsPath(org)}/${start.id}`, body), `${start.name} now runs as ${accounts?.find((x) => x.id === pick)?.label ?? pick}.`);
+      setBusy(false);
+      if (r) { await again(org); onSaved(r.agent.id); }
+    };
     return (
       <div className="flex flex-col gap-4">
-        <PanelHead name={start.id} sub="This agent’s file can’t be used" onClose={onClose} broken />
-        <div className="rounded-2xl bg-destructive/10 p-4 text-sm" role="note">
-          <p className="font-semibold text-destructive">What is wrong</p>
-          <p className="mt-1 break-words">{start.problem}</p>
-          <p className="mt-3 text-muted-foreground">Mend it in a text editor and it is used again, with no restart. Its file:</p>
-          <p className="mt-1 break-all font-mono text-xs">{start.file}</p>
-        </div>
+        <PanelHead name={start.name || start.id} sub="This agent’s file can’t be used" onClose={onClose} broken />
+        {start.account_gone ? (
+          <div id="ag-mend" className="grid gap-3 rounded-2xl border p-4 text-sm">
+            <p><span className="font-semibold">It runs as “{start.account}”, which this machine no longer has.</span> Pick the login it runs as now; everything else in it stays as it is.</p>
+            {others.length ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <div id="ag-mend-runs" className="min-w-0 flex-1"><Picker name="agent-mend-runs-as" className="max-w-none" label="Runs as" options={loginOptions(others)} value={pick} onChange={setFixTo} /></div>
+                <Button type="button" id="ag-mend-save" className="wb-press h-9 rounded-full px-4" disabled={busy || !pick} onClick={() => void mend()}>{busy ? "Saving…" : "Run as this"}</Button>
+              </div>
+            ) : <p className="text-muted-foreground">There is no login on this machine yet: add one on Accounts first.</p>}
+          </div>
+        ) : null}
+        {start.account_gone ? null : (
+          <div className="rounded-2xl bg-destructive/10 p-4 text-sm" role="note">
+            <p className="font-semibold text-destructive">What is wrong</p>
+            <p className="mt-1 break-words">{start.problem}</p>
+            <p className="mt-3 text-muted-foreground">Mend it in a text editor and it is used again, with no restart. Its file:</p>
+            <p className="mt-1 break-all font-mono text-xs">{start.file}</p>
+          </div>
+        )}
         <div className="flex justify-end">
           <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={onClose} />
         </div>
