@@ -394,6 +394,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui-graph.js" => Some(("text/javascript; charset=utf-8", UI_GRAPH_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
