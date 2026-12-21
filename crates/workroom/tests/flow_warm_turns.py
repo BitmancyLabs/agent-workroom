@@ -1,6 +1,6 @@
 """The flow check's `warm_turns` part, in a Workroom of its own: `flow.py WORKROOM --only warm_turns` runs it alone.
 What the parts share is in flowlib.py."""
-import pathlib, signal, time
+import json, pathlib, signal, time
 from flowlib import check, FAKE_ACP, idle, new_repo, processes_of, record_of, says, until, Workroom
 
 
@@ -158,6 +158,25 @@ def warm_turns(base, others):
               "an ACP agent's next turn goes on in the same run", str(runs))
         check(len(record_of(w, t, "agent.acp")) == 1 and any(l == "turn 2 of this conversation" for l in "\n".join(says(v)).splitlines()),
               "with no second initialize, in the same conversation", str(says(v)))
+        waits = [e["data"].get("waiting") for e in v["events"] if e["kind"] == "note" and e["data"].get("kept_ready")]
+        check(waits == ["model"], "the kept turn says it waits for the model, not for a start", str(waits))
+        started = [e["data"].get("waiting") for e in v["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started")]
+        check(started == ["model"], "so does the first turn, once its program started", str(started))
+        # The agent's own command to summarise the conversation goes as the prompt's first word, and the line says what
+        # the turn waits for. The count from before is not shown as how full the conversation is now.
+        w.prompt(t, "/compact")
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 3)
+        waits = [e["data"].get("waiting") for e in v["events"] if e["kind"] == "note" and e["data"].get("kept_ready")]
+        check(waits[-1:] == ["compact"] and v["turns"][-1]["state"] == "done", "a summary is waited for as one", str(waits))
+        check(any(l.startswith("Compaction completed.") for l in "\n".join(says(v)).splitlines()),
+              "the agent took it as its command", str(says(v))[-300:])
+        report = json.loads(w.ok("GET", f"/api/tasks/{t}")["task"]["agent_report"] or "{}")
+        check(report.get("context") == {"used": None, "size": 128000, "summarised": True},
+              "how full it is now is not said until the agent says", str(report.get("context")))
+        w.prompt(t, "pid")
+        v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
+        report = json.loads(w.ok("GET", f"/api/tasks/{t}")["task"]["agent_report"] or "{}")
+        check(report.get("context", {}).get("used") == 48000, "and its next answer's count is shown again", str(report.get("context")))
         w.kill(signal.SIGTERM)
 
     part(acp)

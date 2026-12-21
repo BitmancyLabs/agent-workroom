@@ -61,6 +61,8 @@ pub(super) struct AcpTurn {
     /// with what its updates add, and shown once it runs (or a question about it comes, or the turn ends), so that
     /// the person sees the command and the file rather than the tool's bare name.
     unshown: HashMap<String, Value>,
+    /// The agent said how full its conversation is during this turn.
+    usage_seen: bool,
     /// What each command has printed so far, from the terminal output an agent sends in a call's updates (the
     /// `terminal_output` of `_meta`, as Zed's terminals take it): the call's answer when its last update has no text.
     printed: HashMap<String, String>,
@@ -646,7 +648,8 @@ impl Engine {
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Agent started: {said}.")}),
+                    // Its conversation opens next, which costs no call to the model; then the turn waits for the model.
+                    json!({"text": format!("Agent started: {said}."), "waiting": self.waiting_on(task_id, &ctx.prompt)}),
                 );
                 if let Err(e) = self.send(live, ctx, &next) {
                     fail(end, e);
@@ -787,6 +790,12 @@ impl Engine {
                             );
                             json!({"subtype": "error", "is_error": true, "result": "stopped at its step limit"})
                         } else {
+                            if stop == "end_turn"
+                                && !end.acp.usage_seen
+                                && super::turn::is_compact(&ctx.prompt)
+                            {
+                                self.summarised(task_id);
+                            }
                             json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
                         }
                     }
@@ -908,6 +917,12 @@ impl Engine {
 
     fn acp_prompt(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
         let mut text = std::mem::take(&mut end.acp.preamble);
+        // A command of the agent's own (`/compact`) is one only at the start of the prompt: nothing goes ahead of it,
+        // and the note it would have carried goes with the next prompt of words instead.
+        if super::rest::is_agent_command(&ctx.prompt) {
+            text.clear();
+            end.acp.told = None;
+        }
         if !text.is_empty() {
             text.push_str("\n\n[The person's request]\n\n");
         }
@@ -1005,6 +1020,24 @@ impl Engine {
         self.acp_prompt(live, ctx, end);
     }
 
+    /// The agent summarised its conversation and did not say how full it is now (Pi's adapter has no count it trusts
+    /// until the model's next answer): the count from before the summary is not shown as if it held.
+    fn summarised(&self, task_id: i64) {
+        let size = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| {
+                t["agent_report"]
+                    .as_str()
+                    .and_then(|r| serde_json::from_str::<Value>(r).ok())
+            })
+            .and_then(|r| r["context"]["size"].as_i64());
+        self.report(
+            task_id,
+            json!({"context": {"used": null, "size": size, "summarised": true}}),
+        );
+    }
+
     /// What the agent says or thinks comes in parts; it is shown whole, when something else comes.
     fn flush_acp(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
         let thought = std::mem::take(&mut end.acp.thought);
@@ -1074,6 +1107,7 @@ impl Engine {
             // How full the conversation is: tokens in it and the most it holds.
             "usage_update" => {
                 if let (Some(used), Some(size)) = (u["used"].as_i64(), u["size"].as_i64()) {
+                    end.acp.usage_seen = true;
                     self.report(task_id, json!({"context": {"used": used, "size": size}}));
                 }
                 // An agent may say what its conversation has cost so far (`cost`, optional): an amount and its

@@ -446,6 +446,7 @@ table.projects td { vertical-align:middle; }
 .setup { margin:10px 0 6px 40px; font-size:12.5px; color:var(--wb-muted); }
 .setup > summary { cursor:pointer; list-style:none; display:inline-flex; gap:2px; } .setup > summary::-webkit-details-marker { display:none; }
 .setup > summary::before { content:"✓ "; color:var(--ok); } .setup.bad > summary::before { content:"✕ "; color:var(--bad); } .setup.bad > summary { color:var(--bad); }
+.setup.one { display:flex; gap:2px; } .setup.one::before { content:"✓ "; color:var(--ok); }
 .setup-list { border:1px solid var(--wb-hairline); background:var(--wb-panel); border-radius:9px; padding:8px 12px; margin-top:6px; }
 .setup .step { display:flex; gap:8px; margin:3px 0; } .setup .step::before { content:"✓"; color:var(--ok); }
 .setup .step.bad::before { content:"✕"; color:var(--bad); } .setup .step.bad { color:var(--bad); }

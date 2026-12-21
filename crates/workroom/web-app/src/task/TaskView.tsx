@@ -22,7 +22,7 @@ import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
-import { chatView, pastTasks, reportOf, steersIn } from "./chatView";
+import { chatView, contextOf, pastTasks, reportOf, steersIn } from "./chatView";
 import { AttachedChip, BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
 import { Details } from "./Details";
@@ -171,7 +171,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const whereProject = v?.task && !v.chat ? Number(v.task.project_id) : 0;
   const blocks = useMemo(() => buildConversation(events, roles, v?.task?.speaker, whereProject ? { project: whereProject, task: id } : undefined),
     [events, roles, v?.task?.speaker, whereProject, id]);
-  const doing = useMemo(() => nowDoing(events), [events]);
+  // How long the conversation was after the agent's last answer: a long one is what a wait for its first word is.
+  const held = contextOf(task ? reportOf(st, task) : null)?.used ?? null;
+  const doing = useMemo(() => nowDoing(events, held), [events, held]);
   // Messages between agents: a quick chat's agent is given none. The count shows on the tab, a held one in the head too.
   const box = useMessages(id, !!task && !v?.chat).data;
   const heldN = box?.held ?? 0;

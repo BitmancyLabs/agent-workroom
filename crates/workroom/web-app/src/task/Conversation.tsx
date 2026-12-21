@@ -242,6 +242,9 @@ export function BlockView({ b }: { b: Block }) {
           <div className="body">{b.items.map((it) => <ItemView key={it.key} item={it} />)}</div></div></div>;
     }
     case "setup":
+      // One note with nothing more to it: the line says it all, so it does not open to say it again.
+      if (b.rows.length === 1 && !b.rows[0].lines.length && b.rows[0].text === b.sum && !b.bad)
+        return <div className="setup one" data-kind="note"><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></div>;
       return <details className={`setup${b.bad ? " bad" : ""}`} open={b.bad || undefined}>
         <summary><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></summary>
         <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note"><div className={`step ${r.error ? "bad" : ""}`}><Said text={r.text} max={NOTE_MAX} /></div>

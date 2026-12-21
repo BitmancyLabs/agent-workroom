@@ -48,10 +48,12 @@ export function effortsOf(report: any, model: string) {
 // a terminal; any other agent gets it when the turn ends.
 export const steersIn = (st: any, task: any) => task?.state === "working" && reportOf(st, task)?.protocol === "claude";
 // How full the conversation is, after the agent's last answer.
-function contextOf(report: any) {
+export function contextOf(report: any) {
   const c = report?.context;
+  const size = Number.isFinite(c?.size) && c.size > 0 ? c.size : null;
+  // Summarised, with no new count yet (Pi's adapter has none it trusts until the model's next answer).
+  if (c?.summarised && !Number.isFinite(c.used)) return { used: null, size: size as number | null, pct: null, compactsAt: null, level: "" };
   if (!c || !Number.isFinite(c.used)) return null;
-  const size = Number.isFinite(c.size) && c.size > 0 ? c.size : null;
   const pct = size ? Math.round((100 * c.used) / size) : null;
   return { used: c.used as number, size: size as number | null, pct, compactsAt: c.compacts && Number.isFinite(c.compacts_at) ? (c.compacts_at as number) : null, level: pct == null ? "" : pct >= 80 ? "full" : pct >= 60 ? "warn" : "" };
 }
@@ -109,7 +111,15 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
       efforts,
       foot: ["A change applies from the next turn. A new model reads the whole conversation again without the cache, so that turn costs more."],
     },
-    ctx: !c || closed ? null : {
+    ctx: !c || closed ? null : c.used == null ? {
+      cls: "", level: "", bar: 0, pct: "",
+      words: c.size ? `summarised / ${kTokens(c.size)}` : "summarised",
+      title: "The agent summarised the conversation; how full it is now shows after its next answer",
+      head: "Context · summarised",
+      big: "Summarised", bigPct: "",
+      foot: ["The agent summarised the conversation to free room. How full it is now shows after its next answer."],
+      compact: null,
+    } : {
       cls: c.level, level: c.level, bar: c.size ? c.pct : null,
       words: c.size ? `${kTokens(c.used)} / ${kTokens(c.size)}` : `${kTokens(c.used)} tokens`, pct: c.pct != null ? `${c.pct}%` : "",
       title: c.size ? `The conversation holds about ${c.used.toLocaleString()} of ${c.size.toLocaleString()} tokens (${c.pct}%), after the agent's last answer`

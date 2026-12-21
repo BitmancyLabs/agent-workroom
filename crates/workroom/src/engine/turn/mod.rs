@@ -211,6 +211,23 @@ pub(in crate::engine) fn said_of(result: Option<&Value>, said: &str) -> String {
 }
 
 impl Engine {
+    /// What a turn waits for once its prompt is with the agent and before a word of the model's comes, for the line
+    /// under the conversation: the agent summarising its conversation (`compact`), a model server of the person's own
+    /// (`server`), or the model (`model`). That is all Workroom knows of that wait: on a long conversation the model
+    /// takes all of it in first, which on a model of one's own can take minutes.
+    pub(in crate::engine) fn waiting_on(&self, task_id: i64, prompt: &str) -> &'static str {
+        if is_compact(prompt) {
+            "compact"
+        } else if self
+            .agent_of_task(task_id)
+            .is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none()))
+        {
+            "server"
+        } else {
+            "model"
+        }
+    }
+
     pub(super) fn begin_turn(self: &Arc<Self>, sid: i64, text: &str, by: &str) -> R<i64> {
         self.begin_turn_with(sid, text, by, composer::Extra::default())
     }
@@ -697,6 +714,15 @@ impl Engine {
 /// session. The item's number is in the body, so the first line reads as what the work is. An item that was merged
 /// and reopened by a message (`again`) does new work on top of what was merged: its first line is that message's,
 /// and the body names the item it adds to.
+/// A prompt that is the agent's own command to summarise its conversation (`/compact`, with or without words for the
+/// summary), which Claude Code and Pi's adapter both take: the model reads the whole conversation to write it.
+pub(in crate::engine) fn is_compact(prompt: &str) -> bool {
+    let p = prompt.trim();
+    p == "/compact"
+        || p.strip_prefix("/compact")
+            .is_some_and(|rest| rest.starts_with(char::is_whitespace))
+}
+
 pub(super) fn commit_message(
     task_id: i64,
     title_in: &str,
