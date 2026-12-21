@@ -112,14 +112,15 @@ try {
   ok(/tidy the third file/.test(asked) && !/Merge task T7/.test(asked) && /from-origin-3\.txt/.test(asked) && /set aside, not deleted/.test(asked),
     "the page asks before the newest version takes the place of finished work, and names that work and the file", asked);
   await w.shot("base-clash.png");
-  const answer = (words) => b.evaluate(`[...document.querySelectorAll('[role="alertdialog"] button')].find((n) => n.textContent === ${JSON.stringify(words)}).click()`);
-  await answer("Leave it as it is");
+  ok(await b.text('[role="alertdialog"] button:first-of-type') === "Leave it as it is" && await b.text('[role="alertdialog"] button:last-of-type') === "Use the newest version",
+    "the question's two answers say what each does");
+  await b.click('[role="alertdialog"] button:first-of-type');
   await b.until(`!document.querySelector('[role="alertdialog"]')`, "the question to close", 10000);
   ok(git(w.repo, "rev-parse", "main").trim() === own && git(w.repo, "status", "--porcelain").trim() === "", "left as it is, nothing changed");
   await b.until("!document.querySelector('.behind .base-update').disabled", "the button to be there again", 10000);
   await b.click(".behind .base-update");
   await b.wait('[role="alertdialog"]', 20000);
-  await answer("Use the newest version");
+  await b.click('[role="alertdialog"] button:last-of-type');
   await waitFor(async () => (await get(`/api/tasks/${c}`)).task.base_sha === tip4, "the task to be on the newest version", 30000);
   const moved = await get(`/api/tasks/${c}`);
   ok(git(w.repo, "rev-parse", "main").trim() === tip4 && git(w.repo, "rev-parse", `kept/main-${own.slice(0, 7)}`).trim() === own
