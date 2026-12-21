@@ -7,8 +7,13 @@
 //! copy back against that list. Its rules:
 //!
 //! - **No link is followed, on either side.** Every step is one name inside an open folder; an entry is pinned
-//!   by handle, judged by its inode, and opened through the handle (`sys::pin_at`). Only plain files and folders
-//!   are taken back. A link, a device, a pipe or a socket in the work copy is left out and named in the report.
+//!   by handle, judged by its inode, and opened through the handle (`sys::pin_at`). Plain files and folders are
+//!   taken back, and a new link only where its text alone shows it stays put ([`link_may_come_back`]): a relative
+//!   link that stays inside the work copy, or an absolute one into a place the caller names
+//!   ([`Limits::link_roots`], the read-only system and tool folders every sandbox is shown). Such a link is made
+//!   on the host only where nothing is at its name; it is never read through. Any other link, a device, a pipe or
+//!   a socket in the work copy is left out and named in the report. (A program's environment, a Python `.venv`
+//!   or `node_modules/.bin`, is mostly links of these kinds: without them it came back broken.)
 //! - **No git metadata comes back**: an entry whose name, in small letters and with trailing dots and blanks
 //!   removed, is `.git`, `.gitmodules`, `.gitattributes` or `.lfsconfig`, at any depth, is left out, and so is
 //!   everything under it. The host's own such entries are never changed or removed. (A planted `.git` or
@@ -52,7 +57,7 @@
 //! the file system's clock as the hand-in is therefore not seen, and the agent's version replaces it.)
 //!
 //! What this does not do: it does not take back a change of kind (a file where the host has a folder, or the
-//! reverse), a link, or the executable bit on a file the host already had; each is named in the report. The
+//! reverse), a changed or removed link, a link that points anywhere else, or the executable bit on a file the host already had; each is named in the report. The
 //! name rule is for a host whose file system tells names apart exactly (Linux): the further forms that a
 //! case-folding or Windows file system would read as `.git` are not looked for.
 
@@ -83,6 +88,10 @@ pub struct Limits {
     /// memory until the copy ends, and a tree that costs its maker almost nothing can be made of very long
     /// ones.
     pub max_name_bytes: u64,
+    /// Absolute places a new link made in the work copy may point into and still come back
+    /// ([`link_may_come_back`]): folders every sandbox is shown read-only at the same path, so the link means the
+    /// same thing when the work is handed in again. None by default: only links that stay inside the work copy.
+    pub link_roots: &'static [&'static str],
 }
 
 impl Default for Limits {
@@ -91,6 +100,7 @@ impl Default for Limits {
             max_files: 200_000,
             max_bytes: 4 * 1024 * 1024 * 1024,
             max_name_bytes: 64 * 1024 * 1024,
+            link_roots: &[],
         }
     }
 }
@@ -147,6 +157,42 @@ pub fn path_refusal(path: &str) -> Option<&'static str> {
         return Some("git metadata");
     }
     None
+}
+
+/// May a new link at `rel` (its path in the work copy) with the text `target` come back? Judged by the text alone,
+/// nothing is looked at or followed:
+///
+/// - a relative link: some `..` first, then plain names (no `.`, no `..` after a name, nothing empty), never more
+///   `..` than there are folders above the link, and no name of git metadata. What it reaches by its text is inside
+///   the work copy; a link it passes through is one that came back by the same rule, or the host's own;
+/// - an absolute link: tidy (no `.`, `..` or doubled `/`) and below one of `roots`.
+///
+/// Anything else (a link out of the work copy, into a home folder, into the repository's `.git`) stays out.
+pub fn link_may_come_back(rel: &str, target: &OsStr, roots: &[&str]) -> bool {
+    let Some(text) = target.to_str() else {
+        return false;
+    };
+    if let Some(below) = text.strip_prefix('/') {
+        let tidy = below
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".."));
+        return tidy
+            && roots.iter().any(|root| {
+                text.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/') && rest.len() > 1)
+            });
+    }
+    let above = rel.matches('/').count();
+    let (mut ups, mut names) = (0, 0);
+    for part in text.split('/') {
+        match part {
+            ".." if names == 0 => ups += 1,
+            "" | "." | ".." => return false,
+            name if is_git_metadata(name) => return false,
+            _ => names += 1,
+        }
+    }
+    names > 0 && ups <= above
 }
 
 fn plain_rel(path: &str) -> bool {
@@ -626,6 +672,8 @@ pub struct OutReport {
     pub removed: Vec<String>,
     pub made_dirs: Vec<String>,
     pub removed_dirs: Vec<String>,
+    /// New links made on the host ([`link_may_come_back`]).
+    pub linked: Vec<String>,
     /// Files that are the same on both sides.
     pub unchanged: u64,
     /// Files the host changed or removed since hand-in and the agent did not touch: the host's state stands.
@@ -642,7 +690,8 @@ impl OutReport {
         !(self.written.is_empty()
             && self.removed.is_empty()
             && self.made_dirs.is_empty()
-            && self.removed_dirs.is_empty())
+            && self.removed_dirs.is_empty()
+            && self.linked.is_empty())
     }
 }
 
@@ -701,6 +750,9 @@ struct OutState<'a> {
     not_entered: BTreeSet<String>,
     mkdirs: Vec<String>,
     writes: Vec<Planned>,
+    /// New links to make on the host: their path and their text.
+    links: Vec<(String, OsString)>,
+    link_roots: &'static [&'static str],
     /// Files that are the same on both sides although a stamp differs: the list is brought up to date.
     refresh: Vec<(String, Stamp, Stamp)>,
     report: OutReport,
@@ -746,6 +798,8 @@ fn copy_out_then(
         not_entered: BTreeSet::new(),
         mkdirs: Vec::new(),
         writes: Vec::new(),
+        links: Vec::new(),
+        link_roots: limits.link_roots,
         refresh: Vec::new(),
         report: OutReport::default(),
     };
@@ -903,6 +957,21 @@ fn copy_out_then(
                 st.report.left_out.push((w.rel.clone(), why.to_string()));
             }
             Err(e) => return Err(part_way("write", &w.rel, e, &st.report)),
+        }
+    }
+    for (rel, target) in &st.links {
+        let (dir, name) = split(rel);
+        let d = ensure_dirs(&host_fd, dir).map_err(|e| part_way("reach", rel, e, &st.report))?;
+        match sys::symlink_at(target, &d, name) {
+            Ok(()) => {
+                st.report.linked.push(rel.clone());
+                update(rel, Some(Handed::Link));
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let why = "appeared on the host while the copy ran";
+                st.report.left_out.push((rel.clone(), why.to_string()));
+            }
+            Err(e) => return Err(part_way("make the link", rel, e, &st.report)),
         }
     }
     for rel in rmdirs.iter().rev() {
@@ -1148,9 +1217,25 @@ fn out_step(
                 });
             if as_handed {
                 st.not_entered.insert(rel);
-            } else {
-                leave(st, rel, "a link: links are not taken back");
+                return Ok(None);
             }
+            // A new one, with nothing at its name on the host, that stays where it points (see the function).
+            if handed.is_none() && host_meta.is_none() && !is_git_metadata(&text) {
+                let target = sys::readlink_at(&top.src, name)
+                    .map_err(|e| cannot("read the link", &rel, e))?;
+                if link_may_come_back(&rel, &target, st.link_roots) {
+                    st.not_entered.insert(rel.clone());
+                    st.links.push((rel, target));
+                    return Ok(None);
+                }
+                leave(
+                    st,
+                    rel,
+                    "a link that points outside the work copy: not taken back",
+                );
+                return Ok(None);
+            }
+            leave(st, rel, "a link: links are not taken back");
             return Ok(None);
         }
         Err(e) => return Err(cannot("look at", &rel, e)),
@@ -1316,6 +1401,147 @@ mod tests {
         assert_eq!(path_refusal("src/main.rs"), None);
         assert!(name_form_refusal(OsStr::new("a\nb")).is_some());
         assert!(name_form_refusal(OsStr::new("résumé.txt")).is_none());
+    }
+
+    #[test]
+    fn a_link_comes_back_only_where_its_text_shows_it_stays_put() {
+        let roots = ["/usr", "/opt/tools"];
+        let ok = |rel: &str, target: &str| link_may_come_back(rel, OsStr::new(target), &roots);
+        // A Python environment's links: inside, to the system's Python, to a tool folder's.
+        assert!(ok(".venv/bin/python3", "python"));
+        assert!(ok(".venv/lib64", "lib"));
+        assert!(ok(".venv/bin/python", "/usr/bin/python3"));
+        assert!(ok(
+            ".venv/bin/python",
+            "/opt/tools/1/cpython-3.13/bin/python3.13"
+        ));
+        assert!(ok("node_modules/.bin/tsc", "../typescript/bin/tsc"));
+        assert!(ok("a/b/c", "../../top.txt"));
+        // Out of the work copy, by its text.
+        assert!(!ok("a/b/c", "../../../up.txt"));
+        assert!(!ok("l", "../x"));
+        assert!(!ok("a/l", "x/../../../y"));
+        assert!(!ok("a/l", "./x"));
+        assert!(!ok("a/l", "x//y"));
+        assert!(!ok("a/l", ""));
+        assert!(!ok("a/l", ".."));
+        // Into the repository's metadata.
+        assert!(!ok("l", ".git/config"));
+        assert!(!ok("a/l", "../.GIT/hooks/pre-commit"));
+        // Absolute: only tidy, and only below a root (not the root itself, not a look-alike).
+        assert!(!ok("l", "/etc/passwd"));
+        assert!(!ok("l", "/var/lib/secret.key"));
+        assert!(!ok("l", "/usr"));
+        assert!(!ok("l", "/usr/"));
+        assert!(!ok("l", "/usrx/bin"));
+        assert!(!ok("l", "/usr/../etc/passwd"));
+        assert!(!ok("l", "/usr/./bin"));
+        assert!(!ok("l", "/opt/tools/1/../../../etc"));
+        assert!(!link_may_come_back(
+            "l",
+            OsStr::new("/usr/bin/python3"),
+            &[]
+        ));
+    }
+
+    #[test]
+    fn a_new_link_that_stays_put_comes_back_and_any_other_does_not() {
+        let base = scratch("links");
+        let (host, work) = (base.join("host"), base.join("work"));
+        std::fs::create_dir_all(&host).expect("folders");
+        std::fs::create_dir_all(&work).expect("folders");
+        std::fs::write(host.join("taken.txt"), "the host's\n").expect("a file");
+        let limits = Limits {
+            link_roots: &["/usr", "/opt/tools"],
+            ..Limits::default()
+        };
+        let (list, _) = copy_in(&host, &work, &limits).expect("handed in");
+
+        let link = |target: &str, at: &str| {
+            std::os::unix::fs::symlink(target, work.join(at)).expect("a link")
+        };
+        std::fs::create_dir_all(work.join(".venv/bin")).expect("folders");
+        std::fs::create_dir_all(work.join(".venv/lib")).expect("folders");
+        std::fs::write(work.join(".venv/pyvenv.cfg"), "home = /usr/bin\n").expect("a file");
+        link("/usr/bin/python3", ".venv/bin/python");
+        link("python", ".venv/bin/python3");
+        link("/opt/tools/1/bin/python3.13", ".venv/bin/python3.13");
+        link("lib", ".venv/lib64");
+        link("/etc/passwd", "passwd");
+        link("../outside", "up");
+        link(".git/config", "config");
+        link("taken.txt", "taken.txt.l");
+        std::fs::remove_file(work.join("taken.txt")).expect("remove");
+        link(".venv", "taken.txt");
+        link("/usr/bin/env", ".gitattributes");
+
+        let (out, new_list) =
+            copy_out(&work, &host, Some(&list), &limits, None).expect("taken back");
+        let mut linked = out.linked.clone();
+        linked.sort();
+        assert_eq!(
+            linked,
+            [
+                ".venv/bin/python",
+                ".venv/bin/python3",
+                ".venv/bin/python3.13",
+                ".venv/lib64",
+                "taken.txt.l"
+            ]
+        );
+        for p in &linked {
+            assert_eq!(
+                std::fs::read_link(host.join(p)).expect("a link on the host"),
+                std::fs::read_link(work.join(p)).expect("the agent's"),
+                "{p}"
+            );
+        }
+        let mut left: Vec<&str> = out.left_out.iter().map(|(p, _)| p.as_str()).collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [".gitattributes", "config", "passwd", "taken.txt", "up"]
+        );
+        assert!(out
+            .left_out
+            .iter()
+            .any(|(p, why)| p == "passwd" && why.contains("outside the work copy")));
+        assert_eq!(
+            std::fs::read_to_string(host.join("taken.txt")).expect("reads"),
+            "the host's\n",
+            "a link where the host has a file changes nothing"
+        );
+        assert!(std::fs::symlink_metadata(host.join("passwd")).is_err());
+        assert!(out.changed());
+        let new_list = new_list.expect("a list");
+        assert_eq!(
+            new_list.entries.get(".venv/bin/python"),
+            Some(&Handed::Link)
+        );
+
+        // Handed in again, the environment is whole; taken back once more, nothing is new.
+        let again = base.join("again");
+        std::fs::create_dir_all(&again).expect("folders");
+        let (list2, _) = copy_in(&host, &again, &limits).expect("handed in");
+        assert_eq!(
+            std::fs::read_link(again.join(".venv/bin/python3")).expect("a link"),
+            PathBuf::from("python")
+        );
+        let (out2, _) = copy_out(&again, &host, Some(&list2), &limits, None).expect("taken back");
+        assert!(!out2.changed() && out2.left_out.is_empty(), "{out2:?}");
+
+        // Without roots, only the links that stay inside the work copy come back.
+        let (host3, work3) = (base.join("host3"), base.join("work3"));
+        std::fs::create_dir_all(&host3).expect("folders");
+        std::fs::create_dir_all(&work3).expect("folders");
+        let (list3, _) = copy_in(&host3, &work3, &Limits::default()).expect("handed in");
+        std::fs::create_dir_all(work3.join("bin")).expect("folders");
+        std::os::unix::fs::symlink("/usr/bin/python3", work3.join("bin/python")).expect("a link");
+        std::os::unix::fs::symlink("python", work3.join("bin/python3")).expect("a link");
+        let (out3, _) =
+            copy_out(&work3, &host3, Some(&list3), &Limits::default(), None).expect("taken back");
+        assert_eq!(out3.linked, ["bin/python3"]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

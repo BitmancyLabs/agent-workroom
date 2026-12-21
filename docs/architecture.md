@@ -107,7 +107,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    that stops on a refusal again fails the turn with words that name the refusal, and a message of yours that waits
    goes to it instead of Workroom's.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
-   output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
+   output such as `__pycache__` that the project does not track. A new link comes back only where its text shows it
+   stays put (`fence`, `copy.rs`): inside the work copy, or into `/usr` or a tool folder, which every sandbox shows at
+   the same place. So a Python `.venv` or a `node_modules/.bin` the agent made is whole when a later sandbox is handed
+   the worktree; a link that leads anywhere else stays out and is named. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
    own with no network and no sign-in, and shows you the result (or only when you ask, if the project says so). The
    check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
