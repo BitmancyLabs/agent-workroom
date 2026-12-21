@@ -22,10 +22,12 @@ import { AccountsStep } from "./SetupAccounts";
 import { ListControl, withPort } from "../components/app/list-control";
 
 const STEPS: [string, string][] = [["welcome", "Welcome"], ["checks", "Check this machine"], ["accounts", "Your accounts"], ["rules", "Your rules"], ["network", "Network allow-list"], ["consent", "Before you start"], ["project", "First project"], ["task", "First task"]];
+// First tasks that suit any folder (writing, papers, a household's files as much as code), so setup assumes no kind of
+// project: each reads first, and the one that changes something adds one new file the person reads.
 const IDEAS: [string, string, string][] = [
-  ["Explain this project", "Read-only: a good first run, with no edits to approve.", "Explain how this project is laid out and how its main parts fit together, with file paths. Do not change any file."],
-  ["Find one thing that fails", "Runs the project's own checks, then proposes a fix and asks first.", "Find the command this project uses to check itself, run it, and if something fails, propose the smallest fix."],
-  ["Improve the README", "A small change, and an easy first review.", "Read the README and add one short section a new reader is missing. Keep the change small."],
+  ["Explain what is here", "Only reads: a good first run, with no changes to approve.", "Explain what is in this project's folder and how its parts fit together, naming the files you mean. Do not change anything."],
+  ["Find what needs attention", "Only reads, then lists what looks wrong, missing or out of date.", "Look through this project for mistakes, gaps or things that are out of date, and list the few that matter most, each with where it is. Do not change anything."],
+  ["Write a short summary", "Adds one small file: an easy first look at a change.", "Write a one-page summary of this project for someone new to it, in plain words, as a new file named SUMMARY.md. Change nothing else."],
 ];
 
 export const setupDone = () => { try { return localStorage.getItem("workroom.setup") === "done"; } catch { return false; } };

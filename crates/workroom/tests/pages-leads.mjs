@@ -20,14 +20,16 @@ try {
   ok(/never on a timer/.test(await b.text("#ps-coordinator")) && /cannot answer a permission request/.test(await b.text("#ps-coordinator")),
     "the section says when it runs and what it cannot do", await b.text("#ps-coordinator"));
   await b.click("#ps-lead-on");
-  await w.pick("#ps-lead-may", "Proposes them to you");
+  // Nobody chose yet: it only proposes. Starting tasks itself is the person's choice to make.
+  ok(/Proposes them to you/.test(await b.text("#ps-lead-may")), "a coordinator only proposes tasks until the person lets it start them",
+    await b.text("#ps-lead-may"));
   await b.type("#ps-lead-wakes", "5");
   await w.shot("coordinator-settings.png");
   await b.click("#ps-lead-save");
   await b.until("/the coordinator is on/.test(document.querySelector('#toast')?.textContent ?? '')", "the coordinator to be saved", 15000);
   const p = await project();
   ok(p.lead_on === 1 && p.lead_may === "propose" && p.lead_wakes === 5 && p.lead_task > 0,
-    "the settings turn the coordinator on, proposing only, with 5 news a day", JSON.stringify(p));
+    "the settings turn the coordinator on, proposing only (as nobody chose otherwise), with 5 news a day", JSON.stringify(p));
   const lead = p.lead_task;
   await waitFor(async () => (await view(lead)).task.state === "idle", "its first turn");
 
