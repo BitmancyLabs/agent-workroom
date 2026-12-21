@@ -88,6 +88,8 @@ try {
   await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Ctrl Alt B to hide the panel");
   ok((await box("#pane-session")).shown && !(await b.evaluate("!!document.querySelector('.task-main #tabs')")),
     "hidden, the panel takes its tabs with it: the conversation stays, and no other tabs appear above it");
+  conv = await box(".task-main"); let frameNow = await box("#task");
+  ok(conv.width === frameNow.width, "hidden while on Changes, the panel leaves the whole width to the conversation, no empty column", JSON.stringify({ conv, frameNow }));
   await press("KeyB", "b", { ctrl: true, alt: true });
   await b.wait("#details #pane-changes:not([hidden])", 10000);
   ok((await box("#pane-session")).shown, "shown again, the panel has Changes and the conversation is back beside it");
@@ -119,6 +121,12 @@ try {
   await b.wait("#details #pane-changes:not([hidden])", 10000);
   details = await box(".details");
   ok(details.width > 320 && details.right === narrowFrame.right, "Changes widens the panel over a narrow page too", JSON.stringify({ details, narrowFrame }));
+  await b.click("#details-close");
+  await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Close to close the panel on Changes");
+  conv = await box(".task-main");
+  ok(conv.width === narrowFrame.width, "closed on Changes over a narrow page, the conversation keeps the whole width", JSON.stringify({ conv, narrowFrame }));
+  await b.click("#t-panel");
+  await b.wait("#details #pane-changes:not([hidden])", 10000);
   await b.click("[data-tab=session]");
   await press("Escape", "Escape");
   await b.until("getComputedStyle(document.querySelector('.details')).display === 'none'", "Escape to close the details");
