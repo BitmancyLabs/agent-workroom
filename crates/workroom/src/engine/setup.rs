@@ -383,6 +383,9 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
         word("check_prepare"),
         word("after_finish"),
     );
+    // A plain folder whose history Workroom keeps (`kept.rs`): its person may never have heard of a commit, a branch
+    // or a pull request, so its agent is told of none, and is not sent looking for a project's tests.
+    let kept = super::kept::is_kept(project);
     let base = word("base_branch");
     let base = if base.is_empty() {
         "the project's base branch".to_string()
@@ -419,11 +422,12 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
             ""
         };
         let asked = super::check::check_when(project) == "asked";
-        let when = if asked {
-            "When the person asks for it"
-        } else {
-            "After a turn that commits work"
+        let when = match (asked, kept) {
+            (true, _) => "When the person asks for it",
+            (false, false) => "After a turn that commits work",
+            (false, true) => "After a turn that changes files",
         };
+        let on = if kept { "the work" } else { "the commit" };
         let rounds = super::check_fix::fix_rounds(project);
         let back = if rounds > 0 && !asked {
             format!(
@@ -440,11 +444,11 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
             ""
         };
         lines.push(format!(
-            "- {when}, Workroom runs the project's check on the commit, in a sandbox of its \
+            "- {when}, Workroom runs the project's check on {on}, in a sandbox of its \
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
              project's work is verified: never ask the person to run tests, builds or checks for you.{run}{own}"
         ));
-    } else {
+    } else if !kept {
         lines.push(
             "- This project has no check in Workroom, so nothing tests the work after your turn, and the person has \
              been told so. Find how the project checks its own work (its README, its scripts, its build or CI files), \
@@ -453,6 +457,27 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
              with the work."
                 .to_string(),
         );
+    }
+    if kept {
+        let then = if after.is_empty() {
+            String::new()
+        } else {
+            format!(", and then runs `{after}` in the folder, outside any sandbox, as the person")
+        };
+        let unrun = if check.is_empty() {
+            ""
+        } else {
+            " A check your sandbox cannot run: say which ones you did not run, and why, in the first lines of your \
+             reply, before what you found; do not ask the person to run them."
+        };
+        lines.push(format!(
+            "- Keeping the work is the person's step: Keep the work puts your changes into their folder, beside any \
+             changes of their own{then}.{unrun}"
+        ));
+        return Some(format!(
+            "\n\nHow this project's work gets done around your turns:\n{}",
+            lines.join("\n")
+        ));
     }
     lines.push(match after.is_empty() {
         false => format!(
@@ -617,6 +642,41 @@ mod tests {
         }
         assert!(!all.contains("Playwright") && !all.contains("sandboxes of its own"));
         assert!(!all.contains("then end your turn") && !all.contains("has no check in Workroom"));
+        // A plain folder whose history Workroom keeps: no branch, commit, push or pull request, and no hunt for tests.
+        let plain = work_note(
+            &json!({"base_branch": "main", "history": "/data/history/p1"}),
+            true,
+        )
+        .unwrap();
+        assert!(
+            plain.contains("Keep the work puts your changes into their folder"),
+            "{plain}"
+        );
+        for word in [
+            "branch",
+            "commit",
+            "push",
+            "pull request",
+            "Open draft PR",
+            "has no check",
+            "CI files",
+            "main",
+        ] {
+            assert!(!plain.contains(word), "{word:?} in {plain}");
+        }
+        let plain_all = work_note(
+            &json!({"history": "/h", "check_command": "make test", "after_finish": "sync-it"}),
+            true,
+        )
+        .unwrap();
+        assert!(
+            plain_all.contains(
+                "After a turn that changes files, Workroom runs the project's check on the work"
+            ) && plain_all.contains("then runs `sync-it` in the folder")
+                && plain_all.contains("say which ones you did not run")
+                && !plain_all.contains("commit"),
+            "{plain_all}"
+        );
         // An agent without Workroom's tools is not told to use one.
         let bare = work_note(&json!({"check_command": "make test"}), false).unwrap();
         assert!(bare.contains("`make test`") && !bare.contains("run_check"));

@@ -1,7 +1,9 @@
 //! A project's coordinator: an agent the person turns on in the project's settings, with a conversation of its own
 //! (a quick chat whose `lead_of` is the project), that starts the project's tasks and steers them, as a Claude
 //! project's coordinator starts and steers its threads. It is optional, and Workroom ships none: the person turns it
-//! on, picks the named agent it runs as, and says whether it may start tasks itself or only propose them.
+//! on, picks the named agent it runs as, and says whether it may start tasks itself or only propose them. It only
+//! proposes until the person says it may start them ([`may_make`]): starting work, and spending what it costs, is the
+//! person's choice, not Workroom's.
 //!
 //! **What it is given.** Beside the tools every agent on Workroom's server has, three of its own (`lead_tools`):
 //! `project_status` (each open task of the project and those that ended lately, in a line or two: never their
@@ -27,6 +29,12 @@
 //! coordinator's agent, with its turn as the principal.
 
 use super::*;
+
+/// Does the project's coordinator start tasks itself (`make`)? Only when the person chose it: any other value of
+/// `lead_may`, and none, is `propose`, so a coordinator never starts work that nobody said it may.
+pub(super) fn may_make(project: &Value) -> bool {
+    project["lead_may"] == "make"
+}
 
 /// How often in a day news of the project may start the coordinator, by default and at most.
 pub const LEAD_WAKES: i64 = 24;
@@ -185,7 +193,7 @@ impl Engine {
         let project = self.lead_project(task_id)?;
         Some(lead_words(
             project["name"].as_str().unwrap_or(""),
-            project["lead_may"] != "propose",
+            may_make(&project),
             project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES),
             project["instructions"].as_str().unwrap_or(""),
         ))
@@ -219,10 +227,8 @@ impl Engine {
             super::agents_page::named_agent(&org, &agent)?;
         }
         let may = match &body["may"] {
-            Value::Null => match project["lead_may"].as_str() {
-                Some("propose") => "propose",
-                _ => "make",
-            },
+            Value::Null if may_make(&project) => "make",
+            Value::Null => "propose",
             Value::String(s) if s == "make" || s == "propose" => s.as_str(),
             _ => {
                 return Err(no(
@@ -390,7 +396,7 @@ impl Engine {
         let project_id = project["id"].as_i64().unwrap_or(0);
         let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
         let (title, prompt, agent) = (text("title"), text("prompt"), text("agent"));
-        if project["lead_may"] == "propose" {
+        if !may_make(project) {
             return self.propose_task(
                 lead,
                 turn_id,
@@ -536,10 +542,10 @@ impl Engine {
         let wakes = project["lead_wakes"].as_i64().unwrap_or(LEAD_WAKES);
         let mut out = format!(
             "The project {name:?}. You {}. News started you {} of {wakes} times in the last day.\n",
-            if project["lead_may"] == "propose" {
-                "propose tasks; the person starts them"
-            } else {
+            if may_make(project) {
                 "may start tasks"
+            } else {
+                "propose tasks; the person starts them"
             },
             self.lead_wakes_used(lead),
         );

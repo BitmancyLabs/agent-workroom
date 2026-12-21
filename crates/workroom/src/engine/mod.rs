@@ -148,6 +148,32 @@ the working folder. A person answers your permission requests and questions in W
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
 rule for edits applies to it, while shell commands follow their rule for commands.";
+/// What both notes say of git and of Finish, for a project that is a git repository of the person's own.
+const GIT_PLACE: &str = "Your working folder is a copy of the task's git worktree. Git there reads the project's history \
+read-only through GIT_DIR (git status, diff and log work), so run a command or test that makes a git repository of its \
+own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files \
+back, commits them on the task's branch and shows the person the diff. Finishing is the person's step: Finish merges the \
+task's branch into the project's base branch and then runs the project's own command for after Finish, if it has one; \
+Finish runs no check of its own.";
+/// What an agent of a plain folder is told in its place: Workroom keeps the folder's history out of the person's
+/// sight (`kept.rs`), so the person may never have heard of a commit or a branch, and an agent told of them used
+/// those words with the person.
+const KEPT_PLACE: &str = "Your working folder is a copy of the person's folder, made for this task. Workroom keeps \
+that folder's history for them, out of sight: git there reads it read-only (git status, diff and log work), so run a \
+command that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit or set up version \
+control in the folder. When your turn ends Workroom brings your files back and shows the person what changed. They may \
+never have used git: tell them about files and what changed in them, not commits, branches or diffs. Keeping the work \
+is the person's step: Keep the work puts your changes into their folder, beside any changes of their own.";
+
+/// The note for an agent of a project: as written for a git repository, or with [`KEPT_PLACE`] in place of
+/// [`GIT_PLACE`] for a plain folder whose history Workroom keeps.
+pub(in crate::engine) fn for_folder(note: &str, kept: bool) -> String {
+    if kept {
+        note.replacen(GIT_PLACE, KEPT_PLACE, 1)
+    } else {
+        note.to_string()
+    }
+}
 /// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
 const NETWORK_MARK: &str = "{network}";
 

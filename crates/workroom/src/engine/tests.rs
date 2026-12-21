@@ -316,6 +316,33 @@ fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
 }
 
 #[test]
+fn a_plain_folders_agent_is_told_of_no_branch_merge_or_diff() {
+    // A plain folder's person may never have used git; an agent told of worktrees, branches and merges told them so.
+    for note in [AUTHOR_NOTE, AUTHOR_NOTE_ACP] {
+        assert!(
+            note.contains(GIT_PLACE),
+            "the git sentences are where they are swapped: {note}"
+        );
+        assert_eq!(for_folder(note, false), note);
+        let plain = for_folder(note, true);
+        assert!(plain.contains(KEPT_PLACE), "{plain}");
+        for word in [
+            "git worktree",
+            "task's branch",
+            "base branch",
+            "Finish merges",
+            "shows the person the diff",
+            "push",
+        ] {
+            assert!(!plain.contains(word), "{word:?} in {plain}");
+        }
+        // The rest is as it was: how to ask the person, the network, the file tools.
+        let (before, after) = note.split_once(GIT_PLACE).unwrap();
+        assert!(plain.starts_with(before) && plain.ends_with(after));
+    }
+}
+
+#[test]
 fn the_agent_is_told_the_network_its_sandbox_reaches() {
     // A note that said "closed except for your own model" while the list held GitHub made an agent tell the person
     // it could not reach GitHub, without trying.

@@ -300,7 +300,10 @@ impl Engine {
         let tools = end.acp.workroom_tools;
         let note = format!(
             "{}{}{}{}",
-            with_network(AUTHOR_NOTE_ACP, reaches),
+            with_network(
+                &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
+                reaches
+            ),
             if ctx.read_only { READER_NOTE } else { "" },
             self.chat_note(ctx.task_id),
             self.guidance_note(ctx)
