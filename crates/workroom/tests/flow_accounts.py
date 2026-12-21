@@ -239,6 +239,8 @@ def accounts(base, others):
               and off.get("action") in ("settings.set", "settings.unset") and isinstance(off.get("at"), int) and off.get("setting") == "agent.kinds"
               and off.get("setting_label") == "More agents to choose for a task",
               "a task whose agent was turned off says who turned it off, when, and where it is turned on again", json.dumps(off))
+        check(h.task(tb["id"])["task"]["runs_as_name"] == "Second plan",
+              "and it is still named as what it runs as, not as the default login", h.task(tb["id"])["task"]["runs_as_name"])
         check(changes and all(e["action"].startswith("settings.") for e in changes) and changes[-1]["detail"].get("key") == "agent.kinds"
               and changes[-1]["ts"] == off.get("at"),
               "the record lists the settings' changes alone when asked, the one that turned it off last", json.dumps(changes)[:600])
