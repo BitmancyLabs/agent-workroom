@@ -153,6 +153,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const [info, setInfo] = useState(false);
   const narrow = useNarrow(frame);
   const detailsShown = narrow ? info : docked;
+  // Where the panel sits beside the conversation, it holds the task's other views as tabs, as Claude Code's panes do:
+  // the conversation stays in view while the changes, the record or the messages are read beside it. Where it does not
+  // (hidden, a narrow page, a phone), the tabs sit above the conversation as before and take its place.
+  const split = !narrow && docked;
   const toggleDetails = useCallback(() => {
     logAction("task.details", { open: !detailsShown, over: narrow });
     if (narrow) setInfo((x) => !x); else setDocked((x) => !x);
@@ -172,7 +176,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const heldN = box?.held ?? 0;
 
   // The frame around the task (#task) says which tab shows and whether the details are open over it (a phone).
-  useEffect(() => { frame.classList.toggle("reviewing", tab === "changes"); }, [frame, tab]);
+  useEffect(() => { frame.classList.toggle("reviewing", tab === "changes" && !split); }, [frame, tab, split]);
+  useEffect(() => { frame.classList.toggle("side-wide", split && tab !== "session"); }, [frame, tab, split]);
   useEffect(() => { frame.classList.toggle("info-open", info && narrow); }, [frame, info, narrow]);
   useEffect(() => { frame.classList.toggle("details-shut", !docked); }, [frame, docked]);
   // Opened over a narrow page, the details close when the page grows wide enough for them to sit beside it.
@@ -180,7 +185,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (e.target === frame) setInfo(false); };
     frame.addEventListener("click", close);
-    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "info-open", "details-shut"); };
+    return () => { frame.removeEventListener("click", close); frame.classList.remove("reviewing", "side-wide", "info-open", "details-shut"); };
   }, [frame]);
   // Ctrl Alt B (Cmd Option B) shows or hides them; Escape closes them where they are open over the conversation, unless
   // a menu or a dialog is open and takes its own Escape.
@@ -367,6 +372,20 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   };
   latest.current = impl;
 
+  const tabBar = (
+        <div className="tabs" id="tabs">
+          <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">{split ? "Overview" : "Conversation"}</span><span className="l-phone">Chat</span></button>
+          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">{chat ? "Files" : split ? "Changes" : <>Review &amp; finish</>}</span><span className="l-phone">{chat ? "Files" : "Review"}</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
+          <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
+          {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
+        </div>
+  );
+  const panes = (<>
+        {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
+          show={show} words={words} actions={actions} looked={looked} cut={!!cut} /> : <section id="pane-changes" className="review-screen" hidden />}
+        {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
+        {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
+  </>);
   return (
     <>
       {confirmDialog}
@@ -377,8 +396,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <h2 className="text-balance max-sm:text-nowrap" id="t-title">{task.title}</h2>
           <TaskStatePill id="t-state" task={{ ...ended, pending: permissions.length }} base={project.base_branch} />
           {heldN ? <button id="t-held" className="pill warn" type="button" title="A message between agents waits for you: release or drop it" onClick={() => setTab("messages")}>{heldN === 1 ? "message held" : `${heldN} messages held`}</button> : null}
-          {/* Review & finish has no details beside it: no button for them there. */}
-          <Button id="t-panel" hidden={tab === "changes"} variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground max-[640px]:hidden" aria-controls="details" aria-expanded={detailsShown}
+          <Button id="t-panel" variant="ghost" size="icon" className="ml-auto flex-none text-muted-foreground max-[640px]:hidden" aria-controls="details" aria-expanded={detailsShown}
             aria-label={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`} title={`${detailsShown ? "Hide" : "Show"} the details (${DETAILS_KEYS_WORDS})`}
             onClick={(e) => { e.stopPropagation(); toggleDetails(); }}>
             {detailsShown ? <PanelRightClose /> : <PanelRightOpen />}
@@ -393,21 +411,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-actions" className="phone-actions" aria-label="What you can do with this task">
           {phoneButtons.map((k) => <button key={k} type="button" className={phoneCls[k] || undefined} data-for={`act-${k}`} onClick={() => void actions[k]()}>{phoneWords[k]}</button>)}
         </div>
-        <div className="tabs" id="tabs">
-          <button data-tab="session" className={tab === "session" ? "on" : undefined} type="button" onClick={() => setTab("session")}><span className="l-wide">Conversation</span><span className="l-phone">Chat</span></button>
-          <button data-tab="changes" className={tab === "changes" ? "on" : undefined} type="button" onClick={() => setTab("changes")}><span className="l-wide">{chat ? "Files" : <>Review &amp; finish</>}</span><span className="l-phone">{chat ? "Files" : "Review"}</span> <span id="tab-changes-n" className="dim">{diff.data?.files?.length ? String(diff.data.files.length) : ""}</span></button>
-          <button data-tab="record" className={tab === "record" ? "on" : undefined} type="button" onClick={() => setTab("record")}>Record</button>
-          {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
-        </div>
-        <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
+        {split ? null : tabBar}
+        <SessionPane hidden={!split && tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} now={now} />
-        {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
-          show={show} words={words} actions={actions} looked={looked} cut={!!cut} /> : <section id="pane-changes" className="review-screen" hidden />}
-        {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
-        {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
+        {split ? null : panes}
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}
+        tabs={split ? tabBar : undefined} pane={split && tab !== "session" ? panes : undefined}
         onReview={() => { setInfo(false); setTab("changes"); }}
         primary={<>
           {button("start", "primary", "Start the agent")}
