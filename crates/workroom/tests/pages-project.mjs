@@ -261,7 +261,7 @@ try {
   // each value comes from.
   await b.click("#pp-tab-settings");
   await b.wait("#pp-settings-parts [data-part=rules]", 10000);
-  await b.wait("#pp-levels-list [data-level-key='rules.commands']", 10000);
+  await b.wait("#pp-levels [data-level-key='new_work']", 10000);
   const parts = await b.evaluate("[...document.querySelectorAll('#pp-settings-parts [data-part]')].map((e) => e.dataset.part)");
   ok(["levels", "instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
     "the project's Settings tab lists every part of its settings, and where each value comes from", JSON.stringify(parts));

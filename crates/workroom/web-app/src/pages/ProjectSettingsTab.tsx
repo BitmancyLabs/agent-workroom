@@ -11,7 +11,7 @@ import { WhereFrom } from "../views/Levels";
 
 // The parts of a project's settings, in the order its window shows them.
 const PARTS: [string, string, string][] = [
-  ["levels", "Where each value comes from", "Every setting at each level, and the one in use"],
+  ["levels", "Where these settings come from", "What is changed from Workroom's defaults, and by whom"],
   ["instructions", "Instructions", "Told to every agent of this project each turn, after its organization's notes: they add to them"],
   ["new-tasks", "New tasks", "Which agent and model new tasks start with"],
   ["coordinator", "Coordinator", "An agent that turns what you say into tasks"],

@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-levels-short",
+    "date": "2026-12-21",
+    "title": "A shorter view of where settings come from",
+    "body": "A project's settings now say which agent new work runs as and why, then list only what is changed from Workroom's defaults, each with where it comes from. Show levels opens the full chain for one setting.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-getting-started",
     "date": "2026-12-21",
     "title": "Get started in about 5 minutes",

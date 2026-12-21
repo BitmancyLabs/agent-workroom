@@ -24,7 +24,7 @@ Workroom's default  >  This computer  >  Organization  >  Project  >  Task
 - **This computer says "Allow", a project says "Ask".** That project's agents ask; every other project's agents go
   ahead. To give the project the computer's value back, press "Use every project's" (Reset) under its setting.
 - **A project says "Allow", its organization's limit is "Ask".** Its agents ask. In the project's settings "Allow"
-  is locked, with the organization named, and its old value is crossed out in "Where each value comes from" until the
+  is locked, with the organization named, and its old value is crossed out in that setting's levels (Where these settings come from, Show levels) until the
   limit goes.
 - **A project lists its own places agents may reach.** That list takes the place of this computer's list; it does not
   add to it. Put the computer's places in the project's list too if the project still needs them. This holds for
@@ -54,9 +54,11 @@ organizations is not offered to the others' projects and their tasks cannot star
 
 ## Seeing it
 
-Open a project's settings. "Where each value comes from" lists each setting with its levels from left to right, the
-value in use marked, and a crossed-out value where the organization held one back. Its first line says which agent
-new work on the project runs as, and why: the default login, this computer's choice, or the project's own.
+Open a project's settings. "Where these settings come from" says first which agent new work runs as, and why. Then
+it lists only the settings something has changed from Workroom's defaults: each with its value and a badge saying
+where it comes from (set on this computer, set for this project, held back by the organization). "Show levels" on one
+setting shows its value at each level, left to right, the one in use marked and a value the organization held back
+crossed out. Everything still on Workroom's default is counted and folded, and "How levels work" folds the picture.
 
 Settings (this computer) starts with the same order as a picture, this computer marked, and gives each setting a
 chip saying whether its value is Workroom's default, set on this computer, or decided by an environment variable;

@@ -387,7 +387,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       <ConsentNote id="settings-consent" needed={!!v.consent_needed} before={closeSettings} />
       <div id="settings-levels-note" className="dim small">
         <p>{"These are this computer's settings, for every project. A project's own settings, and each value's level, are in that project's settings."}</p>
-        <LevelsPicture here="computer" id="settings-levels-picture" />
+        <details><summary className="cursor-pointer">How levels work</summary><div className="mt-2"><LevelsPicture here="computer" id="settings-levels-picture" /></div></details>
       </div>
       <Unusable problem={v.problem} />
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
