@@ -229,6 +229,26 @@ def accounts(base, others):
               "an account made another program is asked again what it offers, and a removed one's offer is forgotten",
               str(first)[:200] + str(then)[:200] + str(gone)[:200])
 
+        # Turned off, a task made for it says so on its page: who turned it off, when, and the setting that turns it
+        # back on. The settings' changes are listed from the record, newest last.
+        check(h.task(tb["id"])["agent_off"] is None, "a task whose agent is offered has nothing to say about it")
+        h.ok("POST", "/api/accounts/b/offer", {"offer": False})
+        off = h.task(tb["id"])["agent_off"] or {}
+        changes = h.ok("GET", "/api/record?actions=settings.&limit=3")["entries"]
+        check(off.get("kind") == "b" and off.get("name") == "Second plan" and off.get("actor") == "person" and off.get("via") == "page"
+              and off.get("action") in ("settings.set", "settings.unset") and isinstance(off.get("at"), int) and off.get("setting") == "agent.kinds"
+              and off.get("setting_label") == "More agents to choose for a task",
+              "a task whose agent was turned off says who turned it off, when, and where it is turned on again", json.dumps(off))
+        check(changes and all(e["action"].startswith("settings.") for e in changes) and changes[-1]["detail"].get("key") == "agent.kinds"
+              and changes[-1]["ts"] == off.get("at"),
+              "the record lists the settings' changes alone when asked, the one that turned it off last", json.dumps(changes)[:600])
+        status, said = h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "argv"})
+        check(status == 409 and "is turned off, so it cannot take a turn" in said.get("error", "") and "More agents to choose for a task" in said.get("error", ""),
+              "sending it work is refused in the same words, with where to turn it back on", str(said))
+        h.ok("POST", "/api/accounts/b/offer", {"offer": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        check(h.task(tb["id"])["agent_off"] is None, "turned on again, the task says nothing of it")
+
         # Quick switches at once each count: every one reads agent.kinds where it writes it, under the one lock.
         quick = [f"q{n}" for n in range(6)]
         for q in quick:
@@ -269,9 +289,12 @@ def accounts(base, others):
         outcomes = [h.call("POST", f"/api/tasks/{later}/start"), h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "signinwait 1 sign-in"})]
         time.sleep(1.0)  # a turn must NOT start: give one the time it would take to show
         after = h.task(tb["id"])
-        check(all(status == 409 and "no longer offer" in said.get("error", "") for status, said in outcomes)
+        check(all(status == 409 and "is turned off" in said.get("error", "") and "account was removed" in said.get("error", "") for status, said in outcomes)
               and len(after["turns"]) == len(vb["turns"]) and h.task(later)["turns"] == [],
               "a task whose account was removed does not run: it is not started with another login", str(outcomes)[:500])
+        gone_off = after.get("agent_off") or {}
+        check(gone_off.get("action") == "settings.account.remove" and gone_off.get("actor") == "person" and isinstance(gone_off.get("at"), int),
+              "and its page says the account was removed, by whom and when", json.dumps(gone_off))
         status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "Gone", "prompt": "argv", "kind": "b"})
         check(status == 400, "and no new task can choose it", str(said))
         # Removed and added again under the same id as another program, it would resume the old one's conversations:
