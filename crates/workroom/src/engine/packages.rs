@@ -476,8 +476,8 @@ impl Engine {
     /// What a project's lists name and what was downloaded of them, the Python they would be downloaded for, and
     /// when that Python is older than the project asks for, the gap with the newer one this computer has.
     pub fn project_packages(&self, project_id: i64) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let project = self.project(project_id)?;
+        let dir = PathBuf::from(&project.path);
         let dest = self.packages_dir(project_id);
         let read = |name: &str| -> Value {
             std::fs::read_to_string(dest.with_file_name(name))
@@ -528,11 +528,11 @@ impl Engine {
 
     /// Download the packages a project's lists pin, for the Python its sandbox runs, into Workroom's folder for them.
     pub fn download_packages(&self, project_id: i64) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "a quick chat has no packages"));
         }
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let dir = PathBuf::from(&project.path);
         let found = crate::first_project::python_lists(&dir);
         if found.is_empty() {
             return Err(no(
@@ -659,10 +659,10 @@ impl Engine {
         let Ok(task) = self.task(ctx.task_id) else {
             return;
         };
-        let Ok(project) = self.row("projects", task.project_id) else {
+        let Ok(project) = self.project(task.project_id) else {
             return;
         };
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let dir = PathBuf::from(&project.path);
         let found = crate::first_project::python_lists(&dir);
         if found.is_empty() || self.packages_bind(task.project_id).is_some() {
             return;

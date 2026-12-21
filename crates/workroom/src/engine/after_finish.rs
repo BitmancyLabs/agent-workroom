@@ -51,8 +51,8 @@ const PASSED: [&str; 8] = [
 impl Engine {
     /// Set or clear a project's after-finish command. An empty command means none.
     pub fn set_after_finish(&self, project_id: i64, body: &Value) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "a quick chat is never finished"));
         }
         let command = body["command"]
@@ -73,8 +73,8 @@ impl Engine {
                 ),
             ));
         }
-        if project["after_finish"].as_str() == Some(command.as_str()) {
-            return Ok(project);
+        if project.after_finish == command {
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(
@@ -111,8 +111,8 @@ impl Engine {
     /// (from the record): for a run that failed, once the person fixed what made it fail. The project's command as it
     /// is now is the one run. Refused while a run of the task has not ended yet.
     pub fn after_finish_again(&self, task_id: i64) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
-        let project_id = task["project_id"].as_i64().unwrap_or(0);
+        let task = self.task(task_id)?;
+        let project_id = task.project_id;
         let project = self.row("projects", project_id)?;
         if project["after_finish"]
             .as_str()

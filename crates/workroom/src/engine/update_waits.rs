@@ -52,8 +52,8 @@ impl Engine {
         if task["worktree"].as_str().unwrap_or("").is_empty() {
             return Err(no(409, "this task has no work copy yet to update"));
         }
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let project = self.project(task["project_id"].as_i64().unwrap_or(0))?;
+        let base = project.base_branch.as_str();
         if self.update_after_turn(task_id, by)? {
             self.emit(task_id, 0, "note", json!({
                 "text": format!("Update from {base} waits for this turn to end: the agent finishes on the files it has, then {base} is merged in before anything else goes to it."),
@@ -66,17 +66,12 @@ impl Engine {
     /// Is `bring_in_newest` offered to the agent of this task: one of a project, with a work copy to bring it into? What
     /// the tool is told by: the project's base, and whether it is a plain folder.
     pub(super) fn newest_for(&self, task_id: i64) -> Option<(String, bool)> {
-        let task = self.row("tasks", task_id).ok()?;
-        if self.is_chat(task_id) || task["worktree"].as_str().unwrap_or("").is_empty() {
+        let task = self.task(task_id).ok()?;
+        if self.is_chat(task_id) || task.worktree.is_empty() {
             return None;
         }
-        let project = self
-            .row("projects", task["project_id"].as_i64().unwrap_or(0))
-            .ok()?;
-        Some((
-            project["base_branch"].as_str().unwrap_or("").to_string(),
-            kept::is_kept(&project),
-        ))
+        let project = self.project(task.project_id).ok()?;
+        Some((project.base_branch.clone(), project.is_kept()))
     }
 
     /// `bring_in_newest`, called by the task's agent: kept for the end of its turn, as the person's own Update is.

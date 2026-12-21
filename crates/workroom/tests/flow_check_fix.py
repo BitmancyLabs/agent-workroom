@@ -122,8 +122,10 @@ def check_fix(base, others):
     # Never: nothing goes back by itself; the person's button sends it, as their own message.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 0})
     t3 = h.new_task(project, "writenow n.txt start", title="Asked", mode="accept-edits", start=True)
-    v3 = h.wait(t3, lambda v: idle(v) and len(checks(v)) >= 1, secs=60)
-    held = [e["data"] for e in v3["events"] if e["kind"] == "note" and e["data"].get("check_held")]
+    held_of = lambda v: [e["data"] for e in v["events"] if e["kind"] == "note" and e["data"].get("check_held")]
+    # The check's row says it ended a moment before the note that it was not sent is written.
+    v3 = h.wait(t3, lambda v: idle(v) and checks(v) and held_of(v), secs=60)
+    held = held_of(v3)
     check(not sent(v3) and len(v3["turns"]) == 1 and [(x["check_held"], x["send"]) for x in held] == [("never", True)]
           and held[0]["text"].startswith("Not sent to the agent:"),
           "with 0 rounds a failed check goes back to no one by itself, and the task says it was not sent and why", json.dumps([sent(v3), held]))

@@ -134,8 +134,8 @@ impl Engine {
         let git = self
             .task(ctx.task_id)
             .ok()
-            .and_then(|t| self.row("projects", t.project_id).ok())
-            .is_some_and(|p| !super::kept::is_kept(&p));
+            .and_then(|t| self.project(t.project_id).ok())
+            .is_some_and(|p| !p.is_kept());
         let mut out = look_note(git);
         if !ctx.worktree.as_os_str().is_empty() {
             if let Some(text) = crate::pinned::agent_note(&crate::pinned::pinned(&ctx.worktree)) {
@@ -299,18 +299,12 @@ impl Engine {
         let Ok(task) = self.task(ctx.task_id) else {
             return;
         };
-        let Ok(project) = self.row("projects", task.project_id) else {
+        let Ok(project) = self.project(task.project_id) else {
             return;
         };
         // A plain folder (documents, notes) has no tests to run: telling its person to add a check would be a nag
         // about code they do not have.
-        if super::kept::is_kept(&project)
-            || !project["check_command"]
-                .as_str()
-                .unwrap_or("")
-                .trim()
-                .is_empty()
-        {
+        if project.is_kept() || !project.check_command.trim().is_empty() {
             return;
         }
         // Once a project: the first task that starts without a check says it, and the next ones do not repeat it.

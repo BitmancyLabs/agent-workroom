@@ -216,8 +216,8 @@ impl Engine {
         let order = self.agents().fallback.clone();
         let at = order.iter().position(|a| *a == from)?;
         let task = self.task(task_id).ok()?;
-        let project = self.row("projects", task.project_id).ok()?;
-        let path = project["path"].as_str().unwrap_or("");
+        let project = self.project(task.project_id).ok()?;
+        let path = project.path.as_str();
         let to = order[at + 1..]
             .iter()
             .chain(order[..at].iter())
@@ -232,8 +232,8 @@ impl Engine {
     /// program's, are left to the new program's own. Returns whether the kind changed.
     pub(super) fn fall_back(&self, task_id: i64, sid: i64, from: &str, to: &str) -> R<bool> {
         let task = self.task(task_id)?;
-        let project = self.row("projects", task.project_id)?;
-        let path = project["path"].as_str().unwrap_or("");
+        let project = self.project(task.project_id)?;
+        let path = project.path.as_str();
         let kind = |a: &str| self.agent_of_kind(path, a).map(|e| e.kind);
         let other_kind = kind(from) != kind(to);
         self.db(|c| {
