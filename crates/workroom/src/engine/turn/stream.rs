@@ -16,7 +16,38 @@ pub(in crate::engine) fn is_placeholder_result(v: &Value, prompt: &str) -> bool 
         && !prompt.trim_start().starts_with('/')
 }
 
+/// What a block of one of the model's messages is, for what the turn was made of (`TurnEnd::parts`): nothing for a kind
+/// that says nothing about it.
+fn part_of(block: &Value) -> Option<&'static str> {
+    match block["type"].as_str()? {
+        "text" if block["text"].as_str().unwrap_or("").trim().is_empty() => Some("blank"),
+        "text" => Some("text"),
+        "thinking" | "redacted_thinking" => Some("thinking"),
+        "tool_use" | "server_tool_use" => Some("tool_use"),
+        _ => None,
+    }
+}
+
+/// The words a tool call gave back, as the model is given them.
+fn tool_result_text(content: &Value) -> String {
+    match content {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// The blocks of a message of the stream.
+fn blocks_of(v: &Value) -> impl Iterator<Item = &Value> {
+    v["message"]["content"].as_array().into_iter().flatten()
+}
+
 impl Engine {
+    /// One line of the program's stream: kept as a frame, then read by what kind of message it is.
     pub(in crate::engine) fn on_line(
         &self,
         live: &Arc<Live>,
@@ -39,253 +70,283 @@ impl Engine {
             );
             return;
         };
-        let (task_id, sid) = (ctx.task_id, ctx.sid);
         match v["type"].as_str().unwrap_or("") {
-            "system" if v["subtype"] == "init" && !end.init_seen => {
-                end.init_seen = true;
-                self.report(
-                    task_id,
-                    json!({"model_now": v["model"], "mode_now": v["permissionMode"]}),
-                );
-                let id = v["session_id"].as_str().unwrap_or("");
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
-                        params![id, sid],
-                    )
-                });
-                let how = if ctx.resume.is_empty() {
-                    "a new conversation"
-                } else {
-                    "its conversation resumed"
-                };
-                // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it said apart
-                // from the name: "Qwen 4 on this machine (Claude Code …)" read as Qwen running on Claude.
-                let who = self.account_name(&self.agent_id(task_id));
-                let program = format!(
-                    "{} {}",
-                    AgentKind::Claude.name(),
-                    v["claude_code_version"].as_str().unwrap_or("")
-                );
-                let program = program.trim_end();
-                let model = v["model"].as_str().unwrap_or("?");
-                let text = if who == AgentKind::Claude.name() {
-                    format!("Agent started: {program}, model {model}, {how}.")
-                } else {
-                    format!(
-                        "Agent started: {who}, model {model}, run by the program {program}, {how}."
-                    )
-                };
-                // A program kept ready says it started with every message it is given: it did not, and the kept-ready
-                // note already said what the turn waits for.
-                if !end.kept {
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        // The program has started and asks its model next: until a word of the model's comes, the
-                        // turn waits for the model (on a server of the person's own, that server), which is all
-                        // Workroom knows.
-                        json!({"text": text,
-                            "waiting": self.waiting_on(task_id, &ctx.prompt)}),
-                    );
-                }
-            }
-            // The model thinks, and its words are not shown (Claude Code says only how much, as it goes): the line
-            // under the conversation says it is thinking, once a turn, so a long think is not read as a wait.
-            "system" if v["subtype"] == "thinking_tokens" => {
-                if !end.thinking_said {
-                    end.thinking_said = true;
-                    self.emit(task_id, sid, "status", json!({"thinking": true}));
-                }
-            }
+            "system" if v["subtype"] == "init" && !end.init_seen => self.on_init(ctx, &v, end),
+            "system" if v["subtype"] == "thinking_tokens" => self.on_hidden_thinking(ctx, end),
             // The last word on the account's limit is what holds: a refusal that a later event lifts (the
             // account allowed again, or going on on paid overage) is no limit of the turn.
             "rate_limit_event" => end.limit = super::rest::limit_of(&v),
-            "assistant" => {
-                // Each call to the model may think again: said again, once for it.
-                end.thinking_said = false;
-                // A subagent's answers have a context of their own.
-                if v["parent_tool_use_id"].is_null() {
-                    if let Some(used) = composer::context_used(&v["message"]["usage"]) {
-                        let model = v["message"]["model"].as_str().unwrap_or("").to_string();
-                        end.model.clone_from(&model);
-                        end.context = Some((used, model));
-                    }
-                }
-                // Only the model's own messages say what the turn was made of: a subagent's are its own, and one
-                // Claude Code wrote itself (`<synthetic>`: "No response requested.", an error's words) is no model's.
-                let synthetic = v["message"]["model"] == SYNTHETIC;
-                let own = v["parent_tool_use_id"].is_null() && !synthetic;
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if own {
-                        match block["type"].as_str().unwrap_or("") {
-                            "text" if block["text"].as_str().unwrap_or("").trim().is_empty() => {
-                                end.parts.saw("blank")
-                            }
-                            "text" => end.parts.saw("text"),
-                            "thinking" | "redacted_thinking" => end.parts.saw("thinking"),
-                            "tool_use" | "server_tool_use" => end.parts.saw("tool_use"),
-                            _ => {}
-                        }
-                    }
-                    match block["type"].as_str().unwrap_or("") {
-                        "text" if synthetic => {
-                            let text = block["text"].as_str().unwrap_or("").trim();
-                            if !text.is_empty() {
-                                self.tell(
-                                    task_id,
-                                    sid,
-                                    &format!(
-                                        "Claude Code wrote, not the model: {}",
-                                        clip(text, 2000)
-                                    ),
-                                );
-                            }
-                        }
-                        "text" => {
-                            let text = block["text"].as_str().unwrap_or("");
-                            if !text.trim().is_empty() {
-                                end.said = text.to_string();
-                                self.emit(
-                                    task_id,
-                                    sid,
-                                    "say",
-                                    json!({"text": clip(text, MAX_SAY_BYTES)}),
-                                );
-                            }
-                        }
-                        "thinking" => {
-                            let text = block["thinking"].as_str().unwrap_or("");
-                            if !text.trim().is_empty() {
-                                self.emit(task_id, sid, "think", json!({"text": clip(text, 4000)}));
-                            }
-                        }
-                        "tool_use" => {
-                            self.emit(
-                                task_id,
-                                sid,
-                                "tool",
-                                json!({"id": block["id"], "name": block["name"], "input": clip_value(&block["input"], 3000)}),
-                            );
-                        }
-                        _ => {}
-                    }
+            "assistant" => self.on_assistant(ctx, &v, end),
+            "user" => self.on_tool_results(live, ctx, &v),
+            "control_request" => self.on_control(live, ctx, &v),
+            "control_response" if v["response"]["request_id"] == OFFER_REQUEST => {
+                self.on_offer(ctx, &v)
+            }
+            "control_response" if v["response"]["request_id"] == CONTEXT_REQUEST => {
+                self.on_context(live, ctx, &v, end)
+            }
+            // Not this turn's answer: Claude Code settled something of its own first, with no model behind it
+            // (on resuming a conversation whose last turn was stopped, it answers the notice of the helper
+            // agents that stopped with it). Taking this as the end would close the program while the model still
+            // works on the prompt, and the turn would end with no words. The answer comes in a later result.
+            "result" if is_placeholder_result(&v, &ctx.prompt) => self.tell(
+                ctx.task_id,
+                ctx.sid,
+                "Claude Code settled something of its own first, without the model; waiting for the answer to this turn's prompt.",
+            ),
+            "result" => self.on_result(live, ctx, v, end),
+            _ => {}
+        }
+    }
+
+    /// The program is there, and says what it runs as.
+    fn on_init(&self, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        end.init_seen = true;
+        self.report(
+            task_id,
+            json!({"model_now": v["model"], "mode_now": v["permissionMode"]}),
+        );
+        let id = v["session_id"].as_str().unwrap_or("");
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = ?1 WHERE id = ?2",
+                params![id, sid],
+            )
+        });
+        // A program kept ready says it started with every message it is given: it did not, and the kept-ready
+        // note already said what the turn waits for.
+        if end.kept {
+            return;
+        }
+        let how = if ctx.resume.is_empty() {
+            "a new conversation"
+        } else {
+            "its conversation resumed"
+        };
+        // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it said apart
+        // from the name: "Qwen 4 on this machine (Claude Code …)" read as Qwen running on Claude.
+        let who = self.account_name(&self.agent_id(task_id));
+        let program = format!(
+            "{} {}",
+            AgentKind::Claude.name(),
+            v["claude_code_version"].as_str().unwrap_or("")
+        );
+        let program = program.trim_end();
+        let model = v["model"].as_str().unwrap_or("?");
+        let text = if who == AgentKind::Claude.name() {
+            format!("Agent started: {program}, model {model}, {how}.")
+        } else {
+            format!("Agent started: {who}, model {model}, run by the program {program}, {how}.")
+        };
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            // The program has started and asks its model next: until a word of the model's comes, the turn waits for
+            // the model (on a server of the person's own, that server), which is all Workroom knows.
+            json!({"text": text, "waiting": self.waiting_on(task_id, &ctx.prompt)}),
+        );
+    }
+
+    /// The model thinks, and its words are not shown (Claude Code says only how much, as it goes): the line under the
+    /// conversation says it is thinking, once a call to the model, so a long think is not read as a wait.
+    fn on_hidden_thinking(&self, ctx: &TurnCtx, end: &mut TurnEnd) {
+        if !end.thinking_said {
+            end.thinking_said = true;
+            self.emit(ctx.task_id, ctx.sid, "status", json!({"thinking": true}));
+        }
+    }
+
+    /// A message of the model's, a subagent's, or one Claude Code wrote itself.
+    fn on_assistant(&self, ctx: &TurnCtx, v: &Value, end: &mut TurnEnd) {
+        // Each call to the model may think again: said again, once for it.
+        end.thinking_said = false;
+        let message = &v["message"];
+        let subagent = !v["parent_tool_use_id"].is_null();
+        // One Claude Code wrote itself ("No response requested.", an error's words) is no model's.
+        let synthetic = message["model"] == SYNTHETIC;
+        // A subagent's answers have a context of their own.
+        if !subagent {
+            if let Some(used) = composer::context_used(&message["usage"]) {
+                let model = message["model"].as_str().unwrap_or("").to_string();
+                end.model.clone_from(&model);
+                end.context = Some((used, model));
+            }
+        }
+        for block in blocks_of(v) {
+            // Only the model's own messages say what the turn was made of.
+            if !subagent && !synthetic {
+                if let Some(part) = part_of(block) {
+                    end.parts.saw(part);
                 }
             }
-            "user" => {
-                for block in v["message"]["content"].as_array().into_iter().flatten() {
-                    if block["type"] != "tool_result" {
-                        continue;
-                    }
-                    let text = match &block["content"] {
-                        Value::String(s) => s.clone(),
-                        Value::Array(parts) => parts
-                            .iter()
-                            .filter_map(|p| p["text"].as_str())
-                            .collect::<Vec<_>>()
-                            .join("\n"),
-                        _ => String::new(),
-                    };
+            self.on_block(ctx, block, synthetic, end);
+        }
+    }
+
+    /// Show one block of a message: words, thinking or a tool call. Blank words are not shown.
+    fn on_block(&self, ctx: &TurnCtx, block: &Value, synthetic: bool, end: &mut TurnEnd) {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
+        let words = |key: &str| block[key].as_str().filter(|t| !t.trim().is_empty());
+        match block["type"].as_str().unwrap_or("") {
+            "text" => {
+                let Some(text) = words("text") else {
+                    return;
+                };
+                if synthetic {
+                    let said = clip(text.trim(), 2000);
+                    self.tell(
+                        task_id,
+                        sid,
+                        &format!("Claude Code wrote, not the model: {said}"),
+                    );
+                } else {
+                    end.said = text.to_string();
                     self.emit(
                         task_id,
                         sid,
-                        "tool_result",
-                        json!({"id": block["tool_use_id"], "text": clip(&text, 3000), "is_error": block["is_error"].as_bool().unwrap_or(false)}),
+                        "say",
+                        json!({"text": clip(text, MAX_SAY_BYTES)}),
                     );
                 }
-                // A tool call has ended: what the person wrote meanwhile goes in now, as Claude Code passes a
-                // message typed while it works to the model once its tool calls end, within the same turn.
-                if v["parent_tool_use_id"].is_null() {
-                    self.steer(live, None);
-                    self.steer_messages(live);
+            }
+            "thinking" => {
+                if let Some(text) = words("thinking") {
+                    self.emit(task_id, sid, "think", json!({"text": clip(text, 4000)}));
                 }
             }
-            "control_request" => self.on_control(live, ctx, &v),
-            "control_response" if v["response"]["request_id"] == OFFER_REQUEST => {
-                // The program's models and commands. Its account is not kept.
-                let r = &v["response"]["response"];
-                if v["response"]["subtype"] == "success" {
-                    let offer = composer::claude_offer(r);
-                    // A newer list than the one asked for at start (the program may have updated itself) is what
-                    // a new task's menu shows from now on.
-                    self.refresh_offer(task_id, &offer);
-                    self.report(task_id, offer);
-                }
-            }
-            "control_response" if v["response"]["request_id"] == CONTEXT_REQUEST => {
-                if v["response"]["subtype"] == "success" {
-                    if let Some(context) = composer::claude_context(&v["response"]["response"]) {
-                        self.report(task_id, json!({"context": context}));
-                    }
-                }
-                // Asked after this turn's answer, so this is its end. One that comes in a later turn is the late
-                // answer of an earlier turn's ask, in a program kept since (`warm.rs`): it ends nothing.
-                if end.result.is_some() {
-                    self.close_after_result(live, ctx);
-                }
-            }
-            "result" if is_placeholder_result(&v, &ctx.prompt) => {
-                // Not this turn's answer: Claude Code settled something of its own first, with no model behind it
-                // (on resuming a conversation whose last turn was stopped, it answers the notice of the helper
-                // agents that stopped with it). Taking this as the end would close the program while the model still
-                // works on the prompt, and the turn would end with no words. The answer comes in a later result.
-                self.tell(task_id, sid, "Claude Code settled something of its own first, without the model; waiting for the answer to this turn's prompt.");
-            }
-            "result" => {
-                // Claude Code has more of the person's messages to answer, each its own answer in this turn.
-                let more = v["queued_turn_count"].as_i64().unwrap_or(0) > 0;
-                if !more {
-                    *lock(&live.steerable) = None;
-                }
-                // What the last answer read and wrote, of the model's whole window: shown until the program says
-                // how it counts.
-                if let Some((used, model)) = end.context.take() {
-                    let size = composer::context_size(&v["modelUsage"], &model);
-                    self.report(task_id, json!({"context": {"used": used, "size": size}}));
-                }
+            "tool_use" => {
                 self.emit(
                     task_id,
                     sid,
-                    "result",
-                    json!({
-                        "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
-                        // On a model server of the person's own the program's cost is an estimate from another
-                        // company's price list: it is not shown, and `no_cost` says why.
-                        "cost_usd": v["total_cost_usd"].as_f64().filter(|_| !ctx.own_server).map(|t| turn_cost(t, end.result.as_ref()
-                            .and_then(|r| r["total_cost_usd"].as_f64()).unwrap_or(ctx.cost_before))),
-                        "no_cost": if ctx.own_server { super::budgets::SERVER_NO_COST } else { "" },
-                        "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
-                    }),
+                    "tool",
+                    json!({"id": block["id"], "name": block["name"], "input": clip_value(&block["input"], 3000)}),
                 );
-                // What this answer used: a result's `usage` is of the one answer, so a turn with several adds up.
-                super::budgets::add_claude_usage(end, &v);
-                end.result = Some(v);
-                if more {
-                    return;
-                }
-                let ask = json!({"type": "control_request", "request_id": CONTEXT_REQUEST,
-                    "request": {"subtype": "get_context_usage", "detail": "summary"}});
-                if self.send(live, ctx, &ask).is_err() {
-                    self.close_after_result(live, ctx);
-                } else {
-                    // Decided now, for this turn: a program that is kept goes on into later turns, whose input a late
-                    // close of this one's must never reach.
-                    let keeps = live.may_park.load(Ordering::SeqCst) == ctx.turn_id;
-                    let (live, input, turn) = (live.clone(), turn_input(live), ctx.turn_id);
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(CONTEXT_WAIT_MS));
-                        if keeps {
-                            live.park.fetch_max(turn, Ordering::SeqCst);
-                        } else if let Some(input) = input {
-                            close_turn_input(&live, input);
-                        }
-                    });
-                }
             }
             _ => {}
         }
+    }
+
+    /// What tool calls gave back.
+    fn on_tool_results(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value) {
+        for block in blocks_of(v).filter(|b| b["type"] == "tool_result") {
+            let text = tool_result_text(&block["content"]);
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "tool_result",
+                json!({"id": block["tool_use_id"], "text": clip(&text, 3000), "is_error": block["is_error"].as_bool().unwrap_or(false)}),
+            );
+        }
+        // A tool call has ended: what the person wrote meanwhile goes in now, as Claude Code passes a
+        // message typed while it works to the model once its tool calls end, within the same turn.
+        if v["parent_tool_use_id"].is_null() {
+            self.steer(live, None);
+            self.steer_messages(live);
+        }
+    }
+
+    /// The program's models and commands. Its account is not kept.
+    fn on_offer(&self, ctx: &TurnCtx, v: &Value) {
+        let answer = &v["response"];
+        if answer["subtype"] != "success" {
+            return;
+        }
+        let offer = composer::claude_offer(&answer["response"]);
+        // A newer list than the one asked for at start (the program may have updated itself) is what a new task's
+        // menu shows from now on.
+        self.refresh_offer(ctx.task_id, &offer);
+        self.report(ctx.task_id, offer);
+    }
+
+    /// How full the conversation is, as the program counts it: the answer to `ask_context`.
+    fn on_context(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value, end: &TurnEnd) {
+        let answer = &v["response"];
+        if answer["subtype"] == "success" {
+            if let Some(context) = composer::claude_context(&answer["response"]) {
+                self.report(ctx.task_id, json!({"context": context}));
+            }
+        }
+        // Asked after this turn's answer, so this is its end. One that comes in a later turn is the late
+        // answer of an earlier turn's ask, in a program kept since (`warm.rs`): it ends nothing.
+        if end.result.is_some() {
+            self.close_after_result(live, ctx);
+        }
+    }
+
+    /// An answer to the turn's prompt, or to a message of the person's that went in while the turn ran: the last of them
+    /// ends the turn.
+    fn on_result(&self, live: &Arc<Live>, ctx: &TurnCtx, v: Value, end: &mut TurnEnd) {
+        // Claude Code has more of the person's messages to answer, each its own answer in this turn.
+        let more = v["queued_turn_count"].as_i64().unwrap_or(0) > 0;
+        if !more {
+            *lock(&live.steerable) = None;
+        }
+        // What the last answer read and wrote, of the model's whole window: shown until the program says
+        // how it counts.
+        if let Some((used, model)) = end.context.take() {
+            let size = composer::context_size(&v["modelUsage"], &model);
+            self.report(
+                ctx.task_id,
+                json!({"context": {"used": used, "size": size}}),
+            );
+        }
+        // On a model server of the person's own the program's cost is an estimate from another company's price
+        // list: it is not shown, and `no_cost` says why. The program counts from the conversation's start.
+        let cost_before = end
+            .result
+            .as_ref()
+            .and_then(|r| r["total_cost_usd"].as_f64())
+            .unwrap_or(ctx.cost_before);
+        let cost = v["total_cost_usd"]
+            .as_f64()
+            .filter(|_| !ctx.own_server)
+            .map(|total| turn_cost(total, cost_before));
+        let no_cost = if ctx.own_server {
+            super::budgets::SERVER_NO_COST
+        } else {
+            ""
+        };
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "result",
+            json!({
+                "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
+                "cost_usd": cost, "no_cost": no_cost, "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
+            }),
+        );
+        // What this answer used: a result's `usage` is of the one answer, so a turn with several adds up.
+        super::budgets::add_claude_usage(end, &v);
+        end.result = Some(v);
+        if !more {
+            self.ask_context(live, ctx);
+        }
+    }
+
+    /// Ask the program how full the conversation is, its last word in the turn: its input closes when it has answered,
+    /// or after `CONTEXT_WAIT_MS` when it does not.
+    fn ask_context(&self, live: &Arc<Live>, ctx: &TurnCtx) {
+        let ask = json!({"type": "control_request", "request_id": CONTEXT_REQUEST,
+            "request": {"subtype": "get_context_usage", "detail": "summary"}});
+        if self.send(live, ctx, &ask).is_err() {
+            self.close_after_result(live, ctx);
+            return;
+        }
+        // Decided now, for this turn: a program that is kept goes on into later turns, whose input a late
+        // close of this one's must never reach.
+        let keeps = live.may_park.load(Ordering::SeqCst) == ctx.turn_id;
+        let (live, input, turn) = (live.clone(), turn_input(live), ctx.turn_id);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(CONTEXT_WAIT_MS));
+            if keeps {
+                live.park.fetch_max(turn, Ordering::SeqCst);
+            } else if let Some(input) = input {
+                close_turn_input(&live, input);
+            }
+        });
     }
 
     /// The turn is over: closing the program's input lets it end. One that stays anyway is ended after a grace
