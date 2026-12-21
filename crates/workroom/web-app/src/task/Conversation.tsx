@@ -95,16 +95,18 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
 // Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
 function CheckEnd({ b }: { b: Block & { t: "check" } }) {
   const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
   const send = async () => {
     setBusy(true);
     await act(() => api("POST", `/api/tasks/${b.task}/check-fix`, {}));
     setBusy(false);
+    setSent(true);
   };
   return <div className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check">
     <span>{b.words}</span>
     {b.failing.length ? <ul className="check-failing small">{b.failing.map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
     {b.passed ? null : <div className="row">
-      {b.sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
+      {b.sent || sent || !b.task ? null : <button type="button" className="link check-send" disabled={busy} onClick={() => void send()}
         title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
       {b.project ? <button type="button" className="link check-settings" onClick={() => void openProjectSettings(b.project, "check")}>Where the check is set</button> : null}
     </div>}

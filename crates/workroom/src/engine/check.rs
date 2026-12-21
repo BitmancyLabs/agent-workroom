@@ -526,7 +526,13 @@ impl Engine {
                    "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
-        self.after_failed_check(task_id, by, (end.state, &end.why), &command, &output);
+        self.after_failed_check(
+            task_id,
+            (by, &head),
+            (end.state, &end.why),
+            &command,
+            &output,
+        );
     }
 
     /// Run the project's check on `head` of the task whose worktree is `repo`: lay the commit out
@@ -625,9 +631,7 @@ impl Engine {
                 }
             }
         }
-        if let Some(path) = agent.fenced_path() {
-            start.env.insert("PATH".into(), path);
-        }
+        let mut path = agent.fenced_path();
         // What the person let the check use besides its files (`check_fix.rs`): sandboxes of its own, and the
         // machine's Playwright browsers, read-only, with the fonts they draw with. Still no network and no sign-in.
         start.nested = needs.contains(&"nested");
@@ -636,12 +640,26 @@ impl Engine {
                 let b = browsers.to_string_lossy().into_owned();
                 start.ro_binds.push((b.clone(), b.clone()));
                 start.env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b);
+                // Its Chromium first on the PATH, as `chromium` and `chromium-browser`.
+                let links = check_fix::newest_chromium(&browsers)
+                    .and_then(|chrome| check_fix::chromium_on_path(&self.home, &chrome));
+                if let Some(links) = links {
+                    let l = links.to_string_lossy().into_owned();
+                    start.ro_binds.push((l.clone(), l.clone()));
+                    let rest = path
+                        .clone()
+                        .unwrap_or_else(|| agent::entry::FENCED_PATH.to_string());
+                    path = Some(format!("{l}:{rest}"));
+                }
             }
             if std::fs::symlink_metadata("/etc/fonts").is_ok_and(|m| m.is_dir()) {
                 start
                     .ro_binds
                     .push(("/etc/fonts".into(), "/etc/fonts".into()));
             }
+        }
+        if let Some(path) = path {
+            start.env.insert("PATH".into(), path);
         }
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();

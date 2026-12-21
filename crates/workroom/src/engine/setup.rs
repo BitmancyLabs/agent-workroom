@@ -408,8 +408,14 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
             (false, true) => " (it may use this machine's Playwright browsers)",
             (false, false) => "",
         };
+        let asked = super::check::check_when(project) == "asked";
+        let when = if asked {
+            "When the person asks for it"
+        } else {
+            "After a turn that commits work"
+        };
         let rounds = super::check_fix::fix_rounds(project);
-        let back = if rounds > 0 {
+        let back = if rounds > 0 && !asked {
             format!(
                 " When it fails, Workroom sends you the tests that failed and the end of its output (up to {rounds} \
                  times in a row): fix the work and end your turn, and it runs again."
@@ -418,7 +424,7 @@ pub(super) fn work_note(project: &Value) -> Option<String> {
             String::new()
         };
         lines.push(format!(
-            "- After a turn that commits work, Workroom runs the project's check on the commit, in a sandbox of its \
+            "- {when}, Workroom runs the project's check on the commit, in a sandbox of its \
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
              project's work is verified: never ask the person to run tests, builds or checks for you. A test your own \
              sandbox cannot run is left to it; name the test in one line."
@@ -581,6 +587,11 @@ mod tests {
         assert!(
             !heavy.contains("times in a row"),
             "no rounds: nothing is sent back"
+        );
+        let asked = work_note(&json!({"check_command": "make ci", "check_when": "asked"})).unwrap();
+        assert!(
+            asked.contains("When the person asks for it, Workroom runs the project's check")
+                && !asked.contains("times in a row")
         );
     }
 

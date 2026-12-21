@@ -506,8 +506,11 @@ function ProjectCheck({ p }: { p: any }) {
   const save = async () => {
     setWhy("");
     try {
+      // The rounds and the needs go only when changed, so a save of the command alone records nothing more.
+      const needsNow = [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])];
       await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn",
-        fix_rounds: Number(rounds), needs: [...(nested ? ["nested"] : []), ...(browsers ? ["browsers"] : [])] });
+        ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
+        ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}) });
       toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.");
       await loadState().catch(() => {});
@@ -537,7 +540,7 @@ function ProjectCheck({ p }: { p: any }) {
           {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{n === "0" ? "Never" : n === "1" ? "Once" : `${n} times`}</option>)}</select></div>
       </div>
       <div className="setting" data-key="check.nested">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-nested">It starts sandboxes of its own</label><div className="setting-help">For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox; it still has no network and no sign-in.</div></div>
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-nested">It starts sandboxes of its own</label><div className="setting-help">For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox, which lets the code it runs reach more of this machine's kernel; it still has no network and no sign-in. Turn it on only for a project whose tests need it.</div></div>
         <div className="setting-control"><Switch id="ps-check-nested" checked={nested} onCheckedChange={(on) => { setNested(on); setWhy(""); }} aria-label="The check starts sandboxes of its own" /></div>
       </div>
       <div className="setting" data-key="check.browsers">

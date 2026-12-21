@@ -324,6 +324,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         if (d.state === "running") alone({ t: "event", key: `e${e.id}`, kind: k, text: "Workroom is running the project's check…" });
         else {
           const passed = d.state === "passed";
+          // Only the newest check offers to send itself: an older one's button would send the newest.
+          for (const b of blocks) if (b.t === "check") b.sent = true;
           // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
           const words = `${passed ? "✓ The check passed" : d.state === "failed" ? "✕ The project's check failed" : "✕ The check could not run"}${d.why ? `: ${d.why}` : ""} · ${seconds(d.duration_ms)}`;
           alone({ t: "check", key: `e${e.id}`, passed, words, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: d.output ? String(d.output).split("\n").slice(-12).join("\n") : "",

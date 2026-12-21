@@ -14,6 +14,9 @@ def check_fix(base, others):
     browsers = base / "pw-browsers"
     browsers.mkdir()
     (browsers / "marker").write_text("playwright-folder\n")
+    chrome = browsers / "chromium-1243" / "chrome-linux64" / "chrome"
+    chrome.parent.mkdir(parents=True)
+    chrome.write_text("#!/bin/sh\necho playwright-chromium-ran\n"); chrome.chmod(0o755)
     home, repo = base / "h-check-fix", new_repo(base / "repo-check-fix")
     # The project's tests: they fail while calc.txt says "bug", in pytest's words, and print a line the stand-in agent
     # reads as a step (it writes calc.txt fixed): the agent "fixes" the work from what the check printed.
@@ -88,12 +91,16 @@ def check_fix(base, others):
     check(status == 409, "a task whose last check passed has nothing to send", str(said))
 
     # What the check may use: the machine's Playwright browsers and its own sandboxes, only when the person says so.
-    look = 'cat "$PLAYWRIGHT_BROWSERS_PATH/marker" 2>/dev/null || echo no-browsers; (test -d /etc/fonts && echo fonts-there) || echo no-fonts'
+    # The folder by its own path as well as by the variable: without the choice it is not in the sandbox at all.
+    look = (f'cat "$PLAYWRIGHT_BROWSERS_PATH/marker" 2>/dev/null || echo no-browsers; cat {browsers}/marker 2>/dev/null || echo no-folder;'
+            ' (test -d /etc/fonts && echo fonts-there) || echo no-fonts;'
+            ' (chromium-browser 2>/dev/null || echo no-chromium-of-playwright)')
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": look, "fix_rounds": 0})
     h.ok("POST", f"/api/tasks/{t3}/check")
     plain = h.wait(t3, lambda v: idle(v) and checks(v)[-1]["command"] == look, secs=60)
     out = checks(plain)[-1].get("output", "")
-    check("no-browsers" in out and "playwright-folder" not in out, "without the choice the check sees no browsers", out[-300:])
+    check("no-browsers" in out and "no-folder" in out and "playwright-folder" not in out,
+          "without the choice the check sees no browsers: the folder is not in its sandbox", out[-300:])
     got = h.ok("POST", f"/api/projects/{project}/check-command", {"command": look, "needs": ["browsers", "nested"]})
     check(got["check_needs"] == "nested,browsers" and any(e["detail"].get("needs") == "nested,browsers" for e in h.entries("project.check_needs")),
           "the check's needs are kept on the project, and the record says the person chose them", str(got.get("check_needs")))
@@ -101,14 +108,17 @@ def check_fix(base, others):
     h.ok("POST", f"/api/tasks/{t3}/check")
     shown = h.wait(t3, lambda v: idle(v) and len(checks(v)) > n, secs=60)
     out = checks(shown)[-1].get("output", "")
-    check("playwright-folder" in out and "fonts-there" in out and checks(shown)[-1]["state"] == "passed",
-          "with it, the check reads the machine's Playwright browsers folder, and the fonts", out[-300:])
-    nested = 'bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp true && echo nested-sandbox-started'
+    check("playwright-folder" in out and "fonts-there" in out and "playwright-chromium-ran" in out and checks(shown)[-1]["state"] == "passed",
+          "with it, the check reads the machine's Playwright browsers folder and the fonts, and its Chromium is first on the PATH", out[-300:])
+    port = h.url.rsplit(":", 1)[1]
+    net = f"(python3 -c 'import socket; socket.create_connection((\"127.0.0.1\", {port}), 2)' 2>/dev/null && echo NET-REACHED || echo no-net)"
+    nested = f'bwrap --unshare-all --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp true && echo nested-sandbox-started; {net}'
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": nested})
     n = len(checks(shown))
     h.ok("POST", f"/api/tasks/{t3}/check")
     inner = h.wait(t3, lambda v: idle(v) and len(checks(v)) > n, secs=60)
-    check("nested-sandbox-started" in checks(inner)[-1].get("output", ""),
+    check("nested-sandbox-started" in checks(inner)[-1].get("output", "") and "no-net" in checks(inner)[-1].get("output", "")
+          and "NET-REACHED" not in checks(inner)[-1].get("output", ""),
           "with it, a check may start a sandbox of its own (and still has no network)", json.dumps(checks(inner)[-1])[:500])
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": nested, "needs": []})
     p = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == project)
