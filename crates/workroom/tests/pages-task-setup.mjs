@@ -2,6 +2,8 @@
 // new sandbox, as a person sets it up and sees it: written in the project's settings, run before the first turn of a
 // task, and said in the task's conversation with what it installed there for the agent.
 //   node pages-task-setup.mjs WORKROOM [PICTURE-FOLDER]
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-task-setup");
@@ -45,5 +47,38 @@ try {
   await b.click("#ps-setup-save");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === pid)?.task_setup === "", "the setup to be taken away", 10000);
   ok(true, "the setup can be taken away");
+
+  // A project whose list pins Python packages: its settings offer to download them once, and say what was downloaded.
+  const index = `${w.base}/packages-index`; fs.mkdirSync(index);
+  const sha = execFileSync("python3", ["-c", `
+import base64, hashlib, sys, zipfile
+files = {"demo_pkg/__init__.py": "WHO = 1\\n",
+         "demo_pkg-0.1.dist-info/METADATA": "Metadata-Version: 2.1\\nName: demo-pkg\\nVersion: 0.1\\n",
+         "demo_pkg-0.1.dist-info/WHEEL": "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n"}
+rec = [p + ",sha256=" + base64.urlsafe_b64encode(hashlib.sha256(t.encode()).digest()).rstrip(b"=").decode() + "," + str(len(t)) for p, t in files.items()]
+files["demo_pkg-0.1.dist-info/RECORD"] = "\\n".join(rec + ["demo_pkg-0.1.dist-info/RECORD,,"]) + "\\n"
+out = sys.argv[1] + "/demo_pkg-0.1-py3-none-any.whl"
+with zipfile.ZipFile(out, "w") as z:
+    [z.writestr(p, t) for p, t in files.items()]
+print(hashlib.sha256(open(out, "rb").read()).hexdigest())`, index]).toString().trim();
+  fs.writeFileSync(`${w.repo}/requirements-ci.txt`, `--find-links ${index}\n--no-index\ndemo-pkg==0.1 --hash=sha256:${sha}\n`);
+  execFileSync("git", ["-C", w.repo, "add", "requirements-ci.txt"]);
+  execFileSync("git", ["-C", w.repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "pinned packages"]);
+  // The page opened afresh, as a person coming back to it: the settings read the project's folder as it is now.
+  await b.goto(`${w.url}#tasks`);
+  await b.reload();
+  await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-packages-get", 10000);
+  const before = await b.text("#ps-packages");
+  ok(/requirements-ci\.txt/.test(before) && /no network/.test(before) && /Not downloaded yet/.test(before),
+    "a project with a list of Python packages is offered their download, saying why and that nothing is downloaded yet", before);
+  await b.click("#ps-packages-get");
+  await b.until("/1 file,/.test(document.querySelector('#ps-packages-said')?.textContent ?? '')", "the download to be said", 60000);
+  const after = await b.text("#ps-packages-said");
+  const rec = (await get("/api/record?limit=50")).entries.filter((e) => e.action === "project.packages");
+  ok(/for Python \d+\.\d+/.test(after) && rec.length === 1 && rec[0].actor === "person" && rec[0].detail.ok === true
+    && /Download again/.test(await b.text("#ps-packages-get")),
+    "pressing it downloads the packages, says how many and for which Python, and the record says who did it", `${after} ${JSON.stringify(rec)}`);
+  await w.shot("task-setup-packages.png");
 } catch (e) { await w.done(e); }
 await w.done();

@@ -77,6 +77,7 @@ mod office;
 mod org_examples;
 mod org_files;
 mod orgs;
+mod packages;
 mod probe;
 mod program_runs;
 mod project_controls;
