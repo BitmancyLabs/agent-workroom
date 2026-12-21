@@ -193,7 +193,7 @@ try {
   const stoppedRight = "!/The turn failed/.test(document.querySelector('#stream')?.textContent ?? 'The turn failed') && document.querySelectorAll('#stream .step[data-state=stopped]').length === 2 && document.querySelectorAll('#stream .step[data-state=failed]').length === 0";
   await b.until(stoppedRight, "the stopped turn's two dropped calls to read not run", 10000).catch(() => {});
   ok(await b.evaluate(stoppedRight),
-    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800)));
+    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", (await b.text("#stream")).slice(0, 800));
 
   // ---------------------------------------------------------------------------------------------- a proposed task
   // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
