@@ -70,6 +70,8 @@ try {
     "Settings shows the levels as a picture with this computer marked, and each setting's source as a chip");
   ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
     "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
+  ok(/takes this list's place: it does not add to it/.test(await b.evaluate(`document.querySelector('[data-key="agent.tools"]').textContent`)),
+    "a list a project can set says a project's own list takes its place, not adds to it", await b.evaluate(`document.querySelector('[data-key="agent.tools"]').textContent`));
   await b.click('#settings-nav [data-section="agent"]');
   await b.type('[data-key="agent.tools"] input', `${base}/tools`); await b.click('[data-key="agent.tools"] .setting-list button[data-fid$=":addbtn"]');
   await b.until("!document.querySelector('#settings-consent').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");

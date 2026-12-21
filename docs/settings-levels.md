@@ -29,6 +29,9 @@ Workroom's default  >  This computer  >  Organization  >  Project  >  Task
 - **A project lists its own places agents may reach.** That list takes the place of this computer's list; it does not
   add to it. Put the computer's places in the project's list too if the project still needs them. This holds for
   every list a project can set: places agents may reach, tool folders and more read-only folders.
+- **Words for agents add up; lists do not.** An organization's notes, a goal, a project's instructions and a named
+  agent's instructions are all told to the agent, in that order: each adds to the ones before. A list setting is the
+  other way round: the nearest list is the whole list. Each list says which it does where it is set.
 - **A value comes from an environment variable** (`WORKROOM_AGENT_KIND`, say). It wins over the settings file, and
   the page says which variable sets it. It is changed where Workroom is started, not on the page.
 
