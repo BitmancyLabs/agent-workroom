@@ -43,7 +43,8 @@ differs from it. To change the check, change it there and copy it here again.
 
 The names of private machines, repositories and people are a special case: a list of them in this repository would
 publish them. The list stays outside. A maintainer's clone reads it from a file, CI can read it from the secret
-`PRIVATE_NAMES`, and a finding never prints the name.
+`PRIVATE_NAMES`, and a finding never prints the name. In CI only the "private names" job gets the list,
+and it runs main's copy of the checker on the change as data: a pull request's own code never sees it.
 
 The checks have tests that plant a violation of each rule and require a refusal (`make test-checks`).
 
