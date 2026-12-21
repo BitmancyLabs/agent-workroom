@@ -13,11 +13,13 @@ const COMMAND = 'echo "$WORKROOM_MERGE_COMMIT $WORKROOM_BASE $WORKROOM_TASK" > a
 try {
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Checks & Finish')?.click()");
   await b.wait("#ps-after-command", 10000);
-  ok(/outside the sandbox/.test(await b.text("#ps-after")) && await b.evaluate("document.querySelector('#ps-after-save').disabled"),
+  ok(/outside the sandbox/.test(await b.text("#ps-after")) && !(await b.evaluate("!!document.querySelector('#ps-save-bar')")),
     "a project's settings have After Finish, empty, saying where it runs", await b.text("#ps-after"));
   await b.type("#ps-after-command", COMMAND);
-  await b.click("#ps-after-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === pid)?.after_finish === COMMAND, "the command to be saved", 10000);
   const set = (await get("/api/record?limit=50")).entries.filter((e) => e.action === "project.after_finish");
   ok(set.length === 1 && set[0].actor === "person" && set[0].detail.command === COMMAND, "the command is kept on the project, and the record says who set it", JSON.stringify(set));
@@ -67,9 +69,10 @@ try {
     && /Where it is set/.test(failedSaid) && await b.evaluate("!!document.querySelector('#stream .after-again details.after-output')"),
     "a step that failed says so in plain words, links the pull request it opened, says where it is set, folds what it printed, and offers to run it again", failedSaid);
   await b.click("#stream .after-again .after-settings");
-  await b.wait("#project-settings:not([hidden]) #ps-after", 10000);
+  await b.wait("#project-settings-page #ps-after", 10000);
   ok(true, "Where it is set opens the project's settings at After Finish");
-  await b.click("#ps-close");
+  await b.evaluate("history.back()");
+  await b.wait("#stream .after-finish-again", 10000);
   await w.shot("after-finish-failed.png");
   await post(`/api/projects/${pid}/after-finish`, { command: 'echo "$WORKROOM_MERGE_COMMIT" > again.txt && echo fixed' });
   await b.click("#stream .after-finish-again");
@@ -82,9 +85,11 @@ try {
   // Emptied, nothing runs and the confirm says nothing of it.
   await b.goto(`${w.url}#tasks`);
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Checks & Finish')?.click()");
   await b.wait("#ps-after-command", 10000);
   await b.type("#ps-after-command", "");
-  await b.click("#ps-after-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === pid)?.after_finish === "", "the command to be taken away", 10000);
   ok(true, "the command can be taken away");
 } catch (e) { await w.done(e); }

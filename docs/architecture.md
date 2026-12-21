@@ -815,7 +815,7 @@ one. A budget is a limit the person set, not a boundary an agent is held behind:
 "Before you start" does not ask again for one, since a budget only ever lets agents do less.
 
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
-`web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
+`web/ui.js`, `web/ui-settings.js` (lazy-loaded Settings views) and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
 its `hidden` away. The built files are committed, so building Workroom still needs no Node; `make web` builds them
 again, and CI fails when the committed files are not what the source builds, or when they weigh more than the budget in

@@ -75,7 +75,7 @@ try {
   await b.type("#ag-name", "Weekly writer"); await b.type("#ag-about", "Turns the visit notes into a letter");
   const listed = await b.evaluate("!!document.querySelector('#ag-model button')");
   if (listed) await pick("#ag-model", "Sonnet"); else await b.type("#ag-model-text", "sonnet");
-  await pick("#ag-mode", "Plans first");
+  await pick("#ag-mode", "Plan first");
   await b.click("#ag-tool-notes");
   await b.type("#ag-instructions", "Keep it under a page.");
   // Its decision rights: three headings added to its instructions once, and the offer goes while they are there.

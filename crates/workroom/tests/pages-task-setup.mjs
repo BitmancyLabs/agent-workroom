@@ -12,12 +12,14 @@ const COMMAND = "mkdir -p deps && echo installed-before-the-agent > deps/lib.txt
 try {
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Checks & Finish')?.click()");
   await b.wait("#ps-setup-command", 10000);
   ok(/before the agent starts/.test(await b.text("#ps-setup")) && /no network/.test(await b.text("#ps-setup"))
-    && await b.evaluate("document.querySelector('#ps-setup-save').disabled"),
+    && !(await b.evaluate("!!document.querySelector('#ps-save-bar')")),
     "a project's settings have its setup, empty, saying when and where it runs", await b.text("#ps-setup"));
   await b.type("#ps-setup-command", COMMAND);
-  await b.click("#ps-setup-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === pid)?.task_setup === COMMAND, "the setup to be saved", 10000);
   const set = (await get("/api/record?limit=50")).entries.filter((e) => e.action === "project.task_setup");
   ok(set.length === 1 && set[0].actor === "person" && set[0].detail.command === COMMAND, "the setup is kept on the project, and the record says who set it", JSON.stringify(set));
@@ -39,10 +41,12 @@ try {
   // Emptied: nothing runs.
   await b.goto(`${w.url}#tasks`);
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Checks & Finish')?.click()");
   await b.wait("#ps-setup-command", 10000);
   await b.until(`document.querySelector('#ps-setup-command').value === ${JSON.stringify(COMMAND)}`, "the saved setup in its field");
   await b.type("#ps-setup-command", "");
-  await b.click("#ps-setup-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await get("/api/state")).projects.find((p) => p.id === pid)?.task_setup === "", "the setup to be taken away", 10000);
   ok(true, "the setup can be taken away");
 } catch (e) { await w.done(e); }

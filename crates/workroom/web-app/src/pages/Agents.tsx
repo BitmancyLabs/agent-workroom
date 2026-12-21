@@ -53,9 +53,9 @@ const same = (a: Draft, b: Draft) => JSON.stringify({ ...a, tools: [...a.tools].
 // only says them. A word it has no label for is shown as it is.
 type Said = Omit<PickOption, "value">;
 const MODE_WORDS: Record<string, Said> = {
-  ask: { label: "Asks first", description: "Each change and command waits for your answer, as your rules say" },
-  "accept-edits": { label: "Edits without asking", description: "Changes files in its own copy without asking; commands still ask" },
-  plan: { label: "Plans first", description: "Says what it would do before it changes anything" },
+  ask: { label: "Ask first", description: "Each change and command waits for your answer, as your rules say" },
+  "accept-edits": { label: "Edit freely (in sandbox)", description: "Changes files in its own copy without asking; commands still ask" },
+  plan: { label: "Plan first", description: "Says what it would do before it changes anything" },
 };
 // What an agent may do with messages between agents; it only narrows what Settings allows every agent.
 const MESSAGE_WORDS: Record<string, Said> = {
@@ -359,8 +359,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
       </Section>
 
       <Section id="ag-own" title="How it works on its own" icon={RotateCw} hint="How a task started as it begins, and what it is told every time. Your rules still decide what it may do; nothing here widens them.">
-        <Row label="Starts by">
-          <div id="ag-mode"><Picker name="agent-mode" className="max-w-none" label="Starts by" options={optionsOf(choices.modes, MODE_WORDS)} value={d.mode === choices.modes[0] ? "" : d.mode} onChange={(v) => set("mode", v)} /></div>
+        <Row label="Mode">
+          <div id="ag-mode"><Picker name="agent-mode" className="max-w-none" label="Mode" options={optionsOf(choices.modes, MODE_WORDS)} value={d.mode === choices.modes[0] ? "" : d.mode} onChange={(v) => set("mode", v)} /></div>
         </Row>
         {messagesKnown ? (
           <Row label="Messages" help={"With the agents of other items, as Settings allows every agent. Every message is in the record."}>

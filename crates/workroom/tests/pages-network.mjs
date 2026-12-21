@@ -9,21 +9,25 @@ const w = await startWorkroom("pages-network");
 const { b, ok, get } = w;
 const pid = w.project.id;
 const own = async (key) => (await get(`/api/projects/${pid}/settings`)).settings.find((r) => r.key === key)?.value ?? null;
-const EG = '#project-settings [data-key="agent.egress"]';
-const RO = '#project-settings [data-key="agent.extra_ro"]';
+const EG = '#project-settings-page [data-key="agent.egress"]';
+const RO = '#project-settings-page [data-key="agent.extra_ro"]';
 
 try {
   const shared = `${w.base}/reference`;
   fs.mkdirSync(`${shared}/papers`, { recursive: true });
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Permissions & access')?.click()");
   await b.wait(`${EG} input`, 10000);
 
   await b.type(`${EG} input`, "example.org");
   await b.click(`${EG} .setting-list button:not(.x)`);
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await own("agent.egress"))?.includes("example.org:443"), "the site to be saved", 10000);
   ok(true, "a site typed without a port is kept at port 443");
   await b.click(`${EG} [data-preset="Python packages"]`);
+  await b.click("#ps-save-bar-submit");
   const eg = await waitFor(async () => { const v = await own("agent.egress"); return v?.includes("pypi.org:443") ? v : null; }, "the preset to be saved", 10000);
   ok(eg.split(",").sort().join(",") === "example.org:443,files.pythonhosted.org:443,pypi.org:443", "a common place adds its sites, each at 443, beside what was there", eg);
   await b.until(`document.querySelector('${EG} [data-preset="Python packages"]')?.disabled === true`, "the preset to show it is in", 5000);
@@ -44,6 +48,7 @@ try {
   }
   ok(await b.text(`${RO} [data-role=here]`) === shared && /papers/.test(await b.text(`${RO} .folder-pick-list`)), "the picker goes into the folder and lists what is in it", await b.text(`${RO} .folder-pick`));
   await b.click(`${RO} .folder-pick [data-role=use]`);
+  await b.click("#ps-save-bar-submit");
   const ro = await waitFor(async () => own("agent.extra_ro"), "the folder to be saved", 10000);
   ok(ro === `${shared}=${shared}`, "the folder picked is saved for agents to read, seen at the same path", ro);
   await w.shot("settings-network-and-folders.png");

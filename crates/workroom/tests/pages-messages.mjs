@@ -136,10 +136,12 @@ try {
   ok(true, "and its card goes");
 
   // ---------------------------------------------------------------------------------------------- the setting, the agent
-  await b.click("#settings-open"); await b.wait('#settings .setting[data-key="messages.reach"]', 5000);
-  const setting = await b.text('#settings .setting[data-key="messages.reach"]');
+  await b.click("#settings-open"); await b.wait("#settings-nav", 5000);
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Agent')?.click()");
+  await b.wait('#settings-page .setting[data-key="messages.reach"]', 5000);
+  const setting = await b.text('#settings-page .setting[data-key="messages.reach"]');
   ok(/Messages between agents/.test(setting) && /consent/.test(setting), "Settings names messages.reach in words, and says widening it asks again", setting);
-  await b.click("#settings-close");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.includes('Back to work'))?.click()");
   await post("/api/orgs/default/agents", { name: "Careful reviewer", kind: "claude" });
   const listed = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "careful-reviewer");
   await w.open("agents");

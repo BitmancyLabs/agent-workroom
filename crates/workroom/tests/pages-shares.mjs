@@ -71,6 +71,8 @@ try {
   // A project's settings share a folder with every task of it.
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 15000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Permissions & access')?.click()");
   await b.wait("#ps-shares .share-new", 15000);
   await b.click("#ps-shares .share-new");
   await b.type("#ps-share-list-new-folder", "/no/such/folder");
@@ -84,10 +86,12 @@ try {
   await w.shot("shares-project-settings.png");
 
   // The same settings hold the project's instructions, which every agent on it is told from its next turn.
-  ok(await b.evaluate("document.querySelector('#ps-instructions-save').disabled"), "Save the instructions waits for a change");
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Agent context')?.click()");
+  await b.wait("#ps-instructions-text", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#ps-save-bar')")), "Save bar waits for a change");
   await b.type("#ps-instructions-text", "Keep pages fast on phones.");
-  await b.click("#ps-instructions-save");
-  await b.until("/every agent on this project follows them/.test(document.querySelector('#toast')?.textContent ?? '')", "the instructions to be saved", 10000);
+  await b.click("#ps-save-bar-submit");
+  await b.until("/Project settings saved/.test(document.querySelector('#toast')?.textContent ?? '')", "the instructions to be saved", 10000);
   const saved = (await get("/api/state")).projects.find((p) => p.id === pid);
   ok(saved.instructions === "Keep pages fast on phones.", "the project's settings save its instructions", JSON.stringify(saved.instructions));
   await b.until("document.querySelectorAll('#ps-instructions').length === 1", "one Instructions section after the save", 5000).catch(() => {});

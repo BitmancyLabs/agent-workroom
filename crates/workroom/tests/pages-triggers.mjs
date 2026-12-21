@@ -55,10 +55,13 @@ try {
   ok(!/carries the word/.test(await b.text(`#schedule-list li[data-schedule="${SCHED}"]`)), "and the schedule no longer says no project carries it");
   // Turned on in Settings, from the page's own button: the page reads it again when the setting is saved.
   await b.click("#schedules-settings");
-  await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
+  await b.until("location.hash === '#settings/automation' && !!document.querySelector('#settings-page [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
-  // The setting's menu: opened, and "On" picked from it as a person picks it.
+  // The setting's menu: opened, "On" picked from it, and saved via the Save bar; back on Schedules it shows as on.
   await pick('[data-key="intake.schedules"]', "On");
+  await b.click("#settings-save-bar-submit");
+  await b.until("fetch('/api/schedules').then((r) => r.json()).then((s) => s.on === true)", "the schedules setting to be saved", 10000);
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.includes('Back to work'))?.click()");
   await b.until("document.querySelector('#schedules-state')?.dataset.on === 'true'", "the schedules to show as on");
   ok(true, "once the setting is saved the page says schedules fire, without a reload");
   ok((await get("/api/schedules")).on, "GET /api/schedules says they are on");

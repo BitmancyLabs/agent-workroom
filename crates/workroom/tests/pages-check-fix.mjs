@@ -22,8 +22,10 @@ try {
   // The settings: a failure goes back twice in a row unless the person says otherwise; nothing more is used.
   await w.open("tasks");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Checks & Finish')?.click()");
   await b.wait("#ps-check-command", 10000);
-  ok(await b.evaluate("document.querySelector('#ps-check-fix').value") === "2"
+  ok(await b.evaluate("document.querySelector('#ps-check-fix').dataset.value") === "2"
     && await b.evaluate("document.querySelector('#ps-check-nested').checked") === false
     && await b.evaluate("document.querySelector('#ps-check-browsers').checked") === false
     && /Send a failure back to the agent/.test(await b.text("#ps-check")),
@@ -31,12 +33,12 @@ try {
   await b.text("#ps-check"));
   await b.type("#ps-check-command", "sh check.sh");
   await b.click("#ps-check-browsers");
-  await b.click("#ps-check-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.check_command === "sh check.sh" && p?.check_needs === "browsers"; }, "the check to be saved", 10000);
   ok(true, "the check is saved with what it may use");
   await w.shot("check-fix-settings.png");
   await b.click("#ps-check-browsers");
-  await b.click("#ps-check-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await get("/api/state")).projects.find((x) => x.id === pid)?.check_needs === "", "browsers to be taken back", 10000);
 
   // A task whose work fails the check: Workroom sends it back, the agent fixes it, the check passes.

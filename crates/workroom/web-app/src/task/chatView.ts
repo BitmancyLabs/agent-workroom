@@ -9,10 +9,10 @@ import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib
 
 const WORKROOM_COMMANDS: [string, string][] = [["finish", "Add the task's work to the base (a git merge)"],
   ["update", "Bring what changed in the base into the task's work copy"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
-const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
+const MODE_WORDS: Record<string, [string, string]> = { ask: ["Ask first", "Every change to a file waits for you"], "accept-edits": ["Edit freely (in sandbox)", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
 const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", plan: "◇" };
-const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
+const MODE_SHORT: Record<string, string> = { "Ask first": "Ask first", "Edit freely (in sandbox)": "Edit freely", "Plan first": "Plan" };
 
 const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
 // What the task's agent offers: its own last report, else the newest report of the same agent from another task. The
@@ -69,7 +69,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
   const to = v.workflow?.reply_to;
   const toWords = `${to?.name || agentName("author", task.speaker)}${to?.access === "read" ? " (it only reads in this step)" : ""}`;
   const mode = rules.edits === "deny" && task.mode === "accept-edits" ? "ask" : task.mode;
-  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edits go ahead" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
+  const modeWords = rules.edits === "allow" && mode !== "plan" ? "Edit freely (in sandbox)" : rules.edits === "deny" && mode !== "plan" ? "No edits" : MODE_WORDS[mode]?.[0] ?? mode;
   const models = modelsOf(report);
   const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
   const c = contextOf(report);

@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
 // address is read as it is, and the links people keep (#task-7) stay what they were. The views after "sandbox" are the
 // pages built from the design source's kit (pages/registry.tsx).
 const VIEWS = ["overview", "needs", "tasks", "agents", "record", "sandbox",
-  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project"] as const;
+  "board", "workflows", "triggers", "accounts", "usage", "tools", "orgs", "team", "goals", "project", "settings"] as const;
 export type View = (typeof VIEWS)[number] | "task";
 // A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
 // organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
@@ -36,8 +36,16 @@ function read(): Route {
   };
 }
 let route = read();
+// Remember the last non-settings address so "Back to work" returns to wherever the user opened Settings from.
+const isSettingsHash = (h: string) => /^#settings(\/|\?|$)/.test(h) || /^#project\/[^/?]+\/settings(\/|\?|$)/.test(h);
+let lastWorkHash = isSettingsHash(location.hash) ? "overview" : location.hash.slice(1) || "overview";
 const fns = new Set<() => void>();
-function again() { route = read(); for (const fn of fns) fn(); }
+function again() {
+  if (!isSettingsHash(location.hash)) lastWorkHash = location.hash.slice(1) || "overview";
+  route = read();
+  for (const fn of fns) fn();
+}
+export const getLastWorkHash = () => lastWorkHash || "overview";
 window.addEventListener("hashchange", again);
 
 // Going where the page already is draws that view again (a second tap on Overview reads it afresh).

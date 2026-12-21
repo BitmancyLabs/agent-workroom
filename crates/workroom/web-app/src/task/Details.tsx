@@ -8,7 +8,10 @@ import { cost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
-import { spentWords, timeSpent } from "../lib/time";
+import { act, api } from "../lib/api";
+import { queryClient } from "../lib/query";
+import { ago, spentWords, timeSpent } from "../lib/time";
+import { openProjectSettings } from "../pages/settings-meta";
 import { CopyText } from "@/components/app/copy";
 import { Links } from "./Links";
 import { Requests } from "./Requests";
@@ -96,6 +99,20 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
       {chat ? null : <Requests task={task} st={st} />}
       <h4 className="sec">Shared folders</h4>
       <SharedFolders id="d-shares" taskId={task.id} st={st} />
+      <h4 className="sec">Allowed here</h4>
+      <div id="d-task-rules" className="stack small">
+        {(v.task_rules ?? []).length ? (v.task_rules ?? []).map((r: any) => (
+          <div key={r.id} className="row task-rule-row" data-rule={r.id}>
+            <span className="mono grow truncate" title={r.words}>{r.words}</span>
+            <span className="dim small">{ago(r.created_ts)}</span>
+            <button type="button" className="task-rule-remove link" onClick={async () => {
+              const ok = await act(() => api("POST", `/api/tasks/${task.id}/rules/${r.id}/remove`, {}), "Taken back: those requests ask again.");
+              if (ok) void queryClient.invalidateQueries({ queryKey: ["task", task.id] });
+            }}>Take back</button>
+          </div>
+        )) : <div className="dim small">No task-only “always allow” grants.</div>}
+        {!chat ? <div className="row"><button type="button" className="link small" id="d-project-settings" onClick={() => openProjectSettings(project.id, "permissions")}>Project permissions &amp; settings</button></div> : null}
+      </div>
       <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>
       <div id="d-files" className="files mono small">
         {files.length ? files.slice(0, 12).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)

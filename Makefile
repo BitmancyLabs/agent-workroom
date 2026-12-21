@@ -67,7 +67,7 @@ test-checks:
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and web/ui.css and committed, so building
 # Workroom needs no Node. After a change there, `make web` builds it again; commit ui.js, ui.css and ui-licences.txt.
 WEB = crates/workroom/web-app
-WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
+WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui-settings.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
 # The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit. Raised from
 # 450 when the page moved to the design source's kit and shadcn/ui (Base UI, Tailwind's classes): 471 KB then. Raised
 # from 600 for the workflow graph (React Flow, about 86 KB) on top of the new pages: 620 KB then. Raised from 700 when

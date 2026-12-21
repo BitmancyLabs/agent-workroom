@@ -106,9 +106,12 @@ try {
       }
       await page.waitForSelector("[data-slot=sheet-overlay]", { state: "detached", timeout: 5000 }).catch(() => {});
       await tap("#tab-more"); await tap(`${SHEET} #settings-open`);
-      ok(await shown("#settings"), `${at}: Settings opens from More`);
-      await tap("#settings-close");
-      ok(await hidden("#settings"), `${at}: Settings closes`);
+      await page.waitForSelector("#settings-page", { timeout: 5000 });
+      ok(await page.evaluate(() => location.hash.startsWith("#settings")), `${at}: Settings opens from More`);
+      await sideways("settings");
+      await tap("#tab-more");
+      await page.locator(`${SHEET} #settings-nav button`, { hasText: "Back to work" }).click();
+      ok(await page.evaluate(() => !location.hash.startsWith("#settings")), `${at}: Back to work leaves Settings`);
       if (!(await page.locator("#tab-new").isDisabled())) {
         await tap("#tab-new");
         ok(await shown("#task-dialog"), `${at}: tapping New task opens its dialog`);

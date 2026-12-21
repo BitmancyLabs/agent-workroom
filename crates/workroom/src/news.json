@@ -32,6 +32,44 @@
     "moved": []
   },
   {
+    "id": "2026-12-20-settings-kit-pages",
+    "date": "2026-12-20",
+    "title": "Full-page Settings with search, unified Save, and task grants",
+    "body": "Settings and Project settings are now full pages with a searchable sidebar and Back button. Config changes save together via a sticky Save / Discard bar (Theme and Notifications stay instant). Task Details now lets you take back task-only 'always allow' grants.",
+    "open": "",
+    "moved": [
+      {
+        "was": "Settings dialog",
+        "now": "#settings (full page with search)"
+      },
+      {
+        "was": "Project settings dialog",
+        "now": "#project/ID/settings (full page)"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-20-settings-clarity",
+    "date": "2026-12-20",
+    "title": "Clearer global and project settings",
+    "body": "Settings now has an Automation section, groups server/HTTPS settings in Server and files, links to Accounts, hides raw config keys behind a toggle, and lists environment overrides. Project settings now has section nav, Basics, prompt order, and an After Finish warning.",
+    "open": "",
+    "moved": [
+      {
+        "was": "Settings > General > Schedules and webhooks",
+        "now": "Settings > Automation"
+      },
+      {
+        "was": "Settings > General > Port and HTTPS",
+        "now": "Settings > Server and files"
+      },
+      {
+        "was": "Settings > Files and projects > Look at the base's remote",
+        "now": "Settings > General > Remote branch checks"
+      }
+    ]
+  },
+  {
     "id": "2026-12-20-check-back-to-agent",
     "date": "2026-12-20",
     "title": "A failed check goes back to the agent",

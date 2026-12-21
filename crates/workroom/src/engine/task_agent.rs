@@ -249,13 +249,30 @@ impl Engine {
 
     /// What a person allowed for every task of a project, in answer to a request.
     pub(crate) fn project_allowed(&self, project_id: i64) -> R<Value> {
-        Ok(allowed_rows(self.db(|c| {
-            db::rows(
-                c,
-                "SELECT * FROM project_rules WHERE project_id = ?1 ORDER BY id",
-                params![project_id],
-            )
-        })?))
+        Ok(allowed_rows(
+            self.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM project_rules WHERE project_id = ?1 ORDER BY id",
+                    params![project_id],
+                )
+            })?,
+            true,
+        ))
+    }
+
+    /// What a person allowed for this task alone, in answer to a request.
+    pub(crate) fn task_allowed(&self, task_id: i64) -> R<Value> {
+        Ok(allowed_rows(
+            self.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM rules WHERE task_id = ?1 ORDER BY id",
+                    params![task_id],
+                )
+            })?,
+            false,
+        ))
     }
 
     /// The "always allow" answers that hold in a task: those given in it, and those given for its project.

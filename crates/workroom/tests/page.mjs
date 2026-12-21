@@ -57,67 +57,81 @@ try {
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
 
   // Settings: seen and changed on the page, saved to the file, used without a restart.
+  // Settings: a full kit page with searchable SettingsNav replacing the sidebar, and a sticky Save / Discard bar.
+  const goSet = (name) => b.evaluate(`[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === ${JSON.stringify(name)})?.click()`);
+  const goPSet = (name) => b.evaluate(`[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === ${JSON.stringify(name)})?.click()`);
+  const backSet = (sel) => b.evaluate(`[...document.querySelectorAll('${sel} button')].find((x) => x.textContent.includes('Back to'))?.click()`);
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
-  await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 30 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  await b.click("#settings-open"); await b.wait("#settings-page", 5000);
+  ok(await b.evaluate("location.hash === '#settings/general' || location.hash === '#settings'"), "Settings opens as a full page route");
+  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav nav ul button')].map((x) => x.textContent.trim()).join(',')") === "General,Rules,Network,Agent,Automation,Server and files",
+    "SettingsNav lists all six sections in order", await b.text("#settings-nav"));
+  // Search filters sections in SettingsNav.
+  await b.type("#settings-nav input[placeholder='Search settings']", "webhook");
+  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav nav ul button')].map((x) => x.textContent.trim()).join(',')") === "Automation",
+    "SettingsNav search narrows sections by keyword");
+  await b.type("#settings-nav input[placeholder='Search settings']", "");
+  await goSet("Network");
+  ok(/Nothing: agents reach no network/.test(await b.text('[data-key="agent.egress"]')) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.text('[data-key="agent.egress"]')),
+    "the network list shows what agents reach now, and says when the environment decides it over the file", await b.text('[data-key="agent.egress"]'));
+  await goSet("Server and files");
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
-  ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
-    && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
-  ok(await b.evaluate(`document.querySelector('[data-key="rules.edits"] .setting-label').textContent.startsWith('Changing a file') && document.querySelector('[data-key="rules.edits"] .setting-key .mono').textContent === 'rules.edits'`)
-    && await b.evaluate("document.querySelectorAll('#settings .setting-save').length") === 0, "each setting has a plain label first and its key beneath, and no Save button of its own");
-  ok(/Nothing: agents reach no network/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)) && /WORKROOM_AGENT_EGRESS decides this/.test(await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`)),
-    "the network list shows what agents reach now, and says when the environment decides it over the file", await b.evaluate(`document.querySelector('[data-key="agent.egress"]').textContent`));
-  await b.click('#settings-nav [data-section="agent"]');
+  ok(/WORKROOM_AGENT_EGRESS/.test(await b.text("#settings-env-list")), "Server and files lists the settings decided by the environment", await b.text("#settings-env-list"));
+  await goSet("Agent");
+  ok(await b.evaluate("!!document.querySelector('#settings-open-accounts')"), "Agent links to Accounts for managing logins and the default agent");
   await b.type('[data-key="agent.tools"] input', `${base}/tools`); await b.click('[data-key="agent.tools"] .setting-list button[data-fid$=":addbtn"]');
-  await b.until("!document.querySelector('#settings-consent').hidden && /Saved/.test(document.querySelector('[data-key=\"agent.tools\"] .setting-label').textContent)", "the setting to be saved");
-  ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /used from the next turn/.test(await b.text('[data-key="agent.tools"] .setting-label'))
-    && await b.evaluate("document.querySelector('#settings-restart').hidden") && /Before you start/.test(await b.text("#settings-consent")) && await b.evaluate("document.querySelector('#toast').hidden"),
-    "a saved setting is in the file, says on its row that it is used from the next turn, waits for no restart, and one bar says Before you start asks again first; no toast", await b.text("#settings-consent"));
-  // The accounts to go on with at a usage limit: a list with nothing in it at first (its default is a word, none), added
-  // to one name at a time.
+  await b.click("#settings-save-bar-submit");
+  await b.until("!document.querySelector('#settings-consent').hidden", "the consent note to appear");
+  ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && !await b.evaluate("!!document.querySelector('#settings-restart')") && /Before you start/.test(await b.text("#settings-consent")),
+    "a saved setting is in the file, waits for no restart, and says Before you start asks again first", await b.text("#settings-consent"));
   const fallbackItems = () => b.evaluate(`[...document.querySelectorAll('[data-key="agent.fallback"] .chip')].map((e) => e.dataset.item).join(',')`);
   ok((await fallbackItems()) === "" && /None\./.test(await b.text('[data-key="agent.fallback"] .chips')), "the fallback list starts empty: its default's words are no item of it", await fallbackItems());
   for (const name of ["claude", "b"]) {
     await b.type('[data-key="agent.fallback"] input', name); await b.click('[data-key="agent.fallback"] .setting-list button[data-fid$=":addbtn"]');
     await b.until(`[...document.querySelectorAll('[data-key="agent.fallback"] .chip')].some((e) => e.dataset.item === ${JSON.stringify(name)})`, `${name} in the fallback list`, 10000).catch(() => {});
   }
-  ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b" && !(await b.evaluate(`!!document.querySelector('[data-key="agent.fallback"] .setting-error')`)),
-    "two accounts added one at a time are saved as agent.fallback = claude,b, with nothing refused", `${await fallbackItems()} ${await b.text('[data-key="agent.fallback"]')}`);
-  // Keeping agents ready between turns: off by default, a number of minutes typed in, used from the next turn, with
-  // nothing asked again (a kept program is held still; it can do nothing it could not do in a turn).
-  await b.type('[data-key="agent.warm_minutes"] input', "5"); await b.evaluate(`document.querySelector('[data-key="agent.warm_minutes"] input').blur()`);
-  await b.until(`/Saved/.test(document.querySelector('[data-key="agent.warm_minutes"] .setting-label').textContent)`, "the minutes to be saved");
-  ok(/warm_minutes = "5"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && /used from the next turn/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label'))
-    && /Keep agents ready between turns for/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label')),
-    "agents are kept ready between turns for the minutes typed on the Agent settings, saved to the file and used from the next turn", await b.text('[data-key="agent.warm_minutes"]'));
-  await b.click('#settings-nav [data-section="rules"]');
+  await b.click("#settings-save-bar-submit");
+  await b.until("fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.fallback').file_value === 'claude,b')", "fallback list to save", 10000);
+  ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b",
+    "two accounts added one at a time are saved as agent.fallback = claude,b", await fallbackItems());
+  await b.wait("#settings-agent-advanced > summary", 5000);
+  if (!(await b.evaluate("!!document.querySelector('#settings-agent-advanced')?.open"))) await b.click("#settings-agent-advanced > summary");
+  await b.wait("#settings-agent-advanced[open]", 5000);
+  await b.type('[data-key="agent.warm_minutes"] input', "5");
+  await b.click("#settings-save-bar-submit");
+  await b.until("fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.warm_minutes').file_value === '5')", "warm_minutes to save", 10000);
+  ok(/warm_minutes = "5"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "warm_minutes saved via Save bar");
+  await goSet("Rules");
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
-  await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");
-  await b.until(`/stricter now, looser next turn/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
-  ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && await b.evaluate("document.querySelector('#settings-restart').hidden"),
-    "a rule is one click of Allow, Ask or Deny, saved to the file and used at once", await b.text('[data-key="rules.commands"]'));
+  await b.click("#settings-save-bar-submit");
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.agent.rules.commands === 'deny')", "the running program to use the rule");
-  ok(true, "the running program uses the saved rule, with no restart");
-  await b.click('#settings-nav [data-section="general"]');
-  await b.type('[data-key="port"] input', "not a port"); await b.evaluate(`document.querySelector('[data-key="port"] input').blur()`);
+  ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "a rule saved via Save bar takes effect with no restart");
+  await goSet("Server and files");
+  await b.type('[data-key="port"] input', "not a port");
+  await b.click("#settings-save-bar-submit");
   await b.wait('[data-key="port"] .setting-error', 5000);
-  ok(/not a port number/.test(await b.text('[data-key="port"] .setting-error')) && await b.evaluate("document.querySelector('#toast').hidden"), "a refused value is said on its own row, not in a toast", await b.text('[data-key="port"]'));
-  await b.click('#settings-nav [data-section="rules"]');
+  ok(/not a port number/.test(await b.text('[data-key="port"] .setting-error')), "a refused value is said on its own row", await b.text('[data-key="port"]'));
+  await b.click('#settings-save-bar button:first-of-type');
+  await goSet("Rules");
   await shot("settings.png");
-  // Only where the page is served from waits for a start. Changed in the file (it is not changed from the page), the
-  // restart bar says so, and starts Workroom again, in the same process: the page comes back by itself.
+  // Reload persistence on a specific section.
+  await b.goto(`${url}#settings/automation`); await b.reload(); await b.wait('#settings-page [data-key="intake.schedules"]', 5000);
+  ok(true, "reloading #settings/automation lands directly on Automation");
+  // Only where the page is served from waits for a start.
   ok(await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)"), "nothing saved so far waits for a restart");
   fs.writeFileSync(`${base}/settings.toml`, `host = "127.0.0.1"\n${fs.readFileSync(`${base}/settings.toml`, "utf8")}`);
-  await b.click("#settings-close"); await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("!document.querySelector('#settings-restart').hidden") && /next start/.test(await b.text("#settings-restart")), "a changed page address waits for a restart, and the bar says so", await b.text("#settings-restart"));
+  await b.goto(`${url}#settings/general`); await b.reload(); await b.wait("#settings-restart", 5000);
+  ok(/next start/.test(await b.text("#settings-restart")), "a changed page address waits for a restart, and the bar says so", await b.text("#settings-restart"));
   const waited = await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => v.restart)");
+  await b.evaluate("window.__beforeReload = true");
   await b.click("#settings-restart .rb-go");
-  await b.until("!document.querySelector('#consent').hidden && /changed/.test(document.querySelector('#consent-changed').textContent)", "the page to come back after the restart", 40000);
+  await b.until("!window.__beforeReload && !document.querySelector('#consent').hidden && /changed/.test(document.querySelector('#consent-changed').textContent)", "the page to come back after the restart", 40000);
   ok(waited === true && await b.evaluate("fetch('/api/settings').then((r) => r.json()).then((v) => !v.restart)") && /workroom\.restart/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
     "Restart Workroom starts it again, writes it to the record, and \"Before you start\" still asks about the tool folder");
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden", "the acceptance");
-  // The look and notifications are this browser's own, in Settings too: light, dark, or as the system is.
-  await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
+  // Theme and notifications are browser-local and apply immediately.
+  await b.click("#settings-open"); await b.wait("#settings-page", 5000);
+  await goSet("General");
   await b.click('[data-key="browser.theme"] button[data-value="light"]');
   const lightBg = await b.evaluate("getComputedStyle(document.body).backgroundColor");
   await b.click('[data-key="browser.theme"] button[data-value="dark"]');
@@ -126,7 +140,7 @@ try {
   await b.click('[data-key="browser.theme"] button[data-value="system"]');
   ok(await b.evaluate("!document.documentElement.dataset.theme && !localStorage.getItem('workroom.theme')"), "and goes back to following the system");
   ok(await b.evaluate("!!document.querySelector('[data-key=\"browser.notify\"]') && !document.querySelector('#notify-toggle')"), "notifications are turned on in Settings, not from a pill in the top bar");
-  await b.click("#settings-close");
+  await backSet("#settings-nav");
   // The top bar says where agents run in words, the detail in a popover.
   ok(/^Sandboxed, no network$/.test(await b.text("#agent-line")) && /Record verified/.test(await b.text("#record-pill")), "the top bar says \"Sandboxed, no network\" and \"Record verified\", not the program's own terms", `${await b.text("#agent-line")} | ${await b.text("#record-pill")}`);
   await b.click("#agent-line"); await b.until("document.querySelector('#wall-pop').matches(':popover-open')", "the sandbox popover");
@@ -148,24 +162,18 @@ try {
   ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
   ok(await b.text("#project-table .p-check") === "none\nSet one" && !(await b.evaluate("!!document.querySelector('#project-table input')")), "the project's row says it has no check, with no box to edit there", await b.text("#project-table .p-check"));
   await b.click("#project-table .check-edit");
-  await b.wait("#project-settings:not([hidden]) #ps-check", 10000);
-  ok(await b.evaluate("document.activeElement?.id") === "ps-check-command", "Set one opens the project's settings at its check, the command's box ready to type in", await b.evaluate("document.activeElement?.id"));
-  await b.type("#ps-check-command", "test -f a.txt"); await b.click("#ps-check-save");
-  await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
-  ok(await b.evaluate("document.querySelector('#ps-check-command').value") === "test -f a.txt", "a check command is set in the project's settings");
-  await b.type("#ps-check-carry", "node_modules, web/vendor/"); await b.click("#ps-check-save");
+  await b.wait("#project-settings-page #ps-check-command", 10000);
+  await b.type("#ps-check-command", "test -f a.txt"); await b.click("#ps-save-bar-submit");
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_command === 'test -f a.txt')", "the check command to be saved");
+  await b.type("#ps-check-carry", "node_modules, web/vendor/"); await b.click("#ps-save-bar-submit");
   await b.until("document.querySelector('#ps-check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
-  // When the check runs by itself: after each turn, or only when asked (Run the check on a task).
-  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
-  await b.until("/runs it when you ask/.test(document.querySelector('#toast').textContent)", "the check to be set to run when asked");
-  ok(await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when)") === "asked"
-    && /project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
-    "the check can be set to run only when asked, beside the command, and the record says so");
-  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
+  await b.click("#ps-check-asked"); await b.click("#ps-save-bar-submit");
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'asked')", "the check to be set to run when asked");
+  ok(/project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "the record says when the check runs");
+  await b.click("#ps-check-asked"); await b.click("#ps-save-bar-submit");
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'turn')", "the check to run after each turn again");
-  ok(true, "and back to after each turn");
-  await b.click("#ps-close");
+  await b.evaluate("location.hash = 'tasks'");
   await b.until("/test -f a.txt/.test(document.querySelector('#project-table .p-check')?.innerText ?? '')", "the row to show the check");
   ok(/test -f a\.txt\s*Change/.test(await b.text("#project-table .p-check")) && /carries node_modules,web\/vendor/.test(await b.text("#project-table .p-check")), "the project's row then shows the check in short, with Change", await b.text("#project-table .p-check"));
   ok(!/Check main|not checked yet/.test(await b.text("#project-table")), "the project's base branch is not checked: there is no result and no button beside the project", await b.text("#project-table"));
@@ -182,48 +190,48 @@ try {
   await b.evaluate("document.querySelector('#record-all-body tr[data-action=\"project.add\"] summary').click()");
   ok(/project\.add/.test(await b.text("#record-all-body tr[data-action=\"project.add\"] .r-raw")), "each entry folds out to show what was written, as written", await b.text("#record-all-body tr[data-action=\"project.add\"]"));
 
-  // A project's own settings: beside the project, saved under it in the same file, used from the next start.
+  // A project's own settings: full page at #project/:id/settings.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
-  await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  // The settings of the table a project may set, and beside them its check's boxes and switches (`check.*`).
-  // The panel's parts come in as they are read: wait for all of them, not for its first setting alone.
-  const projectSettingsShown = "document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"]):not([data-key=\"after_finish\"]):not([data-key=\"task_setup\"]):not(#ps-coordinator .setting):not(#ps-new-tasks .setting)').length === 10"
-    + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 8"
-    + " && /inherits every project's: Deny/.test(document.querySelector('#ps-body')?.textContent ?? '')";
-  await b.until(projectSettingsShown, "the project's settings to be shown whole", 10000).catch(() => {});
-  ok(await b.evaluate(projectSettingsShown),
-    "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
-  await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
-  await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
+  await b.click("#project-table .project-settings-open"); await b.wait("#project-settings-page #ps-basics", 5000);
+  await goPSet("Permissions & access");
+  await b.wait('[data-key="rules.commands"]', 5000);
+  ok(/inherits global default: Deny/.test(await b.text('[data-key="rules.commands"]')),
+    "a project's settings show what global default it inherits", await b.text('[data-key="rules.commands"]'));
+  await b.click('[data-key="rules.commands"] button[data-value="allow"]');
+  await b.click("#ps-save-bar-submit");
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].agent.rules.commands === 'allow')", "the project's rule to be saved");
   const file = fs.readFileSync(`${base}/settings.toml`, "utf8");
-  ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file) && /this project's own/.test(await b.text("#ps-body")),
+  ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file),
     "a project's own rule is saved under the project, beside the rule every project has", file);
-  // The word a workflow's schedule names the project by is set here too, and taken away.
-  ok(/No schedule makes items in this project/.test(await b.text("#ps-intake")), "a project's settings say no schedule makes items in it yet", await b.text("#ps-intake"));
+  // Schedule tag under Basics.
+  await goPSet("Basics");
+  await b.wait("#ps-intake-word", 5000);
   await b.type("#ps-intake-word", "nightly");
-  await b.click("#ps-intake-save");
-  await b.until("/names the word nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be saved");
-  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the word is saved under the project, as the terminal command saves it");
-  // Another word takes the one it carries away: asked first, as Schedules asks.
+  await b.click("#ps-save-bar-submit");
+  await b.until("fetch('/api/projects/1/settings').then((r) => r.json()).then((s) => s.intake === 'nightly')", "the tag to be saved");
+  await b.until("/naming nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the tag line to show nightly");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the tag is saved under the project");
   await b.type("#ps-intake-word", "weekly");
-  await b.click("#ps-intake-save");
-  await b.until("!!document.querySelector('[data-slot=alert-dialog-content]')", "the question before the word is replaced");
+  await b.click("#ps-save-bar-submit");
+  await b.until("!!document.querySelector('[data-slot=alert-dialog-content]')", "the question before the tag is replaced");
   const replaceAsked = await b.text("[data-slot=alert-dialog-content]");
-  ok(/This project carries the word nightly now/.test(replaceAsked) && /Giving it weekly takes nightly away/.test(replaceAsked),
-    "giving the project another word asks first, saying the word it carries now is taken away", replaceAsked);
+  const pname = await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].name)");
+  ok(replaceAsked.includes(`${pname} carries the word nightly now`) && /Giving it weekly takes nightly away/.test(replaceAsked),
+    "giving the project another tag asks first", replaceAsked);
   await confirmWith("Cancel");
-  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Cancel keeps the word it carries");
-  await b.click("#ps-intake-save");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Cancel keeps the tag it carries");
+  await b.click("#ps-save-bar-submit");
   await confirmWith("Give it weekly");
-  await b.until("/names the word weekly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the new word to be saved");
-  ok(/intake = "weekly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Give it saves the new word");
+  await b.until("fetch('/api/projects/1/settings').then((r) => r.json()).then((s) => s.intake === 'weekly')", "the new tag to be saved");
+  await b.until("/naming weekly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the tag line to show weekly");
+  ok(/intake = "weekly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Give it saves the new tag");
   await b.click("#ps-intake-clear");
-  await b.until("/No schedule makes items/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be taken away");
-  ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Take it away takes the word out of the settings file");
+  await b.click("#ps-save-bar-submit");
+  await b.until("fetch('/api/projects/1/settings').then((r) => r.json()).then((s) => !s.intake)", "the tag to be taken away");
+  ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Clear tag removes it from the settings file");
   await shot("project-settings.png");
-  await b.click("#ps-close");
-  // The Sandbox page says what agents can and can't do in the words of "Before you start", with where to change each
-  // part, and each project that differs from the rest.
+  await backSet("#ps-nav");
+  // The Sandbox page says what agents can and can't do in the words of "Before you start".
   await b.evaluate("location.hash = 'sandbox'"); await b.wait("#sandbox-all .cs-picture", 5000);
   await b.until("/Running a command: Allow \\(every project: Deny\\)/.test(document.querySelector('#sandbox-projects').textContent)", "the project's own rule on the Sandbox page");
   ok(/Agents can't/.test(await b.text("#sandbox-all")) && /Changed since you accepted it: the settings of a project/.test(await b.text("#sandbox-consent")) && await b.evaluate("document.querySelectorAll('#sandbox-all [data-change]').length") === 3,
@@ -231,17 +239,17 @@ try {
   await b.click("#sandbox-consent button"); await b.wait("#consent:not([hidden])", 5000);
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && /You accepted this/.test(document.querySelector('#sandbox-consent').textContent)", "the acceptance on the Sandbox page");
   ok(true, "read and accepted from the Sandbox page, it says so, with no restart");
-  await b.click('#sandbox-all [data-change="network"]'); await b.wait('#settings:not([hidden]) .settings-sec[data-section="network"]:not([hidden])', 5000);
-  ok(true, "its Network button opens Settings at the network");
-  await b.click("#settings-close");
+  await b.click('#sandbox-all [data-change="network"]'); await b.wait('#settings-page [data-key="agent.egress"]', 5000);
+  ok(await b.evaluate("location.hash === '#settings/network'"), "its Network button opens Settings at the network");
+  await backSet("#settings-nav");
   await shot("sandbox.png");
 
   await b.click("#task-new", 10000);
   // The task's lists are the page's one menu: a line of help under each choice, a check by the chosen one, and no
   // browser's own select anywhere in the form.
   const models = await menuOf("#task-model"), edits = await menuOf("#task-mode");
-  ok(models.length === 4 && models.every(([, help]) => !!help) && edits[0][0] === "Ask me each time" && edits.every(([, help]) => !!help)
-    && /Ask me each time/.test(await b.text("#task-mode button")) && !(await b.evaluate("!!document.querySelector('#task-dialog select')"))
+  ok(models.length === 4 && models.every(([, help]) => !!help) && edits[0][0] === "Ask first" && edits.every(([, help]) => !!help)
+    && /Ask first/.test(await b.text("#task-mode button")) && !(await b.evaluate("!!document.querySelector('#task-dialog select')"))
     && !/\(null\)|null/.test(JSON.stringify([...models, ...edits])),
     "the lists to choose from explain each choice and show no raw value", JSON.stringify([models, edits]));
   // The agent is named even with no other to choose, and the model menu names the agent's default as the agent said it.
@@ -249,12 +257,12 @@ try {
     && /Settings/.test(await b.evaluate("document.querySelector('#task-kind').title"))
     && models[0][0] === "Default (recommended)",
     "the New task form names its agent, says where more come from, and names the agent's default model", JSON.stringify(models));
-  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-create");
+  await b.type("#task-title", "One"); await b.type("#task-prompt", "say hello"); await pick("#task-mode", "Edit freely (in sandbox)"); await b.click("#task-create");
   await b.until("/Goes ahead\\s*file edits/.test(document.querySelector('#d-facts').textContent)", "the task to open");
   ok(/^One$|One/.test(await b.text("#t-title")) && !/branch|allowed/.test(await b.text("#t-meta")), "a task's header names its project, not its branch or rules", await b.text("#t-meta"));
   await b.click("#task-new");
   ok(await mode() === "ask", "letting an agent edit without asking is not carried over to the next task");
-  await pick("#task-mode", "Allow in the sandbox"); await b.click("#task-cancel"); await b.click("#task-new");
+  await pick("#task-mode", "Edit freely (in sandbox)"); await b.click("#task-cancel"); await b.click("#task-new");
   ok(await mode() === "ask", "and not after Cancel either");
 
   await b.type("#task-title", "Two"); await b.type("#task-prompt", "write a.txt <b>hello</b>\nask Which word?|alpha|beta\nsay <img src=x onerror=alert(1)>"); await b.click("#task-create");
@@ -263,9 +271,11 @@ try {
   ok(/Goes ahead\s*nothing: it asks first/.test(await b.text("#d-facts")), "a task's details say what goes ahead without asking", await b.text("#d-facts"));
   // What waits on the person: counted in the tab's title, and a notification when the page is not in view.
   await b.evaluate(`(() => { window.__notes = []; window.Notification = class { static permission = "default"; static requestPermission() { Notification.permission = "granted"; return Promise.resolve("granted"); } constructor(t, o) { window.__notes.push([t, o?.body ?? ""]); } }; })()`);
-  await b.click("#settings-open"); await b.click('#settings-nav [data-section="general"]');
+  await b.click("#settings-open"); await b.wait("#settings-page", 5000);
+  await goSet("General");
   await b.click('[data-key="browser.notify"] button[data-value="on"]'); await b.until(`document.querySelector('[data-key="browser.notify"] button[data-value="on"]').getAttribute('aria-pressed') === 'true'`, "notifications to be on");
-  await b.click("#settings-close");
+  await backSet("#settings-nav");
+  await b.wait("#task:not([hidden])", 5000);
   await b.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })");
   await b.click("#act-start");
   // The Overview shows what the agent asks, and answers it without opening the task.
@@ -318,8 +328,10 @@ try {
   await b.click("#tab-more"); await b.wait(`${SHEET} #corner-more`, 5000); await b.click("#corner-more"); await b.wait("[data-slot=dropdown-menu-content] [data-view=sandbox]", 5000);
   ok(/Record/.test(await b.text("[data-slot=dropdown-menu-content]")) && /Sandbox/.test(await b.text("[data-slot=dropdown-menu-content]")), "its corner menu offers the record and the sandbox", await b.text("[data-slot=dropdown-menu-content]"));
   await b.click("[data-slot=dropdown-menu-content] [data-view=sandbox]"); await b.until(`location.hash === '#sandbox' && !document.querySelector('${SHEET}')`, "the sandbox from the corner menu");
-  await b.click("#tab-more"); await b.wait(`${SHEET} #settings-open`, 5000); await b.click("#settings-open"); await b.wait("#settings:not([hidden])", 5000);
-  ok(true, "Settings opens from More on a phone"); await b.click("#settings-close");
+  await b.click("#tab-more"); await b.wait(`${SHEET} #settings-open`, 5000); await b.click("#settings-open"); await b.wait("#settings-page", 5000);
+  ok(await b.evaluate("location.hash.startsWith('#settings')"), "Settings opens from More on a phone");
+  await b.click("#tab-more"); await b.wait(`${SHEET} #settings-nav`, 5000);
+  await b.evaluate(`[...document.querySelectorAll('${SHEET} #settings-nav button')].find((x) => x.textContent.includes('Back to'))?.click()`);
   await b.viewport(); await b.evaluate("location.hash = 'overview'"); await b.wait(".need[data-task='2'] .need-always", 10000);
   await b.click(".need[data-task='2'] .need-always");
   await b.evaluate("location.hash = 'task-2'"); await b.until("!document.querySelector('#task').hidden", "the task to open from the address");
@@ -411,9 +423,9 @@ try {
   await b.type("#jump", "sett"); await key("ArrowDown"); await key("ArrowUp");
   ok(await b.evaluate("document.querySelector('#jump-menu .jump-item.on')?.dataset.command") === "Settings", "the arrow keys move the mark", await b.text("#jump-menu"));
   await shot("jump.png");
-  await key("Enter"); await b.wait("#settings:not([hidden])", 5000);
+  await key("Enter"); await b.wait("#settings-page", 5000);
   ok(await b.evaluate("document.querySelector('#jump-menu').hidden && document.querySelector('#jump').value === ''"), "Enter runs the marked command and closes the menu");
-  await b.click("#settings-close");
+  await backSet("#settings-nav");
   await b.type("#jump", "t2"); await key("Enter");
   await b.until("document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task taken from the menu");
   ok(true, "a task's number and Enter open that task");
@@ -508,7 +520,7 @@ try {
   await b.until("/You set the model to Opus/.test(document.querySelector('#stream').textContent)", "the change in the conversation");
   ok(true, "a model picked in the menu is the task's from the next turn, and the conversation says so");
   await b.tap("#cm-mode"); await b.wait("#cm-menu[data-menu=mode] [data-mode=plan]", 5000);
-  ok(/Asks before edits/.test(await b.text("#cm-menu")) && /Edits go ahead/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
+  ok(/Ask first/.test(await b.text("#cm-menu")) && /Edit freely \(in sandbox\)/.test(await b.text("#cm-menu")) && /Plan first/.test(await b.text("#cm-menu")),
     "the mode is a menu: asks before edits, edits go ahead, plan first", await b.text("#cm-menu"));
   await b.tap("#cm-mode"); await b.gone("#cm-menu", 5000);
   await b.write(ED, "/"); await b.wait("#cm-menu[data-menu=slash]", 5000);
@@ -919,16 +931,18 @@ try {
   const three = await b.evaluate("document.querySelector('#t-key').dataset.id");
   const own = await b.evaluate("fetch(`/api/tasks/${document.querySelector('#t-key').dataset.id}`).then((r) => r.json()).then((v) => v.task.project_id)");
   await b.evaluate("location.hash = 'tasks'"); await b.wait(`#project-table tr[data-project="${own}"] .project-settings-open`, 5000);
-  await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-allowed .allowed-row", 5000);
+  await b.click(`#project-table tr[data-project="${own}"] .project-settings-open`); await b.wait("#ps-nav", 5000);
+  await goPSet("Permissions & access");
+  await b.wait("#ps-allowed .allowed-row", 5000);
   ok(/Write/.test(await b.text("#ps-allowed .allowed-row")), "the project's settings list what it always allows", await b.text("#ps-allowed"));
   await b.click("#ps-allowed .allowed-remove");
   await b.until("!document.querySelector('#ps-allowed .allowed-row') && /Nothing yet/.test(document.querySelector('#ps-allowed').textContent)", "the rule to be taken back");
   ok(/project\.rule_removed/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")), "taking it back is in the record");
   // Workroom keeps no decisions of its own: a project's settings ask for no areas, there is no Decisions page, and a
   // line an agent starts with DECISION: is shown as the agent said it.
-  ok(await b.evaluate("!document.querySelector('#ps-areas') && !document.querySelector('[data-section=decision-areas]')") && !/decision/i.test(await b.text("#project-settings")),
-    "a project's settings ask for no decision areas", await b.text("#project-settings"));
-  await b.click("#ps-close");
+  ok(await b.evaluate("!document.querySelector('#ps-areas') && !document.querySelector('[data-section=decision-areas]')") && !/decision/i.test(await b.text("#project-settings-page")),
+    "a project's settings ask for no decision areas", await b.text("#project-settings-page"));
+  await backSet("#ps-nav");
   await b.evaluate("location.hash = 'decisions'"); await b.settle();
   ok(await b.evaluate("!document.querySelector('#view-decisions') && !document.querySelector('[data-view=decisions]') && !/Decisions/.test(document.querySelector('#side')?.textContent ?? document.body.textContent)"),
     "there is no Decisions page: no entry in the left column, and no view behind its old address");

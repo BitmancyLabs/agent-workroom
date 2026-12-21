@@ -1,6 +1,6 @@
-// Builds the page's React program into ../web/ui.js and ../web/ui.css, fixed names the Rust program embeds, so building
-// Workroom needs no Node. `make web` runs this; CI builds it again and fails when the committed files differ from what
-// this source makes.
+// Builds the page's React program into ../web/ui.js, ../web/ui-settings.js (lazy-loaded Settings views) and
+// ../web/ui.css, fixed names the Rust program embeds, so building Workroom needs no Node. `make web` runs this; CI
+// builds it again and fails when the committed files differ from what this source makes.
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -41,5 +41,18 @@ export default defineConfig({
   // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts") } },
   build: { outDir: "../web", emptyOutDir: false, cssCodeSplit: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
-    rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]"), codeSplitting: false } } },
+    rolldownOptions: {
+      input: "src/main.tsx",
+      output: {
+        format: "es",
+        entryFileNames: "ui.js",
+        chunkFileNames: "[name].js",
+        assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]"),
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [{ name: "ui-settings", test: /(\/src\/pages\/(SettingsPage|ProjectSettingsPage|settings-kit)\.tsx$|lucide-react\/dist\/esm\/icons\/rotate-ccw\.mjs$)/ }],
+        },
+      },
+    },
+  },
 });

@@ -177,15 +177,17 @@ try {
 
   // Settings says the same as setup: the default login's program is that login's, and new work runs as the server.
   await b.click("#settings-open"); await b.wait("#settings-nav", 10000);
-  await b.click("#settings-nav [data-section=agent]");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Agent')?.click()");
+  await b.wait('.setting[data-key="agent.kind"]', 10000);
   await b.until("/New work runs as Spare server/.test(document.querySelector('.setting[data-key=\"agent.kind\"]')?.innerText ?? '')", "the default login's row to say what new work runs as", 10000);
   const kindRow = await b.text('.setting[data-key="agent.kind"]');
   ok(/Default login's program/.test(kindRow) && !/Kind of agent/.test(kindRow) && /A task runs this login only when it is chosen for it/.test(kindRow),
     "Settings names the program row as the default login's, and says new work runs as the account on the server", kindRow);
-  await b.click("#settings-nav [data-section=network]");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Network')?.click()");
+  await b.wait("#settings-reach", 5000);
   const reachRows = await b.text("#settings-reach");
   ok(new RegExp(`New work runs as Spare server, which reaches ${esc(otherPlace)}\\.`).test(reachRows), "Settings' network section says what each account reaches, new work first", reachRows);
-  await b.click("#settings-close");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.includes('Back to work'))?.click()");
 } catch (e) { close(); await w.done(e); }
 close();
 await w.done();

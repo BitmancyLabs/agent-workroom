@@ -21,7 +21,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { chooseOrg, useOrg } from "../lib/org";
-import { go, place, useRoute, type View } from "../lib/route";
+import { go, getLastWorkHash, place, replace, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
 import { stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
@@ -41,7 +41,8 @@ import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../view
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
 import { CHAT, newTask, NewTask } from "../views/NewTask";
 import { placeName } from "../lib/chats";
-import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
+import { SettingsNav } from "@/components/workbench/settings-nav";
+import { GLOBAL_SETTINGS_NAV, openProjectSettings, openSettings, PROJECT_SETTINGS_NAV } from "../pages/settings-meta";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
 import { useRooms } from "../pages/Team";
@@ -86,7 +87,7 @@ export function Shell() {
   const [toast, toastRef] = usePlace();
   const [banner, bannerRef] = usePlace();
   const els = useMemo(() => ({ taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
-    settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
+    setup: byId("setup") }), []);
   const projectName = (id: number) => placeName(st, id);
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
@@ -156,8 +157,6 @@ export function Shell() {
       {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
       {els.projectDialog && createPortal(<AddProjectDialog />, els.projectDialog)}
       {els.projectCheck && createPortal(<ProjectCheckDialog />, els.projectCheck)}
-      {els.settings && createPortal(<SettingsDialog openSetup={() => openSetup()} />, els.settings)}
-      {els.projectSettings && createPortal(<ProjectSettingsDialog />, els.projectSettings)}
       {els.consent && createPortal(<ConsentDialog />, els.consent)}
       {els.setup && createPortal(<Setup />, els.setup)}
       <WhatsNew />
@@ -506,6 +505,49 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
   // The project whose own page is open, to mark it in the list.
   const route = useRoute();
   const projectOpen = view === "project" ? Number(route.path[0] ?? 0) : 0;
+  const inGlobalSettings = view === "settings";
+  const inProjectSettings = view === "project" && route.path[1] === "settings" && projectOpen > 0;
+  const inSettings = inGlobalSettings || inProjectSettings;
+  if (inSettings) {
+    const projectObj = inProjectSettings ? (st?.projects ?? []).find((p: any) => p.id === projectOpen) : null;
+    const rawSec = inGlobalSettings ? (route.path[0] || "general") : (route.path[2] || "basics");
+    const navPages = inGlobalSettings ? GLOBAL_SETTINGS_NAV : PROJECT_SETTINGS_NAV;
+    const activeSec = navPages.some((p) => p.id === rawSec) ? rawSec : navPages[0].id;
+    return (
+      <Sidebar id="side" aria-label="Settings" className="border-r-0">
+        <div className="kit flex h-full min-h-0 flex-col">
+          <SidebarHeader className="px-3 pb-1 pt-4">
+            <div className="flex items-center gap-2.5 px-1">
+              <span className="wb-glow grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground"><Logo /></span>
+              <div className="min-w-0 leading-tight">
+                <div className="truncate font-display text-lg font-bold tracking-tight">{inProjectSettings ? (projectObj?.name ?? "Project") : "Settings"}</div>
+                <div className="font-mono text-[11px] text-muted-foreground">{inProjectSettings ? "Project settings" : "Global settings"}</div>
+              </div>
+            </div>
+          </SidebarHeader>
+          <SidebarContent className="px-1 pt-2">
+            <div id={inProjectSettings ? "ps-nav" : "settings-nav"}>
+              <SettingsNav
+                pages={navPages}
+                active={activeSec}
+                backLabel={inProjectSettings ? `Back to ${projectObj?.name ?? "project"}` : "Back to work"}
+                onBack={() => { close(); go(inProjectSettings ? place("project", [String(projectOpen)]) : getLastWorkHash()); }}
+                onOpen={(id) => {
+                  close();
+                  if (inProjectSettings) replace(place("project", [String(projectOpen), "settings", id]));
+                  else replace(place("settings", [id]));
+                }}
+              />
+            </div>
+          </SidebarContent>
+          <SidebarFooter className="gap-0.5 border-t border-border/60 p-2">
+            <BellRow />
+            <Corner view={view} />
+          </SidebarFooter>
+        </div>
+      </Sidebar>
+    );
+  }
   return (
     <Sidebar id="side" aria-label="Workroom" className="border-r-0">
       <div className="kit flex h-full min-h-0 flex-col">

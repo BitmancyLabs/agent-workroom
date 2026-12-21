@@ -382,3 +382,78 @@ fn drop_task_copies_keeps_copy_while_check_runs() {
     assert!(!copy.exists(), "idle check copy should be removed");
     assert!(!index.exists(), "idle check index should be removed");
 }
+
+#[test]
+fn task_rules_can_be_listed_and_removed() {
+    let dir = testdir::TestDir::new("wr", "task-rules-remove");
+    let home = dir.join("home");
+    let cfg_file = dir.join("settings.toml");
+    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let eng = Engine::open(
+        home,
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+        },
+    )
+    .unwrap();
+    let pid = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/tmp/no-such-proj', 'main', 1)",
+                [],
+            )
+        })
+        .unwrap();
+    let t1 = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't1', 'p', 'idle', 10)",
+                params![pid],
+            )
+        })
+        .unwrap();
+    let t2 = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't2', 'p', 'idle', 11)",
+                params![pid],
+            )
+        })
+        .unwrap();
+    let rid = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, 'Bash', 'cargo test', 12)",
+                params![t1],
+            )
+        })
+        .unwrap();
+    let listed = eng.task_allowed(t1).unwrap();
+    assert_eq!(listed.as_array().unwrap().len(), 1);
+    assert_eq!(listed[0]["id"], rid);
+    assert_eq!(listed[0]["prefix"], "cargo test");
+    assert_eq!(eng.task_allowed(t2).unwrap().as_array().unwrap().len(), 0);
+    // Removing from another task fails with 404 and leaves the rule intact.
+    assert_eq!(eng.remove_task_rule(t2, rid).unwrap_err().status, 404);
+    assert_eq!(eng.grants(t1).len(), 1);
+    // Removing from the owning task deletes it, leaves grants empty, and records task.rule_removed.
+    assert_eq!(eng.remove_task_rule(t1, rid).unwrap()["ok"], true);
+    assert_eq!(eng.grants(t1).len(), 0);
+    assert_eq!(eng.task_allowed(t1).unwrap().as_array().unwrap().len(), 0);
+    let rec = eng.record_entries(Some(t1), 50).unwrap();
+    assert!(rec["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|e| e["action"] == "task.rule_removed" && e["detail"]["prefix"] == "cargo test"));
+}

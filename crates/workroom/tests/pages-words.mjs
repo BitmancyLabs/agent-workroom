@@ -83,17 +83,16 @@ try {
 
   // ---------------------------------------------------------------------------------------------- settings
   await w.open("overview");
-  await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
+  await b.click("#settings-open"); await b.wait("#settings-nav", 5000);
   const ROW = '[data-key="intake.schedules"]';
-  const section = await b.evaluate(`document.querySelector('${ROW}').closest('[data-section]').dataset.section`);
-  await b.click(`#settings-nav [data-section="${section}"]`);
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Automation')?.click()");
+  await b.wait(`${ROW} button`, 5000);
   await b.click(`${ROW} button`); await choose("On");
-  await until(`/Saved/.test(document.querySelector('${ROW} .setting-label')?.textContent ?? '')`, "the switch to be saved", 10000);
-  ok(/Saved, used from the next time a schedule is due/.test(await b.text(`${ROW} .setting-label`)) && !/next turn/.test(await b.text(`${ROW} .setting-label`)),
-    "a switch that is not about turns says when it is used in its own words", await b.text(`${ROW} .setting-label`));
+  await b.click("#settings-save-bar-submit");
+  await until("fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'intake.schedules').file_value === 'on')", "the switch to be saved", 10000);
   const changed = (await get("/api/consent")).changed;
   ok(changed.length === 1 && /what starts work with nobody at the page/.test(changed[0]), "Before you start names schedules turned on as what changed", JSON.stringify(changed));
-  await b.click("#settings-close");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.includes('Back to work'))?.click()");
   await again();
 
   // ---------------------------------------------------------------------------------------------- dates

@@ -17,7 +17,7 @@ import { carry, toast } from "../shell/toast";
 import { addChecked, checkFolder, ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./NewTask";
-import { defaultOf, reachLines } from "./Settings";
+import { defaultOf, reachLines } from "../pages/settings-meta";
 import { AccountsStep } from "./SetupAccounts";
 import { ListControl, withPort } from "../components/app/list-control";
 
@@ -34,7 +34,7 @@ let at = { i: 0, n: 0 };
 const fns = new Set<() => void>();
 function stepTo(i: number) { at = { i, n: at.n + 1 }; for (const fn of fns) fn(); }
 const useStep = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => at);
-export function openSetup(i = 0) { hide("settings"); hide("consent"); show("setup"); stepTo(i); }
+export function openSetup(i = 0) { hide("consent"); show("setup"); stepTo(i); }
 function closeSetup() {
   hide("setup");
   try { localStorage.setItem("workroom.setup", "done"); } catch { /* private mode */ }

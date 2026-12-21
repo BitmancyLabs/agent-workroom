@@ -7,7 +7,7 @@ import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
-import { openProjectSettings } from "../views/Settings";
+import { openProjectSettings } from "../pages/settings-meta";
 import { toast } from "../shell/toast";
 
 function StepRow({ s }: { s: Step }) {

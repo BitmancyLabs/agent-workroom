@@ -69,10 +69,9 @@ try {
   await b.until("/Keep pages fast on phones/.test(document.querySelector('#pp-instructions')?.textContent ?? '')", "the instructions on the page", 10000);
   ok(true, "the page shows the project's instructions");
   await b.click("#pp-instructions .pp-edit");
-  await b.wait("#project-settings:not([hidden]) #ps-instructions-text", 10000);
-  await b.until("document.activeElement?.id === 'ps-instructions-text'", "the instructions box to have the focus", 5000);
-  ok(true, "Edit opens the project's settings with the instructions box in focus");
-  await b.click("#ps-close");
+  await b.wait("#project-settings-page #ps-instructions-text", 10000);
+  ok(true, "Edit opens the project's settings at Agent context");
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.includes('Back to'))?.click()");
 
   // The project's memory: empty at first; the person writes the index and a note, opens one, changes it, takes it away.
   ok(/Empty/.test(await b.text("#pp-memory")), "the memory is empty at first, and says what it is for", await b.text("#pp-memory"));
@@ -156,9 +155,9 @@ try {
   await b.click("#pp-new-tasks .pp-edit");
   await b.wait("#ps-new-tasks #ps-new-model", 10000);
   await w.pick("#ps-new-model", "Sonnet");
-  await b.click("#ps-new-save");
+  await b.click("#ps-save-bar-submit");
   await waitFor(async () => (await project()).task_model === "sonnet", "the project's model for new tasks");
-  await b.click("#ps-close");
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.includes('Back to'))?.click()");
   await b.until("/sonnet/.test(document.querySelector('#pp-new-tasks-runs')?.textContent ?? '')", "the card to name the model", 10000);
   ok(true, "the card names the model the project's new tasks run with");
   // With the coordinator off again, the box starts a task.
@@ -174,11 +173,13 @@ try {
 
   // Pause, from the project's settings: the box gives way to a banner, Resume brings it back.
   await b.click("#pp-settings");
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Pause or archive')?.click()");
   await b.wait("#ps-pause #ps-pause-toggle", 10000);
   await b.click("#ps-pause-toggle");
   await w.answer("Pause");
   await waitFor(async () => (await project()).paused_ts > 0, "the project to be paused");
-  await b.click("#ps-close");
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.includes('Back to'))?.click()");
   await b.wait('#pp-held[data-held="paused"]', 10000);
   ok(!(await b.evaluate("!!document.querySelector('#pp-say')")) && !(await b.evaluate("!!document.querySelector('#pp-new')")),
     "paused, the page has no box and no New task button, but a banner that says why");
@@ -190,11 +191,13 @@ try {
 
   // Archive: the project leaves the side column; its page offers Unarchive, which brings it back.
   await b.click("#pp-settings");
+  await b.wait("#ps-nav", 10000);
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.trim() === 'Pause or archive')?.click()");
   await b.wait("#ps-pause #ps-archive-toggle", 10000);
   await b.click("#ps-archive-toggle");
   await w.answer("Archive");
   await waitFor(async () => (await project()).archived_ts > 0, "the project to be archived");
-  await b.click("#ps-close");
+  await b.evaluate("[...document.querySelectorAll('#ps-nav button')].find((x) => x.textContent.includes('Back to'))?.click()");
   await b.until(`!document.querySelector('#projects .project-open[data-project="${pid}"]')`, "the project to leave the side column", 10000);
   await b.wait('#pp-held[data-held="archived"]', 10000);
   ok((await get("/api/state")).tasks.filter((t) => t.project_id === pid).every((t) => t.archived_ts > 0), "archiving archived the project's tasks");

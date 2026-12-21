@@ -188,6 +188,7 @@ impl Engine {
                     .filter(|r| r["project_id"] == project["id"])
                     .cloned()
                     .collect(),
+                true,
             );
             // `word` is what a task names: a kind's word, or an account's id.
             // The project's own choice for new tasks, when it is offered, is the one a task runs when nobody chooses:
@@ -480,6 +481,8 @@ impl Engine {
             "permissions": perms,
             // What a person allowed without asking, in words: in this task, then for its project.
             "rules": self.grants(task_id).iter().map(|g| if !g.project { g.words() } else if chat { format!("{} (every quick chat)", g.words()) } else { format!("{} (this project)", g.words()) }).collect::<Vec<_>>(),
+            // Structured task-scoped grants, so the page can offer Take back for each one.
+            "task_rules": self.task_allowed(task_id).unwrap_or_else(|_| json!([])),
             "check": self.last_check(task_id),
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.

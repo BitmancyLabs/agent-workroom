@@ -132,6 +132,10 @@ pub const ACTIONS: &[Action] = &[
         "took back an \"always allow\" of {tool} in a project",
     ),
     a(
+        "task.rule_removed",
+        "took back an \"always allow\" of {tool} in a task",
+    ),
+    a(
         "project.rule_lapsed",
         "an \"always allow\" of {tool} in a project lapsed after {days} days",
     ),

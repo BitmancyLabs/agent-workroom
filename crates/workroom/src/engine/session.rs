@@ -387,6 +387,28 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
+    /// Take back an "always allow" given for one task. Requests it covered ask again from the next one on.
+    pub fn remove_task_rule(&self, task_id: i64, rule_id: i64) -> R<Value> {
+        let rule = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT * FROM rules WHERE id = ?1 AND task_id = ?2",
+                    params![rule_id, task_id],
+                )
+            })?
+            .ok_or_else(|| no(404, "this task has no such rule"))?;
+        self.db(|c| db::exec(c, "DELETE FROM rules WHERE id = ?1", params![rule_id]))?;
+        self.note(
+            task_id,
+            "person",
+            "task.rule_removed",
+            json!({"task": task_id, "tool": rule["tool"], "prefix": rule["prefix"]}),
+        );
+        self.emit(task_id, 0, "state", json!({"task": task_id}));
+        Ok(json!({"ok": true}))
+    }
+
     // ------------------------------------------------------------------ a session's fence
 
     /// The session's fence, made on first use in this process: a private folder, the work copy handed in from the

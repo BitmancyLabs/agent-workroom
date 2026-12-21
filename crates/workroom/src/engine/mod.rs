@@ -325,14 +325,14 @@ fn clip_value(v: &Value, max: usize) -> Value {
 }
 
 /// One line that says what a tool call is about, for the record.
-/// A project's "always allow" rows, as the page shows them: what each covers, in words.
-fn allowed_rows(rows: Vec<Value>) -> Value {
+/// A project's or task's "always allow" rows, as the page shows them: what each covers, in words.
+fn allowed_rows(rows: Vec<Value>, project: bool) -> Value {
     rows.iter()
         .map(|r| {
             let g = rules::Grant {
                 tool: r["tool"].as_str().unwrap_or("").into(),
                 prefix: r["prefix"].as_str().unwrap_or("").into(),
-                project: true,
+                project,
             };
             json!({"id": r["id"], "tool": g.tool, "prefix": g.prefix, "words": g.words(), "created_ts": r["created_ts"],
                 "until_ts": r["until_ts"]})

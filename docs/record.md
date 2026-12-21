@@ -45,6 +45,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
+| `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |
 | `project.org` | put a project in the organization {org} | Workroom |
 | `project.workflow` | set the workflow of a project's new tasks to {workflow} | Workroom |

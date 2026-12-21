@@ -24,21 +24,22 @@ try {
   await b.until("document.querySelector('#project-dialog').hidden", "Add a project to close on Escape", 5000).catch(() => {});
   ok(inSidebar && !(await shown("#project-dialog")), "Escape closes Add a project while focus is on the left column's + button");
 
-  // Settings: a setting with choices is the kit's menu, with what each choice means; picked, it is in the file.
-  await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
+  // Settings: a setting with choices is the kit's menu, with what each choice means; picked and saved, it is in the file.
+  await b.click("#settings-open"); await b.wait("#settings-page", 5000);
   const ROW = '[data-key="intake.schedules"]';
-  const section = await b.evaluate(`document.querySelector('${ROW}').closest('[data-section]').dataset.section`);
-  await b.click(`#settings-nav [data-section="${section}"]`);
-  ok(!(await b.evaluate("!!document.querySelector('#settings select, #setup select, #task-dialog select')")), "no list on the page is the browser's own select");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Automation')?.click()");
+  await b.wait(`${ROW} button`, 5000);
+  ok(!(await b.evaluate("!!document.querySelector('#settings-page select, #setup select, #task-dialog select')")), "no list on the page is the browser's own select");
   await b.click(`${ROW} button`); await b.wait(ITEM, 5000);
   const listed = await items();
   const helps = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].filter((e) => e.innerText.split('\\n').length > 1).length`);
   ok(listed.length >= 3 && helps >= 2, "a setting's choices are the page's menu, each with what it means", JSON.stringify(listed));
   await w.shot("settings-picker.png");
-  // Escape closes the menu; the Settings dialog under it stays.
+  // Escape closes the menu; the Settings page stays open.
   await b.key("Escape"); await b.gone(POP, 5000);
-  ok(await shown("#settings"), "Escape closes the menu and leaves Settings open");
+  ok(await b.evaluate("location.hash.startsWith('#settings')"), "Escape closes the menu and leaves Settings open");
   await b.click(`${ROW} button`); await choose("On");
+  await b.click("#settings-save-bar-submit");
   await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'intake.schedules').file_value !== null)`, "the choice to be saved", 10000);
   const saved = (await get("/api/settings")).settings.find((x) => x.key === "intake.schedules");
   ok(saved.file_value === "on" && (await b.text(`${ROW} button`)).includes("On"), "the choice picked is saved to the settings file and shown on its button", JSON.stringify(saved));
@@ -46,7 +47,10 @@ try {
   // More agents to choose for a task (agent.kinds): one switch for each program and account, each saying whether its
   // program is installed. A program here is on no PATH, so each says it is not installed; one switched on is saved.
   const KINDS = '[data-key="agent.kinds"]';
-  await b.click(`#settings-nav [data-section="${await b.evaluate(`document.querySelector('${KINDS}').closest('[data-section]').dataset.section`)}"]`);
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.trim() === 'Agent')?.click()");
+  await b.wait("#settings-agent-advanced > summary", 5000);
+  if (!(await b.evaluate("!!document.querySelector('#settings-agent-advanced')?.open"))) await b.click("#settings-agent-advanced > summary");
+  await b.wait("#settings-agent-advanced[open]", 5000);
   await b.wait(`${KINDS} li[data-kind=antigravity]`, 5000);
   const agyRow = await b.text(`${KINDS} li[data-kind=antigravity]`);
   ok(/Antigravity CLI/.test(agyRow) && /Not installed: agy was not found/.test(agyRow) && (await b.evaluate(`document.querySelector('${KINDS} li[data-kind=antigravity]').dataset.found`)) === "false",
@@ -54,13 +58,15 @@ try {
   ok(/offered always/.test(await b.text(`${KINDS} li[data-kind=claude]`)) && await b.evaluate(`(() => { const e = document.querySelector('[data-key=\"agent.kinds\"] li[data-kind=claude] [role=switch]'); return e.getAttribute('aria-checked') === 'true' && (e.hasAttribute('data-disabled') || e.getAttribute('aria-disabled') === 'true' || e.disabled === true); })()`),
     "the default login's own program is offered always, its switch on and fixed");
   await b.click(`${KINDS} li[data-kind=antigravity] [role=switch]`);
+  await b.click("#settings-save-bar-submit");
   await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.kinds').file_value === 'antigravity')`, "agent.kinds to be saved", 10000);
   ok((await b.evaluate("document.querySelector('[data-key=\"agent.kinds\"] li[data-kind=antigravity] [role=switch]').getAttribute('aria-checked')")) === "true",
     "a program switched on is named in agent.kinds and its switch shows it");
   await b.click(`${KINDS} li[data-kind=antigravity] [role=switch]`);
+  await b.click("#settings-save-bar-submit");
   await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.kinds').file_value === null)`, "agent.kinds to be taken out", 10000);
   ok(true, "switched off again, agent.kinds is taken out of the file");
-  await b.click("#settings-close");
+  await b.evaluate("[...document.querySelectorAll('#settings-nav button')].find((x) => x.textContent.includes('Back to work'))?.click()");
   // Letting schedules start work asks "Before you start" again; it is read and accepted here as a person would.
   await post("/api/consent", { hash: (await get("/api/consent")).hash });
 

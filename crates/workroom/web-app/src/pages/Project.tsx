@@ -4,7 +4,7 @@
 // shared folders, the folder and its check. Workroom decides nothing here about how the work is done: the box only
 // starts a task or tells the coordinator, and every rule stays in the project's settings, which the person writes.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle, ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
@@ -23,7 +23,8 @@ import { go, place, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
 import { stageOf } from "../lib/words";
 import { newTask, taskBody } from "../views/NewTask";
-import { openProjectSettings } from "../views/Settings";
+import { openProjectSettings } from "./settings-meta";
+const ProjectSettingsPage = lazy(() => import("./ProjectSettingsPage"));
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
 import { MemoryCard } from "./ProjectMemory";
@@ -262,6 +263,9 @@ export default function ProjectPage() {
           action={<Button variant="outline" className="rounded-full" onClick={() => go("tasks")}>Every project</Button>} />
       </Page>
     );
+  }
+  if (route.path[1] === "settings") {
+    return <Suspense fallback={null}><ProjectSettingsPage projectId={id} section={route.path[2]} /></Suspense>;
   }
   const waiting = tasks.filter((t) => groupOf(t) === "you" && !isArchived(t)).length;
   const held = heldOf(p);

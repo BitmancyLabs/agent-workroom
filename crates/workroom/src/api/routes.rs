@@ -82,6 +82,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
+        ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {
+            engine.remove_task_rule(id_of(id)?, id_of(rule)?)
+        }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
         ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
         ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
@@ -391,6 +394,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui-settings.js" => Some(("text/javascript; charset=utf-8", UI_SETTINGS_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),

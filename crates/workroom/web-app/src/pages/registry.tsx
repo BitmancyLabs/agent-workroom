@@ -1,4 +1,4 @@
-import type { ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import BoardPage from "./Board";
 import WorkflowsPage from "./Workflows";
 import TriggersPage from "./Triggers";
@@ -11,9 +11,14 @@ import TeamPage from "./Team";
 import GoalsPage from "./Goals";
 import ProjectPage from "./Project";
 
+const SettingsPage = lazy(() => import("./SettingsPage"));
+function SettingsLazy() {
+  return <Suspense fallback={null}><SettingsPage /></Suspense>;
+}
+
 // The pages built from the design source's kit, each in its own file, by the address that opens it. The Shell draws
-// the one the address names; the left column links to them. (One file is served, ui.js, so they are not split off.)
+// the one the address names; the left column links to them. (Settings is lazy-loaded in ui-settings.js.)
 export const KIT_PAGES: Record<string, ComponentType> = {
   board: BoardPage, workflows: WorkflowsPage, triggers: TriggersPage,
-  accounts: AccountsPage, usage: UsagePage, tools: ToolsPage, orgs: OrgsPage, agents: AgentsPage, team: TeamPage, goals: GoalsPage, project: ProjectPage,
+  accounts: AccountsPage, usage: UsagePage, tools: ToolsPage, orgs: OrgsPage, agents: AgentsPage, team: TeamPage, goals: GoalsPage, project: ProjectPage, settings: SettingsLazy,
 };
