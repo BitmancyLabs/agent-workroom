@@ -13,7 +13,25 @@ type AccountUsage = {
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
   models?: string[]; model_listed?: boolean;
+  /** How many requests a model server answers at once, and the room in tokens it gives each, when it says
+   *  (llama.cpp's slots). */
+  at_once?: number; room?: number;
 };
+
+/** What a model server said of how many agents it answers at once, in a person's words; empty when it did not say. */
+export function servingWords(u: { at_once?: number; room?: number }): string {
+  if (!u.at_once) return "";
+  const many = u.at_once === 1 ? "one agent at a time: other agents and helpers on it wait their turn"
+    : `up to ${u.at_once} agents at once; more wait their turn`;
+  return `Answers ${many}.${u.room ? ` Each gets room for ${u.room.toLocaleString("en-US")} tokens.` : ""}`;
+}
+
+/** When the account says its model takes more tokens than the server gives each agent: long conversations would be
+ *  refused by the server instead of shortened first. */
+export function roomTooSmall(contextTokens: number | null | undefined, u: { room?: number }): string {
+  if (!contextTokens || !u.room || contextTokens <= u.room) return "";
+  return `This account says its model takes ${contextTokens.toLocaleString("en-US")} tokens, but the server gives each agent room for ${u.room.toLocaleString("en-US")}: set its context size to ${u.room.toLocaleString("en-US")}, or a long conversation may be refused.`;
+}
 
 /** The words for a model server that does not list the account’s model. */
 export function modelNotListed(model: string | null | undefined, offers: string[] | undefined): string {

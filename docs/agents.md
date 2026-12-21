@@ -261,7 +261,8 @@ context_tokens = 131072
   Workroom starts it with `CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072`, and that version then reported 131,072 as its
   size (`CLAUDE_CODE_AUTO_COMPACT_WINDOW` did not change what it reported). Give the size your server was started
   with (llama.cpp: `--ctx-size`, per slot when it serves several at once), not the most the model could take.
-  Workroom does not ask the server for it, and does not check the number against it. It is a whole number from
+  Workroom does not set it from the server, but where the server says the room each request gets (llama.cpp's
+  `GET /props`), Accounts warns when this number is larger. It is a whole number from
   1024 to 10000000, and only a local-model account has one: beside `login_dir`, `api` or `key_header` it is
   refused, since a program on its maker's service knows its models' sizes. Without it nothing is set, as before.
 - MCP tools, Workroom's own [message tools](messages.md) included, are sent to your server whole with each request:
@@ -280,6 +281,34 @@ and as a request that names the address (no `CONNECT`) when told to use a proxy.
 stand-in program and a stand-in server (`make test-flow`). A real model has since answered tasks this way: Qwen 4
 on a llama.cpp server, in a run of messages between agents (December 2026), which found the tool search problem
 above.
+
+### Several agents on one model server
+
+One model server can run several agents: a task's agent that hands parts of its work to helpers of its own (Claude
+Code's subagents), or two tasks at the same time. The server decides how many of their requests it answers at once;
+the rest wait their turn. llama.cpp's server answers as many as it has slots (`--parallel`), each with its own room
+(`n_ctx`): with one slot, nine agents take turns, and each turn reads that agent's conversation again. In a real run
+on Qwen 4 (December 2026), a task's eight helpers on a one-slot server spent three quarters of the server's time
+reading their conversations again, and none ran beside another.
+
+- Workroom asks such a server `GET /props?model=MODEL&autoload=false` (a plain-HTTP server of your own with no key;
+  `autoload=false` so a llama.cpp router answers only of a model it has loaded, and never loads one to answer):
+  `total_slots` is how many it answers at once, and `default_generation_settings.n_ctx` the room each gets. Another
+  kind of server says nothing, and nothing is said. An answer is kept ten minutes, no answer one minute.
+- Accounts says it on the server's row ("Answers one agent at a time... Each gets room for 32,768 tokens"), and warns
+  when the account's `context_tokens` is more than that room: a long conversation would be refused by the server
+  instead of shortened by the program first.
+- The agent is told, beside where it runs, whether helpers it starts, and the agents of other tasks on the same
+  server, run beside it or take turns with it. What it does with that is its own judgment and your notes; Workroom
+  forbids nothing.
+- When a task's turn starts while other tasks' turns already use all the server answers at once, the task says so
+  once, naming them: its agent takes turns with them, so it will be slower than usual.
+
+To let the agents of one server run side by side, start it with more slots. With llama.cpp, `--parallel N` with
+`--kv-unified` keeps one pool of room that every slot draws on, so one agent can still use most of it; without
+`--kv-unified` the room is split evenly, `--ctx-size` divided by N. Size the pool for all of them together: when the
+agents together fill it, a llama.cpp build of December 2026 ends every request that was being answered with a context
+error, not only the largest.
 
 ### API keys
 

@@ -98,6 +98,7 @@ impl Engine {
         self.no_check_notice(ctx);
         self.initiative_notice(ctx);
         self.runtime_notice(ctx);
+        self.serving_notice(ctx);
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);
         }

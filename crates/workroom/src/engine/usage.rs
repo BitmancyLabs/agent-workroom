@@ -331,18 +331,27 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
                     .take(MAX_MODELS_LISTED)
                     .collect::<Vec<_>>());
             }
+            // How many agents it answers at once, and the room each gets, when it says (llama.cpp's does).
+            if (200..300).contains(&status) {
+                if let Some((at_once, room)) = server_props(server).as_ref().and_then(share_of) {
+                    v["at_once"] = json!(at_once);
+                    if let Some(room) = room {
+                        v["room"] = json!(room);
+                    }
+                }
+            }
             v
         }
         Err(why) => no(why),
     }
 }
 
-/// Can the account's model read pictures? Asked of a plain-HTTP model server of the person's own with no key, as
-/// llama.cpp's server answers it: `GET /props?model=MODEL` says `modalities.vision`, which is false when the model was
-/// loaded without its vision part (an mmproj file). Such a server answers a picture in a message with an error, and the
-/// turn fails. None: not known (another kind of server, a key account, HTTPS, no answer, no such field); the account's
-/// program is then taken at its word.
-pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
+/// What a plain-HTTP model server of the person's own with no key says of the model it serves, as llama.cpp's server
+/// answers it: `GET /props?model=MODEL&autoload=false`. A llama.cpp router reads the model from the query, and with
+/// `autoload=false` it answers only of a model it has loaded, instead of loading one (many gigabytes) to answer a
+/// question; a server of one model reads neither. None: not known (another kind of server, a key account, HTTPS, no
+/// answer, not JSON).
+pub(super) fn server_props(server: &ModelServer) -> Option<Value> {
     if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
         return None;
     }
@@ -352,7 +361,7 @@ pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
     let path = if named {
-        format!("/props?model={}", server.model)
+        format!("/props?model={}&autoload=false", server.model)
     } else {
         "/props".to_string()
     };
@@ -374,7 +383,35 @@ pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
     } else {
         body.to_vec()
     };
-    serde_json::from_slice::<Value>(&body).ok()?["modalities"]["vision"].as_bool()
+    serde_json::from_slice::<Value>(&body)
+        .ok()
+        .filter(Value::is_object)
+}
+
+/// Can the account's model read pictures? llama.cpp's `GET /props` says `modalities.vision` ([`server_props`]), which
+/// is false when the model was loaded without its vision part (an mmproj file). Such a server answers a picture in a
+/// message with an error, and the turn fails. None: not known; the account's program is then taken at its word.
+pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
+    server_props(server)?["modalities"]["vision"].as_bool()
+}
+
+/// The most requests a server can be said to answer at once, and the most tokens of room it can be said to give each:
+/// a larger number in an answer is not a count of anything, and is read as no answer.
+const MAX_AT_ONCE: u64 = 4096;
+const MAX_ROOM: u64 = 100_000_000;
+
+/// How many requests a model server answers at once, and how many tokens of room it gives each, from what its
+/// `GET /props` said: llama.cpp's `total_slots` (its `--parallel`) and its slots' `n_ctx`
+/// (`default_generation_settings`). A server with one slot answers one request and keeps the next waiting until it
+/// ends. None when the answer does not say how many.
+pub(in crate::engine) fn share_of(props: &Value) -> Option<(u32, Option<u32>)> {
+    let at_once = props["total_slots"]
+        .as_u64()
+        .filter(|n| (1..=MAX_AT_ONCE).contains(n))?;
+    let room = props["default_generation_settings"]["n_ctx"]
+        .as_u64()
+        .filter(|n| (1..=MAX_ROOM).contains(n));
+    Some((at_once as u32, room.map(|n| n as u32)))
 }
 
 /// An HTTP answer's head and body, when the head has ended.
@@ -690,6 +727,57 @@ mod tests {
             api: None,
         });
         assert_eq!(server_vision(&keyed), None);
+    }
+
+    /// llama.cpp's server says how many requests it answers at once (`total_slots`, its `--parallel`) and the room
+    /// each gets (`default_generation_settings.n_ctx`); Accounts shows both. Another answer says nothing.
+    #[test]
+    fn a_model_server_says_how_many_agents_it_answers_at_once() {
+        assert_eq!(
+            share_of(&json!({"total_slots": 1, "default_generation_settings": {"n_ctx": 131072}})),
+            Some((1, Some(131_072)))
+        );
+        assert_eq!(share_of(&json!({"total_slots": 4})), Some((4, None)));
+        for not in [
+            json!({}),
+            json!({"total_slots": 0}),
+            json!({"total_slots": -1}),
+            json!({"total_slots": "4"}),
+            json!({"total_slots": 1_000_000}),
+        ] {
+            assert_eq!(share_of(&not), None, "{not}");
+        }
+        // Too large a room is no room.
+        assert_eq!(
+            share_of(
+                &json!({"total_slots": 2, "default_generation_settings": {"n_ctx": 1_000_000_000_u64}})
+            ),
+            Some((2, None))
+        );
+        // Asked with the list of models: one answer that holds both, as the test server gives every request.
+        let body = r#"{"data":[{"id":"m"}],"total_slots":4,"default_generation_settings":{"n_ctx":32768}}"#;
+        let answer: &'static str = Box::leak(
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_boxed_str(),
+        );
+        let v = server_answers(&serve_model(answer, "m"));
+        assert_eq!(
+            (&v["at_once"], &v["room"]),
+            (&json!(4), &json!(32768)),
+            "{v}"
+        );
+        // A server that says nothing of it: nothing is said.
+        let bare = server_answers(&serve_model(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+            "m",
+        ));
+        assert!(
+            bare.get("at_once").is_none() && bare.get("room").is_none(),
+            "{bare}"
+        );
     }
 
     #[test]
