@@ -142,8 +142,13 @@ def messages(base, others):
           and all(e["actor"] == "person" for e in entries if e["action"] in ("message.release", "message.drop")),
           "the person's release and drop are in the record, as the person's", str(by_person))
     woke = [e for e in entries if e["action"] == "prompt.send" and str(e["detail"].get("principal", "")).startswith("message:")]
-    check(len(woke) >= 8 and all(e["actor"] == "workroom" for e in woke),
-          "each turn a message started is in the record as Workroom's, set off by that message", str(woke[:2])[:400])
+    # How many turns messages started depends on timing: a message that comes while its recipient is still at work is
+    # given in that turn (`steer`) and starts none. So the turns are counted against the record's own wakes: one
+    # started turn for each turn a message was given to as a wake, never a fixed number.
+    woken_turns = {e["detail"]["turn"] for e in entries if e["action"] == "message.deliver" and e["detail"].get("how") == "wake"}
+    check(woke and len(woke) == len(woken_turns) and all(e["actor"] == "workroom" for e in woke),
+          "each turn a message started is in the record as Workroom's, set off by that message",
+          f"{len(woke)} turns started by a message, {len(woken_turns)} turns given a message as a wake: {str(woke[:2])[:300]}")
     check(not record_of(h, qa, "permission.ask") and not record_of(h, sec, "permission.ask"),
           "no message was asked about as a permission, in all the chain", "")
 
