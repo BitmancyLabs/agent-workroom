@@ -7,7 +7,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
-import { StateBadge, type RunState } from "@/components/workbench/state-badge";
+import { StateBadge } from "@/components/workbench/state-badge";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";

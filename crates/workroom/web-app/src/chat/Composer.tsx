@@ -70,13 +70,12 @@ export type Bridge = {
 // task: the server builds the summary again from the task as the message is taken.
 const picked = new WeakMap<File, Picked>();
 const summaries = new WeakMap<File, number>();
-function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
+function attachments(bridge: Bridge): AttachmentAdapter {
   return {
     // Every file comes to `add`, which says what it refuses. assistant-ui reads "*" as any file; "*/*" matches no type
     // at all there (it takes "*" for a kind of file), so it refused every file before `add` saw it, and said nothing.
     accept: "*",
     async add({ file }) {
-      const v = view();
       const task = summaries.get(file);
       let p: Picked;
       if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
@@ -510,7 +509,7 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
       remove: (id) => { void bridge.queue(Number(id), "drop"); },
     };
   }, [v.queue]);
-  const adapter = useMemo(() => attachments(() => vRef.current, bridge), [bridge]);
+  const adapter = useMemo(() => attachments(bridge), [bridge]);
   const runtime = useExternalStoreRuntime({
     messages: NONE, isRunning: v.running, isDisabled: v.disabled, convertMessage: (m: ThreadMessageLike) => m,
     onNew: send, onCancel: async () => bridge.stop(), queue, adapters: { attachments: adapter },
