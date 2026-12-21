@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-no-built-in-opinions",
+    "date": "2026-12-21",
+    "title": "Fewer choices made for you",
+    "body": "A project's coordinator now proposes tasks for you to start, until you let it start them itself in the project's settings. Example workflows for any kind of work come first, and their agents run as your default login. A project with no check is no longer shown as a warning, and setup's first-task ideas suit any folder.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-example-orgs",
     "date": "2026-12-21",
     "title": "Start an organization from an example",

@@ -28,6 +28,9 @@ try {
   ok(/No task yet/.test(await b.text("#pp-threads")), "with no task, the list says what starts the first", await b.text("#pp-threads"));
   ok(/Off/.test(await b.text("#pp-coordinator")) && /None yet/.test(await b.text("#pp-instructions")),
     "beside the list: the coordinator is off and there are no instructions yet");
+  // A project with no check is not warned about: a check is optional, and a project of letters or notes needs none.
+  ok(/which is fine/.test(await b.text("#pp-check")) && !(await b.evaluate("!!document.querySelector('#pp-check [class*=triangle], #pp-check [class*=alert]')")),
+    "with no check, the check card says it is optional, with no warning", await b.text("#pp-check"));
   ok(await b.evaluate("document.querySelector('#pp-say').dataset.to") === "task", "with no coordinator, the box starts a task");
   await w.shot("project-empty.png");
 

@@ -439,7 +439,11 @@ try {
   ok(await b.evaluate("document.querySelectorAll('#su-picker [data-pick]').length") === 4, "the project step offers found repositories, browsing, a clone and a new folder");
   await b.type("#su-path", repo); await b.click("#su-check"); await b.wait("#su-add", 10000);
   ok(/Already a project/.test(await b.text("#su-add")) && await b.evaluate("document.querySelector('#su-add').disabled"), "the project step checks a folder and knows it is already a project");
-  await b.click("#su-next"); await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
+  await b.click("#su-next");
+  // The first-task ideas suit any folder, not only code: none of them names a code-only thing.
+  const ideas = await b.text("#su-ideas");
+  ok(ideas && !/README|\btests?\b|commit|branch|repositor|\bcode\b/i.test(ideas), "setup's first-task ideas assume no kind of project", ideas);
+  await b.click(".su-idea"); await b.until("document.querySelector('#su-next').textContent === 'Start the task'", "an idea to fill the prompt");
   await b.click("#su-next"); await b.until("document.querySelector('#t-key').dataset.id === '3' && /^Explain/.test(document.querySelector('#t-title').textContent)", "the first task to open");
   ok(await b.evaluate("document.querySelector('#setup').hidden"), "the last step makes the task and opens it");
 
