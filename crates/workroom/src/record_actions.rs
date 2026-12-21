@@ -142,6 +142,10 @@ pub const ACTIONS: &[Action] = &[
         "took back an \"always allow\" of {tool} in a project",
     ),
     a(
+        "task.rule_removed",
+        "took back an \"always allow\" of {tool} in a task",
+    ),
+    a(
         "project.rule_lapsed",
         "an \"always allow\" of {tool} in a project lapsed after {days} days",
     ),
@@ -304,6 +308,10 @@ pub const ACTIONS: &[Action] = &[
         "the agent's reply was an error: {text}",
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
+    a(
+        "agent.step_limit",
+        "the agent stopped at the most steps it takes in one turn",
+    ),
     a(
         "agent.cut_off",
         "the agent's reply was cut off at its model's length limit",

@@ -35,6 +35,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.decision_proposal_put_off": (d) => `put off the proposal for ${d.area} (project ${d.project}) for 4 weeks`,
   "project.decision_areas": (d) => (d.areas ? `set the decision areas of project ${d.project} to ${d.areas}` : `cleared the decision areas of project ${d.project}`),
   "project.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in project ${d.project}`,
+  "task.rule_removed": (d) => `took back "always allow" ${d.prefix ? `on commands that start with "${d.prefix}"` : `on ${d.tool}`} in this task`,
   "permission.rule": (d) => `${d.decision === "deny" ? "refused" : "allowed"} by a rule: ${d.what ?? d.tool ?? ""}`,
   "review.verdict": (d) => `review finished · ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "no verdict"}`,
   "prompt.steer": (d) => `sent while it worked: ${String(d.text ?? "").split("\n")[0]}`,

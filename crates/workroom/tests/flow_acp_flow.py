@@ -692,6 +692,20 @@ def acp_flow(base, others):
               "an agent cut off again after twice asked to go on stops there, with a plain reason, for the person to decide",
               str([(x["state"], x["outcome"][:200]) for x in v["turns"]]))
 
-    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note, pi_calls, cut_off):
+    def step_limit():
+        """an agent that stops at the most steps it takes in one turn has not finished: the turn says so in plain words,
+        and a follow-up lets it go on"""
+        t = h.new_task(project["id"], "steplimit half of the work", title="Step limit", start=True)
+        v = h.wait(t, lambda v: idle(v) and v["turns"][-1]["state"] != "running", 60)
+        last = v["turns"][-1]
+        check(len(v["turns"]) == 1 and last["state"] == "failed" and "most steps it takes in one turn" in last["outcome"]
+              and "Send a follow-up" in last["outcome"] and "max_turn" not in last["outcome"],
+              "a turn that ends at the agent's step limit is not shown as finished, and says what to do", str((last["state"], last["outcome"])))
+        check(record_of(h, t, "agent.step_limit"), "the record says the agent stopped at its step limit")
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say went on"})
+        v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2 and v["turns"][-1]["state"] != "running", 60)
+        check(v["turns"][-1]["state"] == "done" and "went on" in "\n".join(says(v)), "a follow-up lets it go on", str(v["turns"][-1]["outcome"]))
+
+    for fn in (probed, one, no_with_words, refused_by_rule, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions, warm_note, pi_calls, cut_off, step_limit):
         part(fn)
     h.kill(signal.SIGTERM)

@@ -771,6 +771,21 @@ impl Engine {
                         } else if stop == "max_tokens" {
                             let name = kind.map_or("The agent", |k| k.name());
                             self.after_cut_off(ctx, end, name)
+                        } else if stop == "max_turn_requests" {
+                            // The agent reached the most steps it takes in one turn: its work may be half done, so
+                            // the turn is not shown as finished, and no next step starts from it.
+                            let name = kind.map_or("The agent", |k| k.name());
+                            end.error = Some(format!(
+                                "{name} stopped at the most steps it takes in one turn, so its work may not be \
+                                 finished. Send a follow-up to let it go on"
+                            ));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.step_limit",
+                                json!({"session": sid, "tools": end.acp.tools.len()}),
+                            );
+                            json!({"subtype": "error", "is_error": true, "result": "stopped at its step limit"})
                         } else {
                             json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
                         }
