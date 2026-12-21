@@ -76,13 +76,13 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
   const parent = useRef<HTMLInputElement>(null);
 
   const run = async (root: string) => {
-    setStatus("Looking for git repositories…"); setScanning(true);
+    setStatus("Looking for code projects…"); setScanning(true);
     let s: any;
     try { s = await api("POST", "/api/projects/scan", { root: root || undefined }); }
     catch (e) { setStatus(""); setScanning(false); toast((e as Error).message, true); return; }
     setScanning(false); setScan(s);
     const n = s.found.length;
-    setStatus(`${n} git ${n === 1 ? "repository" : "repositories"} in ${s.root}, up to ${s.depth} folders down (${seconds(s.ms)}).` +
+    setStatus(`${n} code ${n === 1 ? "project" : "projects"} in ${s.root}, up to ${s.depth} folders down (${seconds(s.ms)}).` +
       (s.cut ? " It stopped early: look in a smaller folder to see more." : "") + " Hidden folders and tool folders such as node_modules are skipped.");
   };
   const browse = async (path?: string | null, showHidden = hidden) => {
@@ -139,7 +139,10 @@ export function Picker({ id, className, onPick, open, picked }: { id: string; cl
           {rows.length ? rows.map((f) => <Item key={f.path} main={f.name} sub={f.path} disabled={!!f.project} title={f.origin ? `origin: ${f.origin}` : null} picked={picked === undefined ? undefined : picked === f.path} onClick={() => onPick(f.path)}
             pills={<>{f.branch ? <span className="pill"><Icon name="branch" />{f.branch}</span> : <span className="pill warn">no branch</span>}
               {f.project ? <span className="pill ok">added</span> : null}<span className="dim small">{lastWorked(f.last)}</span></>} />)
-            : <div className="empty-note">{all.length ? "Nothing matches the filter." : "No code projects here. Browse to any folder, or start a new one."}</div>}
+            : all.length ? <div className="empty-note">Nothing matches the filter.</div>
+            // Most people's work is in plain folders (Documents, say): any folder can be a project.
+            : <div className="empty-note" data-role="none-found">No code projects here. Any folder can be a project, such as your Documents.
+                {" "}<button type="button" className="link" data-role="show-folders" onClick={() => choose("browse")}>Show my folders</button> or start a new one.</div>}
         </div>
       </>
     );

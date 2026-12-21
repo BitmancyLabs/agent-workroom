@@ -2,7 +2,9 @@
 // run new work yet and names every program that is not here, with no command to sign in to one; Add account opens on a
 // model server, with Model only first and each program that is not here marked so; once the server is added, new work
 // runs as it and the step says it is ready, with no Claude Code anywhere in the step. "Before you start" names the
-// server and no program that is not here.
+// server and no program that is not here. The step signs a program in and installs one from the page, as Accounts
+// does, and the words a new person meets first (the Overview's welcome, Add a project with no code project found)
+// have no git in them.
 //   node pages-first-install.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
@@ -23,6 +25,22 @@ const at = `http://127.0.0.1:${server.address().port}`;
 const text = (css) => b.evaluate(`document.querySelector(${JSON.stringify(css)})?.innerText ?? ""`);
 try {
   await w.open("overview");
+  const welcome = await b.evaluate("document.querySelector('#empty')?.textContent ?? ''");
+  ok(/its own/.test(welcome) && !/\b(git|worktree|branch)\b/i.test(welcome), "the Overview's welcome says what a task works on with no git words", welcome);
+  // Add a project, looking in a folder with no code project in it: the plain folders are one press away.
+  const plain = path.join(w.base, "plain"); fs.mkdirSync(path.join(plain, "Documents"), { recursive: true });
+  await b.click("#project-new");
+  await b.until("!!document.querySelector('#project-picker [data-role=scan]:not([disabled])')", "the dialog's first scan to end", 15000);
+  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=look]'); i.value = ${JSON.stringify(plain)}; document.querySelector('#project-picker [data-role=scan]').click(); })()`);
+  await b.until(`/in ${plain.replace(/\//g, "\\/")},/.test(document.querySelector('#project-picker .ap-status')?.textContent ?? '')`, "the scan of the plain folder", 15000);
+  const none = await text("#project-picker");
+  ok(/0 code projects in/.test(none) && /Any folder can be a project/.test(none) && !/\bgit\b|repositor/i.test(none),
+    "a folder with no code project says any folder can be a project, with no git words", none);
+  await b.click("#project-picker [data-role=show-folders]");
+  await b.wait("#project-picker [data-pick=browse][aria-selected=true]", 5000);
+  ok(true, "Show my folders opens Browse");
+  await b.evaluate("document.querySelector('#project-dialog [data-slot=dialog-close], #project-dialog .close, #project-dialog [aria-label=Close]')?.click()");
+  await b.evaluate("location.hash = 'overview'");
   await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
   await b.click("#su-next"); await b.wait(".su-check", 30000);
   const checks = await text("#su-checks");
@@ -32,8 +50,9 @@ try {
   const step = await text("#su-accounts");
   ok(/Nothing can run new work yet: no agent program is on this machine/.test(step) && !/claude auth login/.test(step),
     "the accounts step says nothing can run new work yet, with no sign-in command for a program that is not here", step);
-  ok(/Not on this machine: Claude Code, Antigravity CLI, GitHub Copilot CLI/.test(step),
-    "it names every program that is not here", step);
+  const missing = await b.evaluate("[...document.querySelectorAll('#su-accounts-missing li[data-missing]')].map((l) => [l.dataset.missing, !!l.querySelector('button[id^=su-install-], a[href]')])");
+  ok(/Not on this machine/.test(step) && JSON.stringify(missing.map((m) => m[0]).sort()) === JSON.stringify(["antigravity", "claude", "copilot"]) && missing.every((m) => m[1]),
+    "it names every program that is not here, each with a way to install it from the page", JSON.stringify(missing));
   ok(await b.evaluate("document.querySelectorAll('#su-accounts li[data-account]').length") === 0, "and lists no login that cannot run", step);
   await w.shot("first-install-accounts-none.png");
 
@@ -62,6 +81,39 @@ try {
   const consent = await text("#su-consent");
   ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent),
     "\"Before you start\" names the server new work runs as, and no program that is not on this machine", consent);
+
+  // Copilot CLI installed later, not signed in: the step offers Sign in, which runs the program's own sign-in on the
+  // page (link, code), so the person needs no terminal; afterwards the row says signed in.
+  const home = path.join(w.base, "home"), bin = path.join(w.base, "copilot-bin");
+  fs.mkdirSync(path.join(home, ".copilot"), { recursive: true }); fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(home, ".copilot", "config.json"), '{"loggedInUsers": [], "authTokens": {}}');
+  fs.writeFileSync(path.join(bin, "copilot"), `#!/bin/sh
+case "$1 $2" in
+  "login --device-code")
+    echo "To authenticate, visit https://github.com/login/device and enter code WXYZ-9876"
+    printf '%s\\n' '{"lastLoggedInUser": {"host": "https://github.com", "login": "someone"}, "authTokens": {"https://github.com:someone": {"token": "gho_FIRSTINSTALL"}}}' > "$HOME/.copilot/config.json"
+    echo "Signed in successfully." ;;
+  *) echo 0.0.1 ;;
+esac
+`, { mode: 0o755 });
+  w.env.HOME = home; w.env.PATH = `${bin}:${bare}`;
+  await w.restart();
+  await b.reload();
+  await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-next"); await b.wait(".su-check", 30000); await b.click("#su-next");
+  await b.wait("#su-accounts li[data-account=copilot]", 20000);
+  await b.wait("#su-signin-copilot", 10000);
+  ok(/copilot login/.test(await text("#su-accounts li[data-account=copilot]")), "a program that is here but not signed in offers Sign in, and the command for a terminal too",
+    await text("#su-accounts li[data-account=copilot]"));
+  await b.click("#su-signin-copilot");
+  await b.wait("#program-run", 10000);
+  await b.until("document.querySelector('#program-run-state')?.dataset.running === 'no'", "the sign-in to end", 15000).catch(() => {});
+  ok(/visit https:\/\/github.com\/login\/device and enter code WXYZ-9876/.test(await text("#program-run-output")) && /Done/.test(await text("#program-run-state")),
+    "Sign in runs the program's own sign-in from setup and shows its link and code", await text("#program-run"));
+  await b.click("#program-run-save"); await noDialog();
+  await b.until("/Signed in/.test(document.querySelector('#su-accounts li[data-account=copilot]')?.innerText ?? '')", "the row to say signed in", 15000).catch(() => {});
+  ok(/Signed in/.test(await text("#su-accounts li[data-account=copilot]")) && !(await text("body")).includes("FIRSTINSTALL"),
+    "after signing in from setup, the row says signed in, and no token is shown", await text("#su-accounts li[data-account=copilot]"));
 } catch (e) { server.close(); await w.done(e); }
 server.close();
 await w.done();
