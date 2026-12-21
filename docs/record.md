@@ -108,6 +108,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.referred` | sent a message with the summary of task {from_task} | Workroom |
 | `task.agent` | put the agent {name} on the task | Workroom |
 | `task.account_fallback` | moved the task to the account {to} while {from} rests | Workroom |
+| `task.runs_as` | moved the task from {from} to {to} | Workroom |
 | `prompt.send` | prompt: {text} | Workroom |
 | `prompt.steer` | sent while it worked: {text} | Workroom |
 | `prompt.queue` | queued a message: {text} | Workroom |

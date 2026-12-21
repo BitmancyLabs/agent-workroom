@@ -92,6 +92,7 @@ mod requests;
 mod rest;
 mod restart;
 mod rooms;
+mod runs_as;
 mod said;
 mod session;
 mod session_reading;

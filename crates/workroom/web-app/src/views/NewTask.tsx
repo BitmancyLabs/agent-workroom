@@ -40,7 +40,7 @@ function kindsOf(st: any, projectId: string): { word: string; name: string; defa
 // The agent menu: what runs when nobody chooses first, then the others, each said for what it is. A model server of
 // the person's own has no sign-in to speak of, nor has an API key.
 const WAY_WORDS: Record<string, string> = { server: ", on your model server, with no sign-in", key: ", with an API key you stored", signin: ", with its own sign-in and network list" };
-const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
+export const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
   [k.word, k.name || k.word, i === 0 ? (k.project ? "This project's new tasks run this (its New tasks card)" : k.own === false ? "New work runs this unless you choose another" : "What this project runs")
     : `Instead, for this task only${WAY_WORDS[k.way ?? (k.server ? "server" : "signin")] ?? WAY_WORDS.signin}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
