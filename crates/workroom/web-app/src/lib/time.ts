@@ -21,12 +21,12 @@ export function restEnds(ts: number) {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
 }
 
-/** A time a program gave, in seconds or as an ISO 8601 date ("2026-12-20T07:23:36Z"), as `dateTime` writes it; words
- *  that are no time are kept as they came. */
-export function resetWords(at: number | string): string {
-  if (typeof at === "number") return dateTime(at);
-  const ms = /^\d{4}-\d{2}-\d{2}T/.test(at) ? Date.parse(at) : NaN;
-  return Number.isNaN(ms) ? at : dateTime(ms / 1000);
+/** A time a program gave, in seconds or as an ISO 8601 date ("2026-12-20T07:23:36Z"), as `dateTime` writes it, and how
+ *  far off it is when that is less than two days; words that are no time are kept as they came. */
+export function resetWords(at: number | string, now = Date.now() / 1000): string {
+  const ts = typeof at === "number" ? at : /^\d{4}-\d{2}-\d{2}T/.test(at) ? Date.parse(at) / 1000 : NaN;
+  if (Number.isNaN(ts)) return String(at);
+  return ts > now && ts - now < 48 * 3600 ? `${dateTime(ts)}, ${rel(ts, now)}` : dateTime(ts);
 }
 
 /** How far a time is from now, in short words: "in 3 h 20 min", "5 min ago", "just now". `ago` is the fewest letters. */

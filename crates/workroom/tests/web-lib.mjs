@@ -108,6 +108,12 @@ try {
     assert.equal(time.rel(now + 3 * 3600 + 20 * 60, now), "in 3 h 20 min");
     assert.equal(time.rel(now - 3 * 86400, now), "3 days ago");
   });
+  check("when a quota starts again is a date and time, with how far off it is only when that is soon", () => {
+    const iso = (ts) => new Date(ts * 1000).toISOString();
+    for (const soon of [now + 7800, iso(now + 7800)]) assert.equal(time.resetWords(soon, now), `${time.dateTime(now + 7800)}, in 2 h 10 min`);
+    for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
+    assert.equal(time.resetWords("next week", now), "next week");
+  });
   const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
   check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
     const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });

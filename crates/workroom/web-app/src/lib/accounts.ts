@@ -7,8 +7,14 @@ import { dateTime, restEnds } from "./time";
 import { send } from "./api";
 
 export type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
-export type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
+export type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; unlimited?: boolean; resets?: number | string };
 type AccountUsage = {
+  /** Why a signed-in program did not say how much of its plan is used, or nothing newer than `as_of`. */
+  plan_why?: string;
+  /** When `quotas` are from (Unix seconds), when they are not new. */
+  as_of?: number;
+  /** The program is being asked again: a newer answer comes soon. */
+  asking?: boolean;
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
   /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */

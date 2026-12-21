@@ -419,6 +419,16 @@ try {
     } : { firstLaunchAt: "2026-12-01T00:00:00.000Z", loggedInUsers: [], authTokens: {} }, null, 2),
   ].join("\n"), { mode: 0o600 });
   copilotState(true);
+  // Asked how much of its plan is used, as its own SDK asks it: the answer is led by its length, and names the account.
+  const quotaSaid = JSON.stringify({ jsonrpc: "2.0", id: "workroom-plan-usage", result: { login: "someone", quotaSnapshots: {
+    chat: { isUnlimitedEntitlement: true, entitlementRequests: -1, usedRequests: 0, remainingPercentage: 100 },
+    premium_interactions: { isUnlimitedEntitlement: false, entitlementRequests: 300, usedRequests: 120, remainingPercentage: 60, resetDate: "2031-01-01T00:00:00Z" } } } });
+  fs.writeFileSync(`${w.base}/bin/copilot`, `#!/bin/sh
+case "$1" in
+  --headless) [ -e '${w.base}/no-quota' ] && exit 1; read length; printf 'Content-Length: ${quotaSaid.length}\\r\\n\\r\\n%s' '${quotaSaid}'; cat >/dev/null ;;
+  *) echo 0.0.1 ;;
+esac
+`, { mode: 0o755 });
   w.env.HOME = home;
   await w.restart();
   await w.open("accounts");
@@ -427,6 +437,18 @@ try {
   const copState = () => b.text("#account-list li[data-account=copilot]");
   ok(/Signed in/.test(await copState()) && !/Sign-in not known/.test(await copState()),
     "Copilot CLI signed in with its token in its own config file shows as signed in", await copState());
+  ok(/Monthly allowance\s+40% used/.test(await copState()) && /Chat\s+Unlimited/.test(await copState()) && /Starts again/.test(await copState())
+    && !/As of/.test(await copState()), "and shows how much of its plan is used, and when it starts again", await copState());
+  // Its maker's server does not answer: the last numbers stay, and say when they are from; the next answer is new again.
+  fs.writeFileSync(`${w.base}/no-quota`, "");
+  await b.click("#account-check");
+  await b.until("/As of/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say when its numbers are from", 15000).catch(() => {});
+  ok(/Monthly allowance\s+40% used/.test(await copState()) && /As of [^;]*\d[^;]*; it could not be asked since/.test(await copState()),
+    "when it cannot be asked again, its last numbers stay and say when they are from", await copState());
+  fs.rmSync(`${w.base}/no-quota`);
+  await b.click("#account-check");
+  await b.until("!/As of/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? 'As of')", "the row to have new numbers", 15000).catch(() => {});
+  ok(/Monthly allowance\s+40% used/.test(await copState()) && !/As of/.test(await copState()), "and once it answers they are new again", await copState());
   const copApi = (await get("/api/accounts")).accounts.find((a) => a.id === "copilot");
   ok(copApi.signed_in === "yes" && !JSON.stringify(copApi).includes("PAGETESTTOKEN") && !JSON.stringify(copApi).includes("someone")
     && !(await b.text("body")).includes("PAGETESTTOKEN"), "the API and the page carry no character of the token and not the account's name", JSON.stringify(copApi));

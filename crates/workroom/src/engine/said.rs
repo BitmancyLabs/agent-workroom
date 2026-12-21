@@ -3,8 +3,9 @@
 //! Each answer is kept under a key that names everything it depends on (the program, its file's size and time, the
 //! account's folder, its sign-in file's time), so a new version or a new sign-in is a new key and is asked at once.
 //! Within its age an answer is used as it is. Past its age it is still shown, and asked again in the background, so
-//! the page never waits on a slow program twice (`agy usage --json` takes over a second). "Check again" on the page
-//! asks everything again and waits for the answers. Nothing is kept on disk: a restart asks again.
+//! the page never waits on a slow program or server twice. "Check again" on the page asks everything again and waits
+//! for the answers. Nothing is kept on disk: a restart asks again. How much of a plan is used is kept by its own
+//! rules, which hold on to good numbers when an ask fails (`plan_usage/kept.rs`).
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,7 +18,7 @@ use serde_json::Value;
 pub(super) const VERSION_AGE: Duration = Duration::from_secs(600);
 /// How long a sign-in's state is used as it is: its key changes with the sign-in file's time anyway.
 pub(super) const SIGN_IN_AGE: Duration = Duration::from_secs(30);
-/// How long what an account says of its use, or whether its server answers, is used as it is.
+/// How long what a model server answered is used as it is.
 pub(super) const USAGE_AGE: Duration = Duration::from_secs(60);
 /// An answer not used for this long is let go.
 const FORGET_AFTER: Duration = Duration::from_secs(3600);

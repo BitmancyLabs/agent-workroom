@@ -135,7 +135,7 @@ pub(in crate::engine) fn claude_offer(r: &Value) -> Value {
         "commands": commands_of(&r["commands"], |c| c["argumentHint"].clone())})
 }
 
-/// What model servers said of whether their model reads pictures ([`usage::server_vision`]), by address and model,
+/// What model servers said of whether their model reads pictures ([`model_server::server_vision`]), by address and model,
 /// with when it was asked. An answer is kept for [`VISION_KEPT`] (a model can be loaded again with its vision part),
 /// no answer for a minute: a server that was down when Workroom started is asked again at the next picture.
 static VISION: Mutex<BTreeMap<String, (std::time::Instant, Option<bool>)>> =
@@ -170,7 +170,7 @@ pub(in crate::engine) fn server_vision(server: &agent::server::ModelServer) -> O
             return *seen;
         }
     }
-    let seen = usage::server_vision(server);
+    let seen = model_server::server_vision(server);
     lock(&VISION).insert(vision_key(server), (std::time::Instant::now(), seen));
     seen
 }
