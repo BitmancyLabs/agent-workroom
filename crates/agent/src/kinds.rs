@@ -35,10 +35,10 @@ pub enum AgentKind {
     /// Pi, the minimal open-source coding agent, or a launcher of the person's built on it, through the pi-acp
     /// adapter, which speaks ACP for it (`pi.rs`). Like Hermes Agent, it runs on a model server of the person's own.
     Pi,
-    /// No agent program: the model itself, on a model server of the person's own, asked as a chat. Workroom's own
-    /// small ACP agent (`workroom chat-agent`) sends the conversation to the server and gives back its answer; it has
-    /// no tools, so nothing in the work copy is read or changed. For trying a model, and for people building loops of
-    /// their own.
+    /// No agent program to install: the model itself, on a model server of the person's own or a provider it has a
+    /// key for, driven by Workroom's own small ACP agent (`workroom chat-agent`). It sends the conversation to the
+    /// model and gives the model tools to read, search and change the work copy and run commands in the sandbox,
+    /// asking first where the rules say, as any agent does.
     Model,
     /// Any other program that speaks ACP itself. Its program and arguments are given in the settings.
     Acp,

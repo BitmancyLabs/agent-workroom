@@ -797,8 +797,14 @@ whole setup. What is promised:
 - **It reaches only the bridge.** It speaks plain HTTP to the sandbox's bridge and to nothing else, so an `https://`
   server with no key, which only a tunnel reaches, is refused before the turn starts. A test in
   `crates/workroom/tests/flow_model_chat.py` holds it with a stand-in server of each API.
-- **It has no tools.** It offers no file system, terminal or MCP servers and never asks for a permission; it opens
-  no file but its own conversation file, named by an id it made (hex only), in the session's own folder.
+- **Its tools work in the sandbox and ask first.** Over the OpenAI chat API it gives the model six tools
+  (`chat_agent/tools.rs`: read, list, search, write, edit a file, run a command), run by the chat agent itself inside
+  the same fence, on the work copy, so they see and reach only what the sandbox shows. A write, an edit and a command
+  are asked about first with `session/request_permission`, so the task's rules and the person answer them as they
+  answer any ACP agent; reading, listing and searching ask nothing, as in the other agents. Each call is shown with
+  what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It offers no MCP servers.
+  Its conversation file is named by an id it made (hex only), in the session's own folder. `flow_model_chat.py` holds
+  the asking, a refusal that changes nothing, and a server that refuses tools.
 
 An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
 from a table (`api = "anthropic"`, `"openai"`, `"gemini"`, ...) or a gateway of the person's own (`base_url`, HTTPS

@@ -1,18 +1,25 @@
 """The flow check's `model_chat` part, in a Workroom of its own: `flow.py WORKROOM --only model_chat` runs it alone.
 What the parts share is in flowlib.py."""
-import json, threading, http.server
-from flowlib import answer_all, check, ModelServer, new_repo, says, Workroom
+import json, threading, http.server, time
+from pathlib import Path
+from flowlib import answer_all, check, idle, ModelServer, new_repo, says, Workroom
 
 
 class ChatServer:
     """A stand-in for a model server that speaks the OpenAI chat API, as llama.cpp, vLLM and Ollama do: `POST
     /v1/chat/completions` answers in server-sent events, sent in chunks, with the model's thinking first, then the
     words "echo: " and the newest message's last line, then the tokens used. It keeps each request. Once `fail` is set,
-    it answers 500 with those words instead."""
+    it answers 500 with those words instead.
+
+    With tools, as a model that uses them: a newest line `tools: [[NAME, ARGS], ...]` asks for those calls (each name
+    and each half of its arguments in a chunk of its own, as servers stream them), and once the tools gave back, it
+    answers "done: " and what the last one gave. Once `no_tools` is set, a request with tools is refused with a 400, as
+    llama.cpp without --jinja refuses it."""
     def __init__(self):
         asked = self.asked = []
         me = self
         self.fail = None
+        self.no_tools = False
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -26,8 +33,26 @@ class ChatServer:
                     self.send_header("content-type", "text/plain"); self.send_header("content-length", str(len(data)))
                     self.end_headers(); self.wfile.write(data)
                     return
-                last = body["messages"][-1]["content"].splitlines()[-1]
-                events = [{"choices": [{"delta": {"role": "assistant", "reasoning_content": "weighing the words"}, "finish_reason": None}]},
+                if me.no_tools and body.get("tools"):
+                    data = b'{"error": {"code": 400, "message": "tools param requires --jinja flag"}}'
+                    self.send_response(400)
+                    self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
+                    self.end_headers(); self.wfile.write(data)
+                    return
+                newest = body["messages"][-1]
+                last = (newest.get("content") or "").splitlines()[-1] if newest.get("content") else ""
+                events = []
+                if newest["role"] == "user" and last.startswith("tools: ") and body.get("tools"):
+                    for i, (name, args) in enumerate(json.loads(last[len("tools: "):])):
+                        text = json.dumps(args)
+                        events += [{"choices": [{"delta": {"tool_calls": [{"index": i, "id": f"call_{len(asked)}_{i}", "type": "function", "function": {"name": name, "arguments": ""}}]}}]},
+                                   {"choices": [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": text[:len(text) // 2]}}]}}]},
+                                   {"choices": [{"delta": {"tool_calls": [{"index": i, "function": {"arguments": text[len(text) // 2:]}}]}}]}]
+                    events.append({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})
+                elif newest["role"] == "tool":
+                    last = "done: " + newest["content"].strip().splitlines()[0]
+                if not events:
+                    events = [{"choices": [{"delta": {"role": "assistant", "reasoning_content": "weighing the words"}, "finish_reason": None}]},
                           {"choices": [{"delta": {"content": "echo: "}, "finish_reason": None}]},
                           {"choices": [{"delta": {"content": last}, "finish_reason": None}]},
                           {"choices": [{"delta": {}, "finish_reason": "stop"}]},
@@ -87,20 +112,23 @@ def model_chat(base, others):
         check(said[-1:] == ["echo: hello there"] and "think" in kinds,
               "the model's answer and its thinking are shown", json.dumps(v["events"][-8:])[:1200])
         check(first.get("path") == "/v1/chat/completions" and sent.get("model") == "stand-in-chat" and sent.get("stream") is True
-              and [m["role"] for m in sent.get("messages", [])] == ["user"],
-              "the server is asked in the OpenAI chat API, for the account's model, as a stream", json.dumps(first)[:900])
-        text = sent["messages"][0]["content"] if sent.get("messages") else ""
+              and [m["role"] for m in sent.get("messages", [])] == ["system", "user"]
+              and {t["function"]["name"] for t in sent.get("tools", [])} == {"read_file", "list_files", "search", "write_file", "edit_file", "run_command"}
+              and "working in the folder" in sent["messages"][0]["content"],
+              "the server is asked in the OpenAI chat API, for the account's model, as a stream, with the tools and where they work",
+              json.dumps(first)[:900])
+        text = sent["messages"][1]["content"] if len(sent.get("messages", [])) > 1 else ""
         check(text.startswith("[Workroom]") and "Answer in one line." in text and text.endswith("hello there")
               and "sandbox" not in text and "working folder" not in text,
               "the project's instructions go first, and nothing about tools a model only does not have", text[:900])
         check(not v["permissions"] and not [e for e in v["events"] if e["kind"] in ("tool_use", "tool_result")]
               and not v["task"].get("changed_files"),
-              "no tool is used, no permission is asked and nothing changes in the work copy",
+              "a plain answer uses no tool, asks no permission and changes nothing in the work copy",
               json.dumps([e for e in v["events"] if e["kind"] in ("tool_use", "tool_result")])[:600])
 
         h.prompt(t, "and once more")
         v = answer_all(h, t, decision="deny")
-        again = posts()[-1]["body"]["messages"] if posts() else []
+        again = [m for m in posts()[-1]["body"]["messages"] if m["role"] != "system"] if posts() else []
         check(says(v)[-1:] == ["echo: and once more"] and [m["role"] for m in again] == ["user", "assistant", "user"]
               and again[1]["content"] == "echo: hello there" and again[2]["content"] == "and once more",
               "the next turn sends the whole conversation, the earlier answer included", json.dumps(again)[:900])
@@ -112,6 +140,60 @@ def model_chat(base, others):
         check("500" in shown and "the model is still loading" in shown,
               "a server's refusal is shown in its own words", shown[:900])
         chat.fail = None
+
+        # With tools: the model reads, writes and runs in the work copy. A change and a command are asked first, as
+        # any agent's are; reading is not. What each tool gave back goes to the model, which then answers in words.
+        calls = [["read_file", {"path": "README.md"}], ["write_file", {"path": "notes/plan.txt", "content": "step one\n"}],
+                 ["run_command", {"command": "cat notes/plan.txt; echo ran"}]]
+        before = len(posts())
+        tt = h.new_task(project, "tools: " + json.dumps(calls), title="With tools", kind="mo", start=True)
+        asked, vt = [], None
+        end = time.time() + 60
+        while time.time() < end:
+            vt = h.task(tt)
+            if vt["permissions"]:
+                p = vt["permissions"][0]
+                asked.append(json.dumps(p)[:300])
+                h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow"})
+            elif idle(vt) and len(posts()) > before + 1:
+                break
+            time.sleep(0.05)
+        wt = vt["task"].get("worktree") or ""
+        written = (Path(wt) / "notes" / "plan.txt").read_text() if wt and (Path(wt) / "notes" / "plan.txt").exists() else None
+        uses = [e["data"] for e in vt["events"] if e["kind"] == "tool"]
+        results = [e["data"] for e in vt["events"] if e["kind"] == "tool_result"]
+        check(len(uses) == 3 and len(results) == 3 and not any(r.get("is_error") for r in results)
+              and "# " in results[0]["text"] and "step one" in results[2]["text"] and "ran" in results[2]["text"] and "exit code 0" in results[2]["text"],
+              "each tool call is shown as it starts and with what it gave back", json.dumps(uses + results)[:1200])
+        check(len(asked) == 2 and "plan.txt" in asked[0] and "cat notes/plan.txt" in asked[1],
+              "writing a file and running a command were asked about first; reading was not", str(asked)[:600])
+        check(written == "step one\n" or (vt["task"].get("changed_files") and "notes/plan.txt" in json.dumps(vt["task"]["changed_files"])),
+              "the file the model wrote is in the work copy", f"{written!r} {json.dumps(vt['task'].get('changed_files'))[:300]}")
+        follow = posts()[before + 1]["body"]["messages"] if len(posts()) > before + 1 else []
+        tool_msgs = [m for m in follow if m["role"] == "tool"]
+        call_ids = [c["id"] for m in follow if m["role"] == "assistant" for c in m.get("tool_calls", [])]
+        check(len(tool_msgs) == 3 and [m["tool_call_id"] for m in tool_msgs] == call_ids and says(vt)[-1:] and says(vt)[-1].startswith("echo: done: ")
+              and "ran" in tool_msgs[2]["content"],
+              "what the tools gave back goes to the model with each call's id, and its answer in words ends the turn",
+              json.dumps(follow)[:1200] + str(says(vt)[-2:]))
+
+        before = len(posts())
+        td = h.new_task(project, "tools: " + json.dumps([["write_file", {"path": "nope.txt", "content": "x"}]]), title="Refused", kind="mo", start=True)
+        vd = answer_all(h, td, decision="deny")
+        tool_back = [m for m in posts()[-1]["body"]["messages"] if m["role"] == "tool"] if len(posts()) > before else []
+        check(tool_back and "did not allow" in tool_back[-1]["content"] and not (Path(vd["task"].get("worktree") or "/nonexistent") / "nope.txt").exists(),
+              "a change the person refuses is not made, and the model is told so", json.dumps(tool_back)[:500])
+
+        chat.no_tools = True
+        before = len(posts())
+        tn = h.new_task(project, "hello without tools", title="No tools", kind="mo", start=True)
+        vn = answer_all(h, tn, decision="deny")
+        tried = posts()[before:]
+        thoughts = " ".join(e["data"].get("text", "") for e in vn["events"] if e["kind"] == "think")
+        check(says(vn)[-1:] == ["echo: hello without tools"] and len(tried) == 2 and tried[0]["body"].get("tools") and not tried[1]["body"].get("tools")
+              and "does not take tools" in thoughts and "--jinja" in thoughts,
+              "a server that refuses tools is asked again without them, and the person reads why", json.dumps([t["body"].get("tools") is not None for t in tried]) + thoughts[:300])
+        chat.no_tools = False
 
         t2 = h.new_task(project, "ping", title="Messages API", kind="ma", start=True)
         v = answer_all(h, t2, decision="deny")

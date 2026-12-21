@@ -1063,9 +1063,12 @@ extension is asked of you as before. Pi takes no MCP servers, so a task on it ha
 
 Model only (`kind = "model"`) is no agent program: it is the model on a server of your own, asked as a chat. Each
 message goes to the server with the conversation so far, and the answer, with the model's thinking when it sends any,
-comes back as it is written. There are no tools, so nothing in the work copy is read, run or changed, no permission
-is ever asked, and the task's rules do not come into it. It is for trying a model or a server, and for people who build
-a loop of their own and want to see what the model alone says.
+comes back as it is written. Over the OpenAI chat API the model also gets tools: read, list and search the work copy's
+files, write or edit a file, and run a command, all in the task's sandbox. A write, an edit and a command are asked
+about first, so your rules (and you) answer them as for any agent. It needs nothing installed, so a person with only
+a model server, or only a key for OpenAI, Gemini or another provider, has an agent that does work. A server that does
+not take tools (llama.cpp started without `--jinja`, say), or one that speaks only Anthropic's Messages API, gets the
+conversation alone, and the task says so once.
 
 ```
 [accounts.qwen-plain]

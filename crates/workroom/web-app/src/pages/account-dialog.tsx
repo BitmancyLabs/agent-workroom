@@ -359,7 +359,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
               options={kindsHere(kinds, "server", programs).map((k) => ({ value: k.kind, label: isHere(k, programs) ? k.name : `${k.name} (not on this machine)` }))} />
             {f.kind === "model" && (
               <p id="account-model-only" className="text-xs text-muted-foreground">
-                No agent program: each message goes straight to the model, with the conversation so far, and its answer comes back as it writes. It has no tools, so it reads and changes no files. For trying a model, or for building a loop of your own on top of it.
+                No agent program to install: Workroom’s own agent sends each message to the model and gives it tools to read and change the task’s files and run commands, in its sandbox, asking you first where your rules say. A server that does not take tools gets the conversation alone.
               </p>
             )}
           </div>
