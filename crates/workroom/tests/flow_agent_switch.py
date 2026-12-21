@@ -43,7 +43,7 @@ def agent_switch(base, others):
         first_conversation = v["sessions"][0]["agent_session"]
         check(says(v)[-1] == "heard: heard" and h.entries("task.agent", task=b) == [] and first_conversation != "",
               "an item's first turn on a step that names no agent is its own agent's, told nothing more than its prompt", json.dumps(says(v)))
-        h.ok("POST", f"/api/tasks/{b}/move", {"step": "second"})
+        h.move(b, "second")
         h.wait(b, rested)
         h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 1, "period": "day"})
         status, said = h.call("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})

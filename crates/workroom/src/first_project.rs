@@ -83,6 +83,7 @@ pub fn checks(dir: &Path, keep: &Result<(), String>) -> Vec<Check> {
     };
     out.extend(check_packages(&kinds));
     out.extend(setup_offer(dir));
+    out.extend(packages_offer(dir));
     out
 }
 
@@ -117,6 +118,67 @@ fn setup_offer(dir: &Path) -> Vec<Check> {
             "Its packages can be installed before each task's agent starts, from the package cache it is shown and with no network: set `{command}` as the project's setup (its settings, Setup before the agent starts)"
         ),
         vec![command.to_string()],
+    )]
+}
+
+/// The lists of packages at a project's top, by path from it: `requirements*.txt`, those in `requirements/`, and
+/// `uv.lock`. A list with no line naming a package is left out.
+pub fn python_lists(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    let names = |d: &Path| -> Vec<String> {
+        let mut n: Vec<String> = std::fs::read_dir(d)
+            .map(|e| {
+                e.flatten()
+                    .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        n.sort();
+        n
+    };
+    let names_any = |text: &str| {
+        text.lines()
+            .map(str::trim)
+            .any(|l| !l.is_empty() && !l.starts_with('#') && !l.starts_with('-'))
+    };
+    for name in names(dir) {
+        if name.starts_with("requirements")
+            && name.ends_with(".txt")
+            && std::fs::read_to_string(dir.join(&name)).is_ok_and(|t| names_any(&t))
+        {
+            out.push(name);
+        }
+    }
+    for name in names(&dir.join("requirements")) {
+        if name.ends_with(".txt")
+            && std::fs::read_to_string(dir.join("requirements").join(&name))
+                .is_ok_and(|t| names_any(&t))
+        {
+            out.push(format!("requirements/{name}"));
+        }
+    }
+    if dir.join("uv.lock").is_file() {
+        out.push("uv.lock".into());
+    }
+    out
+}
+
+/// A project whose lists pin Python packages: agents and checks have no network to download them, so the person is
+/// told of the button that downloads them once (`engine/packages.rs`). Said; nothing is downloaded here.
+fn packages_offer(dir: &Path) -> Vec<Check> {
+    let found = python_lists(dir);
+    if found.is_empty() {
+        return vec![];
+    }
+    vec![check(
+        "python packages",
+        Status::Pass,
+        format!(
+            "It lists the Python packages it needs ({}). Agents and checks have no network to download them: once it is a project, press Download packages in its settings, and Workroom downloads them once for agents and checks to install from",
+            found.join(", ")
+        ),
+        vec![],
     )]
 }
 
@@ -532,6 +594,33 @@ mod tests {
         assert!(find(&checks(bare.path(), &Ok(())), "setup").is_none());
         let py = repo("py-lock", &[("pyproject.toml", "\n"), ("uv.lock", "\n")]);
         assert!(find(&checks(py.path(), &Ok(())), "setup").is_none());
+    }
+
+    #[test]
+    fn a_projects_lists_are_its_requirements_files_and_its_uv_lock_and_the_person_is_told_of_the_download(
+    ) {
+        let d = Temp::new("workroom-first-project", "python-lists");
+        assert!(python_lists(&d).is_empty());
+        std::fs::write(
+            d.join("requirements-ci.txt"),
+            "# pinned\nrequests==2.32.3 \\\n  --hash=sha256:aa\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("requirements-empty.txt"),
+            "# nothing\n-r requirements-ci.txt\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("notes.txt"), "requests\n").unwrap();
+        std::fs::create_dir_all(d.join("requirements")).unwrap();
+        std::fs::write(d.join("requirements/dev.txt"), "pytest==8.3.4\n").unwrap();
+        std::fs::write(d.join("uv.lock"), "version = 1\n").unwrap();
+        assert_eq!(
+            python_lists(&d),
+            vec!["requirements-ci.txt", "requirements/dev.txt", "uv.lock"]
+        );
+        let told = packages_offer(&d);
+        assert!(told.len() == 1 && told[0].words.contains("Download packages"));
     }
 
     #[test]
