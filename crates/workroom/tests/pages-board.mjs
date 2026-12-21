@@ -118,8 +118,13 @@ try {
   await b.type("#cp-text", "blocks");
   await b.click("#cp-send");
   const pictured = await waitFor(async () => { const v = await view(letter); return v.task.state === "idle" && said(v).some((x) => /^text parts.*images: image\/png/.test(x)) ? v : null; }, "the agent's answer to the picture").catch(() => null);
+  // On a failure, what the item and the panel show instead: whether the message went, with what, and what came back.
+  const instead = pictured ? null : await view(letter).then((v) => ({ state: v.task.state, note: v.task.note,
+    prompts: v.events.filter((e) => e.kind === "prompt").slice(-2).map((e) => ({ text: e.data.text, attachments: e.data.attachments })),
+    said: said(v).slice(-2), queued: v.queued })).catch((e) => String(e));
   ok(!!pictured && await b.evaluate("document.querySelectorAll('#cp-chips .cm-chip').length") === 0,
-    "the pasted screenshot goes to the agent as a picture with the message, and the box is empty again", JSON.stringify(pictured ? said(pictured).slice(-2) : null));
+    "the pasted screenshot goes to the agent as a picture with the message, and the box is empty again",
+    JSON.stringify(pictured ? said(pictured).slice(-2) : { instead, chips: await b.text("#cp-chips"), box: await b.evaluate("document.querySelector('#cp-text')?.value"), toast: await b.text("[data-sonner-toast]").catch(() => "") }).slice(0, 1500));
 
   // ---------------------------------------------------------------- the note of a move stays with the board it was said on
   // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
