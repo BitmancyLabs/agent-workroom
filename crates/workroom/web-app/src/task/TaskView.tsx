@@ -173,7 +173,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     [events, roles, v?.task?.speaker, whereProject, id]);
   // How long the conversation was after the agent's last answer: a long one is what a wait for its first word is.
   const held = contextOf(task ? reportOf(st, task) : null)?.used ?? null;
-  const doing = useMemo(() => nowDoing(events, held), [events, held]);
+  // A long wait is said once it has gone on a while: looked at every ten seconds, not with every tick of the clock.
+  const tens = Math.floor(now / 10) * 10;
+  const doing = useMemo(() => nowDoing(events, held, tens), [events, held, tens]);
   // Messages between agents: a quick chat's agent is given none. The count shows on the tab, a held one in the head too.
   const box = useMessages(id, !!task && !v?.chat).data;
   const heldN = box?.held ?? 0;

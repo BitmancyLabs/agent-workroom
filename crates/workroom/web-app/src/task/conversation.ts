@@ -421,25 +421,32 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
 }
 
 const LONG = 32_000;
-function waitingWords(on: string, held?: number | null) {
+/** A wait for the model's first word this long, on a long conversation, is said to be one: before it, the wait is
+ *  ordinary (a model that has the conversation in its prompt cache answers in seconds). */
+export const LONG_WAIT_S = 30;
+function waitingWords(on: string, held: number | null | undefined, waited: number | null) {
   const k = held != null && held >= LONG ? `${Math.round(held / 1000)}K` : null;
-  if (on === "compact") return k ? `summarising the conversation: the model reads all ${k} of it first` : "summarising the conversation";
-  if (k) return `reading the conversation so far (${k}) before it answers`;
-  return on === "server" ? "waiting for its model server to answer" : "waiting for the model to answer";
+  // A summary is always the model reading the conversation: that it does so is no guess.
+  if (on === "compact") return k ? `summarising the conversation (all ${k} of it)` : "summarising the conversation";
+  const base = on === "server" ? "waiting for its model server to answer" : "waiting for the model to answer";
+  // Whether the model reads the conversation again is not known here (it does when its cache no longer holds it): a
+  // long wait on a long conversation is said as what it may be, never as what it is.
+  return k && waited != null && waited >= LONG_WAIT_S ? `${base}; a ${k} conversation it no longer has in its cache takes a while to read` : base;
 }
 
 // What the agent is doing now, for the line under the conversation: from the newest event that says.
 // `since`: when the step now running began, for a tool call that has not ended (none once its result came).
-// `held`: how many tokens the conversation held after the agent's last answer, when it said.
-export function nowDoing(events: Ev[], held?: number | null): { words: string | null; ts?: number; since?: number } | null {
+// `held`: how many tokens the conversation held after the agent's last answer, when it said. `now`: seconds, for how
+// long a wait has gone on.
+export function nowDoing(events: Ev[], held?: number | null, now?: number): { words: string | null; ts?: number; since?: number } | null {
   let step: { words: string | null; ts?: number; since?: number } | null = null;
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
     const d = e.data ?? {};
     // The program is running (it started, or was kept ready) and its prompt is with the model: until the model's
-    // first word, the turn waits for it. On a long conversation the model takes all of it in first, which is the wait.
+    // first word, the turn waits for it.
     if (e.kind === "note") {
-      if (d.waiting) step = { words: waitingWords(d.waiting, held), ts: e.ts };
+      if (d.waiting) step = { words: waitingWords(d.waiting, held, now != null && e.ts != null ? now - e.ts : null), ts: e.ts };
       continue;
     }
     const words: Record<string, () => string | null | undefined> = {
