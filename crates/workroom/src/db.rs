@@ -177,6 +177,14 @@ pub fn open(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
+/// A transaction that takes the write lock when it begins, waiting for it as long as the busy timeout allows. Use it
+/// for any transaction that reads and then writes: in a deferred one (`unchecked_transaction`) the first write after
+/// a read is refused with "database is locked", without waiting, when another connection wrote in between.
+pub fn write_tx(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> {
+    rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(err)
+}
+
 /// Columns that came after the first build. A database made by an earlier build gets them added.
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     let mut cols_by_table: std::collections::HashMap<&str, std::collections::HashSet<String>> =
@@ -197,7 +205,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         };
         Ok(!cols.insert(column.to_string()))
     };
-    let tx = conn.unchecked_transaction().map_err(err)?;
+    // IMMEDIATE: it reads the columns and then writes. A deferred transaction would be refused at the write, at once
+    // and with no wait, when another connection (the page's server) wrote after the read.
+    let tx = write_tx(conn)?;
     for (table, column) in [
         // the commit a reviewer of an earlier version was shown. Nothing writes it now; kept so that a database
         // of any age has the same columns
@@ -478,6 +488,60 @@ pub fn insert(conn: &Connection, sql: &str, params: impl Params) -> Result<i64, 
 mod tests {
     use super::*;
     use rusqlite::params;
+
+    /// Every open reads the tables' columns and then writes (the retired states, the workflow rows). In a deferred
+    /// transaction the write after the read is refused at once, with "database is locked" and no wait, when another
+    /// connection wrote in between (the page's server, while a `workroom` command opens the same file). So the open
+    /// takes the write lock first, and waits its turn for it.
+    #[test]
+    fn opening_while_another_connection_writes_waits_instead_of_failing() {
+        let dir =
+            std::env::temp_dir().join(format!("workroom-db-open-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("workroom.db");
+        drop(open(&path).unwrap());
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let (path, stop) = (path.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let c = open(&path).unwrap();
+                let mut n = 0i64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    exec(
+                        &c,
+                        "INSERT OR REPLACE INTO news_told (id, ts) VALUES ('race', ?1)",
+                        params![n],
+                    )
+                    .unwrap();
+                    n += 1;
+                    // As a server writes: often, with a moment between (a loop with none would never let another
+                    // connection in, whatever the lock).
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                n
+            })
+        };
+        let mut failed = Vec::new();
+        for _ in 0..300 {
+            if let Err(e) = open(&path) {
+                failed.push(e);
+            }
+        }
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let writes = writer.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            writes > 0,
+            "the other connection never wrote, so nothing was tested"
+        );
+        assert!(
+            failed.is_empty(),
+            "{} of 300 opens failed while another connection wrote: {:?}",
+            failed.len(),
+            failed.first()
+        );
+    }
 
     #[test]
     fn rows_come_back_as_objects_with_their_column_names() {
