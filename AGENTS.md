@@ -10,12 +10,15 @@ This repository is public from the first push, and it is being filled piece by p
 ## Commands
 
 - `make setup` once in a clone: it turns the git hooks on.
-- Before a push, run the quick checks (`make hooks public design test-checks rust`) and the long checks your change
-  touches: the flow parts and page test files of what you changed, and `make test-web` after a change to the page.
-  CI runs every target of `make ci` on the pull request anyway, in jobs side by side (flow in two shares, page in
-  three), so running the whole of `make ci` locally first (about ten minutes) only repeats it; do it when a change
-  reaches across many parts. Each part of the flow check is a file of its own, `crates/workroom/tests/flow_PART.py`
-  (the first walk is `flow_walk.py`), beside what they share in `flowlib.py`. To run one part:
+- Do not run the whole of `make ci` before a push. Run the quick checks (`make hooks public design test-checks rust`)
+  and the long checks of what you changed: its flow parts and page test files, and `make test-web` after a change to
+  the page. Then push, and let CI run every target of `make ci` on the pull request, on GitHub's hosted runners (free
+  for this public repository), in jobs side by side: flow in two shares, page in three, about four minutes in all.
+- Read the results back instead of waiting for a person to: `gh api repos/OWNER/REPO/commits/SHA/check-runs` lists
+  each job and how it ended, and `gh api repos/OWNER/REPO/actions/jobs/JOB/logs` prints a failed job's log. Run the
+  failed part locally to reproduce it, fix it, and push again.
+- Each part of the flow check is a file of its own, `crates/workroom/tests/flow_PART.py` (the first walk is
+  `flow_walk.py`), beside what they share in `flowlib.py`. To run one part:
   `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`; one page file:
   `node crates/workroom/tests/pages-NAME.mjs target/debug/workroom`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).

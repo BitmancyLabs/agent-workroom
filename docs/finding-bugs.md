@@ -88,10 +88,14 @@ review workflow on the newest `main`. Its list is sorted and handled in one sitt
 At most three streams of code change run at once, each owning a part of the code. When the list of confirmed bugs is
 long, new features wait until it is short again.
 
-## 8. Workroom checks all of itself
+## 8. Check what changed locally, everything in CI
 
-When Workroom is used to work on this repository, the project's check command runs the whole workspace's tests and
-clippy, not one crate, and commands the agent runs are asked about, not allowed by default.
+An agent, a Claude session or a Workroom task, runs the quick checks and the tests of what it changed on its own
+machine, then pushes and lets CI run the whole suite on GitHub's hosted runners, and reads the result back
+(AGENTS.md, Commands). Running all of `make ci` locally first takes about ten minutes and only repeats what CI does
+in about four. When Workroom is used to work on this repository, the project's check command covers the whole
+workspace (every crate's tests and clippy, not one crate), the long flow and page checks of the change come on top,
+and commands the agent runs are asked about, not allowed by default.
 
 ## 9. A flaky check is a bug
 
@@ -111,3 +115,4 @@ Flaky checks with no cause found yet:
 | --- | --- | --- |
 | `crates/workroom/tests/pages-bell.mjs` | `append failed: anchor copy: database is locked` | once, passed on a second run |
 | `crates/workroom/tests/page.mjs`, the context ring | the ring's numbers missing or not yet `/ 400K` when read | several times; a wait was added, cause not found |
+| `crates/workroom/tests/page.mjs`, a quick chat answering | `page: timed out waiting for the chat to answer` (40 s); the failure now prints the task's state | twice in merge queue runs (Dec 20), never locally |
