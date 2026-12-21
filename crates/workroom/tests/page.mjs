@@ -55,6 +55,12 @@ try {
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && document.querySelector('#consent-banner').hidden", "the acceptance");
   await b.goto(url); await b.wait("#project-path", 5000); await b.settle();
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
+  // A first run shows the way in as three steps, each with its time, ticked from what is there.
+  await b.evaluate("location.hash = '#overview'");
+  await b.wait("#getting-started [data-step=task]", 10000);
+  const started = await b.evaluate("[...document.querySelectorAll('#getting-started [data-step]')].map((s) => s.dataset.step + (s.dataset.done === 'yes' ? '' : ':' + (/about \\d+ minutes?/.test(s.innerText) ? 'timed' : 'untimed'))).join(',')");
+  ok(/^agent(:timed)?,project:timed,task:timed$/.test(started) && /Get started in about 5 minutes/.test(await b.text("#getting-started")),
+    "a first run shows the way in: an agent, a project and a first task, each with about how long it takes", started);
 
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });

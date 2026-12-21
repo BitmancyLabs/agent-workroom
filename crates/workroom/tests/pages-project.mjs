@@ -272,6 +272,12 @@ try {
   await b.click("#pp-tab-tasks");
   await b.wait("#pp-threads", 10000);
 
+  // With a project and a task that has run, the Overview no longer shows the way in.
+  await b.evaluate("location.hash = '#overview'");
+  await b.wait("#overview-sum", 10000); await b.settle();
+  ok(!(await b.evaluate("!!document.querySelector('#getting-started')")), "once a project has a task that ran, the getting-started steps are gone from the Overview");
+  await openPage();
+
   // On a phone the page fits its width.
   await b.viewport(390, 844);
   await b.settle();

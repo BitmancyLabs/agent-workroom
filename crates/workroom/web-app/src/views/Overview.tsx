@@ -32,6 +32,7 @@ import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
+import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
 const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
@@ -312,6 +313,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
+      <GettingStarted st={st} />
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
         <h2 className="text-balance">Your agents work, you decide</h2>
         <p className="dim">Add a project, make a task in it, and start the agent. Each task gets a git worktree and a branch of its own. The agent runs in a sandbox: it sees a copy of the worktree, and reaches the network only where the Sandbox page says.</p>
