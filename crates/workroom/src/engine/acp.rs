@@ -136,6 +136,16 @@ pub(super) fn answer(id: &Value, options: &[Value], allow: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}})
 }
 
+/// Why an ACP turn that stopped on `stop` was cut short before the agent finished, in words; `None` for a stop that
+/// is the agent's own end (`end_turn`), its refusal or a cancel (handled where they are).
+fn cut_short(stop: &str) -> Option<&'static str> {
+    match stop {
+        "max_tokens" => Some("its model ran out of room for its answer"),
+        "max_turn_requests" => Some("it reached its limit of model requests in one turn"),
+        _ => None,
+    }
+}
+
 /// What an ACP agent that stopped on a rule's refusal is told, in a turn Workroom starts for it: what was refused
 /// and why, which ACP's answer to a request has no place for. Antigravity CLI ends its turn without a word on any
 /// refusal, cancelling the calls it had lined up with the refused one, as it does after a person's no.
@@ -674,6 +684,27 @@ impl Engine {
                                 json!({"session": sid, "tools": tools}),
                             );
                             json!({"subtype": "error", "is_error": true, "result": "no reply"})
+                        } else if let Some(why) = cut_short(stop) {
+                            // The agent's model ran out of room for its answer (a local model that thinks at length
+                            // does, with nothing said after "Thought it over"), or the agent hit its own cap on
+                            // requests in a turn. Its answer is missing or cut off: the turn did not finish.
+                            let name = kind.map_or("The agent", |k| k.name());
+                            let has_words = !end.said.trim().is_empty();
+                            end.error = Some(format!(
+                                "{name} stopped before it finished: {why} ({stop}); {}",
+                                if has_words {
+                                    "its reply above is cut off. Send a follow-up such as \"go on\""
+                                } else {
+                                    "it gave no reply. Send a follow-up such as \"go on\", or pick a model with more room"
+                                }
+                            ));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.cut_short",
+                                json!({"session": sid, "stop": stop, "tools": end.acp.tools.len(), "said": has_words}),
+                            );
+                            json!({"subtype": stop, "is_error": true, "result": end.said})
                         } else {
                             json!({"subtype": stop, "is_error": stop == "refusal", "result": end.said})
                         }

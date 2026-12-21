@@ -612,6 +612,12 @@ impl Engine {
             why,
         };
         let dir = self.home.join("checks").join(run);
+        // What a run that Workroom's end cut off left behind goes first, as for a setup (`setup.rs`): an agent's runs
+        // take the same name each time (`a12` for task 12), and the sandbox refuses a folder that is not empty. Runs
+        // of one name never overlap: the agent's are one at a time (`check_fix.rs`), and a check's name is its own.
+        if let Ok(top) = fence::sys::open_dir_readable(&dir) {
+            let _ = fence::remove::empty_dir(&top);
+        }
         if let Err(e) = crate::fsutil::private_dir(&dir) {
             return failed(e);
         }
@@ -627,6 +633,7 @@ impl Engine {
         // The repository, read-only (`worktree::view`), at the commit checked: its folder and the repository's objects
         // at their own paths. The work copy gets a `.git` file that names it, below.
         let view_dir = self.home.join("git-views").join(run);
+        let _ = std::fs::remove_dir_all(&view_dir);
         let objects = worktree::objects_of(repo).ok();
         if let Some(objects) = &objects {
             if crate::fsutil::private_dir(&view_dir).is_ok() {

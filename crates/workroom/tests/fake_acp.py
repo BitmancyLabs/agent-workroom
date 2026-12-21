@@ -238,6 +238,11 @@ def run_prompt(msg):
     if any(l.strip() == "silent" for l in prompt.split("\n")):
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
+    # A local model that thinks until it runs out of room, with no answer: "Thought it over", then max_tokens.
+    if any(l.strip() == "thinkout" for l in prompt.split("\n")):
+        update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking at length"}})
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "max_tokens"}})
+        return
     if conversation.get("stubborn"):
         prompt = conversation["stubborn"]
     if any(l.strip() == "stoponno" for l in prompt.split("\n")):

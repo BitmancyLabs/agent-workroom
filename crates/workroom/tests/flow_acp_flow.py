@@ -254,6 +254,13 @@ def acp_flow(base, others):
         end3 = record_of(w, t3, "turn.end")[-1]
         check(end3["state"] == "failed" and "ended its turn without a reply" in end3["outcome"] and record_of(w, t3, "agent.no_reply"),
               "an agent that ends its turn without a word fails the turn instead of showing it as finished", str(end3)[:400])
+        t4 = w.new_task(pid, "thinkout", title="Out of room", start=True)
+        w.wait(t4, idle)
+        end4 = record_of(w, t4, "turn.end")[-1]
+        check(end4["state"] == "failed" and "ran out of room" in end4["outcome"] and "max_tokens" in end4["outcome"]
+              and [r.get("stop") for r in record_of(w, t4, "agent.cut_short")] == ["max_tokens"],
+              "an agent whose model ran out of room after thinking fails the turn and says why, instead of showing it as finished",
+              str(end4)[:400])
         w.kill(signal.SIGTERM)
 
     def script():
