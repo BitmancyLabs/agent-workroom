@@ -31,8 +31,9 @@ try {
   const plain = path.join(w.base, "plain"); fs.mkdirSync(path.join(plain, "Documents"), { recursive: true });
   await b.click("#project-new");
   await b.until("!!document.querySelector('#project-picker [data-role=scan]:not([disabled])')", "the dialog's first scan to end", 15000);
-  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=look]'); i.value = ${JSON.stringify(plain)}; document.querySelector('#project-picker [data-role=scan]').click(); })()`);
-  await b.until(`/in ${plain.replace(/\//g, "\\/")},/.test(document.querySelector('#project-picker .ap-status')?.textContent ?? '')`, "the scan of the plain folder", 15000);
+  await b.type("#project-picker [data-role=look]", plain); await b.click("#project-picker [data-role=scan]");
+  // The home folder's scan finds code projects; this one finds none.
+  await b.until("/\\b0 code projects in /.test(document.querySelector('#project-picker .ap-status')?.textContent ?? '')", "the scan of the plain folder", 15000);
   const none = await text("#project-picker");
   ok(/0 code projects in/.test(none) && /Any folder can be a project/.test(none) && !/\bgit\b|repositor/i.test(none),
     "a folder with no code project says any folder can be a project, with no git words", none);
