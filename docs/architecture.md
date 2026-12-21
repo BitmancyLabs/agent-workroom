@@ -126,7 +126,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; what it builds there is not kept. The conversation and the record (`check.tried`)
+   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick. The conversation and the record (`check.tried`)
    say each run. What a failed check sends the agent is short: the tests named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn

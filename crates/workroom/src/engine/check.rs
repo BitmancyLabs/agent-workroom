@@ -670,11 +670,19 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
+        // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
+        // `keep_built`), so a run where nothing to build changed does not build it all again.
+        let keep = back.is_none().then(|| self.home.join("check-builds").join(run));
+        let mut handed: Vec<std::ffi::OsString> = Vec::new();
         let end = match fence.hand_in(copy) {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => {
+                if let Some(keep) = &keep {
+                    handed = top_names(fence.work_copy());
+                    built_in(keep, fence.work_copy(), &handed);
+                }
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
@@ -688,6 +696,9 @@ impl Engine {
             }
         };
         fence.stop();
+        if let Some(keep) = &keep {
+            built_out(keep, fence.work_copy(), &handed, repo);
+        }
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
         if let Some(key) = back {
@@ -1073,6 +1084,8 @@ impl Engine {
     /// mid-copy.
     pub(super) fn drop_task_copies(&self, task_id: i64) {
         self.drop_task_check_copy(task_id);
+        // What the agent's runs of tests built (`built_out`).
+        let _ = std::fs::remove_dir_all(self.home.join("check-builds").join(format!("a{task_id}")));
         self.drop_check_copy(&super::actions::command_copy(task_id));
     }
 
@@ -1217,6 +1230,63 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
         });
     }
     said
+}
+
+/// The names at the top of a folder.
+fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
+    std::fs::read_dir(dir)
+        .map(|r| r.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default()
+}
+
+/// What the agent's runs of tests in the check's sandbox keep between runs, in `keep` (Workroom's own folder for the
+/// task): the folders a run made at the top of the work copy that the project's ignore rules leave out and the agent's
+/// work copy does not have (its build output: `target`, `dist`). Each is moved, never copied or read: into the next
+/// run's work copy before its command runs, at the same place, so a build tool that keeps whole paths (cargo) finds
+/// its output fresh and builds only what changed; and out again when the run ends. They go from one run of the task
+/// to the next in the check's sandbox and nowhere else, and are removed with the task's copies.
+fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
+    for name in top_names(keep) {
+        // What the agent's work copy has itself is its own: it is not replaced.
+        if handed.contains(&name) {
+            let _ = std::fs::remove_dir_all(keep.join(&name));
+            continue;
+        }
+        let _ = std::fs::rename(keep.join(&name), work.join(&name));
+    }
+}
+
+/// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
+/// those the repository's own ignore rules leave out, asked of git in the task's worktree by their names.
+fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Path) {
+    if crate::fsutil::private_dir(keep).is_err() {
+        return;
+    }
+    for name in top_names(work) {
+        if handed.contains(&name) || fence::copy::is_git_metadata(&name.to_string_lossy()) {
+            continue;
+        }
+        let at = work.join(&name);
+        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Some(text) = name.to_str().filter(|n| fence::copy::path_refusal(n).is_none()) else {
+            continue;
+        };
+        let ignored = std::process::Command::new("git")
+            .args(["-C"])
+            .arg(repo)
+            .args(["check-ignore", "-q", "--", &format!("{text}/")])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if ignored {
+            let _ = std::fs::remove_dir_all(keep.join(&name));
+            let _ = std::fs::rename(&at, keep.join(&name));
+        }
+    }
 }
 
 #[cfg(test)]
