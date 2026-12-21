@@ -119,7 +119,7 @@ export function SharedFolders({ id, taskId, projectId, st }: { id: string; taskI
           <span className="dim small truncate" title={s.folder}>{`${s.what ? `${s.what} · ` : ""}${s.folder}${taskId && s.scope === "project" ? " · every task" : ""}${s.there ? "" : " · gone"}`}</span>
           <button className="share-remove" type="button" onClick={() => void remove(s)}>Stop sharing</button>
         </div>
-      )) : <div className="dim small">{q.isPending ? "…" : taskId ? "No folders are shared with this task. Its agent can ask for one, or share one here." : "No folders are shared with every task of this project."}</div>}
+      )) : <div className="dim small">{q.isPending ? "…" : taskId ? "None yet. Its agent can ask for one, or share one here." : "No folders are shared with every task of this project."}</div>}
       {adding ? (
         <>
           <FolderField id={`${id}-new`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={projectId} />
