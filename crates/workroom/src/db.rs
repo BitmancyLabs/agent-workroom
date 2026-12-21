@@ -204,6 +204,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("sessions", "reviewed_head"),
         // why the last attempt to bring this session's work out of its sandbox failed, if it did
         ("sessions", "work_pending"),
+        // the digest of the project's note on its work (`engine/setup.rs`) last sent to this session's conversation:
+        // a conversation that goes on is sent the note again when it changed (`engine/acp.rs`)
+        ("sessions", "told_work"),
         // the commit the task's branch is at, as Workroom last left it
         ("tasks", "head_sha"),
         // the command Workroom runs to check a task's work, set by the person; empty is none
