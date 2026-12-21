@@ -22,7 +22,8 @@ This repository is public from the first push, and it is being filled piece by p
   `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`; one page file:
   `node crates/workroom/tests/pages-NAME.mjs target/debug/workroom`.
 - The quickest way to one failing test, from quickest: `cargo test -p CRATE NAME` for a Rust test;
-  `cargo build -p workroom` then one page file (about 30 to 40 s each); `LAYOUT_ONLY="VIEW WIDTH"` (see
+  `cargo build --workspace` then one page file (about 30 to 40 s each; a page test starts `workroom`, which needs
+  `workroom-fence` beside it, so `-p workroom` alone is not enough); `LAYOUT_ONLY="VIEW WIDTH"` (see
   `pages-layout.mjs`) for one place at one width instead of all of them (about 200 s). `page.mjs` is one walk in
   which each step builds on the one before (about 110 s): it has no way to run one of its checks alone. In a
   Workroom task, `run_check` keeps what the last run built (`target/`), so a build where no Rust changed only
