@@ -183,6 +183,26 @@ try {
     && (await get(`/api/tasks/${user.id}`)).events.some((e) => e.kind === "note" && /now runs Pi/.test(e.data.text ?? "")),
     "Switch anyway changes the program and tells the item its next turn starts a new conversation");
 
+  // With more than one organization, an account says which of them may use it, and what uses it now.
+  const desk = (await post("/api/orgs", { name: "Letters desk" })).org?.id ?? "letters-desk";
+  await w.open("accounts");
+  await b.wait("#account-list li[data-account=llama-on-this-machine]", 20000);
+  await b.evaluate("document.querySelector('#account-list li[data-account=llama-on-this-machine]').scrollIntoView({ block: 'center' })"); await b.settle();
+  await b.tap("#account-list li[data-account=llama-on-this-machine] button[aria-label^='More for']");
+  await b.click("#account-edit-llama-on-this-machine");
+  await b.wait(`#account-orgs button[data-org=${desk}]`, 10000);
+  await b.until("!!document.querySelector('#account-used-by')", "what uses the account to be said").catch(() => {});
+  ok(/Every organization/.test(await b.text("#account-orgs")) && await b.evaluate("document.querySelector('#account-orgs button[data-org=\"\"]').getAttribute('aria-pressed') === 'true'")
+    && /Used now by .*Uses the server/.test(await b.text("#account-orgs")),
+    "an account's form offers every organization by default and says what uses it now", await b.text("#account-orgs"));
+  await b.click(`#account-orgs button[data-org=${desk}]`);
+  await b.click("#account-form-save");
+  await noDialog();
+  await b.until(`fetch('/api/accounts').then((r) => r.json()).then((v) => v.accounts.find((a) => a.id === 'llama-on-this-machine')?.orgs?.length === 1)`, "the organizations to be saved").catch(() => {});
+  ok(JSON.stringify((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.orgs) === JSON.stringify([desk]),
+    "picking one organization keeps the account for that organization's projects", JSON.stringify((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")));
+  await post("/api/accounts/llama-on-this-machine", { orgs: [] });
+
   // An agent is set to run as that account by its own name, in one menu of every login, under its program's name: no
   // program is picked first, and a program that runs only on a model server is not offered with no server.
   await w.open("agents");

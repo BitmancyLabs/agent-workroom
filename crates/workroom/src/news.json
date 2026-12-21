@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-account-orgs",
+    "date": "2026-12-21",
+    "title": "Keep an account for some organizations",
+    "body": "Editing an account on Accounts now asks which organizations may use it, every one unless you pick some, and says what uses it now. Projects of other organizations do not offer it.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-project-settings-tab",
     "date": "2026-12-21",
     "title": "Find a project's settings in its Settings tab",

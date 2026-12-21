@@ -44,6 +44,11 @@ and folders are not limited by an organization: they stay with this computer and
 
 Since a limit only makes things stricter, changing one does not ask you to accept "Before you start" again.
 
+**Who may use an account.** A login is a shared thing, like a credential in a team's vault: each account (on Accounts,
+Edit) says which organizations' projects may use it, every one unless you pick some. The form says what uses the
+account now (named agents and open items), so you can see what a change touches. An account kept for some
+organizations is not offered to the others' projects and their tasks cannot start as it.
+
 ## Seeing it
 
 Open a project's settings. "Where each value comes from" lists each setting with its levels from left to right, the

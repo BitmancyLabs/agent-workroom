@@ -133,6 +133,7 @@ login_dir = "~/.claude-work"
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
 | `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
+| `orgs` | The organizations whose projects may use it, by their ids, split at commas (`orgs = "newsroom,letters"`). Without it, every organization's. Elsewhere it is not offered in New task, and a task there cannot be started as it. Over the API, an array or the same words |
 
 **Named ACP profiles.** An `acp` account is a profile of an ACP program Workroom does not know: its program, its
 words, its network list and its sign-in file, under an id of its own. Several can run side by side (two local agents on

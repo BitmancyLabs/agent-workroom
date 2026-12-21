@@ -154,6 +154,8 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "args": text.args,
         "egress": text.egress,
         "login_file": text.login_file,
+        // The organizations whose projects may use it; empty: every one.
+        "orgs": text.org_ids(),
         "sign_in_command": a.sign_in_command(),
     })
 }
@@ -288,6 +290,8 @@ impl Engine {
                     let home = home.clone();
                     let hidden = row.sign_in == SignIn::NoneGiven;
                     let new_work = new_work == row.id;
+                    // The organizations whose projects may use it; empty: every one.
+                    let orgs = now.account_orgs.get(&row.id).cloned().unwrap_or_default();
                     scope.spawn(move || {
                         let (said, status) = probe(
                             row.kind,
@@ -357,6 +361,7 @@ impl Engine {
                             "version_output": said.as_ref().err().map(|e| e.output_from(home.as_deref())).filter(|o| !o.is_empty()),
                             "login_dir": at(&row.login_dir),
                             "sign_in_file": at(&row.login_file),
+                            "orgs": orgs,
                             // Whether the file is there: a look at its folder; the file itself is not opened.
                             "sign_in_file_there": row.login_file.as_ref().map(|f| f.symlink_metadata().is_ok()),
                             // "none": a local-model account, which has no sign-in.
@@ -1215,6 +1220,17 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
         args: pick("args", was.map(|w| &w.args)),
         egress: pick("egress", was.map(|w| &w.egress)),
         login_file: pick("login_file", was.map(|w| &w.login_file)),
+        // A list of organization ids, or the words split at commas; an empty list: every organization.
+        orgs: match body.get("orgs").and_then(Value::as_array) {
+            Some(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|w| !w.is_empty())
+                .collect::<Vec<_>>()
+                .join(","),
+            None => pick("orgs", was.map(|w| &w.orgs)),
+        },
     }
 }
 

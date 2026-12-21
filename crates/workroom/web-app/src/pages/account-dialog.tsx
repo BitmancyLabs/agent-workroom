@@ -1,7 +1,7 @@
 // The form that adds or changes an account, and the one that sets its key: Accounts uses both, and setup's account
 // step uses the first. A sign-in is the person's own, in their own terminal: the form shows the command and never asks
 // for a password. A key goes to /key and is never shown back.
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CircleAlert, KeyRound, LogIn, Server } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
@@ -15,6 +15,37 @@ import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/
 import { api, ApiError, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
+import { useOrgs } from "@/lib/org";
+import { useQuery } from "@tanstack/react-query";
+
+// Which organizations' projects may run as the account: none chosen is every one. Shown once there is more than the
+// built-in organization; a login is a shared resource, as a credential "can use" share is elsewhere.
+function OrgsField({ value, onChange, id }: { value: string; onChange: (v: string) => void; id?: string }) {
+  const orgsQuery = useOrgs();
+  const orgs = orgsQuery.data?.orgs ?? [];
+  // Asked anew each time the form opens: an organization made a moment ago is offered too.
+  const { refetch } = orgsQuery;
+  useEffect(() => { void refetch(); }, [refetch]);
+  // Who uses it now, for an account that is there: its named agents and the open items that run as it.
+  const users = useQuery({ queryKey: ["account-users", id], enabled: !!id,
+    queryFn: () => api<{ users: { words: string }[] }>("GET", `/api/accounts/${encodeURIComponent(id ?? "")}/users`) }).data?.users;
+  const usedBy = users ? <span id="account-used-by" className="text-xs text-muted-foreground">{users.length
+    ? `Used now by ${users.slice(0, 4).map((u) => u.words).join(", ")}${users.length > 4 ? ` and ${users.length - 4} more` : ""}.` : "Nothing uses it now."}</span> : null;
+  const chosen = value.split(",").map((x) => x.trim()).filter(Boolean);
+  if (orgs.length < 2 && !chosen.length) return usedBy;
+  const flip = (id: string) => onChange((chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]).join(","));
+  return (
+    <div id="account-orgs" role="group" aria-label="Which organizations may use it" className="grid gap-1.5">
+      <span className="text-sm font-medium">Which organizations may use it</span>
+      <div className="flex flex-wrap gap-1.5">
+        <Button type="button" size="sm" variant={chosen.length ? "outline" : "default"} data-org="" aria-pressed={!chosen.length} onClick={() => onChange("")}>Every organization</Button>
+        {orgs.map((o) => <Button key={o.id} type="button" size="sm" variant={chosen.includes(o.id) ? "default" : "outline"} data-org={o.id} aria-pressed={chosen.includes(o.id)} onClick={() => flip(o.id)}>{o.name || o.id}</Button>)}
+      </div>
+      <span className="text-xs text-muted-foreground">{chosen.length ? "Only these organizations' projects offer it and run as it. Others keep their tasks of it, which then wait for another login." : "Every project may offer it and run as it."}</span>
+      {usedBy}
+    </div>
+  );
+}
 
 export const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   signin: { words: "Sign-in", icon: LogIn, about: "A program you sign in to with your own plan, in your own terminal." },
@@ -31,8 +62,10 @@ type Form = {
   keyMode: "provider" | "gateway"; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
   args: string; egress: string; login_file: string;
+  /** The organizations whose projects may use it, split at commas; empty for every one. */
+  orgs: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "", orgs: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
@@ -45,6 +78,7 @@ function formOf(a: Account): Form {
     // of its other values is not refused for a program left out.
     program: a.kind === "acp" ? a.program ?? "" : "",
     args: a.args ?? "", egress: a.egress ?? "", login_file: a.kind === "acp" ? a.sign_in_file ?? "" : "",
+    orgs: (a.orgs ?? []).join(","),
   };
 }
 
@@ -66,6 +100,7 @@ function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
     args: open ? f.args.trim() : "",
     egress: open ? f.egress.trim() : "",
     login_file: open ? f.login_file.trim() : "",
+    orgs: f.orgs,
   };
 }
 
@@ -341,6 +376,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             hint: "What the server was started with (llama.cpp: --ctx-size). From 1024 to 10000000." })}
         </>
       )}
+      <OrgsField value={f.orgs} onChange={(v) => set("orgs", v)} id={editing ? account?.id : undefined} />
       {!editing && (
         <label htmlFor="account-offer" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
           <Switch id="account-offer" className="mt-0.5" checked={offer} onCheckedChange={(v: boolean) => setOffer(v)} />

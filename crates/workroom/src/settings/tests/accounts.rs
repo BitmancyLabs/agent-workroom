@@ -114,8 +114,15 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         mcp: vec![],
         sign_in_none: false,
         default: String::new(),
+        account_orgs: BTreeMap::new(),
     };
     assert_eq!(agents.of_kind("/srv/x", "work").unwrap().id, "work");
+    // An account only some organizations may use is offered only to their projects.
+    let mut only = agents.clone();
+    only.account_orgs.insert("work".into(), vec!["newsroom".into()]);
+    assert!(only.of_kind("/srv/x", "work").is_none() && !only.may_use("work", "default"));
+    only.orgs.insert("/srv/x".into(), "newsroom".into());
+    assert_eq!(only.of_kind("/srv/x", "work").unwrap().id, "work");
     assert_eq!(
         agents.of_kind("/srv/x", "claude").unwrap().login_file,
         Some(default_login.clone())
