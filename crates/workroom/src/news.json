@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-own-git-repos-in-tests",
+    "date": "2026-12-21",
+    "title": "Tests that make their own git repository work in a task",
+    "body": "An agent running a project's tests that set up a git repository of their own (in a temporary folder) no longer gets the task's history in its place. Git in the task's folder still reads that history, as before.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-push-in-your-name",
     "date": "2026-12-21",
     "title": "Pushes go out in your name",
