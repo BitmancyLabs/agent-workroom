@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-office-previews",
+    "date": "2026-12-21",
+    "title": "Read what changed in Word and Excel files",
+    "body": "On Review & finish, a Word document the agent changed shows its text with the added paragraphs marked and the removed ones struck through. An Excel workbook shows each sheet as a table, and every changed cell shows what it was before.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-no-built-in-opinions",
     "date": "2026-12-21",
     "title": "Fewer choices made for you",
