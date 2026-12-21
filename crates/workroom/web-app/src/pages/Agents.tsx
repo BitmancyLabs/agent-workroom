@@ -296,6 +296,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const models: { value: string; name: string }[] = prog?.models ?? [];
   const modelOptions: PickOption[] = [{ value: "", label: "The program’s default", description: "Whatever the program picks when no model is named" },
     ...models.filter((m) => m.value !== "").map((m) => ({ value: m.value, label: m.name, description: m.name !== m.value ? m.value : undefined }))];
+  // A saved model the program no longer offers: kept as a choice, and said in amber, as a missing model is elsewhere.
+  const modelGone = !acct?.model && !!d.model && models.some((m) => m.value !== "") && !models.some((m) => m.value === d.model);
   if (d.model && !modelOptions.some((o) => o.value === d.model)) modelOptions.push({ value: d.model, label: d.model, description: "As its file names it" });
   const efforts: string[] = prog?.efforts?.length ? prog.efforts : choices.efforts;
   const effortOptions: PickOption[] = [{ value: "", label: "The program’s default", description: "No thinking level is named" }, ...efforts.map((e) => ({ value: e, label: e }))];
@@ -357,6 +359,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           {models.length
             ? <div id="ag-model"><Picker name="agent-model" className="max-w-none" label="Model" options={modelOptions} value={d.model} onChange={(v) => set("model", v)} /></div>
             : <Input id="ag-model-text" aria-label="Model" className="max-w-md" value={d.model} autoComplete="off" placeholder="The program’s default" onChange={(e) => set("model", e.target.value)} />}
+          {modelGone ? <p id="ag-model-missing" className="mt-1.5 flex items-start gap-1.5 text-xs text-wb-s-amber"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            {`${d.model} is not one of the models ${kindName(d.kind, kinds)} offers now, so its tasks may be refused. Pick another, or the program’s default.`}</p> : null}
         </Row>
         <Row label="Thinking">
           <div id="ag-effort"><Picker name="agent-effort" className="max-w-none" label="Thinking" options={effortOptions} value={d.effort} onChange={(v) => set("effort", v)} /></div>

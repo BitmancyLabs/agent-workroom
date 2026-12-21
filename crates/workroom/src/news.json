@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-model-gone",
+    "date": "2026-12-21",
+    "title": "A saved model that is gone is flagged",
+    "body": "When an agent or a project's new tasks name a model their program no longer offers, the place where it is chosen now says so in amber, so you can pick another before a task is refused.",
+    "open": "agents",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-lists-say-how",
     "date": "2026-12-21",
     "title": "Lists say whether they add or replace",

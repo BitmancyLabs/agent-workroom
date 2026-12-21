@@ -3,7 +3,7 @@
 // these are its parts of the project's settings and its page.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
-import { Archive, ArchiveRestore, Pause, Play } from "lucide-react";
+import { AlertTriangle, Archive, ArchiveRestore, Pause, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
@@ -38,6 +38,8 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
   const models = baseModelOptions(st, id, runs);
   // A model saved before the agent said which it offers stays a choice, by its name.
   const modelOpts: Option[] = model && !models.some(([v]) => v === model) ? [...models, [model, model, "Saved earlier"]] : models;
+  // Saved earlier, and the agent now says which models it offers without it: said in amber.
+  const modelGone = !!model && models.some(([v]) => v !== "") && !models.some(([v]) => v === model);
   const efforts = effortOptions(st, runs, model);
   const effortOpts: Option[] = effort && efforts.length && !efforts.some(([v]) => v === effort) ? [...efforts, [effort, effort, "Saved earlier"]] : efforts;
   const same = kindNow === (p.task_kind ?? "") && model === (p.task_model ?? "") && effort === (p.task_effort ?? "");
@@ -61,6 +63,8 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
         <div className="setting-text"><div className="setting-label">Model</div><div className="setting-help">The model that agent uses. The agent's default leaves it to the agent program.</div></div>
         <div className="setting-control"><Choose id="ps-new-model" name="ps-new-model" label="Model" variant="field" value={modelOpts.some(([v]) => v === model) ? model : ""} options={modelOpts} onChange={(v) => { setModel(v); setWhy(""); }} /></div>
       </div>
+      {modelGone ? <p id="ps-new-model-missing" className="flex items-start gap-1.5 text-xs text-wb-s-amber"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+        {`${model} is not one of the models this agent offers now, so new tasks may be refused. Pick another, or the agent's default.`}</p> : null}
       {effortOpts.length ? (
         <div className="setting" data-key="new-tasks.effort">
           <div className="setting-text"><div className="setting-label">Thinking</div><div className="setting-help">How hard the model thinks, as the agent offers it.</div></div>

@@ -172,6 +172,14 @@ try {
   await b.until(builtIn, "the built-in organization's agent in the panel").catch(() => {});
   ok(await b.evaluate(builtIn), "an agent of the same id in another organization opens with its own values, not the draft of the one before",
     await b.evaluate("document.querySelector('#ag-form #ag-about')?.value"));
+  // A model saved in the agent's file that its program no longer offers is said in amber on its panel.
+  if (listed) {
+    await post("/api/orgs/default/agents/weekly-writer", { name: "Weekly writer", about: "The built-in organization's own", kind: "claude", model: "retired-model" });
+    await b.reload();
+    await b.wait("#ag-form #ag-model-missing", 15000).catch(() => {});
+    ok(/retired-model is not one of the models Claude Code offers now/.test(await b.text("#ag-form")),
+      "an agent's saved model that its program no longer offers is said in amber", await b.text("#ag-thinks"));
+  }
   await post("/api/orgs/default/agents/weekly-writer/remove");
   // A new agent's draft closes when another organization is picked in the side column.
   await b.evaluate(`location.hash = '#agents/${ORG}'`);

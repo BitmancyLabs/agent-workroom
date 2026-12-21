@@ -182,6 +182,16 @@ try {
   ok((await view(fresh.id)).task.model === "sonnet", "a task started from the box runs with the project's model", (await view(fresh.id)).task.model);
   await waitFor(async () => (await view(fresh.id)).task.state !== "working", "its turn to end");
   await openPage();
+  // A model saved earlier that the agent no longer offers is said in amber where it is chosen.
+  await post(`/api/projects/${pid}/new-tasks`, { kind: "", model: "retired-model", effort: "" });
+  await openPage();
+  await b.click("#pp-new-tasks .pp-edit");
+  await b.wait("#ps-new-tasks #ps-new-model-missing", 10000).catch(() => {});
+  ok(/retired-model is not one of the models this agent offers now/.test(await b.text("#ps-new-tasks")),
+    "a saved model the agent no longer offers is said in amber", await b.text("#ps-new-tasks"));
+  await b.click("#ps-close");
+  await post(`/api/projects/${pid}/new-tasks`, { kind: "", model: "sonnet", effort: "" });
+  await openPage();
 
   // Pause, from the project's settings: the box gives way to a banner, Resume brings it back.
   await b.click("#pp-settings");
