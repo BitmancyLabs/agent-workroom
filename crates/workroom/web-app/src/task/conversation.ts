@@ -67,6 +67,10 @@ const PLAN_FILE = /\/login\/s\d+\/plans\/[^/]+\.md$/;
 export function stepWords(name: string | undefined, input: any, kind?: string | null): { done: string; doing: string; cat: string; same?: string } {
   const i = input ?? {};
   const path = local(i.file_path ?? i.notebook_path ?? i.path ?? "") || ".";
+  // Workroom's own run_check, as Claude Code names it and as an ACP agent (Antigravity CLI: "MCP Tool run_check") does.
+  if (name === "mcp__workroom__run_check" || name === "MCP Tool run_check") {
+    return { done: "Ran tests in the check's sandbox", doing: "running tests in the check's sandbox", cat: "run" };
+  }
   if (kind?.startsWith("acp:")) return { done: capital(name), doing: lower1(name), cat: ACP_CATS[kind] ?? "other", same: name };
   if (["Write", "Edit", "MultiEdit"].includes(name ?? "") && PLAN_FILE.test(String(i.file_path ?? ""))) {
     return name === "Write" ? { done: "Wrote its plan", doing: "writing its plan", cat: "plan" } : { done: "Updated its plan", doing: "updating its plan", cat: "plan" };
@@ -338,8 +342,9 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
 }
 
 // What the agent is doing now, for the line under the conversation: from the newest event that says.
-export function nowDoing(events: Ev[]): { words: string | null; ts?: number } | null {
-  let step: { words: string | null; ts?: number } | null = null;
+// `since`: when the step now running began, for a tool call that has not ended (none once its result came).
+export function nowDoing(events: Ev[]): { words: string | null; ts?: number; since?: number } | null {
+  let step: { words: string | null; ts?: number; since?: number } | null = null;
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
     const d = e.data ?? {};
@@ -353,7 +358,7 @@ export function nowDoing(events: Ev[]): { words: string | null; ts?: number } | 
       tool_result: () => step?.words, check: () => (d.state === "running" ? "check" : null), prompt: () => "getting started", result: () => null };
     const f = words[e.kind];
     if (!f) continue;
-    step = { words: f() ?? null, ts: e.ts };
+    step = { words: f() ?? null, ts: e.ts, since: e.kind === "tool" ? e.ts : undefined };
   }
   return step;
 }

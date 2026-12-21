@@ -148,6 +148,24 @@ try {
       else if (prev) Object.defineProperty(globalThis.crypto, "randomUUID", { value: prev, configurable: true });
     }
   });
+  // The working line: what the agent does now, and since when the step still running began.
+  const convo = await load("conversation", { "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";" }, "src/task");
+  check("a name that starts with a word in capitals keeps it when it starts a phrase", () => {
+    assert.equal(words.lower1("MCP Tool fetch"), "MCP Tool fetch");
+    assert.equal(words.lower1("Read file"), "read file");
+  });
+  check("Workroom's run_check reads as running tests, as either kind of agent names it", () => {
+    for (const [name, kind] of [["MCP Tool run_check", "acp:other"], ["mcp__workroom__run_check", null]]) {
+      assert.equal(convo.stepWords(name, {}, kind).doing, "running tests in the check's sandbox", name);
+    }
+  });
+  check("a tool call still running has its own start; once its result came it has none", () => {
+    const tool = { kind: "tool", ts: 100, data: { name: "MCP Tool run_check", kind: "acp:other" } };
+    assert.equal(convo.nowDoing([{ kind: "prompt", ts: 10, data: {} }, tool]).since, 100);
+    const after = convo.nowDoing([tool, { kind: "tool_result", ts: 160, data: {} }]);
+    assert.equal(after.since, undefined);
+    assert.equal(convo.nowDoing([tool, { kind: "think", ts: 170, data: {} }]).since, undefined);
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

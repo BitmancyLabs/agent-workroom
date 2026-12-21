@@ -460,6 +460,10 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
   const s = timeSpent(v, now).current;
   const who = agentName("author", task.speaker);
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
+  // A tool call still running that began well after the turn did: its own time beside the turn's, so a long turn is
+  // not read as the time one step took.
+  const stepRun = doing?.since != null ? Math.max(0, Math.floor(now - doing.since)) : null;
+  const stepS = stepRun !== null && s - stepRun >= 5 ? stepRun : null;
 
   return (
     <section id="pane-session" className="pane-chat" hidden={hidden}>
@@ -477,7 +481,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
       </div>
       <div id="working" className="working" role="status" hidden={!working}>
         <span className="spin" aria-hidden="true" /><span className="w-what" title={what}>{what}</span>
-        <span className="w-time mono">{spentWords(s)}</span>
+        {stepS !== null && <span className="w-step mono" title="time on this step">{`this step ${spentWords(stepS)} ·`}</span>}
+        <span className="w-time mono" title={stepS !== null ? "time worked this turn" : undefined}>{spentWords(s)}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
       <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}<ShareAskCards st={st} taskId={task.id} /></div>

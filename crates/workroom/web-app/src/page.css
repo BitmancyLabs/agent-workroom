@@ -454,7 +454,8 @@ table.projects td { vertical-align:middle; }
 /* Work that runs looks alive: the conversation's last row while an agent works, and a pulse on what is running. */
 .working { display:flex; align-items:center; gap:10px; margin:8px 0 4px 40px; padding:8px 12px; border:1px solid var(--info-line); background:var(--wb-tint); color:var(--wb-highlight); border-radius:9px; font-size:13px; }
 .working .w-what { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.working .w-time { color:var(--wb-muted); font-size:12px; }
+.working .w-time, .working .w-step { color:var(--wb-muted); font-size:12px; }
+.working .w-step { white-space:nowrap; }
 .working button { padding:4px 10px; font-size:12.5px; }
 .spin { width:14px; height:14px; flex:none; border-radius:50%; border:2px solid var(--info-line); border-top-color:var(--wb-bright); }
 @media (prefers-reduced-motion: no-preference) {
