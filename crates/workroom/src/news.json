@@ -3,7 +3,7 @@
     "id": "2026-12-21-setup-sign-in",
     "date": "2026-12-21",
     "title": "Sign in and install from setup",
-    "body": "The setup step that lists your accounts now has a Sign in button for a program that is installed but not signed in, and an Install button for one that is missing, so you no longer need a terminal for either. The first screens also speak plainer: a task works on a copy of the project of its own, and any folder can be a project.",
+    "body": "Setup's accounts step now has a Sign in button for a program that is installed but not signed in, and an Install button for one that is missing: no terminal needed. The first screens speak plainer too, and any folder can be a project.",
     "open": "",
     "moved": []
   },
