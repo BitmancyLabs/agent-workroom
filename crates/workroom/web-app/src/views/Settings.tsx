@@ -18,7 +18,7 @@ import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
 import { valueWords, type LevelRow } from "../lib/levels";
 import { WhereFrom } from "./Levels";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
-import { ago, dateTime } from "../lib/time";
+import { ago, dateTime, rel } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
 import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
@@ -618,8 +618,9 @@ function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any; onSett
   const get = async () => {
     setBusy(true);
     try {
-      setGot(await api("POST", `/api/projects/${p.id}/packages`, {}));
-      toast("Downloaded: agents and checks install them from there, from the next turn.");
+      const r = await api("POST", `/api/projects/${p.id}/packages`, {});
+      setGot(r);
+      toast(`Downloaded ${r.downloaded?.count ?? ""} files. Agents and checks use them from their next turn.`);
     } catch { await load(); }
     setBusy(false);
   };
@@ -651,8 +652,9 @@ function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any; onSett
           <button id="ps-packages-python" type="button" disabled={busy} onClick={() => void showPython()}>{`Show Python ${gap.found.version} to agents`}</button></div>
           : <p>{`Install Python ${gap.needs} or newer, then add its folder to Tool folders below.`}</p>}
       </div> : null}
-      <div className="row spaced"><span className="grow small" id="ps-packages-said">{d ? `${d.count} ${d.count === 1 ? "file" : "files"}, ${size}${d.about?.python ? `, for Python ${d.about.python}` : ""}${d.about?.when ? `, ${ago(d.about.when)}` : ""}.${d.about?.left_out?.length ? ` Left out: ${d.about.left_out.join("; ")}.` : ""}` : "Not downloaded yet."}</span>
+      <div className="row spaced"><span className="grow small" id="ps-packages-said">{d ? `Downloaded${d.about?.when ? ` ${rel(d.about.when)}` : ""}: ${d.count} ${d.count === 1 ? "file" : "files"}, ${size}${d.about?.python ? `, for Python ${d.about.python}` : ""}. Agents and checks install from them. Download again only after the lists change.` : "Not downloaded yet."}</span>
         <button id="ps-packages-get" type="button" disabled={busy || !!gap} onClick={() => void get()}>{busy ? "Working…" : d ? "Download again" : "Download packages"}</button></div>
+      {d?.about?.left_out?.length ? <p className="small" id="ps-packages-left">{`Not downloaded: ${d.about.left_out.join(" ")}`}</p> : null}
       {failed && !busy && !gap ? <div id="ps-packages-failed" role="alert">
         <p className="del small">{`The last download did not work. ${failed.said}${d ? " The files downloaded before are kept." : ""}`}</p>
         {failed.details ? <details className="small"><summary>Details</summary><pre className="mono" style={{ maxHeight: 240, overflow: "auto" }}>{failed.details}</pre></details> : null}
