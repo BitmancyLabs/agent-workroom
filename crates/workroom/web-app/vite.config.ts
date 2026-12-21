@@ -49,7 +49,10 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), licences()],
   // `@/` is the app's src, as shadcn/ui and the design kit write their imports. "sonner" is Workroom's own toast strip
   // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.
-  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts") } },
+  resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts"),
+    // The page reads Markdown and never writes it: remark-gfm's writing half gets stand-ins (src/lib/no-markdown-writer.ts).
+    "mdast-util-to-markdown": path.resolve(import.meta.dirname, "src/lib/no-markdown-writer.ts"),
+    "markdown-table": path.resolve(import.meta.dirname, "src/lib/no-markdown-writer.ts") } },
   build: { outDir: "../web", emptyOutDir: false, cssCodeSplit: false, chunkSizeWarningLimit: 1200, sourcemap: false, modulePreload: false,
     rolldownOptions: { input: "src/main.tsx", output: { format: "es", entryFileNames: "ui.js", chunkFileNames: lazyFile, assetFileNames: (a) => (a.names?.[0]?.endsWith(".css") ? "ui.css" : "[name][extname]") } } },
 });

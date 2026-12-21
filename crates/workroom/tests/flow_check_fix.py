@@ -30,6 +30,7 @@ def check_fix(base, others):
         'echo "1 passed"\n')
     # Tests that always fail, each time with a new step for the agent, so that each round commits work again.
     (repo / "never.sh").write_text('echo "--- FAIL: TestNever (0.00s)"\necho "writenow n.txt $(date +%s%N)"\nexit 1\n')
+    (repo / ".gitignore").write_text("out/\n")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "tests")
     # Named with a / at its end, as a person may write it: a sandbox binds it whole, so it is read so first.
     h = Workroom(home, extra_env={"PLAYWRIGHT_BROWSERS_PATH": str(browsers) + "/"}).start(); others.append(h)
@@ -80,6 +81,16 @@ def check_fix(base, others):
     check([n["check_try"] for n in notes] == ["running", "failed", "running", "passed"] and notes[1]["failing"] == ["tests/test_calc.py::test_add"],
           "the conversation says each run of the agent's, and the tests it failed on", json.dumps(notes)[:600])
     check(not [x for x in sent(v) if x["check_fix"] > 1], "a turn whose own runs passed ends with a check that passes: nothing more is sent", json.dumps(sent(v)))
+    # What one of the agent's runs built (a folder the project ignores) is there for its next run, at the same place,
+    # so nothing is built again; a folder a run made that the project does not ignore is not kept.
+    build = ('if [ -f out/built ]; then echo "build reused"; else mkdir -p out gen && echo x > out/built && echo x > gen/made '
+             '&& echo "built anew"; fi; test -e gen/made && echo "gen there" || echo "no gen"; pwd')
+    ran = len(record_of(h, t, "check.tried"))
+    h.prompt(t, "wr run_check " + json.dumps({"command": build}) + "\nwr run_check " + json.dumps({"command": build}))
+    v = h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) >= ran + 2, secs=90)
+    runs = [x for x in says(v) if "built anew" in x or "build reused" in x][-2:]
+    check(len(runs) == 2 and "built anew" in runs[0] and "gen there" in runs[0] and "build reused" in runs[1] and "no gen" in runs[1],
+          "what the agent's run built, where the project ignores it, is there at its next run; nothing else is kept", json.dumps(runs)[:900])
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})

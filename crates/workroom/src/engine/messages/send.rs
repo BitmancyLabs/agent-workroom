@@ -227,13 +227,16 @@ impl Engine {
                 None,
             ));
         }
+        // A caller that waits for the answer waits from before the message is given: a recipient woken by it can
+        // answer at once, and is told its answer goes to the waiting call only when the call waits by then.
+        let begun = (wait > 0).then(|| lock(&self.awaiting).begin(caller.task_id, id, to));
         let said = self.deliver_answer(id, for_a_call);
         let state = self
             .row("messages", id)
             .map(|m| m["state"].clone())
             .unwrap_or(json!(state));
-        if wait > 0 {
-            let (answer, why) = self.wait_for_reply(caller, id, to, wait);
+        if let Some(begun) = begun {
+            let (answer, why) = self.wait_for_reply(caller, id, to, wait, begun);
             let told = answer.as_ref().map(|m| self.told_all(&[m]));
             return Ok((
                 json!({"id": id, "state": state, "said": said, "waited": why, "reply": told})
@@ -259,9 +262,10 @@ impl Engine {
         id: i64,
         to: i64,
         wait: i64,
+        begun: Result<(), Vec<(i64, i64)>>,
     ) -> (Option<Value>, String) {
-        // The recipient waits for the caller, itself or through others: none may wait for another for good.
-        let begun = lock(&self.awaiting).begin(caller.task_id, id, to);
+        // The recipient waits for the caller, itself or through others: none may wait for another for good. Begun
+        // before the message was given (see the caller).
         if let Err(ring) = begun {
             return (None, not_waited(to, &ring));
         }

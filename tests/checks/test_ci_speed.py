@@ -168,6 +168,38 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("needs: [tested, names, lint, flow, page, phone, old-git]", checks)
 
 
+class CachesAreWrittenFromMainTest(unittest.TestCase):
+    """A cache every run reads is written only by a run of main's own files.
+
+    Pull requests, the merge queue and workroom-check/ pushes run code that may be an agent's. GitHub keeps what such
+    a run saves to its own branch, but a cache saved on main is restored by every run: so only a push to main saves."""
+
+    MAIN_PUSH = "if: github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+    def test_only_a_push_to_main_saves_a_cache(self):
+        jobs = SecretJobsRunNoChangeCodeTest.jobs((ROOT / ".github/workflows/ci.yml").read_text())
+        saving = []
+        for name, job in jobs.items():
+            for step in SecretJobsRunNoChangeCodeTest.steps(job):
+                if "actions/cache/save@" in step or re.search(r"^\s+uses: actions/cache@", step, re.M):
+                    saving.append(name)
+                    self.assertIn(self.MAIN_PUSH, job, f"{name} saves a cache in a run that is not a push to main")
+                if "Swatinem/rust-cache@" in step:
+                    save_if = re.search(r"save-if: (.+)", step)
+                    self.assertIsNotNone(save_if, f"{name}: rust-cache saves by default; say save-if")
+                    self.assertIn(save_if.group(1).strip(), ("false", "${{ github.ref == 'refs/heads/main' }}"), name)
+        self.assertEqual(saving, ["webkit-cache"])
+
+    def test_the_phone_job_reads_the_cache_the_main_job_writes(self):
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        jobs = SecretJobsRunNoChangeCodeTest.jobs(text)
+        key = lambda job: set(re.findall(r"key: (webkit-\S+.*)", job))
+        self.assertEqual(len(key(jobs["webkit-cache"])), 1)
+        self.assertEqual(key(jobs["phone"]), key(jobs["webkit-cache"]))
+        self.assertIn("actions/cache/restore@", jobs["phone"])
+        self.assertNotIn("actions/cache/save@", jobs["phone"])
+
+
 class SecretJobsRunNoChangeCodeTest(unittest.TestCase):
     """A pull request's own code may be an agent's: a job that holds a secret runs no file of the change.
 
