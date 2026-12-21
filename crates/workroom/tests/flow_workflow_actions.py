@@ -28,7 +28,7 @@ def workflow_actions(base, others):
         row = lambda task: h.task(task)["task"]
         flow_of = lambda task: h.task(task)["workflow"]
         new = lambda title, workflow, prompt="say hi": h.new_task(pa, prompt, title=title, workflow=workflow)
-        move = lambda task, step: h.ok("POST", f"/api/tasks/{task}/move", {"step": step})
+        move = h.move
         pick = lambda task, word: h.call("POST", f"/api/tasks/{task}/outcome", {"word": word})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
         ran = lambda task: [(e["data"]["action"], e["data"]["result"]) for e in h.task(task)["events"] if e["kind"] == "workflow"]
