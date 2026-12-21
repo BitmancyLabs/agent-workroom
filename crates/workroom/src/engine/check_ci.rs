@@ -222,7 +222,44 @@ fn verdict(runs: &[Run]) -> (&'static str, String) {
     ("passed", String::new())
 }
 
+/// The GitHub Actions workflow runs of check runs that have not ended, by the run's number in their pages
+/// (`.../actions/runs/N/job/M`), each once: a run of another CI has no such page and is left as it is.
+fn unfinished_runs(runs: &[Run]) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for r in runs.iter().filter(|r| !r.2) {
+        let id =
+            r.4.split_once("/actions/runs/")
+                .map(|(_, rest)| rest.split('/').next().unwrap_or(""))
+                .unwrap_or("");
+        if !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()) && !ids.iter().any(|i| i == id)
+        {
+            ids.push(id.to_string());
+        }
+    }
+    ids
+}
+
 impl Engine {
+    /// Stop the workflow runs of the commit that still run, once one of its checks failed: the CI's minutes and
+    /// runners go to the next check. Says the names of the checks that were still running; a run that cannot be
+    /// stopped (the sign-in may not allow it) runs on, and its end is not read.
+    fn ci_stop_rest(&self, dir: &Path, (owner, repo): (&str, &str), runs: &[Run]) -> Vec<String> {
+        for id in unfinished_runs(runs) {
+            let _ = self.ci_run(
+                dir,
+                "gh",
+                &[
+                    "api",
+                    "-X",
+                    "POST",
+                    &format!("repos/{owner}/{repo}/actions/runs/{id}/cancel"),
+                ],
+                crate::ask::MAX_ANSWER,
+            );
+        }
+        runs.iter().filter(|r| !r.2).map(|r| r.1.clone()).collect()
+    }
+
     /// One command of git or gh in the project folder, as the person, asking nothing: its output (up to `max`
     /// bytes), or why not.
     fn ci_run(&self, dir: &Path, program: &str, args: &[&str], max: u64) -> Result<String, String> {
@@ -473,6 +510,18 @@ impl Engine {
                     &said,
                 );
             }
+            // One run that failed decides the check: the agent hears now, not once the slowest job has ended too,
+            // and what still runs of that commit is stopped.
+            if runs.iter().any(|r| r.2 && FAILED.contains(&r.3.as_str())) {
+                let stopped = self.ci_stop_rest(dir, (owner, repo), &runs);
+                if !stopped.is_empty() {
+                    said.push_str(&format!(
+                        "A check failed, so Workroom did not wait for the rest and stopped what still ran: {}.\n",
+                        stopped.join(", ")
+                    ));
+                }
+                break runs;
+            }
             // A job that waits on another has no run until that one ends, so every suite must be complete too.
             if !runs.is_empty()
                 && runs.iter().all(|r| r.2)
@@ -501,7 +550,17 @@ impl Engine {
             "{} checks ran: {}\n",
             runs.len(),
             runs.iter()
-                .map(|r| format!("{} {}", r.1, if r.3.is_empty() { "ended" } else { &r.3 }))
+                .map(|r| format!(
+                    "{} {}",
+                    r.1,
+                    if !r.2 {
+                        "stopped"
+                    } else if r.3.is_empty() {
+                        "ended"
+                    } else {
+                        &r.3
+                    }
+                ))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -563,6 +622,41 @@ mod tests {
             ["the dialog closes [timed out]"]
         );
         assert_eq!(without_time("a plain line"), "a plain line");
+    }
+
+    #[test]
+    fn a_failed_check_stops_the_workflow_runs_that_still_run_and_nothing_else() {
+        let run = |id: i64, done: bool, end: &str, page: &str| {
+            (
+                id,
+                format!("job{id}"),
+                done,
+                end.to_string(),
+                page.to_string(),
+            )
+        };
+        let runs = vec![
+            run(
+                1,
+                true,
+                "failure",
+                "https://github.com/a/b/actions/runs/77/job/1",
+            ),
+            run(2, false, "", "https://github.com/a/b/actions/runs/77/job/2"),
+            run(3, false, "", "https://github.com/a/b/actions/runs/78/job/3"),
+            run(4, false, "", "https://github.com/a/b/actions/runs/77/job/4"),
+            run(5, false, "", "https://ci.example/5"),
+            run(
+                6,
+                false,
+                "",
+                "https://github.com/a/b/actions/runs/7x9/job/6",
+            ),
+        ];
+        assert_eq!(unfinished_runs(&runs), vec!["77", "78"]);
+        let (state, why) = verdict(&runs);
+        assert_eq!(state, "failed");
+        assert!(why.contains("1 of 6 checks did not pass (job1)"), "{why}");
     }
 
     #[test]
