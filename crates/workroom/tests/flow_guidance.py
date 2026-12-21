@@ -1,7 +1,7 @@
 """The flow check's `guidance` part, in a Workroom of its own: `flow.py WORKROOM --only guidance` runs it alone.
 What the parts share is in flowlib.py."""
 import json
-from flowlib import answer_all, check, FAKE_ACP, idle, new_repo, says, Workroom
+from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, says, Workroom
 
 
 def guidance(base, others):
@@ -105,3 +105,35 @@ def guidance(base, others):
               and "find out why it is there" in pre,
               f"an ACP agent {name} remote tools is {'told' if has else 'not told'} of Workroom's run_check and memory "
               "tools, and is told to look before it judges either way", pre[-1500:])
+
+    # A project that asks for a newer Python than the sandbox has: said when the folder is checked, to the person once
+    # when a task starts, with the folder of this machine that has one, and to the agent each turn.
+    uv = base / "guidance-uv-pythons"
+    newer = uv / "cpython-3.99.1-linux-x86_64-gnu" / "bin"; newer.mkdir(parents=True)
+    (newer / "python3.99").write_text(""); (newer / "python3").symlink_to("python3.99")
+    r = Workroom(base / "h-guidance-runtime", {"UV_PYTHON_INSTALL_DIR": str(uv)}).start(); others.append(r)
+    repo_v = new_repo(base / "repo-guidance-runtime")
+    (repo_v / ".python-version").write_text("3.99\n")
+
+    git(repo_v, "add", "-A"); git(repo_v, "commit", "-q", "-m", "python version")
+    seen = r.ok("POST", "/api/projects/check", {"path": str(repo_v)})
+    lang = [c for c in seen["checks"] if c["name"] == "language version"]
+    check(len(lang) == 1 and lang[0]["status"] == "warn" and "asks for Python 3.99 or newer" in lang[0]["words"]
+          and ".python-version (3.99)" in lang[0]["words"]
+          and any("agent.tools" in f and "cpython-3.99.1" in f for f in lang[0]["fix"]),
+          "checking a folder says the Python it asks for that agents lack, with the setting that shows the one found",
+          json.dumps(lang)[:900])
+    pv = r.ok("POST", "/api/projects", {"path": str(repo_v)})["id"]
+    t1 = r.new_task(pv, "argv", title="Version", start=True)
+    v1 = r.wait(t1, idle)
+    told_v = [x for x in says(v1) if x.startswith("args: ")][-1]
+    said = [e["data"] for e in v1["events"] if e["kind"] == "note" and e["data"].get("runtime")]
+    t2 = r.new_task(pv, "say again", title="Version again", start=True)
+    v2 = r.wait(t2, idle)
+    said2 = [e["data"] for e in v2["events"] if e["kind"] == "note" and e["data"].get("runtime")]
+    check(len(said) == 1 and said[0]["runtime"] == "Python" and "asks for Python 3.99 or newer" in said[0]["text"]
+          and "cpython-3.99.1" in said[0]["text"] and "Tool folders" in said[0]["text"] and said2 == []
+          and "The project asks for Python 3.99 or newer, in its .python-version (3.99)" in told_v
+          and "say so in the first lines of your reply" in told_v,
+          "the person is told once a project, with the folder that has one; the agent is told each turn to say so first",
+          json.dumps([said, said2, told_v[-700:]])[:1500])

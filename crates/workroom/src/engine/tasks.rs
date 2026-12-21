@@ -45,6 +45,26 @@ impl Engine {
                 Some(&kinds),
             ));
         }
+        // The language versions it asks for that agents have only older, with the folder of this machine that has one.
+        if let Some(home) = crate::paths::user_home() {
+            let agent = self.agent_for(&real.to_string_lossy());
+            let var = |name: &str| std::env::var(name).ok();
+            let gaps = crate::runtimes::gaps(
+                &real,
+                &agent.tools,
+                std::path::Path::new(crate::runtimes::SYSTEM_BIN),
+                &home,
+                &var,
+            );
+            checks.extend(crate::runtimes::checks(
+                &gaps,
+                &agent.tools,
+                &format!(
+                    "workroom config project {} set",
+                    worktree::shell_word(&real.to_string_lossy())
+                ),
+            ));
+        }
         if let Err(why) = self.login_in(&real) {
             checks.insert(
                 0,

@@ -227,6 +227,34 @@ try {
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
 
+  // An account turned off while a task runs it: the task says so above its box, who turned it off and when, and
+  // Settings lists the change under Changes, newest first.
+  await post("/api/accounts", { id: "off-plan", kind: "claude", label: "Off plan", login_dir: "~/logins/off-plan" });
+  await post("/api/accounts/off-plan/offer", { offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const offTask = await post("/api/tasks", { project_id: w.project.id, title: "Runs off plan", prompt: "argv", kind: "off-plan" });
+  await b.goto(`${w.url}#task-${offTask.id}`);
+  await b.reload();
+  await b.wait(`#t-key[data-id="${offTask.id}"]`, 20000);
+  ok(!(await b.evaluate("!!document.querySelector('#agent-off')")), "a task whose agent is on says nothing of it");
+  await post("/api/accounts/off-plan/offer", { offer: false });
+  await b.reload();
+  await b.wait("#agent-off", 20000);
+  const offText = await b.text("#agent-off");
+  ok(/^Off plan is turned off, so this task can't take a turn\. You turned it off in Settings on .+\. Turn it back on in Settings, under More agents to choose for a task, to send it work\. A task never runs as another agent instead\./.test(offText),
+    "a task whose agent was turned off says so above its box: who, when, and where it is turned back on", offText);
+  await b.click("#agent-off-settings");
+  await b.wait("#settings-nav [data-section=changes]", 10000);
+  ok(await b.evaluate("!document.querySelector('#settings-body section[data-section=agent]').hidden"), "Open Settings opens the agent's section");
+  await b.click("#settings-nav [data-section=changes]");
+  await b.wait("#settings-changes li[data-key='agent.kinds']", 10000);
+  const [first, second] = await b.evaluate("[...document.querySelectorAll('#settings-changes li')].slice(0, 2).map((li) => li.innerText)");
+  ok(/You set More agents to choose for a task (to |back to the default)/.test(first) && !/off-plan/.test(first),
+    "Settings lists the change that turned it off first, by the setting's label and who made it", first);
+  ok(/You set More agents to choose for a task to .*off-plan/.test(second), "and the change that turned it on, below it", second);
+  await press("Done").catch(() => b.click("#settings-close"));
+  await post("/api/accounts/off-plan/remove");
+
   // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch
   // says what agent.kinds says, which is what it changes, and the row says the project runs it.
   // A copilot program on the PATH, for a project to run: one that says its version, and nothing more.

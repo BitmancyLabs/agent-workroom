@@ -9,7 +9,8 @@
 //! What they do not do: say which programs or packages the project's work needs, or whether an agent can reach them.
 //! That is the person's to know and to set (`agent.tools`, `agent.egress`). For the kinds of project it knows, the
 //! page adds what this machine has of their usual tools and package caches that agents are not shown yet
-//! (`sandbox_tools`), with the setting that shows them.
+//! (`sandbox_tools`), with the setting that shows them, and the language version the project asks for that agents have
+//! only older (`runtimes`), with the folder of this machine that has one.
 
 use std::path::Path;
 
