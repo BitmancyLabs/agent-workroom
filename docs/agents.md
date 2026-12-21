@@ -324,14 +324,21 @@ error, not only the largest.
 
 ### API keys
 
-An account can have an API key in place of a login: a provider's, or the key of a gateway of your own that speaks
-the same API. The agent program still runs in the sandbox, and the key never goes there.
+An account can have an API key in place of a login: a provider's, or the key of a gateway of your own. The agent
+program still runs in the sandbox, and the key never goes there. Anthropic's key runs Claude Code; every other
+provider's runs Model only, Workroom's own agent, so nothing needs installing for it.
 
 ```
 [accounts.api]
 kind = "claude"
 label = "Claude API"
 api = "anthropic"
+
+[accounts.openai]
+kind = "model"
+label = "OpenAI"
+api = "openai"
+model = "the-model-you-want"
 
 [accounts.gateway]
 kind = "claude"
@@ -340,19 +347,26 @@ key_header = "authorization"
 model = "my-model"
 ```
 
-| Provider (`api`) | Where requests go | The key's header | Program |
-|---|---|---|---|
-| `anthropic` | `https://api.anthropic.com:443` | `x-api-key` | Claude Code |
+| Provider (`api`) | Where requests go | The key's header | Program | Chat API path |
+|---|---|---|---|---|
+| `anthropic` | `https://api.anthropic.com:443` | `x-api-key` | Claude Code | (Messages API) |
+| `openai` | `https://api.openai.com:443` | `authorization` | Model only | `/v1/chat/completions` |
+| `gemini` | `https://generativelanguage.googleapis.com:443` | `authorization` | Model only | `/v1beta/openai/chat/completions` |
+| `openrouter` | `https://openrouter.ai:443` | `authorization` | Model only | `/api/v1/chat/completions` |
+| `groq` | `https://api.groq.com:443` | `authorization` | Model only | `/openai/v1/chat/completions` |
+| `mistral` | `https://api.mistral.ai:443` | `authorization` | Model only | `/v1/chat/completions` |
+| `deepseek` | `https://api.deepseek.com:443` | `authorization` | Model only | `/v1/chat/completions` |
 
-That table is the whole list for now. A provider with another API needs a program that speaks it, and is a new row
-then. A place that speaks Anthropic's API under another address is `base_url` with `key_header`: HTTPS only, a host
-and a port and nothing more, as for a local model. With `key_header = "authorization"` the key is sent as
-`Bearer KEY`; any other header takes the key as it is. `model` is optional for both: without it Claude Code asks for
-its own models.
+A new provider is a new row (`agent/src/server.rs`, `APIS`). A place of your own under another address is `base_url`
+with `key_header`: HTTPS only, a host and a port and nothing more, as for a local model. With `kind = "claude"` it is
+asked in Anthropic's Messages API, with `kind = "model"` in the OpenAI chat API at `/v1/chat/completions`. With
+`key_header = "authorization"` the key is sent as `Bearer KEY`; any other header takes the key as it is. `model` is
+optional for Claude Code, which then asks for its own models, and needed for Model only, which has none of its own.
 
 Refused: `api` with `base_url` or `key_header` (one names the place, or the other two do); either with `login_dir`
 (a sign-in is never sent beside a key); a plain `http://` address with `key_header`; a header that says how a
-request is sent (`host`, `content-length`, and the like); a kind other than the provider's program. Two accounts
+request is sent (`host`, `content-length`, and the like); a kind other than the provider's program; Model only with
+no `model`. Two accounts
 may name the same provider: each has a key of its own.
 
 **Giving it the key.** Never in the settings file, and never as an argument of a command, where the shell's history

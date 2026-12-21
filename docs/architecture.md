@@ -801,7 +801,9 @@ whole setup. What is promised:
   no file but its own conversation file, named by an id it made (hex only), in the session's own folder.
 
 An account with an API key (`agent/src/server.rs`, `workroom/src/keys.rs`, the proxy's `Keyed`) names a provider
-from a table (`api = "anthropic"`) or a gateway of the person's own (`base_url`, HTTPS only, with `key_header`).
+from a table (`api = "anthropic"`, `"openai"`, `"gemini"`, ...) or a gateway of the person's own (`base_url`, HTTPS
+only, with `key_header`). Anthropic's is Claude Code's; the OpenAI-style ones are Model only's, which is told the
+provider's chat path (`WORKROOM_CHAT_PATH`) and asks there in that API only.
 The unmodified program runs in the same sandbox, and its requests leave through the proxy, which is where the key
 is added. This is the one place where the proxy reads what passes and adds to it. What is promised:
 

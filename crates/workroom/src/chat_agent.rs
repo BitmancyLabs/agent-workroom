@@ -13,6 +13,10 @@
 //! later turn, which starts this program again, picks it up with `session/load`. When the account says how many
 //! tokens its model takes (`context_tokens`), the oldest messages are left out of a request that would not fit, and
 //! the answer's thinking says so; they stay in the file.
+//!
+//! An account with a key for a provider that speaks the OpenAI chat API at a path of its own (Google's Gemini at
+//! `/v1beta/openai/chat/completions`, OpenRouter at `/api/v1/chat/completions`) is told that path
+//! ([`PATH_VAR`]): it is asked there, in that API only. The key itself is never here; the proxy adds it outside.
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -29,6 +33,8 @@ pub const BASE_VAR: &str = "WORKROOM_CHAT_BASE_URL";
 pub const MODEL_VAR: &str = "WORKROOM_CHAT_MODEL";
 /// The most tokens the model takes, when the account says (`context_tokens`).
 pub const CONTEXT_VAR: &str = "WORKROOM_CHAT_CONTEXT";
+/// The path of the OpenAI chat API, when the account's provider has one of its own.
+pub const PATH_VAR: &str = "WORKROOM_CHAT_PATH";
 /// The folder in `HOME` where conversations are kept.
 const CHATS: &str = ".workroom-chat";
 /// The ACP version spoken.
@@ -48,6 +54,9 @@ pub fn env_for(server: &agent::server::ModelServer, bridge: &str) -> Vec<(&'stat
     ];
     if let Some(n) = server.context_tokens {
         out.push((CONTEXT_VAR, n.to_string()));
+    }
+    if let Some(api) = server.api().filter(|a| !a.chat_path.is_empty()) {
+        out.push((PATH_VAR, api.chat_path.to_string()));
     }
     out
 }
@@ -146,6 +155,8 @@ impl Out {
 /// The settings it was started with.
 struct Setup {
     base: (String, u16),
+    /// The OpenAI chat API's path, when the provider has one of its own: then it is the only API asked.
+    chat_path: Option<String>,
     model: String,
     context: Option<u64>,
     dir: PathBuf,
@@ -280,8 +291,17 @@ fn setup_of(var: &dyn Fn(&str) -> Option<String>) -> Result<Setup, String> {
     let home = var("HOME")
         .filter(|h| !h.is_empty())
         .ok_or("HOME is not set")?;
+    let chat_path = var(PATH_VAR).filter(|p| !p.is_empty());
+    if let Some(p) = &chat_path {
+        if !p.starts_with('/') || p.contains(|c: char| c.is_whitespace() || c.is_control()) {
+            return Err(format!(
+                "{PATH_VAR} is a path such as /v1/chat/completions (got {p:?})"
+            ));
+        }
+    }
     Ok(Setup {
         base: (host, port),
+        chat_path,
         model,
         context,
         dir: Path::new(&home).join(CHATS),
@@ -392,19 +412,30 @@ fn answer(
             if left_out == 1 { "" } else { "s" }, if left_out == 1 { "was" } else { "were" },
             setup.context.unwrap_or(0))}}));
     }
-    let styles: Vec<Style> = match chat.style {
-        Some(s) => vec![s],
-        None => vec![Style::OpenAi, Style::Anthropic],
+    let styles: Vec<Style> = match (chat.style, &setup.chat_path) {
+        (_, Some(_)) => vec![Style::OpenAi],
+        (Some(s), None) => vec![s],
+        (None, None) => vec![Style::OpenAi, Style::Anthropic],
     };
     let mut last_error = String::new();
-    for style in styles {
-        let body = request_body(style, &setup.model, &sent, setup.context);
+    // Usage is asked for with the answer (`stream_options`); a provider that refuses the field is asked again without.
+    let mut usage = true;
+    let mut tries = styles
+        .into_iter()
+        .collect::<std::collections::VecDeque<_>>();
+    while let Some(style) = tries.pop_front() {
+        let path = match (style, &setup.chat_path) {
+            (Style::OpenAi, Some(p)) => p.clone(),
+            _ => style.path().to_string(),
+        };
+        let body = request_body(style, &setup.model, &sent, setup.context, usage);
         let (tx, parts) = mpsc::channel::<Part>();
         let stop = Arc::new(AtomicBool::new(false));
         let conn: Arc<Mutex<Option<TcpStream>>> = Arc::new(Mutex::new(None));
-        let (base, stopped, held) = (setup.base.clone(), stop.clone(), conn.clone());
+        let (base, stopped, held, at) =
+            (setup.base.clone(), stop.clone(), conn.clone(), path.clone());
         std::thread::spawn(move || {
-            let done = stream(&base, style, &body, &tx, &stopped, &held);
+            let done = stream(&base, style, &at, &body, &tx, &stopped, &held);
             let _ = tx.send(Part::Done(done));
         });
         let mut text = String::new();
@@ -458,15 +489,22 @@ fn answer(
             }
         };
         match ended {
-            Err(Failed::NoSuchPath) if chat.style.is_none() => {
-                last_error = format!("the model server has no {} (it answered 404)", style.path());
+            Err(Failed::NoSuchPath) if chat.style.is_none() && setup.chat_path.is_none() => {
+                last_error = format!("the model server has no {path} (it answered 404)");
                 continue;
             }
             Err(Failed::NoSuchPath) => {
-                return Err(format!(
-                    "the model server has no {} any more (it answered 404)",
-                    style.path()
-                ))
+                return Err(format!("the model server has no {path} (it answered 404)"))
+            }
+            Err(Failed::Said(why))
+                if usage
+                    && style == Style::OpenAi
+                    && text.is_empty()
+                    && why.contains("stream_options") =>
+            {
+                usage = false;
+                tries.push_front(style);
+                continue;
             }
             Err(Failed::Said(why)) => return Err(why),
             Ok(stop) => {
@@ -484,11 +522,18 @@ fn answer(
     ))
 }
 
-fn request_body(style: Style, model: &str, messages: &[Value], context: Option<u64>) -> Value {
+fn request_body(
+    style: Style,
+    model: &str,
+    messages: &[Value],
+    context: Option<u64>,
+    usage: bool,
+) -> Value {
     match style {
-        Style::OpenAi => {
+        Style::OpenAi if usage => {
             json!({"model": model, "messages": messages, "stream": true, "stream_options": {"include_usage": true}})
         }
+        Style::OpenAi => json!({"model": model, "messages": messages, "stream": true}),
         Style::Anthropic => {
             json!({"model": model, "messages": messages, "stream": true, "max_tokens": answer_room(context)})
         }
@@ -499,6 +544,7 @@ fn request_body(style: Style, model: &str, messages: &[Value], context: Option<u
 fn stream(
     base: &(String, u16),
     style: Style,
+    path: &str,
     body: &Value,
     tx: &mpsc::Sender<Part>,
     stop: &AtomicBool,
@@ -511,7 +557,7 @@ fn stream(
     let mut head = format!(
         "POST {} HTTP/1.1\r\nHost: {}:{}\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\n\
          Content-Length: {}\r\nConnection: close\r\nUser-Agent: workroom-chat-agent\r\n",
-        style.path(),
+        path,
         base.0,
         base.1,
         data.len()
@@ -956,5 +1002,48 @@ mod tests {
         ]))
         .is_err());
         assert!(setup_of(&vars(&[(BASE_VAR, "http://x:1"), ("HOME", "/h")])).is_err());
+    }
+
+    #[test]
+    fn a_provider_with_a_path_of_its_own_is_asked_there_and_a_local_server_is_not_told_one() {
+        let gemini = agent::server::ModelServer::keyed("gemini", "", "", "m").unwrap();
+        let env = env_for(&gemini, "http://127.0.0.1:8080");
+        assert!(env.contains(&(PATH_VAR, "/v1beta/openai/chat/completions".to_string())));
+        let local = agent::server::ModelServer::parse("http://127.0.0.1:8010", "q").unwrap();
+        assert!(!env_for(&local, "http://127.0.0.1:8080")
+            .iter()
+            .any(|(n, _)| *n == PATH_VAR));
+        let gate =
+            agent::server::ModelServer::keyed("", "https://llm.example.org", "authorization", "m")
+                .unwrap();
+        assert!(!env_for(&gate, "http://127.0.0.1:8080")
+            .iter()
+            .any(|(n, _)| *n == PATH_VAR));
+        let base = [
+            (BASE_VAR, "http://127.0.0.1:8080"),
+            (MODEL_VAR, "m"),
+            ("HOME", "/h"),
+        ];
+        let vars = |pairs: Vec<(&str, &str)>| {
+            let owned: Vec<(String, String)> = pairs
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
+            move |n: &str| owned.iter().find(|(k, _)| k == n).map(|(_, v)| v.clone())
+        };
+        let with = |path: &str| {
+            let mut all = base.to_vec();
+            all.push((PATH_VAR, path));
+            setup_of(&vars(all))
+        };
+        assert_eq!(
+            with("/api/v1/chat/completions")
+                .unwrap()
+                .chat_path
+                .as_deref(),
+            Some("/api/v1/chat/completions")
+        );
+        assert!(with("v1/chat").is_err() && with("/v1/chat completions").is_err());
+        assert_eq!(setup_of(&vars(base.to_vec())).unwrap().chat_path, None);
     }
 }

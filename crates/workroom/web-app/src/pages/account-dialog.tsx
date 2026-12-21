@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useAccounts, type Program } from "@/lib/queries";
-import { kindsFor, loginOptions, modelNotListed, preferredLogin, programOption, readiness, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
+import { kindsFor, loginOptions, modelNotListed, preferredLogin, programOption, readiness, wayOf, type Account, type ApiFacts, type KindFacts, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -28,17 +28,17 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
-  keyMode: "provider" | "gateway"; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
+  keyMode: "provider" | "gateway"; api: string; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
   /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
   args: string; egress: string; login_file: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", api: "anthropic", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
   return {
     ...blank, way, id: a.id, label: a.label, kind: a.kind, login_dir: a.login_dir ?? "",
-    keyMode: a.api ? "provider" : "gateway",
+    keyMode: a.api ? "provider" : "gateway", api: a.api ?? "anthropic",
     base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
     model: a.model ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
     // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
@@ -49,8 +49,8 @@ function formOf(a: Account): Form {
 }
 
 /** The settings an account's form says, every key named (empty when it does not apply), as POST /api/accounts takes them. */
-function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
-  const kind = f.way === "key" ? kindsFor(kinds, "key")[0]?.kind ?? f.kind : f.kind;
+function bodyOf(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Record<string, string | number> {
+  const kind = f.way === "key" ? keyKind(f, kinds, apis) : f.kind;
   const folder = f.way === "signin" && !!kinds.find((k) => k.kind === kind)?.movable_login;
   // A program Workroom does not know (any ACP agent) is started with the words, network and sign-in its account names.
   const open = f.way === "signin" && !kinds.find((k) => k.kind === kind)?.program;
@@ -58,7 +58,7 @@ function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
     kind, label: f.label.trim(),
     login_dir: folder ? f.login_dir.trim() : "",
     program: f.way === "signin" ? f.program.trim() : "",
-    api: f.way === "key" && f.keyMode === "provider" ? "anthropic" : "",
+    api: f.way === "key" && f.keyMode === "provider" ? f.api : "",
     base_url: f.way === "server" || (f.way === "key" && f.keyMode === "gateway") ? f.base_url.trim() : "",
     key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
     model: f.way === "signin" ? "" : f.model.trim(),
@@ -69,8 +69,15 @@ function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
   };
 }
 
+/** The program a key account runs: the one that speaks its provider's API, and for a gateway the one the form names
+ *  (Claude Code for Anthropic's Messages API, Model only for the OpenAI chat API). */
+function keyKind(f: Form, kinds: KindFacts[], apis: ApiFacts[]): string {
+  if (f.keyMode === "provider") return apis.find((a) => a.word === f.api)?.kind ?? kindsFor(kinds, "key")[0]?.kind ?? f.kind;
+  return kindsFor(kinds, "key").some((k) => k.kind === f.kind) ? f.kind : kindsFor(kinds, "key")[0]?.kind ?? f.kind;
+}
+
 /** What is missing before the server is asked, in words; the server still checks the rest and says what it refuses. */
-function missingIn(f: Form, kinds: KindFacts[]): Partial<Record<keyof Form, string>> {
+function missingIn(f: Form, kinds: KindFacts[], apis: ApiFacts[]): Partial<Record<keyof Form, string>> {
   const out: Partial<Record<keyof Form, string>> = {};
   if (!f.label.trim() && !f.id.trim()) out.label = NAME_FIRST;
   const k = kinds.find((x) => x.kind === f.kind);
@@ -79,6 +86,7 @@ function missingIn(f: Form, kinds: KindFacts[]): Partial<Record<keyof Form, stri
     if (!f.base_url.trim()) out.base_url = "Give the server’s address, such as http://127.0.0.1:8010.";
   }
   if (f.way === "server" && !f.model.trim()) out.model = "Give the model’s name as the server knows it.";
+  if (f.way === "key" && keyKind(f, kinds, apis) === "model" && !f.model.trim()) out.model = "Give the model’s name, as the provider lists it.";
   if (f.way === "key" && f.keyMode === "gateway" && !f.key_header.trim()) out.key_header = "Say which header takes the key, such as authorization.";
   if (f.way === "server" && f.context_tokens.trim() && !/^\d+$/.test(f.context_tokens.trim())) out.context_tokens = "A whole number, such as 131072.";
   return out;
@@ -111,7 +119,10 @@ const kindsHere = (kinds: KindFacts[], way: Way, programs: Program[]) => {
 export function AccountDialog({ account, programs, current, onClose }: { account: Account | null; programs: Program[]; current?: Account; onClose: () => void }) {
   useSettingWords();
   // What Workroom knows of each kind: which take a sign-in, a login folder of their own, a key or a model server.
-  const kinds: KindFacts[] = useAccounts({ staleTime: 10_000 }).data?.kinds ?? [];
+  const facts = useAccounts({ staleTime: 10_000 }).data;
+  const kinds: KindFacts[] = facts?.kinds ?? [];
+  // The providers a key can be for, each with the program that speaks its API.
+  const apis: ApiFacts[] = facts?.apis ?? [];
   const editing = account !== null;
   // A new account starts as a login of a program that is on this machine; with none here, as a model server.
   const start = useMemo(() => {
@@ -137,7 +148,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const currentReady = currentReadiness?.tone === "green";
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
-  const missing = tried ? missingIn(f, kinds) : {};
+  const missing = tried ? missingIn(f, kinds, apis) : {};
   // What Workroom knows of the program the form names now.
   const kind = kinds.find((k) => k.kind === f.kind);
 
@@ -160,8 +171,8 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const switchAnyway = async () => {
     if (!account) return;
     setBusy(true); setRefused(null);
-    const before = bodyOf(start, kinds);
-    const changed = Object.fromEntries(Object.entries(bodyOf(f, kinds)).filter(([k, v]) => v !== before[k]));
+    const before = bodyOf(start, kinds, apis);
+    const changed = Object.fromEntries(Object.entries(bodyOf(f, kinds, apis)).filter(([k, v]) => v !== before[k]));
     const { r, error } = await change({ ...changed, fresh: true });
     setBusy(false);
     if (!r) { setInUse(null); setRefused(error); return; }
@@ -174,7 +185,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     if (!account) return;
     setBusy(true); setRefused(null);
     const program = kinds.find((k) => k.kind === f.kind)?.name ?? f.kind;
-    const fresh = Object.fromEntries(Object.entries(bodyOf(f, kinds)).filter(([, v]) => v !== ""));
+    const fresh = Object.fromEntries(Object.entries(bodyOf(f, kinds, apis)).filter(([, v]) => v !== ""));
     const { r, error } = await send<Saved>("/api/accounts", { ...fresh, label: `${f.label.trim() || account.label} (${program})`, offer: true }, KEYS, null);
     setBusy(false);
     if (!r) { setRefused(error); return; }
@@ -184,12 +195,12 @@ export function AccountDialog({ account, programs, current, onClose }: { account
 
   const save = async () => {
     setTried(true); setRefused(null); setInUse(null);
-    if (Object.keys(missingIn(f, kinds)).length) return;
+    if (Object.keys(missingIn(f, kinds, apis)).length) return;
     setBusy(true);
-    const body = bodyOf(f, kinds);
+    const body = bodyOf(f, kinds, apis);
     let r: Saved | null, error: string | null;
     if (editing) {
-      const before = bodyOf(start, kinds);
+      const before = bodyOf(start, kinds, apis);
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
       if (!Object.keys(changed).length) { setBusy(false); onClose(); return; }
       ({ r, error } = await change(changed));
@@ -273,7 +284,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       )}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", placeholder: f.way === "server" ? "Qwen on this machine" : f.way === "key" ? "Claude API" : "Work plan" })}
+        {field("label", { label: "Name", hint: "What you call it, shown where a task chooses its agent.", placeholder: f.way === "server" ? "Qwen on this machine" : f.way === "key" ? (apis.find((a) => a.word === f.api)?.short ?? "My key") : "Work plan" })}
         {!editing && field("id", { label: "Id", optional: true, mono: true, hint: "Lower-case letters, digits and dashes. Left empty, it is made from the name.", placeholder: "work" })}
       </div>
 
@@ -306,16 +317,35 @@ export function AccountDialog({ account, programs, current, onClose }: { account
         <>
           <div className="grid gap-1.5">
             <span className="text-sm font-semibold">Where the key is sent</span>
-            <Segmented name="key-mode" label="Where the key is sent" value={f.keyMode} onChange={(v) => set("keyMode", v)}
-              options={[{ value: "provider", label: "The Claude API" }, { value: "gateway", label: "A gateway of my own" }]} />
+            <Picker name="key-provider" label="Where the key is sent" className="h-10 max-w-none"
+              value={f.keyMode === "gateway" ? "gateway" : f.api}
+              onChange={(v) => setF((s) => v === "gateway" ? { ...s, keyMode: "gateway" } : { ...s, keyMode: "provider", api: v })}
+              options={[...apis.map((a) => ({ value: a.word, label: a.short, description: a.kind === "claude" ? "Claude Code runs it" : "Model only runs it: Workroom asks the model itself" })),
+                { value: "gateway", label: "A gateway of my own", description: "Any HTTPS address that takes a key" }]} />
+            {f.keyMode === "provider" && apis.find((a) => a.word === f.api)?.keys_page ? (
+              <a id="account-keys-page" href={apis.find((a) => a.word === f.api)!.keys_page} target="_blank" rel="noopener noreferrer" className="text-xs text-primary hover:underline">
+                Make a key on {apis.find((a) => a.word === f.api)!.short}’s own page</a>
+            ) : null}
           </div>
           {f.keyMode === "gateway" && (
-            <div className="grid gap-4 sm:grid-cols-2">
-              {field("base_url", { label: "Address", mono: true, placeholder: "https://llm.example.org:8443", hint: "HTTPS, a host and a port, no path." })}
-              {field("key_header", { label: "Header that takes the key", mono: true, placeholder: "authorization", hint: "authorization sends it as Bearer KEY." })}
-            </div>
+            <>
+              <div className="grid gap-1.5">
+                <span className="text-sm font-semibold">What it speaks</span>
+                <Segmented name="gateway-kind" label="What it speaks" value={f.kind === "model" ? "model" : "claude"} onChange={(v) => set("kind", v)}
+                  options={[{ value: "model", label: "The OpenAI chat API" }, { value: "claude", label: "Anthropic’s Messages API" }]} />
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                {field("base_url", { label: "Address", mono: true, placeholder: "https://llm.example.org:8443", hint: "HTTPS, a host and a port, no path." })}
+                {field("key_header", { label: "Header that takes the key", mono: true, placeholder: "authorization", hint: "authorization sends it as Bearer KEY." })}
+              </div>
+            </>
           )}
-          {field("model", { label: "Model", optional: true, mono: true, hint: "Left empty, Claude Code asks for its own models." })}
+          {keyKind(f, kinds, apis) === "model"
+            ? field("model", { label: "Model", mono: true, placeholder: "the model’s name", hint: "Its name as the provider lists it." })
+            : field("model", { label: "Model", optional: true, mono: true, hint: "Left empty, Claude Code asks for its own models." })}
+          {keyKind(f, kinds, apis) === "model" && (
+            <p id="account-key-model-only" className="text-xs text-muted-foreground">Workroom’s own agent, Model only, asks this model; no program to install.</p>
+          )}
           {!editing && field("key", { label: "Key", optional: true, type: "password", mono: true, autoComplete: "new-password",
             hint: "Kept in Workroom’s data folder, outside every sandbox, and never shown again. You can set it later too." })}
         </>

@@ -61,8 +61,8 @@ def model_chat(base, others):
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         facts = h.ok("GET", "/api/accounts")["kinds"]
         model = next((k for k in facts if k["kind"] == "model"), {})
-        check(model.get("name") == "Model only" and model.get("ways") == ["server"],
-              "Model only is a kind of account, set up with a model server", json.dumps(model)[:400])
+        check(model.get("name") == "Model only" and model.get("ways") == ["key", "server"],
+              "Model only is a kind of account, set up with a model server or an API key", json.dumps(model)[:400])
         status, said = h.call("POST", "/api/accounts", {"id": "mo", "kind": "model"})
         check(status == 400 and "needs base_url and model" in said.get("error", ""),
               "Model only without a model server is refused", str(said))

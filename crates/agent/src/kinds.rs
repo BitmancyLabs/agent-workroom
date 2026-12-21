@@ -141,7 +141,8 @@ impl AgentKind {
         match self {
             AgentKind::Claude => &["signin", "key", "server"],
             AgentKind::Antigravity | AgentKind::Copilot | AgentKind::Acp => &["signin"],
-            AgentKind::Hermes | AgentKind::Pi | AgentKind::Model => &["server"],
+            AgentKind::Hermes | AgentKind::Pi => &["server"],
+            AgentKind::Model => &["key", "server"],
         }
     }
 
