@@ -324,6 +324,10 @@ pub const ACTIONS: &[Action] = &[
     a("permission.answer", "answered a request to use {tool}"),
     a("permission.rule", "answered by a rule: {what}"),
     a(
+        "permission.gone",
+        "took away a question the agent stopped waiting for",
+    ),
+    a(
         "permission.rule_dropped",
         "took out an \"always allow\" of commands that start with {prefix}: it let any code through",
     ),
