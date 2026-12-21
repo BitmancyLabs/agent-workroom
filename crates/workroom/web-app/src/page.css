@@ -641,7 +641,9 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .details.d-tabbed { padding-top:4px; }
 .details > .tabs { margin:0 0 2px; position:sticky; top:-4px; z-index:2; background:var(--side); flex:none; gap:0; overflow-x:auto; scrollbar-width:none; }
 .details > .tabs button { padding:9px 7px 8px; font-size:13px; white-space:nowrap; flex:none; }
-#task.side-wide { grid-template-columns:minmax(0, 1fr) min(720px, 56%, calc(100% - 400px)); }
+/* Only while the panel sits beside the conversation: hidden, or opened over a narrow page, it leaves the whole width
+   to the conversation. */
+@container main (min-width: 761px) { #task.side-wide:not(.details-shut) { grid-template-columns:minmax(0, 1fr) min(720px, 56%, calc(100% - 400px)); } }
 .details.d-pane > section:not([hidden]) { min-width:0; }
 
 /* ------------------------------------------------------------ review and finish */

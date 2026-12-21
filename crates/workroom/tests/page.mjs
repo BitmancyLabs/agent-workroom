@@ -1021,7 +1021,10 @@ try {
   await b.viewport();
   await b.type("#password", "not the password");
   await b.click("#signin button");
-  await b.until("/not the page password/.test(document.querySelector('#error').textContent)", "the refusal", 20000);
+  // Seen once in the merge queue (Dec 21): no refusal within 20 s. Say what the page showed, to find the cause.
+  await b.until("/not the page password/.test(document.querySelector('#error').textContent)", "the refusal", 20000).catch(async (e) => {
+    throw new Error(`${e.message}: ${await b.evaluate("JSON.stringify({ error: document.querySelector('#error')?.textContent, url: location.href, typed: document.querySelector('#password')?.value.length, page: document.querySelector('main')?.innerText.slice(0, 400) })").catch((x) => String(x))}`);
+  });
   ok(true, "a wrong password is refused on the page");
   await b.type("#password", "a page password for the browser");
   await b.click("#signin button");
