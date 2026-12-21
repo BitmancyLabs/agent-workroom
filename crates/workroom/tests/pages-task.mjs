@@ -142,7 +142,9 @@ try {
   await b.click("#fin-push");
   await b.wait("#publish-commands", 5000);
   const shown = await b.text("#publish-commands");
-  const sent = new RegExp(`^git push origin ([0-9a-f]{40,64}):refs/heads/${branch.replace(/[/.]/g, "\\$&")}$`).exec(shown)?.[1];
+  const target = `:refs/heads/${branch}`;
+  const sent = shown.startsWith("git push origin ") && shown.endsWith(target) ? shown.slice("git push origin ".length, -target.length) : "";
+  ok(/^[0-9a-f]{40,64}$/.test(sent), "the commit shown is one commit's name", shown);
   ok(!!sent && sent !== local, "Push branch shows the exact command before it runs: the commit made in the person's name, to the task's branch", shown);
   ok(/go out in your name, Pat Person <pat@example\.invalid>/.test(await b.text("#publish-as")), "the confirm says the commits go out in the person's name", await b.text("[data-slot=alert-dialog-content]"));
   ok(!git(remote, "branch", "--list").includes(branch), "nothing is pushed before the person presses Push");
