@@ -55,6 +55,20 @@ pub(super) fn asked(ctx: &TurnCtx) -> &str {
     }
 }
 
+/// A request that is one of the agent's own commands (`/compact`): sent again as it was, since an agent takes a command
+/// only at the start of its prompt. Words around it would make it a message, read as one (with the whole conversation,
+/// which is what the command was to spare).
+pub fn is_agent_command(request: &str) -> bool {
+    // `/compact`, `/skill:name`, `/review-pr`: a word after the slash, not a path (`/srv/x is broken`).
+    let word = request.split_whitespace().next().unwrap_or("");
+    word.strip_prefix('/').is_some_and(|name| {
+        name.starts_with(|c: char| c.is_ascii_alphabetic())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+    })
+}
+
 /// Why a cut turn was to start again, as a note about it begins.
 fn why_again(restart: bool) -> &'static str {
     if restart {
@@ -66,6 +80,9 @@ fn why_again(restart: bool) -> &'static str {
 
 /// What the agent is told when the turn its account's usage limit cut starts again.
 pub fn again_prompt(request: &str, moved: bool) -> String {
+    if is_agent_command(request) {
+        return request.trim().to_string();
+    }
     if moved {
         format!("Your last turn was cut off because the account reached its usage limit. Nothing of the work is lost: go on from where it is. The request was:\n\n{request}")
     } else {
@@ -585,6 +602,29 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_command_of_the_agents_own_goes_again_bare_and_words_go_again_with_their_note() {
+        assert_eq!(again_prompt("/compact", false), "/compact");
+        assert_eq!(
+            again_prompt("  /compact keep the plan\n", true),
+            "/compact keep the plan"
+        );
+        assert_eq!(
+            super::super::recover::restart_prompt("/compact", false, true),
+            "/compact"
+        );
+        assert!(
+            again_prompt("/srv/notes.md is wrong", false).starts_with("Your last turn was cut off")
+        );
+        assert!(super::super::recover::restart_prompt("fix it", false, true)
+            .starts_with("Workroom was restarted"));
+        assert!(
+            is_agent_command("/skill:review now")
+                && !is_agent_command("/")
+                && !is_agent_command("// a comment")
+        );
+    }
 
     #[test]
     fn a_refused_account_is_a_limit_and_an_allowed_one_or_overage_is_not() {

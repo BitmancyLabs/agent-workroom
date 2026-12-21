@@ -414,7 +414,9 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": "The agent was kept ready from the last turn: it goes on without starting again.", "kept_ready": true}),
+                // The program is running: from here the turn waits for the model, not for anything to start.
+                json!({"text": "The agent was kept ready from the last turn: it goes on without starting again.", "kept_ready": true,
+                    "waiting": self.waiting_on(ctx.task_id, &ctx.prompt)}),
             );
             self.note(
                 ctx.task_id,

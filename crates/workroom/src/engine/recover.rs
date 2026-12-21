@@ -14,6 +14,9 @@ pub const MOST_CUTS_IN_A_ROW: i64 = 3;
 
 /// What the agent is told when the turn a restart of Workroom cut starts again.
 pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String {
+    if super::rest::is_agent_command(request) {
+        return request.trim().to_string();
+    }
     let kept = if read_only {
         ""
     } else if committed {

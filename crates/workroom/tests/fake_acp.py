@@ -23,6 +23,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   cutoff TEXT              say TEXT and end the turn as an agent whose reply reached its model's length limit does
                            (stopReason max_tokens), and every later turn of the conversation the same way; with
                            `cutoff once TEXT`, the next turn says "went on after the cut" and goes on as asked
+  /compact                 (the prompt's first word) summarise the conversation as Pi's adapter does: a reply that says so,
+                           and no usage_update after it
   steplimit TEXT           say TEXT and end the turn as an agent that made the most requests it makes in one turn does
                            (stopReason max_turn_requests)
   plan A|B                 send a plan with two entries
@@ -255,6 +257,13 @@ def run_prompt(msg):
             conversation["stubborn"] = prompt
             save()
         stop_on_no(sid, prompt)
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
+    # Its own command to summarise the conversation, as Pi's adapter takes it: only when the prompt starts with it. The
+    # model reads the conversation (a pause), the reply says so, and no count of how full it is now follows.
+    if prompt.startswith("/compact"):
+        time.sleep(1)
+        update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Compaction completed.\nTokens before: " + str(12_000 * conversation["turns"])}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
     only = [l.strip()[len("only "):] for l in prompt.split("\n") if l.strip().startswith("only ")]

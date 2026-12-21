@@ -84,7 +84,7 @@ impl Engine {
                     // The program has started and asks its model next: until a word of the model's comes, the turn
                     // waits for the model (on a server of the person's own, that server), which is all Workroom knows.
                     json!({"text": text,
-                        "waiting": if self.agent_of_task(task_id).is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none())) { "server" } else { "model" }}),
+                        "waiting": self.waiting_on(task_id, &ctx.prompt)}),
                 );
             }
             // The last word on the account's limit is what holds: a refusal that a later event lifts (the

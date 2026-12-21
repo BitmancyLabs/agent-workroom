@@ -224,6 +224,18 @@ try {
     assert.equal(after.since, undefined);
     assert.equal(convo.nowDoing([tool, { kind: "think", ts: 170, data: {} }]).since, undefined);
   });
+  check("a turn whose program is running waits for the model, not for anything to start; a long conversation is what it reads first", () => {
+    const prompt = { kind: "prompt", ts: 10, data: {} };
+    assert.equal(convo.nowDoing([prompt]).words, "getting started", "nothing said yet: the program is starting");
+    const kept = { kind: "note", ts: 11, data: { text: "The agent was kept ready from the last turn: it goes on without starting again.", kept_ready: true, waiting: "server" } };
+    assert.equal(convo.nowDoing([prompt, kept]).words, "waiting for its model server to answer");
+    assert.equal(convo.nowDoing([prompt, kept], 113_400).words, "reading the conversation so far (113K) before it answers");
+    assert.equal(convo.nowDoing([prompt, kept], 4_000).words, "waiting for its model server to answer", "a short one is no long read");
+    const compact = { ...kept, data: { ...kept.data, waiting: "compact" } };
+    assert.equal(convo.nowDoing([prompt, compact], 114_000).words, "summarising the conversation: the model reads all 114K of it first");
+    assert.equal(convo.nowDoing([prompt, compact]).words, "summarising the conversation");
+    assert.equal(convo.nowDoing([prompt, kept, { kind: "think", ts: 200, data: {} }], 113_400).words, "thinking", "the model's first word ends the wait");
+  });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
     const got = cmp.lineDiff(["Title", "It rained.", "The end."], ["Title", "It rained.", "Then it snowed.", "Fin."]);
