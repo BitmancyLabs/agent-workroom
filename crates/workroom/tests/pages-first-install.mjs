@@ -100,8 +100,8 @@ try {
   for (let i = 0; i < 3; i++) await b.click("#su-next");
   await b.wait("#su-consent .cs-picture", 10000);
   const consent = await text("#su-consent");
-  ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent),
-    "\"Before you start\" names the server new work runs as, and no program that is not on this machine", consent);
+  ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent) && !/git words|git status/.test(consent),
+    "\"Before you start\" names the server new work runs as, no program that is not on this machine, and no git words outside its folded details", consent);
 
   // Copilot CLI installed later, not signed in: the step offers Sign in, which runs the program's own sign-in on the
   // page (link, code), so the person needs no terminal; afterwards the row says signed in.
