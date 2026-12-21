@@ -37,13 +37,26 @@ try {
   // A task on the folder, kept from its page as a person does: the buttons and the confirm say what they do without
   // git words, and the agent's new file lands in the folder beside an edit the person made meanwhile.
   const pid = (await get("/api/state")).projects.find((p) => p.path === notes).id;
+  await b.until(`!!document.querySelector('[data-project="${pid}"] .p-base')`, "the folder in the projects table");
+  ok(await b.text(`[data-project="${pid}"] .p-base`) === "kept by Workroom", "the projects table names no base branch for the folder", await b.text(`[data-project="${pid}"]`));
   const id = (await post("/api/tasks", { project_id: pid, title: "Summary", prompt: "writenow summary.md It rained twice." })).id;
+  await b.goto(`${w.url}#task-${id}`);
+  await b.wait(`#t-key[data-id="${id}"]`, 20000);
+  await b.wait(".chat-empty", 10000);
+  ok(/its own copy of your folder/.test(await b.text(".chat-empty")) && !/\b(git|branch|commit|repository)\b/i.test(await b.text(".chat-empty")),
+    "before it starts, the task says the agent gets its own copy of the folder, with no git word", await b.text(".chat-empty"));
   await post(`/api/tasks/${id}/start`);
   await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "idle", "the task's turn to end");
   fs.writeFileSync(`${notes}/chapter-one.md`, "It rained. Then it snowed.\n");
   await b.goto(`${w.url}#task-${id}`);
   await b.wait(`#t-key[data-id="${id}"]`, 20000);
   await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered");
+  await b.until("/Saved this turn's work/.test(document.querySelector('#stream').textContent)", "the turn's save to be said");
+  ok(!/\b(git|branch|commit(ted)?|worktree|diff)\b/i.test(await b.text("#stream")) && /^changes/m.test(await b.text("#d-status")),
+    "the conversation says the turn's work was saved, without a commit or branch, and the details say changes, not diff", `${await b.text("#stream")} | ${await b.text("#d-status")}`);
+  const hand = await get(`/api/tasks/${id}/publish`);
+  ok(hand.offered === false && /Keep the work/.test(hand.why) && !(await b.evaluate("!!document.querySelector('#fin-push, #fin-draft-pr')")),
+    "a folder's task is not offered Push branch or Open draft PR: Keep is how its work lands", JSON.stringify(hand));
   ok(await b.text("#act-merge") === "Keep the work" && await b.text("#act-update") === "Bring in my newest files"
     && !/\b(git|branch|merge|worktree)\b/i.test(await b.text("#details")),
     "the task's buttons say Keep the work and Bring in my newest files, and its details name no branch or base", `${await b.text("#act-merge")} | ${await b.text("#act-update")} | ${await b.text("#details")}`);
