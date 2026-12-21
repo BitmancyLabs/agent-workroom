@@ -42,7 +42,7 @@ try {
   ok(/Your agents work, you decide/.test(await b.text("#setup")) && /Step 1 of 8/.test(await b.text("#su-stepno")), "a first run opens the setup steps", await b.text("#setup"));
   await b.click("#setup-skip");
   await b.wait("#consent:not([hidden])", 10000);
-  ok(/no network at all/.test(await b.text("#consent-body")) && /not a virtual machine/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
+  ok(/no network at all/.test(await b.text("#consent-body")) && /not a separate virtual computer/.test(await b.text("#consent-body")), "\"Before you start\" is shown first and says what is true here", await b.text("#consent-body"));
   ok(await b.evaluate("(() => { const d = document.querySelector('#consent-body details'); return !!d && !d.open && /fake_claude/.test(d.textContent) && !/fake_claude/.test(document.querySelector('#consent-body').innerText); })()"),
     "it opens as a summary: the paths are under Show details, folded", await b.text("#consent-body"));
   ok(!/\bnull\b/.test(await b.evaluate("document.querySelector('#consent-body').textContent")), "a card the text leaves out is not written as \"null\"", await b.text("#consent-body"));
