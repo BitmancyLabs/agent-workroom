@@ -331,8 +331,8 @@ pub(super) const FACT_NAMES: [(&str, &str); 12] = [
 
 /// The line under the title, in the terminal and on the page.
 pub const INTRO: &str =
-    "Workroom runs an AI agent for you, in a sandbox, on a copy of your project. Here is what \
-                         that means on this machine. You only need to read this once.";
+    "Workroom runs AI agents for you. Each works shut in a sandbox, a closed-off space on this computer, on a copy \
+                         of your project. Here is what that means on this machine. You only need to read this once.";
 
 /// What one of the person's rules says, as the screen shows it: what an agent wants to do, the answer, and the
 /// answer's tone (`ok`, `ask` or `no`).
@@ -384,8 +384,8 @@ fn rules_rows(rules: &[String]) -> (Vec<Value>, Vec<String>) {
         );
     }
     rows.push(rule_row(
-        "Finish a task",
-        "Only when you press Finish",
+        "Put a task's work into your project",
+        "Only when you press Finish or Keep the work",
         "ask",
     ));
     let mut notes = Vec::new();
@@ -443,8 +443,8 @@ pub fn text(f: &Facts) -> Value {
         can.push(new_work_line(who, line));
     }
     can.push(
-        "Read that project's git history, branches and tags, read-only: git status, diff and log work, and nothing \
-         there can be changed"
+        "Look back through that project's saved history without changing it (in git words: its history, branches \
+         and tags, read-only; git status, diff and log work, and nothing there can be changed)"
             .to_string(),
     );
     let chosen = if new_work.is_some() {
@@ -555,7 +555,7 @@ pub fn text(f: &Facts) -> Value {
             and_list(&tool_ids)
         ));
     }
-    cannot.push("Change your project's own files: that happens only when you finish a task".into());
+    cannot.push("Change your project's own files: that happens only when you finish a task or keep its work".into());
     cannot.push("Push or send your work anywhere".into());
     cannot.push("Change your rules, or answer a question for you".into());
 
@@ -578,7 +578,8 @@ pub fn text(f: &Facts) -> Value {
     };
 
     let mut good = vec![
-        "The sandbox shares this machine's kernel. It is a strong fence, not a virtual machine."
+        "The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this \
+         machine's kernel, the core of its system."
             .to_string(),
     ];
     good.push(match &f.sign_in {
