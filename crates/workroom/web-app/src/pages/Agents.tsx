@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
-import { preferredLogin, programOption, readiness, type Account, type Readiness } from "@/lib/accounts";
+import { loginOf, loginOptions, preferredLogin, readiness, type Account, type Readiness } from "@/lib/accounts";
 import { lower1 } from "../lib/words";
 import { isChatProject } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -84,6 +84,8 @@ const accountOf = (a: { kind: string; account: string }, accounts: any[]) => acc
 const kindName = (kind: string, kinds: any[]) => kinds.find((k) => k.kind === kind)?.name ?? kind;
 
 type Ready = Pick<Readiness, "tone" | "words" | "why">;
+// Words that end as a sentence does, to stand before another.
+const sentence = (t: string) => { const x = t.trim(); return `${x.charAt(0).toUpperCase()}${x.slice(1)}${/[.!?]$/.test(x) ? "" : "."}`; };
 // How the account an agent runs as stands, in Accounts' words; an account this machine does not list is said so.
 function readyOf(a: { kind: string; account: string }, accounts: Account[] | undefined): Ready | null {
   if (!accounts) return null;
@@ -242,15 +244,28 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   }
 
   const prog = programs.find((p) => p.kind === d.kind);
-  const progOptions: PickOption[] = kinds.map((k) => programOption(k.kind, k.name, programs.find((x) => x.kind === k.kind)));
-  const own = accounts?.find((x) => x.id === d.kind);
-  const acctOptions: PickOption[] = [
-    { value: "", label: own ? `${own.label}’s own login` : "The program’s own login", description: own?.login_dir ?? "Its default sign-in on this machine", icon: KeyRound },
-    ...(accounts ?? []).filter((x) => x.kind === d.kind && !x.default).map((x) => ({ value: x.id, label: x.label, icon: KeyRound,
-      description: x.base_url ? `Model server ${x.base_url}` : x.api ? `API key (${x.api})` : x.login_dir ?? x.id })),
-  ];
-  if (d.account && !acctOptions.some((o) => o.value === d.account)) acctOptions.push({ value: d.account, label: d.account, description: "Not in this machine’s settings" });
+  // What it runs as is one choice: a login of this machine, which brings its program. An account is found by its own
+  // name, whatever program it is of, and a program is never picked without a login to run with.
+  const runsAs = d.account || d.kind;
+  const runsOptions: PickOption[] = accounts ? loginOptions(accounts) : [];
+  const needsServer = kinds.find((k) => k.kind === d.kind)?.needs_model_server === true;
+  if (!runsOptions.some((o) => o.value === runsAs)) {
+    runsOptions.push({ value: runsAs, label: d.account || kindName(d.kind, kinds), group: kindName(d.kind, kinds), icon: KeyRound,
+      description: !accounts ? undefined : d.account ? "Not in this machine’s settings" : needsServer ? "Runs only on a model server of yours: pick one of its accounts" : "Not on this machine" });
+  }
+  const pickRunsAs = (v: string) => {
+    const l = accounts && loginOf(v, accounts);
+    if (!l) return;
+    setChose(true);
+    setD((x) => (l.kind === x.kind ? { ...x, account: l.account } : { ...x, ...l, model: "", effort: "" }));
+  };
   const acct = accounts ? accountOf(d, accounts) : undefined;
+  const ready = acct ? readyOf(d, accounts) : null;
+  const runsHelp = accountsQ.isError ? `Accounts didn’t load: ${(accountsQ.error as Error).message}`
+    : [`It runs ${kindName(d.kind, kinds)}.`,
+      (acct ? !acct.found : prog && !prog.found) ? "It is not installed on this machine: see Agent programs below."
+        : ready && ready.tone !== "green" ? sentence(ready.why) : null,
+      "Accounts adds another login, key or model server."].filter(Boolean).join(" ");
   const models: { value: string; name: string }[] = prog?.models ?? [];
   const modelOptions: PickOption[] = [{ value: "", label: "The program’s default", description: "Whatever the program picks when no model is named" },
     ...models.filter((m) => m.value !== "").map((m) => ({ value: m.value, label: m.name, description: m.name !== m.value ? m.value : undefined }))];
@@ -307,13 +322,9 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
         </Row>
       </Section>
 
-      <Section id="ag-thinks" title="How it thinks" icon={Brain} hint="The program it runs, the account whose login or key it runs with, and its model and thinking level.">
-        <Row label="Program" help={prog && !prog.found ? `${prog.name} is not installed on this machine: see Agent programs below.` : undefined}>
-          <div id="ag-kind"><Picker name="agent-kind" className="max-w-none" label="Program" options={progOptions} value={d.kind}
-            onChange={(v) => { setChose(true); setD((x) => ({ ...x, kind: v, account: v === x.kind ? x.account : "", model: v === x.kind ? x.model : "", effort: v === x.kind ? x.effort : "" })); }} /></div>
-        </Row>
-        <Row label="Account" help={accountsQ.isError ? `Accounts didn’t load: ${(accountsQ.error as Error).message}` : acct ? readyOf(d, accounts)?.why : undefined}>
-          <div id="ag-account"><Picker name="agent-account" className="max-w-none" label="Account" options={acctOptions} value={d.account} onChange={(v) => set("account", v)} /></div>
+      <Section id="ag-thinks" title="How it thinks" icon={Brain} hint="What it runs as (a login, key or model server of yours, and the program that uses it), and its model and thinking level.">
+        <Row label="Runs as" help={runsHelp}>
+          <div id="ag-runs" data-kind={d.kind} data-account={d.account}><Picker name="agent-runs-as" className="max-w-none" label="Runs as" options={runsOptions} value={runsAs} onChange={pickRunsAs} /></div>
         </Row>
         <Row label="Model" help={acct?.model ? `This account’s server is always asked for ${acct.model}, whatever is named here.` : models.length ? undefined : "The program has not said which models it offers yet; type one, or leave it to the program."}>
           {models.length

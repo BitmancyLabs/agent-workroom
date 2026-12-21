@@ -1,6 +1,6 @@
 // Accounts: the logins, API keys and model servers agents run as, as GET /api/accounts lists them, and how each stands.
 import type { ComponentType } from "react";
-import { CircleAlert, CircleCheck, CircleDashed, CircleHelp, Hourglass, ShieldCheck, Terminal } from "lucide-react";
+import { CircleAlert, CircleCheck, CircleDashed, CircleHelp, Hourglass, KeyRound, ShieldCheck, Terminal } from "lucide-react";
 import type { Tone } from "@/components/app/pill";
 import type { PickOption } from "@/components/workbench/picker";
 import { dateTime, restEnds } from "./time";
@@ -110,6 +110,29 @@ export function readiness(a: Account): Readiness {
 export function programOption(kind: string, name: string, p: { found: boolean; version: string | null } | undefined): PickOption {
   return { value: kind, label: name, icon: Terminal,
     description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
+}
+
+/** One menu of what an agent runs as: every login Accounts lists (each program's own sign-in, and every account of the
+ *  settings file: a second login, an API key, a model server), under its program's name, with how it stands. A program
+ *  is never chosen apart from a login, so an account is found by the name the person gave it, whatever program it is
+ *  of, and a program that runs only on a model server of the person's own is never chosen with no server. The value is
+ *  the login's id: a program's own login has the program's word, an account its own id ([`loginOf`]). */
+export function loginOptions(accounts: Account[]): PickOption[] {
+  return accounts.map((a) => ({
+    value: a.id, label: a.label, group: a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
+    // How it stands first, where a narrow menu still shows it.
+    description: [
+      readiness(a).words, a.offered || a.always_offered ? null : "not offered for tasks yet",
+      a.default ? "its own sign-in" : a.base_url ? `model server ${a.base_url.replace(/^https?:\/\//, "")}` : a.api ? `API key (${a.api})` : a.login_dir,
+    ].filter(Boolean).join(" · "),
+  }));
+}
+
+/** What an agent's file names for the login `id` ([`loginOptions`]): its program, and its account, which is empty for
+ *  a program's own login. Undefined for an id Accounts does not list. */
+export function loginOf(id: string, accounts: Account[]): { kind: string; account: string } | undefined {
+  const a = accounts.find((x) => x.id === id);
+  return a && { kind: a.kind, account: a.default ? "" : a.id };
 }
 
 // ------------------------------------------------------------------ what new work runs as

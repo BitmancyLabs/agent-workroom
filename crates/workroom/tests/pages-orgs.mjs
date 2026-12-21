@@ -182,12 +182,12 @@ try {
     };
   })()`);
   await b.evaluate(`location.hash = '#agents/${ORG}'`);
-  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-kind button", 5000);
-  const drawn = await b.text("#ag-kind button");
+  await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-runs button", 5000);
+  const drawn = await b.text("#ag-runs button");
   await b.evaluate("window.__programsGo()");
   await b.wait("#agent-programs [data-program]", 10000); await b.settle();
-  ok((await b.text("#ag-kind button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
-    "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-kind button")}`);
+  ok((await b.text("#ag-runs button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
+    "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-runs button")}`);
   await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
   await b.gone("#ag-form", 5000);
 
