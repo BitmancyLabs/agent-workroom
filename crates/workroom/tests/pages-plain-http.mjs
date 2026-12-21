@@ -167,10 +167,14 @@ try {
   await b.wait("#t-key", 20000);
 
   // Copy: with no Clipboard API, the folder's Copy button still copies, and says so.
+  // The folder is under Details for developers, at the panel's foot: scrolled to and opened as a person does.
+  await b.evaluate("document.querySelector('#d-dev').scrollIntoView({ block: 'center' })");
+  await b.tap("#d-dev > summary");
+  await b.evaluate("document.querySelector('#d-worktree').scrollIntoView({ block: 'center' })");
   await b.wait("#d-worktree", 10000);
   const wt = (await get(`/api/tasks/${t}`)).task.worktree;
   await b.evaluate("window.__copied = null; document.addEventListener('copy', (e) => { const a = document.activeElement; window.__copied = (a && 'value' in a ? a.value : '') || String(getSelection()); }, { once: true })");
-  await b.tap("#d-facts [aria-label=\"Copy the work copy's folder\"]");
+  await b.tap("#d-dev [aria-label=\"Copy the work copy's folder\"]");
   await b.until("window.__copied !== null", "the copy", 5000).catch(() => {});
   ok(await b.evaluate("window.__copied") === wt && /Copied the work copy's folder/.test(await b.evaluate("document.body.innerText")),
     "the Copy button copies the folder's path at that address too, and says it did", `${await b.evaluate("window.__copied")} | ${wt}`);

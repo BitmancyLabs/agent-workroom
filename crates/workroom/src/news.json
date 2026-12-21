@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-21-task-panel-cards",
+    "date": "2026-12-21",
+    "title": "A clearer panel beside each task",
+    "body": "The panel beside a task now starts with where it stands and its next step, so Finish is never below the fold. Below that are short cards for its changes, the task, safety and connected work. The branch and work folder are under Details for developers.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-agent-runs-as",
     "date": "2026-12-21",
     "title": "Pick what an agent runs as in one menu",
