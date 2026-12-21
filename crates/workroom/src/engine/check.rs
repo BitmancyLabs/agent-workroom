@@ -616,6 +616,7 @@ impl Engine {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
+        start.limits.link_roots = agent::entry::LINK_ROOTS;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

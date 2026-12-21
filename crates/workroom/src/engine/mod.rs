@@ -144,8 +144,8 @@ const MAX_VIEW_EVENTS: usize = 3000;
 
 /// What the agent is told about where it runs, added to its own system prompt.
 const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the task's git \
-worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), so run a \
-command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
+worktree. Git there reads the project's history read-only (git status, diff and log work); a repository that a \
+command or test makes elsewhere, such as in /tmp, is its own. Do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
 diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and then runs the \
 project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
@@ -154,8 +154,8 @@ shell command that writes them (a heredoc script, sed -i, a redirect): the perso
 rule for edits applies to it, while shell commands follow their rule for commands.";
 /// What both notes say of git and of Finish, for a project that is a git repository of the person's own.
 const GIT_PLACE: &str = "Your working folder is a copy of the task's git worktree. Git there reads the project's history \
-read-only through GIT_DIR (git status, diff and log work), so run a command or test that makes a git repository of its \
-own without it (`env -u GIT_DIR ...`); do not commit, branch or push: when your turn ends Workroom brings your files \
+read-only (git status, diff and log work); a repository that a command or test makes elsewhere, such as in /tmp, is \
+its own. Do not commit, branch or push: when your turn ends Workroom brings your files \
 back, commits them on the task's branch and shows the person the diff. Finishing is the person's step: Finish merges the \
 task's branch into the project's base branch and then runs the project's own command for after Finish, if it has one; \
 Finish runs no check of its own.";
@@ -163,8 +163,8 @@ Finish runs no check of its own.";
 /// sight (`kept.rs`), so the person may never have heard of a commit or a branch, and an agent told of them used
 /// those words with the person.
 const KEPT_PLACE: &str = "Your working folder is a copy of the person's folder, made for this task. Workroom keeps \
-that folder's history for them, out of sight: git there reads it read-only (git status, diff and log work), so run a \
-command that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit or set up version \
+that folder's history for them, out of sight: git there reads it read-only (git status, diff and log work); a \
+repository that a command or test makes elsewhere, such as in /tmp, is its own. Do not commit or set up version \
 control in the folder. When your turn ends Workroom brings your files back and shows the person what changed. They may \
 never have used git: tell them about files and what changed in them, not commits, branches or diffs. Keeping the work \
 is the person's step: Keep the work puts your changes into their folder, beside any changes of their own.";
@@ -208,9 +208,8 @@ refused, and so is every command that does more than read. Read what you need, a
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
-task's git worktree. Git there reads the project's history read-only through GIT_DIR (git status, diff and log work), \
-so run a command or test that makes a git repository of its own without it (`env -u GIT_DIR ...`); do not commit, \
-branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
+task's git worktree. Git there reads the project's history read-only (git status, diff and log work); a repository \
+that a command or test makes elsewhere, such as in /tmp, is its own. Do not commit, branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
 person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
 then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \

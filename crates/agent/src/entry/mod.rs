@@ -23,6 +23,10 @@ pub const LOGIN_LINK_NAME: &str = ".credentials.json";
 /// Where the person's tool folders are shown inside the fence: `/opt/workroom/tools/1` and so on. Not at their own path:
 /// the agent program closes people's home folders to its commands, and that is where such tools are installed.
 const FENCED_TOOLS_DIR: &str = "/opt/workroom/tools";
+/// Where a link made in a work copy may point and still come back to the project (`fence::copy::Limits::link_roots`):
+/// the system's programs, and the tool folders, each shown read-only at the same place in every sandbox. A Python
+/// `.venv` names its interpreter in one of them.
+pub const LINK_ROOTS: &[&str] = &["/usr", FENCED_TOOLS_DIR];
 /// The folder Claude Code's list of MCP servers is shown in inside the fence, read-only, and the list's file there
 /// (`mcp::claude_config`). The folder is one of Workroom's data folder, written before the sandbox is made.
 pub const FENCED_MCP_DIR: &str = "/opt/workroom/mcp";
