@@ -32,8 +32,10 @@ export const useWorkflow = (org: string, id: string) =>
 // organization where it has none of them.
 // `takes_check`: the dialog may give it a check command, which becomes a step that runs it before the review.
 export type Example = { id: string; name: string; about: string; steps: number; prompts: string[]; agents: { id: string; name: string }[]; takes_check?: boolean };
+// An example organization to start from: its name, line and notes, and the example workflows it starts with.
+export type OrgExample = { id: string; name: string; about: string; notes: string; workflows: string[] };
 export const useWorkflowExamples = () =>
-  useQuery<{ examples: Example[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
+  useQuery<{ examples: Example[]; orgs: OrgExample[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
 
 // What a project's new tasks get: the workflow it names (none: its organization's default), and the one that is.
 export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string };

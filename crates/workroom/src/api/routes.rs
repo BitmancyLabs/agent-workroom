@@ -194,7 +194,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
-        ("POST", ["api", "orgs"]) => engine.add_org(&body),
+        ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
         ("POST", ["api", "orgs", org, "remove"]) => engine.remove_org(org),
         ("GET", ["api", "orgs", org, "agents"]) => engine.named_agents(org),
