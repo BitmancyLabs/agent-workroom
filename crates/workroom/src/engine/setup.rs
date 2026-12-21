@@ -437,11 +437,15 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
         } else {
             String::new()
         };
+        // An agent with no remote tools runs the same as a command (`run_check_cli.rs`), which its sandbox has.
         let run = if tools {
             " To run it, or only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, \
              use Workroom's run_check tool."
         } else {
-            ""
+            " To run it, or only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, \
+             run `run-check COMMAND` in your shell (such as `run-check cargo test NAME`; with no command it runs the \
+             whole check). It prints how the run ended, the tests that failed and the end of the output, and ends \
+             with 0 when it passed and 1 when it failed."
         };
         lines.push(format!(
             "- {when}, Workroom runs the project's check on {on}, in a sandbox of its \
@@ -677,9 +681,13 @@ mod tests {
                 && !plain_all.contains("commit"),
             "{plain_all}"
         );
-        // An agent without Workroom's tools is not told to use one.
+        // An agent without Workroom's tools is not told to use one: it is told of the command instead.
         let bare = work_note(&json!({"check_command": "make test"}), false).unwrap();
-        assert!(bare.contains("`make test`") && !bare.contains("run_check"));
+        assert!(
+            bare.contains("`make test`")
+                && !bare.contains("run_check")
+                && bare.contains("run `run-check COMMAND` in your shell")
+        );
         let heavy = work_note(&json!({"check_command": "make ci", "check_fix": "0", "check_needs": "nested,browsers"}), true)
             .unwrap();
         assert!(heavy.contains(

@@ -268,7 +268,12 @@ impl Engine {
                     .running_turn(sid)
                     .and_then(|turn_id| self.check_call(task_id, turn_id, args));
                 match ran {
-                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    // How it ended, for a client that acts on it (`run-check`'s exit code) and not on the words.
+                    Ok((text, state)) => {
+                        let mut v = said(text, false);
+                        v["structuredContent"] = json!({ "state": state });
+                        (v, proxy::Sent::default())
+                    }
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
