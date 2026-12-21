@@ -87,7 +87,12 @@ in the terminal and in `workroom doctor`: tasks are not offered it until it is i
 Any other fault in its settings still stops the start. Each agent offered, with its program, sign-in and network
 list, is in "Before you start", which asks again when the list grows. A task made to run an agent that is no longer
 offered does not start, and its check does not run: neither is run with another agent's sign-in, network list or
-folders instead.
+folders instead. Its page says so above the reply box, with the fix in place: "Run this task as" lists the agents its
+project offers now, and "Run it as this" moves the task there (`POST /api/tasks/N/runs-as` with `{"runs_as": WORD}`,
+recorded as `task.runs_as`). The conversation so far stays with the agent that had it; the next turn begins a new one
+in the same work, and its agent is told so first. Moved to another program, the task's model and thinking level go
+back to that program's defaults. Only a person moves a task this way, never while a turn runs, and not while a step of
+its workflow has put a named agent of its own on it: that agent's file says what it runs as.
 
 ## Accounts
 

@@ -143,7 +143,18 @@ impl Engine {
         {
             return None;
         }
-        Some(self.agent_turned_off(&task.kind))
+        let mut off = self.agent_turned_off(&task.kind);
+        // The person can move it to another agent in place (`set_runs_as`), unless a step of its workflow put a named
+        // agent of its own on it: that agent's file says what it runs as.
+        let row = self.row("tasks", task_id).ok()?;
+        let own = actions::own_agent_of(&row);
+        let step_agent = !task.own_agent.is_empty()
+            && own["named_agent"].as_str() != Some(task.named_agent.as_str());
+        off["movable"] = json!(!step_agent);
+        if step_agent {
+            off["step_agent"] = json!({"id": task.named_agent, "name": task.agent_name});
+        }
+        Some(off)
     }
 
     /// The last change in the record that took `kind` out of the agents a person may choose for a task: a change of
@@ -206,8 +217,9 @@ impl Engine {
             (None, _) => " The record has no change that turned it off: the settings file may have been edited by hand.".to_string(),
         };
         format!(
-            "This task runs {name}, which is turned off, so it cannot take a turn.{how} Turn it back on in Settings, \
-             under {label}, to send it work: a task never runs as another agent instead."
+            "This task runs {name}, which is turned off, so it cannot take a turn.{how} Choose another agent for it on \
+             its page (Run it as), or turn {name} back on in Settings, under {label}: a task is never moved to another \
+             agent without you."
         )
     }
 
