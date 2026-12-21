@@ -1,6 +1,6 @@
 """The flow check's `check_fix` part, in a Workroom of its own: `flow.py WORKROOM --only check_fix` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os
+import json, os, pathlib
 from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
@@ -91,6 +91,18 @@ def check_fix(base, others):
     runs = [x for x in says(v) if "built anew" in x or "build reused" in x][-2:]
     check(len(runs) == 2 and "built anew" in runs[0] and "gen there" in runs[0] and "build reused" in runs[1] and "no gen" in runs[1],
           "what the agent's run built, where the project ignores it, is there at its next run; nothing else is kept", json.dumps(runs)[:900])
+    # A run that Workroom's end cut off (a restart mid-run) leaves its sandbox's folder behind, under the same name the
+    # task's next run takes: the next run clears it first instead of being refused for a folder that is not empty.
+    left = pathlib.Path(h.home) / "checks" / f"a{t}"
+    (left / "work" / "deep").mkdir(parents=True, exist_ok=True)
+    (left / "work" / "deep" / "stale").write_text("cut off\n")
+    left.chmod(0o700)
+    ran = len(record_of(h, t, "check.tried"))
+    h.prompt(t, "wr run_check " + json.dumps({"command": "echo after the cut"}))
+    v = h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) >= ran + 1, secs=90)
+    after = record_of(h, t, "check.tried")[-1]
+    check(after["state"] == "passed" and not left.exists(),
+          "a run_check after one a restart cut off is not refused for the folder it left behind", json.dumps([after, says(v)[-1:]])[:900])
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})
