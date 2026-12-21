@@ -213,6 +213,55 @@ def accounts(base, others):
         h.ok("POST", f"/api/tasks/{tz['id']}/discard")
         h.ok("POST", "/api/accounts/z/remove")
 
+        # Removing an account that is in use: what uses it is listed first, and with move_to it is moved to another
+        # login before the account goes, so nothing is left that cannot run. A turn running as it is stopped.
+        h.ok("POST", "/api/accounts", {"id": "m", "kind": "claude", "login_dir": "~/logins/m"})
+        h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "b,m"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        agents_dir = cfg.parent / "agents"
+        agents_dir.mkdir(exist_ok=True)
+        (agents_dir / "mover.md").write_text("---\nname: Mover\nkind: claude\naccount: m\nmodel: opus\n---\nMove things.\n")
+        waits = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Waits on m", "prompt": "say hi", "kind": "m"})
+        busy = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Busy on m", "prompt": "sleep 60", "kind": "m"})
+        h.ok("POST", f"/api/tasks/{busy['id']}/start")
+        h.wait(busy["id"], lambda v: v["task"]["state"] == "working" and v["sessions"])
+        users = h.ok("GET", "/api/accounts/m/users")["users"]
+        check(sorted(u["words"] for u in users) == sorted([f'item {waits["id"]} ("Waits on m")', f'item {busy["id"]} ("Busy on m")', "the named agent mover"])
+              and [u["agent"] for u in users if u["agent"]] == [{"org": "default", "id": "mover"}]
+              and [u["item"] for u in users if u["working"]] == [busy["id"]],
+              "what uses an account is listed before it is removed: its named agent and its open items, the working one said so", str(users))
+        status, said = h.call("POST", "/api/accounts/m/remove", {"move_to": "nobody"})
+        check(status == 400 and "no login of this machine" in said.get("error", "") and "[accounts.m]" in cfg.read_text(),
+              "a move to a login this machine has not is refused, and nothing is removed", str(said))
+        gone = h.ok("POST", "/api/accounts/m/remove", {"move_to": "b"})
+        mover = (agents_dir / "mover.md").read_text()
+        vw = h.task(waits["id"])
+        vbusy = h.wait(busy["id"], lambda v: v["task"]["state"] != "working")
+        listed = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
+        check("[accounts.m]" not in cfg.read_text() and "account: b" in mover and "kind: claude" in mover and "model: opus" in mover
+              and listed["mover"]["ok"] is True,
+              "moved to a login of the same program, the named agent names it and keeps its model, and can be used", mover)
+        check(vw["task"]["kind"] == "b" and vbusy["task"]["kind"] == "b"
+              and any("was removed, so this item now runs as Second plan" in (e["data"].get("text") or "") for e in vw["events"] if e["kind"] == "note")
+              and [(d["from"], d["to"]) for d in record_of(h, waits["id"], "task.account_moved")] == [("m", "b")],
+              "its open items run as the other login from their next turn, are told why, and the record has it",
+              json.dumps([vw["task"]["kind"], vbusy["task"]["kind"], [e["data"].get("text") for e in vw["events"] if e["kind"] == "note"], record_of(h, waits["id"], "task.account_moved")])[:600])
+        check(f'item {busy["id"]} ("Busy on m") was stopped' in gone["said"] and "3 agents and items" in gone["said"]
+              and any("Stop asked" in (e["data"].get("text") or "") for e in vbusy["events"] if e["kind"] == "note"),
+              "the turn running as the removed account is stopped, and the answer says what was stopped and moved", gone["said"])
+        # Removed without a move, a named agent of it is listed with its fields and why, so the page can mend that one choice.
+        h.ok("POST", "/api/accounts", {"id": "m", "kind": "claude", "login_dir": "~/logins/m"})
+        (agents_dir / "mover.md").write_text(mover.replace("account: b", "account: m"))
+        h.ok("POST", "/api/accounts/m/remove")
+        broken = next(a for a in h.ok("GET", "/api/orgs/default/agents")["agents"] if a["id"] == "mover")
+        mended = h.ok("POST", "/api/orgs/default/agents/mover", {**broken, "account": "b"})
+        check(broken["ok"] is False and broken.get("account_gone") is True and broken["name"] == "Mover" and broken["account"] == "m"
+              and "not in the settings file" in broken["problem"] and mended["agent"]["account"] == "b",
+              "an agent whose account was removed is listed with its fields and account_gone, and one change of its login mends it", str(broken)[:400])
+        (agents_dir / "mover.md").unlink()
+        for t in (waits, busy):
+            h.ok("POST", f"/api/tasks/{t['id']}/discard")
+
         # What an account's program offers (its models and modes) is asked again when the account becomes another
         # program, and forgotten when it is removed: never the old program's menus under the new one.
         def report_of(word, want, secs=30):

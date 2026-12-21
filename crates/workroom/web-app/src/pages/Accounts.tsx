@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Terminal, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
@@ -9,13 +9,13 @@ import { modelNotListed, readiness, runNewWorkAs, wayOf, type Account, type Quot
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
-import { AccountDialog, KEYS, KeyDialog, WAY } from "./account-dialog";
+import { AccountDialog, KEYS, KeyDialog, RemoveDialog, WAY, type AccountUser } from "./account-dialog";
 import { ConsentNote } from "@/components/app/consent";
 import { resetWords } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
-import { send } from "@/lib/api";
+import { api, send } from "@/lib/api";
 import { ProgramRun, startRun, type RunView, type What } from "./program-run";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own: the
@@ -47,7 +47,12 @@ export default function AccountsPage() {
   const groups = (["signin", "key", "server"] as Way[]).map((w) => ({ way: w, rows: shown.filter((a) => wayOf(a) === w) })).filter((g) => g.rows.length);
   const users = (a: Account) => agents.filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
 
+  const [removing, setRemoving] = useState<{ account: Account; users: AccountUser[] } | null>(null);
   const remove = async (a: Account) => {
+    // What runs as it is asked first: those are moved to another login in a dialog of their own, never left broken.
+    let users: AccountUser[] = [];
+    try { users = (await api<{ users: AccountUser[] }>("GET", `/api/accounts/${encodeURIComponent(a.id)}/users`)).users; } catch { users = []; }
+    if (users.length) { setRemoving({ account: a, users }); return; }
     const yes = await confirm({
       name: "account-remove", danger: true, yes: "Remove account", title: `Remove ${a.label}?`,
       body: "It is taken out of the settings file and out of agent.kinds. Its login folder and the sign-in in it are left as they are; a key kept for it is removed from this machine. A task made to run as it does not run until the account is back.",
@@ -98,11 +103,14 @@ export default function AccountsPage() {
                     {(() => { const I = WAY[g.way].icon; return <I className="size-3.5" />; })()}{WAY[g.way].words}
                   </div>
                   <ul className="divide-y">
-                    {g.rows.map((a) => (
-                      <AccountRow key={a.id} a={a} users={users(a)}
-                        onEdit={() => setEditing({ account: a })} onRemove={() => void remove(a)}
-                        onKey={() => setKeyFor(a)} onRemoveKey={() => void removeKey(a)} onRun={(what) => void runFor(a, what)} />
-                    ))}
+                    {byServer(g.rows).map((rows) => {
+                      const row = (a: Account, shared?: Shared) => (
+                        <AccountRow key={a.id} a={a} users={users(a)} shared={shared}
+                          onEdit={() => setEditing({ account: a })} onRemove={() => void remove(a)}
+                          onKey={() => setKeyFor(a)} onRemoveKey={() => void removeKey(a)} onRun={(what) => void runFor(a, what)} />
+                      );
+                      return rows.length === 1 ? row(rows[0]) : <ServerGroup key={`server:${rows[0].base_url}`} rows={rows} row={row} />;
+                    })}
                   </ul>
                 </div>
               ))}
@@ -132,6 +140,7 @@ export default function AccountsPage() {
         <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
+      {removing && <RemoveDialog account={removing.account} users={removing.users} accounts={all} onClose={() => setRemoving(null)} />}
       {run && <ProgramRun run={run.run} name={run.name} onClose={() => setRun(null)} />}
       {dialog}
     </Page>
@@ -143,11 +152,54 @@ function useNamedAgents() {
   return useAgentsOf((useOrgs().data?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
 }
 
-function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
-  a: Account; users: NamedAgent[]; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void; onRun: (what: What) => void;
+/** The accounts of a list, in its order, with those on one model server together: several programs can run on one server
+ *  (Claude Code and Pi on the same local model, say), each an account of its own, and side by side they read as the
+ *  same account twice, one of them left over. A key or a sign-in is alone in its group. */
+function byServer(rows: Account[]): Account[][] {
+  const out: Account[][] = [];
+  for (const a of rows) {
+    const same = wayOf(a) === "server" && a.base_url ? out.find((g) => wayOf(g[0]) === "server" && g[0].base_url === a.base_url) : undefined;
+    if (same) same.push(a); else out.push([a]);
+  }
+  return out;
+}
+
+/** What the model server's heading already says for every account under it, so a row does not say it again. */
+type Shared = { server: boolean; model: boolean };
+
+/** One model server and, under it, each program that runs on it: one account each, with its own switch, default and
+ *  agents. The heading says the server once, and its model and context where every program uses the same. */
+function ServerGroup({ rows, row }: { rows: Account[]; row: (a: Account, shared: Shared) => React.ReactNode }) {
+  const first = rows[0];
+  const oneModel = rows.every((a) => a.model === first.model && a.context_tokens === first.context_tokens);
+  const bits = [first.base_url, ...(oneModel ? [first.model, first.context_tokens ? `${whole(first.context_tokens)}-token context` : null] : [])].filter(Boolean) as string[];
+  const Icon = WAY.server.icon;
+  const programs = [...new Set(rows.map((a) => a.kind_name))];
+  return (
+    <li data-server={first.base_url} className="py-1">
+      <div className="flex min-w-0 items-start gap-3 px-5 pt-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon className="size-4" /></span>
+        <div className="min-w-0">
+          <div className="font-semibold">One model server, {rows.length} programs on it</div>
+          <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>
+          <p className="mt-1 text-xs text-muted-foreground" data-server-note>
+            {`${programs.length > 1 ? `${programs.slice(0, -1).join(", ")} and ${programs[programs.length - 1]}` : programs[0]} each run on it as an account of their own. None of them is a copy or left over: pick the one whose program an agent should run.`}
+          </p>
+        </div>
+      </div>
+      <ul className="ml-10 border-l @min-[62rem]/main:ml-[2.6rem]">
+        {rows.map((a) => row(a, { server: true, model: oneModel }))}
+      </ul>
+    </li>
+  );
+}
+
+function AccountRow({ a, users, shared, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
+  a: Account; users: NamedAgent[]; shared?: Shared; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void; onRun: (what: What) => void;
 }) {
   const way = wayOf(a);
-  const Icon = WAY[way].icon;
+  // Under its server's heading, a row is the program that runs there.
+  const Icon = shared ? Terminal : WAY[way].icon;
   const actions = [
     ...(way === "signin" && a.can_sign_in ? [{ label: a.signed_in === "yes" ? "Sign in again" : "Sign in", icon: LogIn, run: () => onRun("sign_in"), id: `account-signin-menu-${a.id}` }] : []),
     // A program is updated once for every account of it: from its own login's row.
@@ -172,7 +224,7 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
             {!a.default && <><span aria-hidden>·</span><span>{a.kind_name}</span></>}
             {a.version && <><span aria-hidden>·</span><span className="truncate" title={a.program ?? undefined}>{a.version}</span></>}
           </div>
-          <Detail a={a} way={way} />
+          <Detail a={a} way={way} shared={shared} />
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 @min-[62rem]/main:grid @min-[62rem]/main:justify-items-start @min-[62rem]/main:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
@@ -257,13 +309,13 @@ function NewWork({ a }: { a: Account }) {
 }
 
 /** Where the account reaches, in one mono line: its login folder, its server and model, or its provider. */
-function Detail({ a, way }: { a: Account; way: Way }) {
+function Detail({ a, way, shared }: { a: Account; way: Way; shared?: Shared }) {
   const bits: string[] = [];
   if (way === "signin" && a.login_dir) bits.push(a.login_dir);
-  if (way === "server" && a.base_url) bits.push(a.base_url);
+  if (way === "server" && a.base_url && !shared?.server) bits.push(a.base_url);
   if (way === "key") bits.push(a.api === "anthropic" ? "Claude API" : (a.base_url ?? ""));
-  if (a.model) bits.push(a.model);
-  if (a.context_tokens) bits.push(`${whole(a.context_tokens)}-token context`);
+  if (a.model && !shared?.model) bits.push(a.model);
+  if (a.context_tokens && !shared?.model) bits.push(`${whole(a.context_tokens)}-token context`);
   if (!bits.length) return null;
   return <div className="mt-1 truncate font-mono text-xs text-muted-foreground" title={bits.join(" · ")}>{bits.join(" · ")}</div>;
 }

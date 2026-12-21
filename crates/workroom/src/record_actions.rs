@@ -195,6 +195,10 @@ pub const ACTIONS: &[Action] = &[
     // Tasks.
     a("task.create", "new task: {title}"),
     a("task.goal", "put the task in the goal {goal}"),
+    a(
+        "task.account_moved",
+        "runs as {to} now: the account {from} it ran as was removed",
+    ),
     a("link.add", "linked task {from} to task {to} ({kind})"),
     a("request.make", "asked the goal {name}: {title}"),
     a("request.answer", "the request {request} was answered ({outcome})"),

@@ -274,7 +274,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
-        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),
+        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body),
+        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
