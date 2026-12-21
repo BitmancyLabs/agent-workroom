@@ -151,6 +151,10 @@ fn reading_what_changed_takes_no_lock_a_commit_at_the_same_time_needs() {
     let when = std::fs::metadata(&index).unwrap().modified().unwrap();
     assert_eq!(uncommitted_work(&dir).unwrap(), 0);
     assert!(diff(&dir, "HEAD", 1000).is_ok());
-    assert_eq!(std::fs::read(&index).unwrap(), before, "the index was written");
+    assert_eq!(
+        std::fs::read(&index).unwrap(),
+        before,
+        "the index was written"
+    );
     assert_eq!(std::fs::metadata(&index).unwrap().modified().unwrap(), when);
 }
