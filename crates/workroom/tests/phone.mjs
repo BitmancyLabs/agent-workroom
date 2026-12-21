@@ -119,8 +119,12 @@ try {
         await tap("#task-mode button");
         const box = await page.locator("[data-slot=popover-content]").boundingBox().catch(() => null);
         ok(!!box && box.x >= 0 && box.x + box.width <= page.viewportSize().width, `${at}: tapping a choice in New task opens its menu inside the screen`, JSON.stringify(box));
-        await page.keyboard.press("Escape"); await sleep(300);
-        ok(!(await shown("[data-slot=popover-content]")) && await shown("#task-dialog"), `${at}: Escape closes that menu and leaves the dialog open`);
+        // The menu fades out after Escape: wait for it to go, as a person would, rather than for a fixed time that a
+        // slow WebKit run outlasts.
+        await page.keyboard.press("Escape");
+        await page.waitForSelector("[data-slot=popover-content]", { state: "hidden", timeout: 5000 }).catch(() => {});
+        const menuOpen = await shown("[data-slot=popover-content]"), dialogOpen = await shown("#task-dialog");
+        ok(!menuOpen && dialogOpen, `${at}: Escape closes that menu and leaves the dialog open`, JSON.stringify({ menuOpen, dialogOpen }));
         await tap("#task-cancel");
         ok(await hidden("#task-dialog"), `${at}: the new task dialog closes`);
       }
