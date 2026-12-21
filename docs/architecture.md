@@ -151,6 +151,17 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent can drive a page itself; its browser reaches no more of the network than the agent does. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
    on its work again when it changed since the conversation was last told it (`sessions.told_work`), so an agent
    whose conversation began before the project had a check, or before `run_check`, learns of them.
+   Besides where it runs, every author agent of a project is told what to do before it judges the work
+   (`engine/guidance.rs`): find out why a thing is there (what uses it, its history in a git project, signs it is kept
+   on purpose) before calling it unused, and name every difference before calling two things the same. It hears the
+   project's last finished tasks by title, and that what it could not test goes in its reply's first lines. How much an
+   agent does on its own before asking is never Workroom's to say: its notes take no stance. The person says it in their
+   standing notes, a named agent's "Decides alone / Asks you about / Never", or a workflow's step; setup's rules step
+   asks it once in plain words (`POST /api/orgs/ID/initiative`) and writes the answer as one paragraph of the
+   organization's notes, which they change on the Organization page like any other. A git project with no check tells
+   you once, when its first task starts, that nothing checks its work; a plain folder never does.
+   An agent is told of Workroom's own tools (`run_check`, the memory's, the project files') only when it has them: an
+   ACP agent that takes no remote tools is not given Workroom's server, so its first prompt does not name them.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and

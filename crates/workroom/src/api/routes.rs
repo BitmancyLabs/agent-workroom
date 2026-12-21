@@ -197,6 +197,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs"]) => engine.add_org_from(&body),
         ("POST", ["api", "orgs", org]) => engine.change_org(org, &body),
         ("POST", ["api", "orgs", org, "remove"]) => engine.remove_org(org),
+        ("POST", ["api", "orgs", org, "initiative"]) => engine.set_initiative(org, &body),
         ("GET", ["api", "orgs", org, "agents"]) => engine.named_agents(org),
         ("POST", ["api", "orgs", org, "agents"]) => engine.add_named_agent(org, &body),
         ("POST", ["api", "orgs", org, "agents", id]) => engine.change_named_agent(org, id, &body),
@@ -394,6 +395,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
     match path {
         "/" | "/index.html" => Some(("text/html; charset=utf-8", INDEX_HTML)),
         "/ui.js" => Some(("text/javascript; charset=utf-8", UI_JS)),
+        "/ui-graph.js" => Some(("text/javascript; charset=utf-8", UI_GRAPH_JS)),
         "/ui.css" => Some(("text/css; charset=utf-8", UI_CSS)),
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),

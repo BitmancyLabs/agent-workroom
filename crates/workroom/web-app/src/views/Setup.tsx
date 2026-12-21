@@ -95,6 +95,34 @@ function Rules({ v, setV }: StepProps) {
       })}
       {v.said ? <div className="banner info spaced" id="su-rules-said">Saved. Agents use a rule at once. "Before you start", a step further on, shows it.</div> : null}
       <div className="dim small spaced">A question an agent asks you is always yours to answer.</div>
+      <Initiative />
+    </div>
+  );
+}
+
+// How much agents decide on their own: the person's answer, written as a paragraph of the built-in organization's
+// standing notes (`engine/guidance.rs`). Workroom has no answer of its own: not set, agents go by each task's words.
+const INITIATIVE_WORDS: Option[] = [
+  ["", "Not set", "Agents go by what each task says"],
+  ["finish", "Finish the work, then tell me", "Make the safe changes the work turns up, and say what changed and what was left"],
+  ["ask", "Check with me first", "Describe changes I did not ask for, and ask which ones to make"],
+];
+function Initiative() {
+  const [said, setSaid] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => { void api("GET", "/api/orgs").then((o: any) => setSaid(o?.orgs?.find((x: any) => x.builtin)?.initiative ?? "")).catch(() => setSaid("")); }, []);
+  if (said === null) return null;
+  const options = said === "own" ? [...INITIATIVE_WORDS, ["own", "My own words", "As written in your organization's notes"] as Option] : INITIATIVE_WORDS;
+  const save = async (choice: string) => {
+    const r: any = await act(() => api("POST", "/api/orgs/default/initiative", { choice }));
+    if (r) { setSaid(r.initiative ?? choice); setSaved(true); }
+  };
+  return (
+    <div className="su-rule spaced" id="su-initiative">
+      <div className="grow"><b>How much agents decide on their own</b>
+        <div className="dim small">For every project. It is kept in your organization's notes, where you can say it in your own words.</div></div>
+      <Choose name="su-initiative" variant="field" label="How much agents decide on their own" options={options} value={said} onChange={(x) => { if (x !== "own") void save(x); }} />
+      {saved ? <div className="banner info" id="su-initiative-said">Saved. Agents follow it from their next task.</div> : null}
     </div>
   );
 }

@@ -64,6 +64,8 @@ const INDEX_HTML: &str = include_str!("../../web/index.html");
 /// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
 /// needs no Node.
 const UI_JS: &str = include_str!("../../web/ui.js");
+/// The workflow graph's part of it, which ui.js fetches only when it shows a graph, so a first visit fetches less.
+const UI_GRAPH_JS: &str = include_str!("../../web/ui-graph.js");
 const UI_CSS: &str = include_str!("../../web/ui.css");
 /// The licences of the packages whose code is in ui.js and ui.css, written by its build.
 const UI_LICENCES: &str = include_str!("../../web/ui-licences.txt");

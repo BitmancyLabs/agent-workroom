@@ -17,7 +17,7 @@ fn the_text_names_what_is_true_here() {
     );
     assert!(text.contains("nobody has yet tested that"), "{text}");
     assert!(text.contains("/srv/me/.claude/.credentials.json"), "{text}");
-    assert!(text.contains("not a virtual machine"), "{text}");
+    assert!(text.contains("not a separate virtual computer"), "{text}");
     assert!(
         !text.contains("no password yet"),
         "the page has a password now: {text}"
@@ -172,7 +172,7 @@ fn the_text_says_the_persons_rules_and_a_change_of_them_asks_again() {
         "Run commands: Asks you first",
         "Use other tools, such as fetching a web page: Asks you first",
         "Run commands that only read files, such as ls, cat or grep: Goes ahead",
-        "Finish a task: Only when you press Finish",
+        "Put a task's work into your project: Only when you press Finish or Keep the work",
     ] {
         assert!(text.contains(rule), "{rule}: {text}");
     }
@@ -206,7 +206,9 @@ fn the_text_says_the_persons_rules_and_a_change_of_them_asks_again() {
         "refused commands are refused, reading or not: {text}"
     );
     assert!(
-        text.contains("Finish a task: Only when you press Finish"),
+        text.contains(
+            "Put a task's work into your project: Only when you press Finish or Keep the work"
+        ),
         "{text}"
     );
     assert!(

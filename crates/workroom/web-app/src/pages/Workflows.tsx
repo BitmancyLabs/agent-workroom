@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Copy, FolderGit2, MoreHorizontal, Plus, Save, Settings2, Trash2, Undo2, Workflow as WorkflowIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,8 +32,14 @@ import {
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
-import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
+import { ErrorBoundary } from "@/components/workbench/error-boundary";
+import { GAP_X, GAP_Y, placeMissing, type Positions } from "./workflows/layout";
 import { StepPanel, WorkflowPanel } from "./workflows/StepPanel";
+
+// The graph (React Flow, most of its weight) is a file of its own, ui-graph.js, fetched the first time a Graph tab is
+// shown, so the page a phone fetches on its first visit is lighter. A page loaded before Workroom was updated cannot
+// use the new file: the boundary below says so and offers a reload.
+const Graph = lazy(() => import("./workflows/Graph").then((m) => ({ default: m.Graph })));
 
 const enc = encodeURIComponent;
 type Project = { id: number; name: string };
@@ -564,8 +570,12 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         <div className="flex flex-col gap-4 @min-[48rem]/main:flex-row">
           <div className="relative h-[62dvh] min-h-[380px] w-full min-w-0 overflow-hidden @min-[48rem]/main:w-auto @min-[48rem]/main:flex-1 rounded-2xl border bg-card wb-lift @min-[48rem]/main:h-[min(72dvh,760px)]" id="wf-graph">
             {model ? (
-              <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
-                onSelect={(s) => { setSel(s); if (s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
+              <ErrorBoundary name="graph" resetKeys={[id]}>
+                <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
+                  <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
+                    onSelect={(s) => { setSel(s); if (s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
+                </Suspense>
+              </ErrorBoundary>
             ) : (
               <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />
             )}

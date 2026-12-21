@@ -108,6 +108,8 @@ impl Engine {
                 Ok(org) => {
                     let mut v = org.json();
                     v["ok"] = json!(true);
+                    // Which of setup's answers to "how much do agents decide on their own" its notes hold.
+                    v["initiative"] = json!(super::guidance::initiative_of(&org.notes));
                     v
                 }
                 Err(why) => {

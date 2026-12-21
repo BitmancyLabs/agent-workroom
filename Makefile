@@ -67,12 +67,13 @@ test-checks:
 # The page's React program is in crates/workroom/web-app, built into web/ui.js and web/ui.css and committed, so building
 # Workroom needs no Node. After a change there, `make web` builds it again; commit ui.js, ui.css and ui-licences.txt.
 WEB = crates/workroom/web-app
-WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
+WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui-graph.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
 # The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit. Raised from
 # 450 when the page moved to the design source's kit and shadcn/ui (Base UI, Tailwind's classes): 471 KB then. Raised
 # from 600 for the workflow graph (React Flow, about 86 KB) on top of the new pages: 620 KB then. Raised from 700 when
 # the page had grown to it (goals, links, dictation, pictures, https) and requests between goals added 2 KB: 702 KB
-# then. The next raise should be a split of the page instead, so a first visit fetches less.
+# then. The next raise should be a split of the page instead, so a first visit fetches less. Split: the workflow graph
+# (ui-graph.js, about 89 KB) is fetched only when a graph is shown, and is not counted here: 636 KB then.
 WEB_BUDGET_KB = 720
 # `npm ci` runs again only when package-lock.json or Node's version changed since the last one here (a stamp in
 # node_modules, which `npm ci` empties first); in CI it always runs. Remove node_modules to make it run.
@@ -103,6 +104,8 @@ test-web:
 	node crates/workroom/tests/web-lib.mjs
 	@git diff --exit-code --stat -- $(WEB_OUT) \
 	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
+	@extra=$$(git ls-files --others --exclude-standard -- 'crates/workroom/web/*.js'); [ -z "$$extra" ] \
+	  || { echo "test-web: the build wrote a file the server does not serve: $$extra" >&2; exit 1; }
 	@kb=$$(( $$(cat crates/workroom/web/ui.js crates/workroom/web/ui.css | gzip -9 | wc -c) / 1024 )); \
 	  echo "test-web: ui.js and ui.css weigh $$kb KB gzipped (budget $(WEB_BUDGET_KB) KB)"; \
 	  [ $$kb -le $(WEB_BUDGET_KB) ] || { echo "test-web: over the budget" >&2; exit 1; }

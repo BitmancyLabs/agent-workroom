@@ -364,8 +364,12 @@ impl Engine {
     /// What an agent of the project is told of its memory at the start of each turn: the index and the other files'
     /// names, and, where it has the tools, how to keep it. Nothing for a quick chat, or with no memory and no tools.
     pub(in crate::engine) fn memory_note(&self, ctx: &TurnCtx) -> Option<String> {
+        self.memory_note_with(ctx, self.memory_for(ctx.task_id))
+    }
+
+    /// [`Engine::memory_note`] for an agent that has the memory tools or not (`tools`), as known at the time.
+    pub(in crate::engine) fn memory_note_with(&self, ctx: &TurnCtx, tools: bool) -> Option<String> {
         let project_id = self.memory_project(ctx.task_id)?;
-        let tools = self.memory_for(ctx.task_id);
         let files = self.memory_list_of(project_id);
         if files.is_empty() && !tools {
             return None;
