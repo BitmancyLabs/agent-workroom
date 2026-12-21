@@ -24,6 +24,9 @@ const remote = path.join(w.base, "remote-plain.git");
 git("init", "-q", "--bare", "-b", "main", remote);
 const url = "https://github.com/acme/widget";
 git("-C", repo, "remote", "add", "origin", url);
+// The person's own git name: what is pushed goes in it (a machine with none has no commit to push).
+git("-C", repo, "config", "user.name", "Pat Person");
+git("-C", repo, "config", "user.email", "pat@example.invalid");
 git("-C", repo, "config", `url.${remote}.insteadOf`, url);
 git("-C", repo, "push", "-q", "origin", "main");
 // The person's push check: it refuses every commit by an address not on its list, and names each one.
