@@ -1,4 +1,4 @@
-//! `workroom chat-agent`: Model only, the agent that is nothing but the model. Workroom starts this program in the
+//! `workroom chat-agent`: Model only, the bare model behind a small ACP shim. Workroom starts this program in the
 //! session's sandbox as it starts any ACP agent, and it speaks the Agent Client Protocol (version 1) on its standard
 //! input and output: each prompt is added to the conversation, the whole conversation is sent to the account's model
 //! server, and the answer comes back as it is written. Over the OpenAI chat API it gives the model tools (`tools.rs`):

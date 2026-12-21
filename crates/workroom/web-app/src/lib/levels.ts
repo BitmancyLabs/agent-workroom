@@ -1,5 +1,5 @@
 // Where a project's values come from: the levels, in the one order the server and the docs use (docs/agents.md,
-// "Where each value comes from"). Nearest last: Workroom's own default, this computer's settings, the organization's
+// "Where these settings come from"). Nearest last: Workroom's own default, this computer's settings, the organization's
 // limit, the project's own value. The page only puts these into words.
 import { CHOICE_WORDS } from "./settingWords";
 

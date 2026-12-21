@@ -88,35 +88,28 @@ pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
     (fine(owner) && fine(repo)).then(|| (owner.to_string(), repo.to_string()))
 }
 
-/// Why the push of the commit to check did not go, in one line: GitHub's own refusal of access in plain words, a
-/// pre-push check's refusal by its last word, else git's last line. What was said in full is the check's output.
+/// Why the push of the commit to check did not go, in one plain line: GitHub's own refusal of access, or the person's
+/// own pre-push check, in plain words; else git's last line. What was said in full is the check's output (Details).
 pub(super) fn push_refused_words(said: &str, remote: &str) -> String {
     if let Some(plain) = super::push_refused::explain(said, "run the check again") {
-        return format!("The commit to check could not be pushed to {remote}: {plain}");
+        return format!("the work could not be sent to {remote} for the check: {plain}");
     }
-    let lines: Vec<&str> = said
+    if let Some(plain) = super::push_refused::hook_words(said) {
+        return plain;
+    }
+    let last = said
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
-        .collect();
-    let hook = lines
-        .iter()
-        .any(|l| l.starts_with("pre-push") || l.contains("hook declined") || l.contains("REFUSE"));
-    let last = lines
-        .iter()
         .rev()
         .find(|l| {
             !l.starts_with("error: failed to push")
                 && !l.starts_with("To ")
                 && !l.starts_with("hint:")
         })
-        .map(|l| clip(l, 200))
+        .map(|l| clip(l, 160))
         .unwrap_or_default();
-    if hook {
-        format!("The commit to check was not pushed: the project's own pre-push check refused it ({last}). Its words are below.")
-    } else {
-        format!("The commit to check could not be pushed to {remote}: {last}")
-    }
+    format!("the work could not be sent to {remote} for the check ({last}). What git said is under Details")
 }
 
 /// A line of a GitHub Actions log without the time at its start (`2026-12-21T00:20:21.0252745Z `).
@@ -379,10 +372,12 @@ impl Engine {
                 ));
             }
             Ok((c, _)) => c,
+            // What git said goes below the line, not in it.
             Err(e) => {
-                return error(format!(
-                    "the commit to push for the check could not be made: {e}"
-                ))
+                return CheckEnd {
+                    output: e,
+                    ..error("the commit to push for the check could not be made".into())
+                }
             }
         };
         let refspec = format!("{commit}:refs/heads/{branch}");
@@ -495,7 +490,7 @@ impl Engine {
                 Err(e) => {
                     refused += 1;
                     if refused >= GH_TRIES {
-                        return ended("error", format!("the commit's checks could not be read from {owner}/{repo} ({refused} tries): {e}"), &said);
+                        return ended("error", format!("the commit's checks could not be read from {owner}/{repo} ({refused} tries)"), &format!("{said}{e}\n"));
                     }
                     continue;
                 }
@@ -717,14 +712,35 @@ mod tests {
         let words = push_refused_words(hook, "origin");
         assert_eq!(
             words,
-            "The commit to check was not pushed: the project's own pre-push check refused it (pre-push: refused; fix the findings above (nothing was pushed)). Its words are below."
+            "your push check on this computer stopped it and nothing was sent: what would be sent seems to hold a secret or a private detail. Its words are under Details"
         );
         let net = "fatal: unable to access 'https://github.com/acme/widget/': Could not resolve host: github.com\n";
         assert_eq!(
             push_refused_words(net, "origin"),
-            "The commit to check could not be pushed to origin: fatal: unable to access 'https://github.com/acme/widget/': Could not resolve host: github.com"
+            "the work could not be sent to origin for the check (fatal: unable to access 'https://github.com/acme/widget/': Could not resolve host: github.com). What git said is under Details"
         );
         assert!(!words.contains('\n'));
+    }
+
+    /// The refusal that once filled a task's head: the person's push check listing every commit's address. Its line is
+    /// one plain sentence; every word of it is in the output, none in the line.
+    #[test]
+    fn a_push_check_that_lists_every_commit_is_one_short_line() {
+        let mut said =
+            String::from("push-check: refused, nothing was pushed (acme/widget is public).\n");
+        for i in 0..40 {
+            said.push_str(&format!("  commit {i:012x} author: [identity] an address that is not on your list (not shown)\n"));
+        }
+        said.push_str("Change the commits (git commit --amend, git rebase) and push again.\nerror: failed to push some refs to 'https://github.com/acme/widget'\n");
+        let words = push_refused_words(&said, "origin");
+        assert!(
+            words.len() <= 200
+                && !words.contains('\n')
+                && !words.contains("commit 0")
+                && !words.contains('`'),
+            "{words}"
+        );
+        assert!(words.contains("an email address on the commits"), "{words}");
     }
 
     #[test]

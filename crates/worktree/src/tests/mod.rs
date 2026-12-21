@@ -4,6 +4,7 @@ mod changes;
 mod clone;
 mod commit;
 mod history;
+mod in_name;
 mod merge;
 mod remote;
 mod tracking;

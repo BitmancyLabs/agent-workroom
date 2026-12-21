@@ -9,6 +9,8 @@ import { Markdown } from "../lib/Markdown";
 import { act, api } from "../lib/api";
 import { openProjectSettings } from "../views/Settings";
 import { toast } from "../shell/toast";
+import { Said } from "@/components/app/said";
+import { plainWhy } from "../lib/plain";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -91,6 +93,10 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
   </div>;
 }
 
+// The longest line of a note in the conversation: the server's notes are a few sentences of its own on purpose (where
+// a step is set, what runs where); what a program printed is longer, or on lines of its own, and goes under Details.
+const NOTE_MAX = 600;
+
 // How the project's check ended: the tests it named as failed, a button that sends it to the agent to fix (when
 // Workroom has not sent it already), where the check is set, and the end of what it printed, folded.
 function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) {
@@ -111,7 +117,9 @@ function CheckEnd({ b, inner }: { b: Block & { t: "check" }; inner?: boolean }) 
         title="Sends the agent the tests that failed and the end of the check's output, to fix">{busy ? "Sending…" : "Send it to the agent to fix"}</button>}
       {b.project ? <button type="button" className="link check-settings" onClick={() => void openProjectSettings(b.project, "check")}>Where the check is set</button> : null}
     </div>}
-    <details className="check-output" open={(!b.passed && !b.failing.length && !!b.output) || undefined}><summary className="mono small dim">{b.command}</summary>
+    <details className="check-output" open={(b.failed && !b.failing.length && !!b.output) || undefined}><summary className="small dim">Details</summary>
+      {b.why ? <p className="check-why small">{b.why}</p> : null}
+      <div className="mono small dim check-command">{b.command}</div>
       {b.output ? <pre className="step-out">{b.output}</pre> : null}
     </details>
   </div>;
@@ -127,7 +135,7 @@ function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
     setBusy(false);
   };
   return <div className="event warn after-again" data-kind="note">
-    <span>{b.text}</span>
+    <Said text={b.text} max={NOTE_MAX} />
     {b.done ? null : <div><button type="button" className="link after-finish-again" disabled={busy} onClick={() => void go()}
       title="Runs the project's command for after Finish again, as it is set now, on the merge this task's Finish made">
       {busy ? "Starting it…" : "Run it again"}</button></div>}
@@ -200,11 +208,11 @@ export function BlockView({ b }: { b: Block }) {
     }
     case "setup":
       return <details className={`setup${b.bad ? " bad" : ""}`} open={b.bad || undefined}>
-        <summary><span className="setup-sum">{b.sum}</span><span className="dim">{` · ${hm(b.ts)}`}</span></summary>
-        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note"><div className={`step ${r.error ? "bad" : ""}`}>{r.text}</div>
+        <summary><span className="setup-sum">{plainWhy(b.sum).head}</span><span className="dim">{` · ${hm(b.ts)}`}</span></summary>
+        <div className="setup-list">{b.rows.map((r) => <div key={r.key} data-kind="note"><div className={`step ${r.error ? "bad" : ""}`}><Said text={r.text} max={NOTE_MAX} /></div>
           {r.lines.length ? <div className="sub">{r.lines.map((x, i) => <div key={i}>{x}</div>)}</div> : null}</div>)}</div>
       </details>;
-    case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind}>{b.text}</div>;
+    case "event": return <div className={`event${b.cls ? ` ${b.cls}` : ""}`} data-kind={b.kind}><Said text={b.text} more={b.more} max={NOTE_MAX} /></div>;
     // A turn that a message from another item's agent started, not the person: one quiet line that links the sender.
     case "wake": return <div className="event wake" data-kind="wake">
       <span>{`Started by ${b.text} from `}</span>

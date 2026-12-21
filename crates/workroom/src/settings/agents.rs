@@ -57,6 +57,11 @@ pub fn accounts_of(
         }
         let kind = AgentKind::parse(Some(&text.kind))
             .map_err(|why| at(why.replacen("agent.kind", "kind", 1)))?;
+        if let Some(bad) = text.org_ids().into_iter().find(|o| !crate::orgs::id_ok(o)) {
+            return Err(at(format!(
+                "orgs names organizations by their ids, split at commas: {bad:?} is not one"
+            )));
+        }
         for (key, v) in text.pairs() {
             let max = if key == "label" {
                 agent::accounts::MAX_LABEL
@@ -486,6 +491,9 @@ pub struct Agents {
     pub sign_in_none: bool,
     /// `agent.default`: what new work runs as when nobody chooses; empty for what each project runs.
     pub default: String,
+    /// The accounts only some organizations may use (`orgs` of `[accounts.ID]`), with those organizations. An
+    /// account not here may be used by every organization.
+    pub account_orgs: BTreeMap<String, Vec<String>>,
 }
 
 impl Agents {
@@ -515,8 +523,17 @@ impl Agents {
             .var("WORKROOM_AGENT_LOGIN_FILE")
             .is_some_and(|s| s == "none" || s.is_empty());
         let default = settings.agent_default().unwrap_or_default();
+        let account_orgs = settings
+            .account_ids()
+            .into_iter()
+            .filter_map(|id| {
+                let only = settings.account_text(&id)?.org_ids();
+                (!only.is_empty()).then_some((id, only))
+            })
+            .collect();
         Ok(Agents {
             default,
+            account_orgs,
             sign_in_none,
             budgets: settings.budgets()?,
             mcp,
@@ -564,7 +581,18 @@ impl Agents {
                 .filter(|((d, _), _)| d == key)
                 .map(|(_, a)| a),
         );
+        // An account only some organizations may use is offered only to their projects.
+        let org = self.org_of(dir);
+        out.retain(|a| self.may_use(&a.id, org));
         out
+    }
+
+    /// Whether the projects of organization `org` may run as the account (or kind) `id`: every account may be used
+    /// by every organization, unless its `orgs` names some.
+    pub fn may_use(&self, id: &str, org: &str) -> bool {
+        self.account_orgs
+            .get(id)
+            .is_none_or(|only| only.iter().any(|o| o == org))
     }
 
     /// The agent named by a kind's word or by an account's id, as offered for a task on the project in `dir`. The

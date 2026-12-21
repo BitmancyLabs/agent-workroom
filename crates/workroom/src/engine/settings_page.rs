@@ -267,6 +267,9 @@ impl Engine {
                         "page_can_change": !one.terminal_only,
                         "restart": one.at_start && started.is_some_and(|x| x.value != r.value),
                         "at_start": one.at_start,
+                        // A project can set its own; for a list, its list takes this one's place.
+                        "project_can": one.project,
+                        "list": matches!(one.shape, settings::Shape::List(_)),
                     }),
                 )
             })

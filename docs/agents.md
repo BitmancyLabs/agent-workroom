@@ -133,6 +133,7 @@ login_dir = "~/.claude-work"
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
 | `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
+| `orgs` | The organizations whose projects may use it, by their ids, split at commas (`orgs = "newsroom,letters"`). Without it, every organization's. Elsewhere it is not offered in New task, and a task there cannot be started as it. Over the API, an array or the same words |
 
 **Named ACP profiles.** An `acp` account is a profile of an ACP program Workroom does not know: its program, its
 words, its network list and its sign-in file, under an id of its own. Several can run side by side (two local agents on
@@ -604,7 +605,7 @@ runs with its own value or the limit, whichever is stricter. With `rules.command
 `sessions.reach: family` no agent of the organization reads past its own item's family, whatever the settings say. A
 limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at each request, so a change holds for the
 next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. A
-project's settings, under "Where each value comes from", show each level's value and which one holds
+project's settings, under "Where these settings come from", list what is changed from Workroom's defaults and by whom; "Show levels" on one of them shows each level's value and which one holds
 ([settings-levels.md](settings-levels.md)).
 
 **A file that is wrong is said and not used, never half-used.**
@@ -1066,7 +1067,9 @@ message goes to the server with the conversation so far, and the answer, with th
 comes back as it is written. Over the OpenAI chat API the model also gets tools: read, list and search the work copy's
 files, write or edit a file, and run a command, all in the task's sandbox. A write, an edit and a command are asked
 about first, so your rules (and you) answer them as for any agent. It needs nothing installed, so a person with only
-a model server, or only a key for OpenAI, Gemini or another provider, has an agent that does work. A server that does
+a model server, or only a key for OpenAI, Gemini or another provider, can have the model do simple work. It stays the
+bare model with a basic tool loop, not an agent program: no planning, memory or other tools of its own, as Claude
+Code or Hermes Agent bring. A server that does
 not take tools (llama.cpp started without `--jinja`, say), or one that speaks only Anthropic's Messages API, gets the
 conversation alone, and the task says so once.
 
@@ -1091,7 +1094,7 @@ account with a [key](#api-keys), which the proxy adds outside the sandbox. An `h
 before anything starts.
 
 **What it is told.** The project's instructions and a named agent's, when there are any, ahead of the first message;
-nothing about folders, commands or the network, which it has none of.
+with tools, also the working folder and how its tools work there. Nothing about the network, which it cannot reach.
 
 **Its conversation** is kept in the session's own folder (`~/.workroom-chat/ID.json` there), so a follow-up goes on
 with it. When the account sets `context_tokens`, the oldest messages are left out of a request that would not fit
