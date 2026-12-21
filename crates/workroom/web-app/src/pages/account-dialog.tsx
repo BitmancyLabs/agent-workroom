@@ -379,7 +379,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
             ? field("model", { label: "Model", mono: true, placeholder: "the model’s name", hint: "Its name as the provider lists it." })
             : field("model", { label: "Model", optional: true, mono: true, hint: "Left empty, Claude Code asks for its own models." })}
           {keyKind(f, kinds, apis) === "model" && (
-            <p id="account-key-model-only" className="text-xs text-muted-foreground">Workroom’s own agent, Model only, asks this model; no program to install.</p>
+            <p id="account-key-model-only" className="text-xs text-muted-foreground">Model only asks this model directly, with a few basic tools; no program to install.</p>
           )}
           {!editing && field("key", { label: "Key", optional: true, type: "password", mono: true, autoComplete: "new-password",
             hint: "Kept in Workroom’s data folder, outside every sandbox, and never shown again. You can set it later too." })}
@@ -394,7 +394,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
               options={kindsHere(kinds, "server", programs).map((k) => ({ value: k.kind, label: isHere(k, programs) ? k.name : `${k.name} (not on this machine)` }))} />
             {f.kind === "model" && (
               <p id="account-model-only" className="text-xs text-muted-foreground">
-                No agent program to install: Workroom’s own agent sends each message to the model and gives it tools to read and change the task’s files and run commands, in its sandbox, asking you first where your rules say. A server that does not take tools gets the conversation alone.
+                No agent program: Workroom sends each message to the model itself and gives it a few basic tools to read and change the task’s files and run commands, in its sandbox, asking you first where your rules say. A server that does not take tools gets the conversation alone.
               </p>
             )}
           </div>

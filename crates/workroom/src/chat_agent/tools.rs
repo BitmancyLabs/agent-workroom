@@ -1,4 +1,4 @@
-//! Model only's tools: what makes the model an agent rather than a chat. A model that a person runs on their own
+//! Model only's tools: a basic tool loop around the bare model, which stays no agent program. A model that a person runs on their own
 //! server, or reaches with a key, can read, search and change the files of the task's work copy and run commands
 //! there, as Claude Code, OpenCode and Goose let a model do, through the OpenAI chat API's tools (`tools`,
 //! `tool_calls`), which llama.cpp (with `--jinja`), vLLM, Ollama, LM Studio and the providers speak.
