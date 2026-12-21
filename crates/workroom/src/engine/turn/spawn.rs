@@ -93,14 +93,6 @@ impl Engine {
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
         let mut end = TurnEnd::default();
-        // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
-        // The person learns at the start, not from the agent's last lines, that nothing will check this work.
-        self.no_check_notice(ctx);
-        self.initiative_notice(ctx);
-        self.runtime_notice(ctx);
-        if !live.set_up.load(Ordering::SeqCst) {
-            self.set_up_sandbox(live, ctx);
-        }
         // The project's agent: a project can run another program than the rest.
         let agent = match self.task_agent(ctx.task_id) {
             Ok(agent) => agent,
@@ -112,6 +104,20 @@ impl Engine {
                 return end;
             }
         };
+        // A machine with no agent program, where the task runs as the default login: nothing to start. Said before
+        // the sandbox is set up, so the person reads at once what to install or add.
+        if !agent.program_found() {
+            end.error = Some(crate::engine::task_agent::no_program_said());
+            return end;
+        }
+        // A sandbox new to this turn gets the project's setup first, in a sandbox of its own (`setup.rs`).
+        // The person learns at the start, not from the agent's last lines, that nothing will check this work.
+        self.no_check_notice(ctx);
+        self.initiative_notice(ctx);
+        self.runtime_notice(ctx);
+        if !live.set_up.load(Ordering::SeqCst) {
+            self.set_up_sandbox(live, ctx);
+        }
         let acp = agent.protocol() == Protocol::Acp;
         let argv = if acp {
             self.acp_argv(live, &agent, ctx, &mut end)

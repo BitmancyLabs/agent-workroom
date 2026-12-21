@@ -13,7 +13,7 @@ pub fn default_ok(
         return Ok(());
     };
     let word = word.trim();
-    let own = AgentKind::parse(every("WORKROOM_AGENT_KIND").as_deref())?;
+    let own = agent::entry::default_kind(crate::paths::user_home().as_deref(), every)?;
     let offered: Vec<String> = std::iter::once(own.word().to_string())
         .chain(chosen(every, accounts)?.into_iter().map(|c| match c {
             Chosen::Kind(k) => k.word().to_string(),
@@ -526,7 +526,14 @@ impl Agents {
         } else {
             ""
         };
-        let mut out = vec![self.for_dir(dir)];
+        // The project's own first, unless it has no program to run (a machine with no agent program): a person is
+        // not offered a login that cannot start.
+        let own = self.for_dir(dir);
+        let mut out = if own.program_found() {
+            vec![own]
+        } else {
+            vec![]
+        };
         out.extend(
             self.choices
                 .iter()
@@ -540,7 +547,16 @@ impl Agents {
     /// empty word is the project's own. A name that is not offered gives none: never another login of the same kind.
     pub fn of_kind(&self, dir: &str, kind: &str) -> Option<&AgentEntry> {
         if kind.is_empty() {
-            return Some(self.for_dir(dir));
+            let own = self.for_dir(dir);
+            // The project's own login of a machine with no agent program runs nothing: a task that names no agent
+            // (one made before an account was added) runs as what new work runs as now, when that is another.
+            if !own.program_found() {
+                let word = self.default_word(dir);
+                if !word.is_empty() {
+                    return self.offered(dir).into_iter().find(|a| a.id == word);
+                }
+            }
+            return Some(own);
         }
         self.offered(dir).into_iter().find(|a| a.id == kind)
     }
@@ -559,6 +575,15 @@ impl Agents {
     /// the person kept from work nobody pointed at it.
     pub fn default_for(&self, dir: &str) -> Result<String, String> {
         if self.default.is_empty() {
+            // On a machine with no agent program the project's own login cannot start: new work runs as the first
+            // account offered, which is then the only way work can run at all.
+            if !self.for_dir(dir).program_found() {
+                return Ok(self
+                    .offered(dir)
+                    .first()
+                    .map(|a| a.id.clone())
+                    .unwrap_or_default());
+            }
             return Ok(String::new());
         }
         let own_kind = self.own.get(dir).is_some_and(|values| {
@@ -569,10 +594,10 @@ impl Agents {
         if own_kind {
             return Ok(String::new());
         }
-        let offered = self.offered(dir);
-        if offered.first().is_some_and(|a| a.id == self.default) {
+        if self.for_dir(dir).id == self.default {
             return Ok(String::new());
         }
+        let offered = self.offered(dir);
         if offered.iter().any(|a| a.id == self.default) {
             return Ok(self.default.clone());
         }
@@ -763,8 +788,9 @@ pub fn value_for_kind(
         return Some(kind.word().into());
     }
     if FOLLOW_THE_KIND.contains(&name) {
+        let home = crate::paths::user_home();
         let of = |var: &dyn Fn(&str) -> Option<String>| {
-            AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref()).ok()
+            agent::entry::default_kind(home.as_deref(), var).ok()
         };
         return if of(base) == Some(kind) {
             base(name)
@@ -811,7 +837,7 @@ pub(super) fn agents_to_choose(
                 settings.project_var_with(&dir, name, every)
             }
         };
-        let own = AgentKind::parse(base("WORKROOM_AGENT_KIND").as_deref())?;
+        let own = agent::entry::default_kind(user_home, &base)?;
         for one in &kinds {
             let (kind, id, name) = match one {
                 // The project's own kind is its own agent already.

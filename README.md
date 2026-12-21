@@ -29,8 +29,10 @@ workroom setup
 workroom start
 ```
 
-Then open `http://127.0.0.1:7480/` in a browser on the same machine. That is all when the machine has the
-`claude` program (Claude Code) signed in; `workroom setup` says what is missing and how to fix it.
+Then open `http://127.0.0.1:7480/` in a browser on the same machine. That is all when the machine has an agent
+program signed in: Claude Code (`claude`), GitHub Copilot CLI (`copilot`) or Antigravity CLI (`agy`), whichever is
+there, with no setting. With none of them, Workroom starts all the same, and setup's step Your accounts adds a model
+server of your own or an API key instead. `workroom setup` says what is missing and how to fix it.
 
 There is no release yet, so for now the install script builds Workroom from its source, which takes a few minutes
 and needs Rust and a C compiler. When they are not there it stops before doing anything and prints the two commands
@@ -44,9 +46,11 @@ To keep Workroom running in the background, and after a reboot, see [Run it as a
 
 - Linux on x86-64 or ARM64, with `bwrap` (bubblewrap), `socat` and `git`. On Debian or Ubuntu:
   `sudo apt-get install bubblewrap socat git`; on Fedora: `sudo dnf install bubblewrap socat git`.
-- The `claude` program (Claude Code) on your PATH, signed in. Run `claude` yourself once to sign in. This program starts
-  it as it is and never opens its sign-in file. A model server of your own or an API key are added on the page, and
-  run through the same program.
+- An agent program on your PATH, signed in: Claude Code (`claude`), GitHub Copilot CLI (`copilot`) or Antigravity CLI
+  (`agy`). The one found is used with no setting (one signed in before one that is not; `agent.kind` picks another).
+  Sign in with the program's own command, or from the page's Accounts. Workroom starts it as it is and never opens its
+  sign-in file. With no agent program at all, add a model server of your own or an API key on the page: Workroom
+  starts and says so, and nothing runs until one is there.
 - To build from source: Rust through [rustup](https://rustup.rs), which fetches the version this repository names by
   itself, a C compiler, and `make` for the clone's commands (`build-essential` on Debian or Ubuntu, `gcc make` on
   Fedora).
@@ -236,7 +240,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
-| `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default claude) | yes |
+| `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: the kind's program found on PATH: claude, agy or copilot) | yes |

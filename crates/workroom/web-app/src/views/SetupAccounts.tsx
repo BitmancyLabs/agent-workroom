@@ -59,7 +59,15 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
 
   return (
     <div id="su-accounts" className="kit grid gap-4">
-      {current ? (
+      {current && !current.found ? (
+        // A machine with no agent program: the default login has no program, so nothing runs new work yet.
+        <div id="su-accounts-now" data-ready="no" role="status"
+          className="flex items-start gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm">
+          <CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" />
+          <span className="min-w-0 flex-1">Nothing can run new work yet: no agent program is on this machine.
+            {" "}{others.length ? "Pick an account below, add another, or install a program." : "Add an account below, or install a program."}</span>
+        </div>
+      ) : current ? (
         <div id="su-accounts-now" data-ready={ready(current) ? "yes" : "no"} role="status"
           className="flex items-start gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-sm">
           {ready(current) ? <CircleCheck className="mt-0.5 size-4 shrink-0 text-wb-s-green" /> : <CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" />}
@@ -72,8 +80,7 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
 
       {shown.length === 0 ? (
         <div className="rounded-2xl bg-card">
-          <EmptyState title="No account yet" body="No agent program was found on this machine. Add an API key or a model server of your own, or install a program and check again."
-            action={<Button variant="outline" className="h-10 rounded-full" onClick={() => setAdding(true)}><Plus className="size-4" /> Add account</Button>} />
+          <EmptyState title="No account yet" body="No agent program was found on this machine. Add an API key or a model server of your own, or install a program and check again." />
         </div>
       ) : (
         <ul className="m-0 grid list-none gap-2 p-0" aria-label="Your accounts">
@@ -115,7 +122,7 @@ export function AccountsStep({ onSaved }: { onSaved?: () => void }) {
           <RefreshCw className={cn("size-4", q.isFetching && "motion-safe:animate-spin")} /> {q.isFetching ? "Checking…" : "Check again"}</Button>
       </div>
       {missing.length > 0 && (
-        <p id="su-accounts-missing" className="text-xs text-muted-foreground">Not on this machine: {missing.map((a) => a.kind_name).join(", ")}. Install one and check again: its own login shows here.</p>
+        <p id="su-accounts-missing" className="text-xs text-muted-foreground">Not on this machine: {missing.map((a) => a.kind_name).join(", ")}. Accounts has an Install button for each; once one is installed, check again here and its own login shows.</p>
       )}
       <p className="text-xs text-muted-foreground">A task can still choose any account that is offered for new tasks. You can add more, and change this, on Accounts at any time.</p>
 

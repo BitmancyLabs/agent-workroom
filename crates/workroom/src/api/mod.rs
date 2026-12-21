@@ -611,7 +611,15 @@ fn start(words: &[String]) -> Result<(), String> {
     })?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let _ = STARTED.set((words.to_vec(), port));
-    let program = agents.every.program.display().to_string();
+    let program = if agents.every.program_found() {
+        format!(
+            "{} (in a bubblewrap sandbox)",
+            agents.every.program.display()
+        )
+    } else {
+        "no agent program on this machine yet: install one, or add an account on the page"
+            .to_string()
+    };
     let engine = Engine::open(
         home.clone(),
         Config {
@@ -668,7 +676,7 @@ fn start(words: &[String]) -> Result<(), String> {
         None => {}
     }
     println!("  home:  {}", home.display());
-    println!("  agent: {program} (in a bubblewrap sandbox)");
+    println!("  agent: {program}");
     println!("  check the record: {}", engine.verify_command());
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");

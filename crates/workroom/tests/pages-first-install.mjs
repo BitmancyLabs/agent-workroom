@@ -1,0 +1,67 @@
+// A first install on a machine with no agent program, as a person meets it in setup: the accounts step says nothing can
+// run new work yet and names every program that is not here, with no command to sign in to one; Add account opens on a
+// model server, with Model only first and each program that is not here marked so; once the server is added, new work
+// runs as it and the step says it is ready, with no Claude Code anywhere in the step. "Before you start" names the
+// server and no program that is not here.
+//   node pages-first-install.mjs WORKROOM [PICTURE-FOLDER]
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { startWorkroom } from "./kitpage.mjs";
+
+// This machine's PATH without a folder that holds an agent program Workroom looks for.
+const PROGRAMS = ["claude", "copilot", "agy"];
+const bare = (process.env.PATH ?? "").split(":").filter((d) => d && !PROGRAMS.some((p) => fs.existsSync(path.join(d, p)))).join(":");
+const w = await startWorkroom("pages-first-install", {
+  env: { PATH: bare, WORKROOM_AGENT_PROGRAM: undefined, WORKROOM_AGENT_LOGIN_FILE: undefined, WORKROOM_AGENT_EGRESS: undefined },
+});
+const { b, ok, press, noDialog } = w;
+// A model server of the person's own, as far as the account's check asks: GET /v1/models answers.
+const server = http.createServer((req, res) => { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"qwen"}]}'); });
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const at = `http://127.0.0.1:${server.address().port}`;
+const text = (css) => b.evaluate(`document.querySelector(${JSON.stringify(css)})?.innerText ?? ""`);
+try {
+  await w.open("overview");
+  await b.click("#settings-open"); await b.click("#setup-open"); await b.wait("#setup:not([hidden])", 5000);
+  await b.click("#su-next"); await b.wait(".su-check", 30000);
+  const checks = await text("#su-checks");
+  ok(/no agent program is on this machine yet/.test(checks) && !/run `claude`/.test(checks),
+    "the machine's checks say no agent program is here, as a warning, and ask nobody to sign in to Claude", checks);
+  await b.click("#su-next"); await b.wait("#su-accounts-now", 20000);
+  const step = await text("#su-accounts");
+  ok(/Nothing can run new work yet: no agent program is on this machine/.test(step) && !/claude auth login/.test(step),
+    "the accounts step says nothing can run new work yet, with no sign-in command for a program that is not here", step);
+  ok(/Not on this machine: Claude Code, Antigravity CLI, GitHub Copilot CLI/.test(step),
+    "it names every program that is not here", step);
+  ok(await b.evaluate("document.querySelectorAll('#su-accounts li[data-account]').length") === 0, "and lists no login that cannot run", step);
+  await w.shot("first-install-accounts-none.png");
+
+  await b.click("#su-account-add"); await b.wait("#account-form");
+  ok(await b.evaluate("!!document.querySelector('[data-way=server][aria-checked=true]')"),
+    "Add account opens on a model server, the one way with no program");
+  const programs = await b.evaluate("[...document.querySelectorAll('[data-name=server-kind]')].map((e) => e.innerText)");
+  ok(programs[0] === "Model only" && programs.includes("Claude Code (not on this machine)") && await b.evaluate("document.querySelector('[data-name=server-kind][data-value=model]')?.getAttribute('aria-checked')") === "true",
+    "Model only comes first and is picked, and each program that is not here is marked so", JSON.stringify(programs));
+  await b.type("#account-form input[name=label]", "My Qwen");
+  await b.type("#account-form input[name=base_url]", at);
+  await b.type("#account-form input[name=model]", "qwen");
+  await w.shot("first-install-add-server.png");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  await press("Done"); await noDialog();
+  await b.until("document.querySelector('#su-accounts-now')?.dataset.ready === 'yes'", "the step to say new work is ready", 20000);
+  const now = await text("#su-accounts");
+  ok(/New work runs as My Qwen, and it is ready/.test(now) && !/Claude Code,|claude auth/.test(now.replace(/Not on this machine:[^\n]*/, "")),
+    "new work runs as the server, the step says it is ready, and names no Claude Code but in what is not here", now);
+  await w.shot("first-install-accounts-server.png");
+
+  // "Before you start", a step further on: the server, and no program that is not here.
+  for (let i = 0; i < 3; i++) await b.click("#su-next");
+  await b.wait("#su-consent .cs-picture", 10000);
+  const consent = await text("#su-consent");
+  ok(/My Qwen/.test(consent) && !/Claude Code/.test(consent),
+    "\"Before you start\" names the server new work runs as, and no program that is not on this machine", consent);
+} catch (e) { server.close(); await w.done(e); }
+server.close();
+await w.done();

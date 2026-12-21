@@ -155,14 +155,40 @@ fn run(args: &[String]) -> Result<bool, String> {
         "  page            127.0.0.1:{}",
         settings::port(None, &settings)?
     );
+    // What the default login runs, as found on this machine: the defaults are the program's own, not Claude Code's.
+    let user_home = crate::paths::user_home();
+    let accounts =
+        settings::accounts_of(&settings, user_home.as_deref(), &data, &[]).unwrap_or_default();
+    let kept = settings::kept_places(&accounts, &|name| settings.var(name));
+    let entry = agent::entry::agent_from_lookup(
+        user_home.as_deref(),
+        &data,
+        &|name| settings.var(name),
+        &kept,
+    )
+    .ok();
+    let (program, network) = match &entry {
+        Some(a) if a.program_found() => (
+            format!("{} ({}, found on PATH)", a.program_named.display(), a.kind.name()),
+            a.egress
+                .iter()
+                .map(|(h, p)| format!("{h}:{p}"))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
+        _ => (
+            "none on this machine yet: install one, or add an account on a model server or with an API key".into(),
+            "none until there is an agent program".into(),
+        ),
+    };
     println!(
         "  agent program   {}",
-        shown(&settings, "agent.program", "`claude` found on PATH")
+        shown(&settings, "agent.program", &program)
     );
     print!("{}", accounts_lines(&settings));
     println!(
         "  network         {}",
-        shown(&settings, "agent.egress", "api.anthropic.com:443")
+        shown(&settings, "agent.egress", &network)
     );
     if let Some(line) = new_work_reach(&settings, &data) {
         println!("{line}");

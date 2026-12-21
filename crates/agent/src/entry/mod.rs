@@ -625,8 +625,103 @@ pub fn copilot_native(program: &Path) -> Option<PathBuf> {
         .and_then(|p| std::fs::canonicalize(p).ok())
 }
 
+/// The programs a default login may be, in the order they are looked for when `agent.kind` is not set: each is a
+/// login a person may already have (a plan of their own) and needs nothing else to run. The rest need a model server
+/// or settings of their own, so they are never picked for a person.
+pub const LOOKED_FOR: [AgentKind; 3] = [
+    AgentKind::Claude,
+    AgentKind::Copilot,
+    AgentKind::Antigravity,
+];
+
+/// How the kind of the default login was settled ([`kind_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KindFrom {
+    /// `agent.kind` says it.
+    Set,
+    /// `agent.program` names a program and `agent.kind` does not say its kind: Claude Code, as it always was.
+    Named,
+    /// Neither is set: the first of [`LOOKED_FOR`] found on PATH, one with its sign-in file there before one without.
+    Found,
+    /// Neither is set and none of [`LOOKED_FOR`] is on this machine. The default login is then Claude Code's, with no
+    /// program: Workroom starts, and says what to install or add before a turn can run.
+    NoneFound,
+}
+
+/// The kind of the default login, and how it was settled. A person who installed only Copilot CLI, or only
+/// Antigravity CLI, runs it with no setting: the default is not Claude Code's unless Claude Code is what is here.
+/// `found` says where a program of that name is on PATH ([`find_program`] for Workroom itself).
+pub fn kind_of(
+    home_dir: Option<&Path>,
+    var: &dyn Fn(&str) -> Option<String>,
+    found: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<(AgentKind, KindFrom), String> {
+    if var("WORKROOM_AGENT_KIND").is_some_and(|k| !k.trim().is_empty()) {
+        return Ok((
+            AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref())?,
+            KindFrom::Set,
+        ));
+    }
+    if var("WORKROOM_AGENT_PROGRAM").is_some_and(|p| !p.trim().is_empty()) {
+        return Ok((AgentKind::Claude, KindFrom::Named));
+    }
+    let here: Vec<AgentKind> = LOOKED_FOR
+        .into_iter()
+        .filter(|k| k.program().and_then(found).is_some())
+        .collect();
+    let signed_in = |k: &AgentKind| {
+        home_dir
+            .zip(k.sign_in())
+            .is_some_and(|(h, f)| h.join(f).exists())
+    };
+    Ok(match here.iter().find(|k| signed_in(k)).or(here.first()) {
+        Some(k) => (*k, KindFrom::Found),
+        None => (AgentKind::Claude, KindFrom::NoneFound),
+    })
+}
+
+/// [`kind_of`], with programs looked for on PATH. For the settings' checks, which need the kind alone.
+pub fn default_kind(
+    home_dir: Option<&Path>,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> Result<AgentKind, String> {
+    kind_of(home_dir, var, &find_program).map(|(k, _)| k)
+}
+
+/// What is said when no agent program is on this machine and none is set: what to install, or what to add instead.
+pub const NO_AGENT_PROGRAM: &str =
+    "no agent program is on this machine yet (Workroom looks for Claude Code, GitHub \
+     Copilot CLI and Antigravity CLI)";
+
+/// The ways out of [`NO_AGENT_PROGRAM`], each a line for a person: each program's own install steps
+/// ([`AgentKind::install_steps`]), then the way with no program at all.
+pub fn no_agent_program_fixes() -> Vec<String> {
+    let mut out =
+        vec!["Install the agent program of a plan you have, then check again:".to_string()];
+    for kind in LOOKED_FOR {
+        let steps = kind.install_steps();
+        out.push(format!("  {}: {}", kind.name(), steps[0]));
+        out.extend(steps[1..].iter().map(|s| format!("    {s}")));
+    }
+    out.push(
+        "Or, with no program: add an account on a model server of your own, or with an API key, on the page \
+         (setup's step Your accounts, or Accounts)."
+            .into(),
+    );
+    out
+}
+
+impl AgentEntry {
+    /// Is the program there? Not for the default login of a machine with no agent program ([`KindFrom::NoneFound`]):
+    /// nothing is started as it, and a turn that would run as it is refused with [`NO_AGENT_PROGRAM`].
+    pub fn program_found(&self) -> bool {
+        !self.program.as_os_str().is_empty()
+    }
+}
+
 /// The agent entry from the environment, with the defaults of its kind.
-///   WORKROOM_AGENT_KIND        claude, antigravity, copilot or acp (default: claude)
+///   WORKROOM_AGENT_KIND        claude, antigravity, copilot or acp (default: the first of claude, copilot and agy
+///                              found on PATH, one signed in first; claude when none is)
 ///   WORKROOM_AGENT_PROGRAM     the program (default: the kind's program found on PATH, `claude` for Claude Code)
 ///   WORKROOM_AGENT_ARGS        the words that start an ACP agent's ACP mode, split at spaces (default: the kind's)
 ///   WORKROOM_AGENT_LOGIN_FILE  its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json,
@@ -650,10 +745,13 @@ pub fn agent_from_lookup(
     var: &dyn Fn(&str) -> Option<String>,
     kept: &[PathBuf],
 ) -> Result<AgentEntry, String> {
-    let kind = AgentKind::parse(var("WORKROOM_AGENT_KIND").as_deref())?;
+    let (kind, from) = kind_of(home_dir, var, &find_program)?;
     let named = var("WORKROOM_AGENT_PROGRAM").filter(|s| !s.is_empty());
     let usual = kind.program();
     let program = match (&named, usual) {
+        // No agent program here, and none set: the default login has none until one is installed or another account
+        // is what new work runs as. Workroom starts all the same.
+        _ if from == KindFrom::NoneFound => PathBuf::new(),
         // Model only runs Workroom's own chat agent, this program (`workroom chat-agent`): no program is named for it.
         _ if kind == AgentKind::Model => std::env::current_exe()
             .map_err(|e| format!("cannot find Workroom's own program for Model only: {e}"))?,
@@ -674,6 +772,7 @@ pub fn agent_from_lookup(
         _ => program,
     };
     let program_named = match kind {
+        _ if from == KindFrom::NoneFound => PathBuf::new(),
         AgentKind::Model => program.clone(),
         _ => program_as_named(named.as_deref().or(usual).unwrap_or_default())
             .unwrap_or_else(|| program.clone()),
@@ -706,6 +805,8 @@ pub fn agent_from_lookup(
             .filter(|p| p.exists()),
     };
     let egress = match var("WORKROOM_AGENT_EGRESS") {
+        // A login with no program reaches nothing: nothing runs as it.
+        _ if from == KindFrom::NoneFound => vec![],
         Some(s) => proxy::parse_places(&s)?,
         None => kind
             .egress()

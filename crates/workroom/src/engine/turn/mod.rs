@@ -229,6 +229,7 @@ impl Engine {
         let s = self.row("sessions", sid)?;
         let task_id = s["task_id"].as_i64().unwrap_or(0);
         let task = self.row("tasks", task_id)?;
+        self.has_a_program(task_id)?;
         // Decided here, under the lock: two requests that arrive together cannot both start a turn in one task,
         // and no turn starts in a task that was merged or discarded meanwhile.
         if TaskState::is_closed(&task) {

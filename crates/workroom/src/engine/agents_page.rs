@@ -296,7 +296,8 @@ pub(super) fn program_of(now: &crate::settings::Agents, kind: AgentKind) -> Opti
             .iter()
             .any(|a| a.id == id && a.program.is_some())
     };
-    let all = entries(now).filter(|a| a.kind == kind);
+    // The default login of a machine with no agent program has none to give.
+    let all = entries(now).filter(|a| a.kind == kind && a.program_found());
     all.clone()
         .find(|a| a.id == kind.word())
         .or_else(|| all.clone().find(|a| !own_program(&a.id)))

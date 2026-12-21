@@ -807,3 +807,73 @@ fn tool_folders_come_first_on_the_agents_path() {
     );
     std::fs::remove_dir_all(base).unwrap();
 }
+
+/// With no `agent.kind`, the default login is the program that is on this machine: a person with only Copilot CLI or
+/// only Antigravity CLI runs it with no setting, one signed in comes before one that is not, a named program keeps
+/// Claude Code's words, and a machine with none says so instead of refusing. (The entry with no program is checked by
+/// the flow check's `first_install`, which can give Workroom a PATH of its own.)
+#[test]
+fn the_default_login_is_the_program_on_this_machine_and_a_machine_with_none_says_so() {
+    let home = testdir::TestDir::new("agent", "default-login");
+    let h = home.path();
+    let var = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
+    };
+    let only = |names: &'static [&'static str]| {
+        move |name: &str| {
+            names
+                .contains(&name)
+                .then(|| PathBuf::from(format!("/opt/bin/{name}")))
+        }
+    };
+    let kind = |pairs, names| kind_of(Some(h), &var(pairs), &only(names)).unwrap();
+    assert_eq!(
+        kind(&[], &["copilot"]),
+        (AgentKind::Copilot, KindFrom::Found)
+    );
+    assert_eq!(
+        kind(&[], &["agy"]),
+        (AgentKind::Antigravity, KindFrom::Found)
+    );
+    assert_eq!(
+        kind(&[], &["agy", "copilot", "claude"]),
+        (AgentKind::Claude, KindFrom::Found)
+    );
+    assert_eq!(kind(&[], &[]), (AgentKind::Claude, KindFrom::NoneFound));
+    assert_eq!(
+        kind(&[("WORKROOM_AGENT_KIND", "copilot")], &["claude"]),
+        (AgentKind::Copilot, KindFrom::Set)
+    );
+    assert_eq!(
+        kind(&[("WORKROOM_AGENT_PROGRAM", "/opt/x/claude")], &["copilot"]),
+        (AgentKind::Claude, KindFrom::Named)
+    );
+    // Signed in to Antigravity, and Claude Code installed with no sign-in: Antigravity's login is the one in use.
+    let agy = h.join(AgentKind::Antigravity.sign_in().unwrap());
+    std::fs::create_dir_all(agy.parent().unwrap()).unwrap();
+    std::fs::write(&agy, "token").unwrap();
+    assert_eq!(
+        kind(&[], &["claude", "agy"]),
+        (AgentKind::Antigravity, KindFrom::Found)
+    );
+    assert!(kind_of(
+        Some(h),
+        &var(&[("WORKROOM_AGENT_KIND", "nope")]),
+        &only(&[])
+    )
+    .is_err());
+    // The ways out name each program's own install, and the way with no program at all.
+    let fixes = no_agent_program_fixes().join("\n");
+    for kind in LOOKED_FOR {
+        assert!(
+            fixes.contains(kind.name()) && fixes.contains(kind.install_steps()[0]),
+            "{fixes}"
+        );
+    }
+    assert!(fixes.contains("model server"), "{fixes}");
+}
