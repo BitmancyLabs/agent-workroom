@@ -13,6 +13,7 @@ import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
+import { plainWhy } from "../lib/plain";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
@@ -32,6 +33,7 @@ import { ShareAskCards, shareAsksOf } from "../task/Shares";
 import { CHAT, newTask } from "./NewTask";
 import { ProjectTable } from "./Projects";
 import { openSetup } from "./Setup";
+import { GettingStarted } from "./GettingStarted";
 
 type Task = any;
 const NEED_STAGES = ["asks", "held", "failed", "yours", "finish"];
@@ -105,7 +107,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   if (stage === "held") {
     return (
       <div className="need" data-task={t.id}>{head("let it in?")}<h3 className="text-balance">{t.title}</h3>
-        <div className="what">{flowOf(t).why || "It came from outside. Nothing of it runs until you have read it and let it in."}</div>
+        <div className="what">{plainWhy(flowOf(t).why).head || "It came from outside. Nothing of it runs until you have read it and let it in."}</div>
         <div className="row">{open("Read it")}</div>
       </div>
     );
@@ -114,7 +116,7 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   if (stage === "failed") {
     return (
       <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3 className="text-balance">{t.title}</h3>
-        <div className="what">{failWords(t.last_turn)}</div>
+        <div className="what">{plainWhy(failWords(t.last_turn)).head}</div>
         <div className="row"><button className="primary need-retry" type="button" onClick={() => void retryTurn(t.id)}>Retry the turn</button>{open("Open")}</div>
       </div>
     );
@@ -312,6 +314,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <button data-mode="board" className={mode === "board" ? "on" : ""} type="button" onClick={() => setMode("board")}>Board</button>
         </div>
       </div>
+      <GettingStarted st={st} />
       <div id="empty" className="panel welcome" hidden={!st || hasProjects}>
         <h2 className="text-balance">Your agents work, you decide</h2>
         <p className="dim">Add a project, make a task in it, and start the agent. Each task works on a copy of the project of its own, so nothing in your folder changes until you keep the work. The agent runs in a sandbox: it sees only that copy, and reaches the network only where the Sandbox page says.</p>
@@ -357,7 +360,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <div key={key} className="col" data-col={key}>
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
-              <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? failWords(t.last_turn) : undefined} {...opens(t.id)}>
+              <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
                 <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}

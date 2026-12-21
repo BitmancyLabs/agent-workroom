@@ -44,6 +44,7 @@ impl Settings {
             args: s("args"),
             egress: s("egress"),
             login_file: s("login_file"),
+            orgs: s("orgs"),
         })
     }
 

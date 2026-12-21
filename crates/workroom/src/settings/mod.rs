@@ -203,7 +203,7 @@ const ACCOUNTS: &str = "accounts";
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
 /// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
 /// model takes: the one key that is written as a number.
-pub const ACCOUNT_KEYS: [&str; 12] = [
+pub const ACCOUNT_KEYS: [&str; 13] = [
     "kind",
     "label",
     "login_dir",
@@ -216,6 +216,8 @@ pub const ACCOUNT_KEYS: [&str; 12] = [
     "args",
     "egress",
     "login_file",
+    // The organizations whose projects may use it, split at commas. Empty: every organization.
+    "orgs",
 ];
 
 /// The words of [`FALLBACK`]: each account's id or kind word, blanks around it dropped.

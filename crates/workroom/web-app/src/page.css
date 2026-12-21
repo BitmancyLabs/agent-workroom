@@ -327,7 +327,14 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .pc-checks td.pc-level { text-align:right; width:1%; white-space:nowrap; }
 .pc-fix { margin:6px 0 0; padding:6px 8px; background:var(--panel2); border-radius:7px; }
 .check-row { gap:5px; flex-wrap:nowrap; } .check-row .check-command { flex:2; min-width:160px; font-size:11.5px; padding:4px 7px; } .check-row .check-carry, .check-row .check-prepare { flex:1; min-width:110px; font-size:11px; padding:3px 7px; } .check-box { display:flex; flex-direction:column; gap:4px; } .check-row button { font-size:11.5px; padding:4px 9px; }
-#t-check { margin-top:3px; } #t-check .pill { margin-right:4px; }
+#t-check { margin-top:3px; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; line-clamp:2; overflow:hidden; } #t-check .pill { margin-right:4px; }
+/* A reason's line and the rest of it folded under Details (components/app/said.tsx): the line wraps anywhere and
+   never widens what holds it; what a program printed scrolls in its own box. */
+.said { min-width:0; overflow-wrap:anywhere; }
+.said-more > summary { cursor:pointer; width:max-content; margin-top:2px; font-size:12px; color:var(--wb-muted); }
+.said-text { margin:4px 0 2px; padding:6px 8px; max-height:240px; overflow:auto; background:var(--well); border:1px solid var(--wb-hairline); border-radius:6px; font-family:var(--mono); font-size:12px; color:var(--wb-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+.event.check .check-why { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.event.check .check-command { margin:2px 0; overflow-wrap:anywhere; }
 table.projects td { vertical-align:middle; }
 /* Finding a project's folder: found repositories, browsing, a clone, a new folder. */
 .panel.add-project { max-width:760px; }
@@ -449,7 +456,7 @@ table.projects td { vertical-align:middle; }
 .event.check.inner { margin:8px 0 4px; padding:6px 0 0; border:0; border-top:1px solid var(--wb-hairline); background:none; }
 .event.tried > summary { cursor:pointer; } .event.tried .step-out { margin:6px 0 0; max-height:240px; overflow:auto; white-space:pre-wrap; }
 .event.tried .check-failing { margin:4px 0 2px 18px; padding:0; }
-.event { margin:6px 0 6px 40px; font-size:12.5px; color:var(--wb-muted); }
+.event { margin:6px 0 6px 40px; font-size:12.5px; color:var(--wb-muted); overflow-wrap:anywhere; min-width:0; }
 .msg .event { margin-left:0; }
 .event.ok { color:var(--ok); } .event.bad { color:var(--bad); } .event.ask { color:var(--warn); }
 .turn-end { display:flex; align-items:center; gap:10px; margin:12px 0 4px 40px; font-size:11.5px; color:var(--wb-dim); }

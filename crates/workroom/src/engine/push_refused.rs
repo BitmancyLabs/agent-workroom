@@ -62,6 +62,50 @@ pub(super) fn explain(output: &str, again: &str) -> Option<String> {
     None
 }
 
+/// Did a check of the person's own that runs before every push (a pre-push hook, such as a leak gate) stop this one?
+/// Plain words for what it found, when its words say (an address, a private name, a secret), else None for "a hook
+/// stopped it" with nothing more known; the outer None when no such check refused. Its own words stay below.
+pub(super) fn hook_refused(output: &str) -> Option<Option<&'static str>> {
+    let lower = output.to_lowercase();
+    // A hook of the remote's (GitHub's "pre-receive hook declined") is not the person's own check.
+    let refused = output.lines().map(str::trim).any(|l| {
+        let l = l.to_lowercase();
+        !l.starts_with("remote:")
+            && !l.contains("remote rejected")
+            && (l.starts_with("pre-push")
+                || l.starts_with("push-check: refused")
+                || l.contains("hook declined")
+                || l.contains(": refuse"))
+    });
+    if !refused {
+        return None;
+    }
+    Some(
+        if lower.contains("[identity]") || lower.contains("not on your list") {
+            Some("an email address on the commits is not on its allowed list")
+        } else if lower.contains("[name]") || lower.contains("private name") {
+            Some("a private name is in what would be sent")
+        } else if lower.contains("leak") || lower.contains("secret") || lower.contains("[token]") {
+            Some("what would be sent seems to hold a secret or a private detail")
+        } else {
+            None
+        },
+    )
+}
+
+/// One plain sentence for a push the person's own pre-push check refused, starting in lower case (it follows "could
+/// not run:" or "Not done:"); None when no such check refused.
+pub(super) fn hook_words(output: &str) -> Option<String> {
+    let found = hook_refused(output)?;
+    Some(match found {
+        Some(what) => format!(
+            "your push check on this computer stopped it and nothing was sent: {what}. Its words are under Details"
+        ),
+        None => "your push check on this computer stopped it and nothing was sent. Its words are under Details"
+            .to_string(),
+    })
+}
+
 /// `OWNER/REPO` and `USER` from git's `Permission to OWNER/REPO.git denied to USER.`
 fn denied_to(output: &str) -> Option<(String, String)> {
     output.lines().find_map(|line| {
@@ -157,6 +201,44 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("for acme/app"), "{text}");
+    }
+
+    #[test]
+    fn a_push_the_persons_own_check_refused_is_said_plainly_with_what_it_found() {
+        let identity = "push-check: refused, nothing was pushed (acme/app is public).\n  \
+                        commit a1b2c3d author: [identity] an address that is not on your list (not shown)\n\
+                        Change the commits (git commit --amend, git rebase) and push again.\n\
+                        error: failed to push some refs to 'https://github.com/acme/app'\n";
+        let words = hook_words(identity).expect("a refusal");
+        assert!(words.starts_with("your push check on this computer stopped it and nothing was sent: an email address"), "{words}");
+        assert!(
+            !words.contains('\n')
+                && !words.contains("4a27d0a")
+                && !words.contains("git ")
+                && words.len() < 200,
+            "{words}"
+        );
+        let leak =
+            "leak-gate: REFUSE\npre-push: refused; fix the findings above (nothing was pushed)\n";
+        assert!(hook_words(leak)
+            .unwrap()
+            .contains("a secret or a private detail"));
+        assert!(
+            hook_words(identity).unwrap().len() <= 160,
+            "short enough to follow \"Not done: \" in one line"
+        );
+        let plain = "pre-push: refused; a stand-in check\n";
+        assert!(hook_words(plain)
+            .unwrap()
+            .ends_with("nothing was sent. Its words are under Details"));
+        for other in [
+            "! [rejected] main -> main (non-fast-forward)\n",
+            " ! [remote rejected] main -> main (pre-receive hook declined)\n",
+            "fatal: Could not resolve host: github.com\n",
+            "",
+        ] {
+            assert_eq!(hook_words(other), None, "{other}");
+        }
     }
 
     #[test]

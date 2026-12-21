@@ -1,10 +1,74 @@
 [
   {
+    "id": "2026-12-21-push-in-your-name",
+    "date": "2026-12-21",
+    "title": "Pushes go out in your name",
+    "body": "Push branch and Open draft PR now send the agent's work under your own git name and email, with the agent named in each commit's message. A push check that only allows your own addresses no longer stops them.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-plain-reasons",
+    "date": "2026-12-21",
+    "title": "Problems say one plain line",
+    "body": "When something goes wrong, such as a check that could not run or a push that was stopped, Workroom now says what happened in one short line. Everything the program printed is still there, folded under Details. Long messages no longer spill over the conversation in smaller windows.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-venv-links-come-back",
     "date": "2026-12-21",
     "title": "An agent's Python environment survives a restart",
     "body": "A .venv or node_modules folder an agent set up keeps working after Workroom restarts. Links that stay inside the project, or point at the system's or a tool folder's programs, now come back with the work. Any other link is still left out.",
     "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-levels-short",
+    "date": "2026-12-21",
+    "title": "A shorter view of where settings come from",
+    "body": "A project's settings now say which agent new work runs as and why, then list only what is changed from Workroom's defaults, each with where it comes from. Show levels opens the full chain for one setting.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-getting-started",
+    "date": "2026-12-21",
+    "title": "Get started in about 5 minutes",
+    "body": "A new Workroom's Overview now shows three steps with about how long each takes: add an agent, add a project, run a first task. Each is ticked as it is done.",
+    "open": "overview",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-items-inherit",
+    "date": "2026-12-21",
+    "title": "Items made by an item work as their maker",
+    "body": "When a workflow step makes new items, each now runs as the item that made it, with the same agent, model, thinking level and mode, unless a step names its own agent.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-model-gone",
+    "date": "2026-12-21",
+    "title": "A saved model that is gone is flagged",
+    "body": "When an agent or a project's new tasks name a model their program no longer offers, the place where it is chosen now says so in amber, so you can pick another before a task is refused.",
+    "open": "agents",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-lists-say-how",
+    "date": "2026-12-21",
+    "title": "Lists say whether they add or replace",
+    "body": "A list a project can set, such as the places agents may reach, now says on Settings that a project's own list takes its place instead of adding to it. A project's instructions say they add to its organization's notes.",
+    "open": "settings",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-account-orgs",
+    "date": "2026-12-21",
+    "title": "Keep an account for some organizations",
+    "body": "Editing an account on Accounts now asks which organizations may use it, every one unless you pick some, and says what uses it now. Projects of other organizations do not offer it.",
+    "open": "accounts",
     "moved": []
   },
   {

@@ -180,12 +180,16 @@ def check_ci(base, others):
 
     # The project's own pre-push check refuses: the check says so in one line, and what it said is below.
     hook = repo / ".git" / "hooks" / "pre-push"
-    hook.write_text("#!/bin/sh\necho 'leak-gate: REFUSE' >&2\necho 'pre-push: refused; a stand-in check' >&2\nexit 1\n"); hook.chmod(0o755)
+    # It names every commit's address, as a person's push check does: none of that is in the line, all of it below.
+    lines = "".join(f"echo '  commit {i:012x} author: [identity] an address that is not on your list (not shown)' >&2\n" for i in range(30))
+    hook.write_text("#!/bin/sh\necho 'push-check: refused, nothing was pushed (acme/widget is public).' >&2\n" + lines
+                    + "echo 'Change the commits (git commit --amend, git rebase) and push again.' >&2\nexit 1\n"); hook.chmod(0o755)
     t5 = h.new_task(project, "writenow calc.txt fine again", title="Refused push", mode="accept-edits", start=True)
     v = h.wait(t5, lambda v: idle(v) and checks(v), secs=90)
     end = checks(v)[-1]
-    check(end["state"] == "error" and "\n" not in end["why"]
-          and end["why"] == "The commit to check was not pushed: the project's own pre-push check refused it (pre-push: refused; a stand-in check). Its words are below."
-          and "leak-gate: REFUSE" in end["output"],
-          "a push the project's pre-push check refuses is said in one plain line, with its words below", json.dumps(end)[:600])
+    check(end["state"] == "error" and "\n" not in end["why"] and len(end["why"]) <= 200 and "commit 0" not in end["why"]
+          and end["why"] == "your push check on this computer stopped it and nothing was sent: an email address on the commits "
+                            "is not on its allowed list. Its words are under Details"
+          and end["output"].count("[identity]") == 30,
+          "a push the person's own push check refuses is one short plain line, with all its words below", json.dumps(end)[:600])
     hook.unlink()

@@ -12,6 +12,11 @@
 //! - **Written to the record**, with the command, how it ended and the end of what it printed (`task.push`,
 //!   `task.draft_pr`).
 //!
+//! - **In the person's name.** The task's commits are by Workroom for the agent; what is pushed is the same history
+//!   made again with the person's own git name and address as author and committer, the agent named in an
+//!   `Assisted-by:` line of each message (`worktree::in_persons_name`). The person's pre-push check judges their own
+//!   address, as for a commit they made. The task's branch here is not changed, and the commit is the same each time.
+//!
 //! They run in the project folder, as the person would type them there: git and gh with the person's own sign-in
 //! (their settings, SSH agent, credential helper, gh's login) and the person's own git hooks, since a hook that checks
 //! a push before it goes (a pre-push check) is the person's protection and is not gone around. Never in the task's
@@ -38,6 +43,8 @@ struct Plan {
     base: String,
     push: Vec<String>,
     pr: Option<Vec<String>>,
+    /// Whose name the commits go out in, when they are made again in the person's name.
+    as_person: Option<String>,
 }
 
 /// A command as the page shows it and the person reads it: each word quoted for a shell where it needs to be.
@@ -89,10 +96,37 @@ impl Engine {
                 format!("this project has no remote to push to: its {base} follows none, and it has no origin"),
             ));
         };
-        let push: Vec<String> = ["git", "push", &remote, &branch]
+        // The agent's commits go out in the person's own name (the agent is named in each one's message): what a
+        // person's pre-push check allows for a public remote is their own address. The branch here is not changed;
+        // the same commits make the same commit every time, so what is shown is what is pushed.
+        let tip = worktree::rev_parse(&dir, &format!("refs/heads/{branch}"))
+            .map_err(|e| no(409, format!("this task's branch could not be read: {e}")))?;
+        let mut not = vec![
+            format!("refs/heads/{base}"),
+            format!("refs/remotes/{remote}/{base}"),
+        ];
+        if let Some(up) = worktree::upstream_of(&dir, &base) {
+            not.push(up.tracking);
+        }
+        let sent = worktree::in_persons_name(&dir, &tip, &not).map_err(|e| {
+            no(
+                409,
+                format!("the task's commits could not be put in your name for the push: {e}"),
+            )
+        })?;
+        let refspec = if sent == tip {
+            branch.clone()
+        } else {
+            format!("{sent}:refs/heads/{branch}")
+        };
+        let push: Vec<String> = ["git", "push", &remote, &refspec]
             .iter()
             .map(|s| s.to_string())
             .collect();
+        let as_person = (sent != tip).then(|| {
+            let (name, mail) = worktree::person_name(&dir);
+            format!("{name} <{mail}>")
+        });
         let title = task.title.trim();
         let title = if title.is_empty() {
             format!("Workroom task T{task_id}")
@@ -117,6 +151,7 @@ impl Engine {
             base,
             push,
             pr,
+            as_person,
         })
     }
 
@@ -137,6 +172,7 @@ impl Engine {
             "branch": p.branch,
             "base": p.base,
             "push": [line(&p.push)],
+            "as_person": p.as_person,
             "draft_pr": p.pr.as_ref().map(|pr| vec![line(&p.push), line(pr)]),
             "no_gh": p.pr.is_none().then_some("gh, GitHub's command-line program, is not on this machine's PATH: install it and sign in with gh auth login to open pull requests from here."),
         }))
@@ -272,13 +308,23 @@ impl Engine {
                 } else {
                     "press Open draft PR again"
                 };
+                // One plain line; what the commands printed is the note's output, under Details.
                 match push_refused::explain(&said, again) {
-                    Some(h) => format!("Not done: {why}. What it said:\n{said}\n{h}"),
-                    None => format!("Not done: {why}. What it said:\n{said}"),
+                    Some(h) => format!("Not done: {h}"),
+                    None => match push_refused::hook_words(&said) {
+                        Some(h) => format!("Not done: {h}."),
+                        None => format!("Not done: {why}. What it printed is under Details."),
+                    },
                 }
             }
         };
-        self.emit(task_id, 0, "note", json!({"text": text, "warn": !ok}));
+        let output = if ok { String::new() } else { said };
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": text, "warn": !ok, "output": output}),
+        );
     }
 }
 
