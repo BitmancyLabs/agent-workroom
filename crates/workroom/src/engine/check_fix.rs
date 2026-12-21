@@ -348,6 +348,51 @@ pub(super) fn chromium_on_path(home: &Path, chrome: &Path) -> Option<PathBuf> {
     Some(dir)
 }
 
+/// What a sandbox is given for a project whose check uses a browser (`check_needs` browsers): this machine's
+/// Playwright browsers and the fonts they draw with, read-only, the folder in `PLAYWRIGHT_BROWSERS_PATH`, and a folder
+/// of links to its newest Chromium for the front of the `PATH`. The check's sandbox gets it, and so does the agent's,
+/// so the agent can drive a page itself; neither gets a network for it.
+#[derive(Default)]
+pub(super) struct BrowserParts {
+    pub binds: Vec<(String, String)>,
+    pub browsers: Option<String>,
+    pub path_front: Option<String>,
+}
+
+impl BrowserParts {
+    pub(super) fn find(home: &Path) -> BrowserParts {
+        let mut parts = BrowserParts::default();
+        if let Some(browsers) = playwright_browsers() {
+            let b = browsers.to_string_lossy().into_owned();
+            parts.binds.push((b.clone(), b.clone()));
+            parts.browsers = Some(b);
+            // Its Chromium first on the PATH, as `chromium` and `chromium-browser`.
+            if let Some(links) =
+                newest_chromium(&browsers).and_then(|chrome| chromium_on_path(home, &chrome))
+            {
+                let l = links.to_string_lossy().into_owned();
+                parts.binds.push((l.clone(), l.clone()));
+                parts.path_front = Some(l);
+            }
+        }
+        if std::fs::symlink_metadata("/etc/fonts").is_ok_and(|m| m.is_dir()) {
+            parts.binds.push(("/etc/fonts".into(), "/etc/fonts".into()));
+        }
+        parts
+    }
+
+    /// `path` with the links' folder in front of it (or of the sandbox's own `PATH`), when there is one.
+    pub(super) fn path(&self, path: Option<String>) -> Option<String> {
+        match &self.path_front {
+            Some(front) => Some(format!(
+                "{front}:{}",
+                path.unwrap_or_else(|| agent::entry::FENCED_PATH.to_string())
+            )),
+            None => path,
+        }
+    }
+}
+
 /// The tool, as `tools/list` gives it.
 pub(super) fn check_tool() -> Value {
     json!({
@@ -364,6 +409,20 @@ pub(super) fn check_tool() -> Value {
 }
 
 impl Engine {
+    /// Does the agent's sandbox for this task get this machine's browsers ([`BrowserParts`])? When the person said
+    /// the project's check uses a browser: the agent then drives a page as its check does.
+    pub(super) fn browsers_for(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id)
+            .ok()
+            .and_then(|t| {
+                self.row("projects", t["project_id"].as_i64().unwrap_or(0))
+                    .ok()
+            })
+            .is_some_and(|p| {
+                p["kind"].as_str() != Some(chats::CHATS) && check_needs(&p).contains(&"browsers")
+            })
+    }
+
     /// Is `run_check` offered to the agent of this task: its project has a check?
     pub(super) fn check_tool_for(&self, task_id: i64) -> bool {
         self.row("tasks", task_id)
