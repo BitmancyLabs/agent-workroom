@@ -350,6 +350,7 @@ impl Engine {
             }
         };
         let again = kept.is_some();
+        end.kept = again;
         let (program, acp_kept) = match kept {
             Some(kept) => (kept.program, kept.acp),
             None => match self.start_agent(live, ctx, &argv) {

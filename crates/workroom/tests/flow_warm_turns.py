@@ -85,7 +85,7 @@ def warm_turns(base, others):
         check(work.stat().st_size == before, "nothing in the sandbox runs between turns: a process the agent left writes nothing",
               f"{before} -> {work.stat().st_size}")
         started = time.time()
-        h.prompt(t, "pid")
+        h.prompt(t, "pid\nthinkhidden 2")
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
         runs = ran_as(v)
         notes = [e["data"] for e in v["events"] if e["kind"] == "note"]
@@ -95,6 +95,12 @@ def warm_turns(base, others):
               "the page and the record say the agent was kept ready", str(notes)[-400:])
         check(work.stat().st_size > before, "and what was held goes on during that turn")
         check(time.time() - started < 30, "and the turn did not wait for a start", f"{time.time() - started:.1f}s")
+        # The kept program says "init" with every message, as Claude Code does: nothing started, so no start is said.
+        starts = [n for n in notes if n.get("text", "").startswith("Agent started")]
+        check(len(starts) == 1, "only the first turn says the agent started", str(starts))
+        # The model thinks with its words hidden, saying only how much as it goes: the page is told, once.
+        status = [e["data"] for e in v["events"] if e["kind"] == "status"]
+        check(status == [{"thinking": True}], "a model thinking unseen is said as thinking, once", str(status))
 
         # The task's model changes: the program was started with another, so it ends and the next turn starts one.
         h.ok("POST", f"/api/tasks/{t}/config", {"model": "opus"})

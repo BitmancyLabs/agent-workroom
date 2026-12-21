@@ -77,20 +77,35 @@ impl Engine {
                         "Agent started: {who}, model {model}, run by the program {program}, {how}."
                     )
                 };
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    // The program has started and asks its model next: until a word of the model's comes, the turn
-                    // waits for the model (on a server of the person's own, that server), which is all Workroom knows.
-                    json!({"text": text,
-                        "waiting": self.waiting_on(task_id, &ctx.prompt)}),
-                );
+                // A program kept ready says it started with every message it is given: it did not, and the kept-ready
+                // note already said what the turn waits for.
+                if !end.kept {
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        // The program has started and asks its model next: until a word of the model's comes, the
+                        // turn waits for the model (on a server of the person's own, that server), which is all
+                        // Workroom knows.
+                        json!({"text": text,
+                            "waiting": self.waiting_on(task_id, &ctx.prompt)}),
+                    );
+                }
+            }
+            // The model thinks, and its words are not shown (Claude Code says only how much, as it goes): the line
+            // under the conversation says it is thinking, once a turn, so a long think is not read as a wait.
+            "system" if v["subtype"] == "thinking_tokens" => {
+                if !end.thinking_said {
+                    end.thinking_said = true;
+                    self.emit(task_id, sid, "status", json!({"thinking": true}));
+                }
             }
             // The last word on the account's limit is what holds: a refusal that a later event lifts (the
             // account allowed again, or going on on paid overage) is no limit of the turn.
             "rate_limit_event" => end.limit = super::rest::limit_of(&v),
             "assistant" => {
+                // Each call to the model may think again: said again, once for it.
+                end.thinking_said = false;
                 // A subagent's answers have a context of their own.
                 if v["parent_tool_use_id"].is_null() {
                     if let Some(used) = composer::context_used(&v["message"]["usage"]) {

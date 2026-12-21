@@ -224,17 +224,27 @@ try {
     assert.equal(after.since, undefined);
     assert.equal(convo.nowDoing([tool, { kind: "think", ts: 170, data: {} }]).since, undefined);
   });
-  check("a turn whose program is running waits for the model, not for anything to start; a long conversation is what it reads first", () => {
+  check("a turn waiting for the model's first word says so; only a long wait on a long conversation says why it may be long", () => {
     const prompt = { kind: "prompt", ts: 10, data: {} };
     assert.equal(convo.nowDoing([prompt]).words, "getting started", "nothing said yet: the program is starting");
     const kept = { kind: "note", ts: 11, data: { text: "The agent was kept ready from the last turn: it goes on without starting again.", kept_ready: true, waiting: "server" } };
     assert.equal(convo.nowDoing([prompt, kept]).words, "waiting for its model server to answer");
-    assert.equal(convo.nowDoing([prompt, kept], 113_400).words, "reading the conversation so far (113K) before it answers");
-    assert.equal(convo.nowDoing([prompt, kept], 4_000).words, "waiting for its model server to answer", "a short one is no long read");
+    assert.equal(convo.nowDoing([prompt, kept], 291_000, 24).words, "waiting for its model server to answer", "13 s in is an ordinary wait, cached or not");
+    assert.equal(convo.nowDoing([prompt, kept], 113_400, 11 + convo.LONG_WAIT_S).words,
+      "waiting for its model server to answer; a 113K conversation it no longer has in its cache takes a while to read");
+    assert.equal(convo.nowDoing([prompt, kept], 4_000, 500).words, "waiting for its model server to answer", "a short one is no long read");
+    const started = { kind: "note", ts: 11, data: { text: "Agent started: Claude Code 2.1.354, model x, its conversation resumed.", waiting: "model" } };
+    assert.equal(convo.nowDoing([prompt, started], 291_000, 20).words, "waiting for the model to answer");
+    assert.equal(convo.nowDoing([prompt, started], 291_000, 300).words, "waiting for the model to answer",
+      "a hosted model keeps the conversation cached: a long wait there is no re-read");
+    const thinks = { kind: "status", ts: 13, data: { thinking: true } };
+    assert.equal(convo.nowDoing([prompt, started, thinks], 291_000, 50).words, "thinking", "a model that says it thinks is thinking");
+    assert.equal(convo.buildConversation([prompt, started, thinks], {}).length, convo.buildConversation([prompt, started], {}).length,
+      "a status is for the line under the conversation, never a row of its own");
     const compact = { ...kept, data: { ...kept.data, waiting: "compact" } };
-    assert.equal(convo.nowDoing([prompt, compact], 114_000).words, "summarising the conversation: the model reads all 114K of it first");
+    assert.equal(convo.nowDoing([prompt, compact], 114_000, 12).words, "summarising the conversation (all 114K of it)");
     assert.equal(convo.nowDoing([prompt, compact]).words, "summarising the conversation");
-    assert.equal(convo.nowDoing([prompt, kept, { kind: "think", ts: 200, data: {} }], 113_400).words, "thinking", "the model's first word ends the wait");
+    assert.equal(convo.nowDoing([prompt, kept, { kind: "think", ts: 200, data: {} }], 113_400, 300).words, "thinking", "the model's first word ends the wait");
   });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
