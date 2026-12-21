@@ -147,6 +147,13 @@ def orgs(base, others):
         held_task = h.new_task(pb, "bash echo ran > b.txt\nsay done", title="Held", start=True)
         v = h.wait(held_task, lambda v: v["permissions"])
         check(v["permissions"][0]["tool"] == "Bash", "a command in the organization's project asks, though the project's own rule allows it", json.dumps(v["permissions"])[:300])
+        why = h.ok("GET", f"/api/tasks/{held_task}/levels")
+        wr = {r["key"]: r for r in why["rows"]}
+        check(why["task"]["agent"]["in_use"] and why["task"]["model"]["from"] in ("task", "builtin") and why["task"]["org"] == "newsroom"
+              and wr["rules.commands"]["in_use"] == "ask" and wr["rules.commands"]["from"] == "org" and isinstance(why["task"]["network"], list)
+              and h.call("GET", "/api/tasks/999999/levels")[0] == 404,
+              "a task says why it works as it does: who it runs as, its model, and each rule with the level it comes from",
+              json.dumps({"task": why["task"], "cmd": wr["rules.commands"]})[:700])
         h.ok("POST", f"/api/tasks/{held_task}/stop"); h.wait(held_task, idle)
         h.ok("POST", "/api/orgs/newsroom", {"limits": {"rules.commands": "", "sessions.reach": None}})
         check("rules.commands" not in (folder / "org.md").read_text() and "sessions.reach" not in (folder / "org.md").read_text() and rules_of(pb)["commands"] == "allow",
