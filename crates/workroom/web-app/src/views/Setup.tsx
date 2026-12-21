@@ -160,7 +160,7 @@ function ProjectStep({ n }: { n: number }) {
         {checked ? <>
           <div className="pc-path mono">{checked.path}</div><ChecksTable v={checked} />
           <div className="row spaced"><button className="primary" id="su-add" type="button" disabled={!checked.ok || checked.already} onClick={() => void add()}>
-            {checked.already ? "Already a project" : checked.track ? "Start tracking and add" : "Add project"}</button></div>
+            {checked.already ? "Already a project" : "Add project"}</button></div>
         </> : added ? <div className="banner ok" id="su-added">{`Added ${added}. You can add another or continue.`}</div>
           : have.length ? <div className="banner ok">{`Already added: ${have.map((p) => p.name).join(", ")}. You can add another or continue.`}</div> : null}
       </div>

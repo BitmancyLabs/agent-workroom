@@ -565,13 +565,17 @@ impl Engine {
         // How many commits the branch has since it left the base: what Finish would bring, as its confirmation says.
         let commits = worktree::commits_between(&dir, base, &head).ok();
         // What Finish runs after the merge, so its confirm can name it.
-        let after_finish = self
+        let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
-            .ok()
+            .ok();
+        let after_finish = project
+            .as_ref()
             .and_then(|p| p["after_finish"].as_str().map(str::to_string))
             .unwrap_or_default();
         Ok(json!({
             "after_finish": after_finish,
+            // A plain folder whose history Workroom keeps: the page speaks of keeping the work, not of git.
+            "kept": project.as_ref().is_some_and(kept::is_kept),
             "base": base,
             "base_tip": base_tip,
             "head": head,

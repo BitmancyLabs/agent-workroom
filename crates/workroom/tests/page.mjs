@@ -791,16 +791,17 @@ try {
   await b.until(`[...document.querySelectorAll('#project-picker-folders .ap-item')].some((e) => /writing/.test(e.textContent))`, "the test folder's listing");
   ok(/repo[\s\S]*git[\s\S]*added/.test(await b.text("#project-picker-folders")), "browsing marks git repositories and projects", await b.text("#project-picker-folders"));
   await b.evaluate("[...document.querySelectorAll('#project-picker-folders .ap-item')].find((e) => /writing/.test(e.textContent)).click()");
-  await b.until("/Use writing \\(not tracked with git yet\\)/.test(document.querySelector('#project-picker [data-role=use]').textContent)", "the plain folder to open");
+  await b.until("/^Use writing$/.test(document.querySelector('#project-picker [data-role=use]').textContent)", "the plain folder to open");
   await shot("add-project-browse.png");
   await b.click("#project-picker [data-role=use]"); await b.wait("#project-check:not([hidden]) [data-check=files]", 10000);
-  ok(/look at this/.test(await b.text("[data-check=repository]")) && /starts tracking/.test(await b.text("[data-check=repository]")) && /\.env/.test(await b.text("[data-check=secrets]"))
-    && await b.text("#pc-add") === "Start tracking and add" && !fs.existsSync(`${writing}/.git`),
-    "a plain folder can be added: the check says it starts tracking it, names files that look secret, and changes nothing yet", await b.text("#pc-body"));
+  ok(/puts nothing in this folder/.test(await b.text("[data-check=folder]")) && !/\bgit\b/i.test(await b.text("#pc-body")) && /\.env/.test(await b.text("[data-check=secrets]"))
+    && await b.text("#pc-add") === "Add project" && !fs.existsSync(`${writing}/.git`),
+    "a plain folder can be added: the check says Workroom keeps it and writes nothing into it, names files that look secret, has no git word, and changes nothing", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("add-project-plain-folder.png");
   const nBefore = await b.evaluate("document.querySelectorAll('#projects .project').length");
   await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 1}`, "the plain folder to be added");
-  ok(git(writing, "ls-files").includes("chapter1.md") && git(writing, "status", "--porcelain") === "", "starting to track a folder commits its files, leaving nothing uncommitted");
+  ok(!fs.existsSync(`${writing}/.git`) && fs.readdirSync(`${base}/data/history`).some((n) => n.endsWith(".git")),
+    "adding a plain folder writes nothing into it: Workroom keeps its history in its own data folder");
   // A clone takes https and ssh addresses only.
   await b.click("#project-new"); await b.click("#project-picker [data-pick=clone]");
   await b.type("#project-picker [data-role=url]", "/etc"); await b.click("#project-picker [data-role=clone]");
@@ -812,14 +813,17 @@ try {
   // A new folder.
   await b.click("#project-picker [data-pick=new]");
   await b.type("#project-picker [data-role=name]", "field-notes"); await b.type("#project-picker [data-role=parent]", base);
-  await b.click("#project-picker [data-role=create]"); await b.wait("#project-check:not([hidden]) [data-check=repository]", 10000);
-  ok(/git, branch main/.test(await b.text("[data-check=repository]")) && fs.existsSync(`${base}/field-notes/.git`), "a new folder is made, tracked with git, and checked", await b.text("#pc-body"));
+  await b.click("#project-picker [data-role=create]"); await b.wait("#project-check:not([hidden]) [data-check=folder]", 10000);
+  ok(/puts nothing in this folder/.test(await b.text("[data-check=folder]")) && fs.existsSync(`${base}/field-notes`) && !fs.existsSync(`${base}/field-notes/.git`),
+    "a new folder is made empty, with nothing of git in it, and checked", await b.text("#pc-body"));
   await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 2}`, "the new folder to be added");
-  await b.click("#project-new"); await b.until("/field-notes[\\s\\S]*added/.test(document.querySelector('#project-picker-found')?.textContent ?? '')", "the scan to know the new project", 15000);
-  ok(true, "opened again, the dialog scans again and knows what was added");
+  await b.click("#project-new"); await b.click("#project-picker [data-pick=browse]"); await b.wait("#project-picker [data-role=where]", 5000);
+  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=where]'); i.value = ${JSON.stringify(base)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  await b.until("/field-notes[\\s\\S]*added/.test(document.querySelector('#project-picker-folders')?.textContent ?? '')", "the listing to know the new project", 15000);
+  ok(true, "opened again, the dialog knows what was added");
   await b.click("#project-cancel");
   const rec = fs.readFileSync(`${base}/data/record/ledger.ndjson`, "utf8");
-  ok(/project\.track/.test(rec) && /project\.new_folder/.test(rec), "starting to track a folder and making a new one are in the record");
+  ok(/project\.keep/.test(rec) && /project\.new_folder/.test(rec), "keeping a plain folder and making a new one are in the record");
   ok(b.errors.length === 0, "no script error, and nothing the page's content rules refused", b.errors.join("; "));
 
   // An agent that changes one file after another asks for each, and a new request looks like the last one coming back.

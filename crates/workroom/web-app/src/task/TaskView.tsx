@@ -199,10 +199,13 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     archive: !chat && task.state !== "discarded",
   };
   const archived = isArchived(task);
+  // A plain folder Workroom keeps the history of: its buttons say what they do without git words.
+  const kept = !!project.history;
+  const updateWords = kept ? "Bring in my newest files" : `Update from ${project.base_branch}`;
   const words = {
-    merge: finishLabel(project.base_branch),
-    update: !running ? `Update from ${project.base_branch}`
-      : task.update_after ? `Update from ${project.base_branch} waits for this turn` : `Update from ${project.base_branch} after this turn`,
+    merge: kept ? "Keep the work" : finishLabel(project.base_branch),
+    update: !running ? updateWords
+      : task.update_after ? `${updateWords}: waits for this turn` : `${updateWords} after this turn`,
     carry: "Make it a task",
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
@@ -221,12 +224,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
-    update: () => taskAct("update", {}, running ? `Update from ${project.base_branch} happens when this turn ends.`
+    update: () => taskAct("update", {}, running ? `${updateWords} happens when this turn ends.`
+      : kept ? "Your folder's newest files went to the task: see the conversation for what changed."
       : `Checked ${project.base_branch}: see the conversation for what changed.`),
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
-        body: chat ? "Its scratch folder is removed." : "Its work copy is removed. Its work stays in the project, on the task's branch (in git words), so it can still be found there." });
+        body: chat ? "Its scratch folder is removed." : kept ? "Its copy of your folder is removed. Nothing in your folder changes."
+          : "Its work copy is removed. Its work stays in the project, on the task's branch (in git words), so it can still be found there." });
       if (!yes) return;
       if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry("overview"); go("overview"); }
     },
@@ -342,11 +347,11 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
         {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
-        {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : finishTitle(project.base_branch))}
+        {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first." : finishTitle(project.base_branch))}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
-        {button("update", "", words.update, running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, the agent is asked to resolve it.`)}
+        {button("update", "", words.update, kept ? "Gives the task your folder's newest files. Where you both changed the same part of a file, the agent brings the two together." : running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, the agent is asked to resolve it.`)}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         {button("archive", "", archived ? "Unarchive" : "Archive", archived ? "Put this task back in its project's list in the side column" : "Take this task out of its project's list in the side column. Nothing else changes: its work, branch and conversation stay, and a message to it brings it back.")}
         {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}

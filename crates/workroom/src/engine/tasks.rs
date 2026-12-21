@@ -27,7 +27,8 @@ impl Engine {
     pub fn check_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
-        let mut checks = crate::first_project::checks(&real, &track);
+        let keep = self.may_keep(&real);
+        let mut checks = crate::first_project::checks(&real, &keep);
         // The usual tools of its kinds that this machine has and agents are not shown yet: a check has no network.
         let kinds = crate::first_project::kind_names(&real);
         if let (false, Some(home), Ok(settings)) = (
@@ -60,21 +61,38 @@ impl Engine {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "project".into()));
         out["already"] = json!(already.is_some());
-        // Adding it starts tracking it with git: the page says so on its button.
-        out["track"] = json!(worktree::inspect(&real).is_err() && track.is_ok());
+        // A plain folder: adding it has Workroom keep its history itself (`keep`), or, asked for, starts tracking it
+        // with git (`track`).
+        let plain = worktree::inspect(&real).is_err();
+        out["track"] = json!(plain && track.is_ok());
+        out["keep"] = json!(plain && keep.is_ok());
         Ok(out)
     }
 
-    /// Add a folder as a project. A folder git does not track yet is refused, unless the request says
-    /// `start_tracking`: then it is made a repository first (`git init` and a first commit of its files), and that is
-    /// written to the record before the project is.
+    /// Add a folder as a project. A folder git does not track yet is refused, unless the request says `keep_history`:
+    /// then Workroom keeps its history itself, in its data folder, and writes nothing into the folder
+    /// (`engine/kept.rs`); or `start_tracking`: then it is made a repository first (`git init` and a first commit of
+    /// its files). Either is written to the record before the project is.
     pub fn add_project(&self, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
             .map_err(|why| no(400, format!("this folder is not added as a project: {why}")))?;
+        let mut history = String::new();
         let repo = match worktree::inspect(&real) {
             Ok(r) => r,
+            Err(_) if body["keep_history"].as_bool() == Some(true) => {
+                let (r, git_dir) = self.start_keeping(&real)?;
+                history = git_dir.to_string_lossy().into_owned();
+                self.rec(
+                    "person",
+                    "project.keep",
+                    "page",
+                    json!({"path": real.to_string_lossy(), "history": history, "head": r.head}),
+                )
+                .map_err(|e| no(500, e))?;
+                r
+            }
             Err(e) if body["start_tracking"].as_bool() != Some(true) => {
                 return Err(no(400, e));
             }
@@ -117,15 +135,16 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, ?3, ?4)",
-                params![name, shown, repo.branch, now()],
+                "INSERT INTO projects (name, path, base_branch, created_ts, history) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![name, shown, repo.branch, now(), history],
             )
         })?;
         self.rec(
             "person",
             "project.add",
             &format!("project/{id}"),
-            json!({"name": name, "path": shown, "base_branch": repo.branch, "head": repo.head}),
+            json!({"name": name, "path": shown, "base_branch": repo.branch, "head": repo.head,
+                "kept": !history.is_empty()}),
         )
         .map_err(|e| no(500, e))?;
         self.emit(0, 0, "state", json!({"project": id}));
@@ -588,6 +607,8 @@ impl Engine {
         let base = project["base_branch"].as_str().unwrap_or("");
         // With base.check_remote = "update", the base is brought up to date with its remote branch first.
         let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
+        // A plain folder: the task starts from the person's newest files.
+        self.save_kept(&project, &format!("task {task_id} started"))?;
         let base_sha =
             worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
@@ -613,6 +634,8 @@ impl Engine {
         .map_err(|e| no(500, e))?;
         let made = if project["kind"] == chats::CHATS {
             "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
+        } else if kept::is_kept(&project) {
+            "The task works on a copy of your folder, with your files as they are now. Your folder does not change until you keep the work.".to_string()
         } else {
             format!(
                 "Worktree made on branch {branch}, from {base} at {}.",
@@ -775,6 +798,9 @@ impl Engine {
             "Merge task T{task_id}: {} (Workroom)",
             task["title"].as_str().unwrap_or("")
         );
+        // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
+        self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
+        let kept_folder = kept::is_kept(&project);
         let sha = worktree::merge(
             Path::new(project["path"].as_str().unwrap_or("")),
             base,
@@ -782,7 +808,9 @@ impl Engine {
             &message,
         )
         .map_err(|e| {
-            if e.contains("conflicts with") {
+            if kept_folder && e.contains("conflicts with") {
+                no(409, kept_conflict_words(&e))
+            } else if e.contains("conflicts with") {
                 no(409, format!("{e}. Press \"Update from {base}\": Workroom merges {base} into the task's branch and the agent resolves the conflicts; then merge again."))
             } else {
                 no(409, e)
@@ -886,6 +914,8 @@ impl Engine {
                 .map_err(|e| no(409, e))?;
             // With base.check_remote = "update", the base is brought up to date with its remote branch first.
             let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
+            // A plain folder: the person's newest files are what the task is brought up to.
+            self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
             let base_tip =
                 worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
                     .map_err(|e| no(409, e))?;
@@ -995,6 +1025,8 @@ impl Engine {
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
         let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        // A plain folder: a reopened task starts again from the person's newest files.
+        self.save_kept(&project, &format!("task {task_id} was reopened"))?;
         let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
         if wt.as_os_str().is_empty() {
             return Err(no(409, "this task has no worktree to go back to"));
@@ -1205,6 +1237,21 @@ impl Engine {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
     }
+}
+
+/// Why a task's work was not kept in a plain folder whose history Workroom keeps: the person and the agent both changed
+/// the same files since the task began. Said without git: the person never needs to know it is there.
+fn kept_conflict_words(e: &str) -> String {
+    let files = e
+        .split(" in: ")
+        .nth(1)
+        .and_then(|rest| rest.split(". ").next())
+        .unwrap_or("some files");
+    format!(
+        "Not kept: you and the agent both changed {files} since the task began, so keeping the agent's work would \
+         undo yours. Nothing in your folder changed. Press Update to give the agent your newest files, and it will \
+         bring the two together; then keep the work again."
+    )
 }
 
 /// For a merge into the project Workroom itself was built from (the program running now lies in its folder, as

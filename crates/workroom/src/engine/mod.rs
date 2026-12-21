@@ -62,6 +62,7 @@ mod goals;
 mod health;
 mod instructions;
 mod intake;
+mod kept;
 mod lapses;
 mod leads;
 mod links;
@@ -906,6 +907,7 @@ impl Engine {
             "checks",
             "commands",
             "sign-in",
+            "history",
         ] {
             crate::fsutil::private_dir(&home.join(sub))?;
         }
@@ -925,6 +927,17 @@ impl Engine {
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
+        // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
+        // repository in the data folder (`engine/kept.rs`).
+        for r in db::rows(
+            &conn,
+            "SELECT path, history FROM projects WHERE history != ''",
+            [],
+        )? {
+            if let (Some(path), Some(git_dir)) = (r["path"].as_str(), r["history"].as_str()) {
+                worktree::keep_history(Path::new(path), Path::new(git_dir));
+            }
+        }
         let mut agents_now = cfg.agents.clone();
         let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
         // A sign-in file in a project is still refused: git would take it into a commit.

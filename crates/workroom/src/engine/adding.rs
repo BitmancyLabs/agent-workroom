@@ -83,9 +83,16 @@ impl Engine {
             .collect())
     }
 
-    /// Whether Workroom would start tracking `dir` with git, and why not: never the whole file system, the home
-    /// folder, or a folder that holds Workroom's own data or is inside it.
+    /// Whether Workroom would start tracking `dir` with git, and why not: see [`Engine::may_take`].
     pub(crate) fn may_track(&self, dir: &Path) -> Result<(), String> {
+        self.may_take(dir)?;
+        worktree::can_start_tracking(dir)
+    }
+
+    /// Whether Workroom would take on `dir` as a folder it starts the history of, either way (its own history or
+    /// git's), and why not: never the whole file system, the home folder, a folder that holds Workroom's own data or
+    /// is inside it, or one that holds an account's sign-in.
+    pub(crate) fn may_take(&self, dir: &Path) -> Result<(), String> {
         if dir == Path::new("/") {
             return Err("it is the top of the file system".into());
         }
@@ -97,8 +104,7 @@ impl Engine {
             return Err("Workroom's own data is there".into());
         }
         // Its first commit would take an account's sign-in with the rest.
-        self.login_in(dir)?;
-        worktree::can_start_tracking(dir)
+        self.login_in(dir)
     }
 
     /// The folders in one folder, for picking a project's folder by clicking through. The home folder when no folder
@@ -197,8 +203,9 @@ impl Engine {
         Ok(json!({"path": path, "branch": repo.branch}))
     }
 
-    /// Make a new empty folder in `parent`, tracked with git from the start, for work that has no folder yet. It is
-    /// not a project yet: the page checks it next, as any folder.
+    /// Make a new empty folder in `parent`, for work that has no folder yet. Nothing is put in it: added as a project,
+    /// Workroom keeps its history itself (`engine/kept.rs`). It is not a project yet: the page checks it next, as any
+    /// folder.
     pub fn new_folder(&self, body: &Value) -> R<Value> {
         let parent = folder_of(body, "parent")?;
         let name = folder_name(body["name"].as_str().unwrap_or(""))?;
@@ -213,22 +220,15 @@ impl Engine {
             )
         })?;
         std::fs::create_dir(&dest).map_err(|e| no(400, format!("{}: {e}", dest.display())))?;
-        let repo = match worktree::start_tracking(&dest, "Start the folder") {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&dest);
-                return Err(no(500, e));
-            }
-        };
         let path = dest.to_string_lossy().into_owned();
         self.rec(
             "person",
             "project.new_folder",
             "page",
-            json!({"path": path, "branch": repo.branch, "head": repo.head}),
+            json!({"path": path}),
         )
         .map_err(|e| no(500, e))?;
-        Ok(json!({"path": path, "branch": repo.branch}))
+        Ok(json!({"path": path}))
     }
 
     /// A new folder goes neither into Workroom's own data nor into another repository (it would be a repository
