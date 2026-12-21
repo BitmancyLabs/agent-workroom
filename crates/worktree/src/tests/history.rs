@@ -1,6 +1,7 @@
 //! A plain folder whose history Workroom keeps in a repository of its own.
 
 use super::*;
+use std::collections::BTreeMap;
 
 /// The names in a folder, sorted: what the person sees in it.
 fn names(dir: &Path) -> Vec<String> {
@@ -148,4 +149,112 @@ fn only_a_kept_folder_is_saved() {
     let (_t, kept_dir, _g) = kept("forget");
     forget_history(&kept_dir);
     assert!(!is_kept(&kept_dir) && inspect(&kept_dir).is_err());
+}
+
+/// A kept folder where the person and a task's agent both changed `menu.txt` (and the agent also added a file): the
+/// folder, the task's work commit, and the temp holding them.
+fn both_changed(name: &str) -> (Temp, PathBuf, String) {
+    let (t, dir, _g) = kept(name);
+    let wt = t.join("worktrees/t1");
+    worktree_add(&dir, &wt, "workroom/t1-menu", "main").unwrap();
+    std::fs::write(wt.join("menu.txt"), "monday: pasta\n").unwrap();
+    std::fs::write(wt.join("shopping.txt"), "beans\n").unwrap();
+    let work = commit_all(&wt, "the agent's work", "agent")
+        .unwrap()
+        .unwrap();
+    std::fs::write(dir.join("menu.txt"), "monday: salad\n").unwrap();
+    save_folder(&dir, "yours").unwrap().unwrap();
+    (t, dir, work)
+}
+
+fn read(dir: &Path, file: &str) -> String {
+    std::fs::read_to_string(dir.join(file)).unwrap()
+}
+
+#[test]
+fn keeping_work_both_changed_names_the_files_and_changes_nothing_until_chosen() {
+    let (_t, dir, work) = both_changed("unchosen");
+    let before = one_line(&dir, &["rev-parse", "HEAD"]).unwrap();
+    let got = keep_work(&dir, "main", &work, "keep", &BTreeMap::new());
+    assert_eq!(got, Err(KeepRefused::BothChanged(vec!["menu.txt".into()])));
+    assert_eq!(read(&dir, "menu.txt"), "monday: salad\n");
+    assert!(!dir.join("shopping.txt").exists() && in_progress(&dir).is_none());
+    assert_eq!(one_line(&dir, &["rev-parse", "HEAD"]).unwrap(), before);
+}
+
+#[test]
+fn keeping_work_settles_each_file_as_the_person_chose() {
+    for (choice, menu, copy) in [
+        (Choice::Mine, "monday: salad\n", None),
+        (Choice::Agents, "monday: pasta\n", None),
+        (Choice::Both, "monday: salad\n", Some("monday: pasta\n")),
+    ] {
+        let (_t, dir, work) = both_changed(&format!("chose-{choice:?}"));
+        let choices = BTreeMap::from([("menu.txt".to_string(), choice)]);
+        keep_work(&dir, "main", &work, "keep", &choices).unwrap();
+        assert_eq!(read(&dir, "menu.txt"), menu, "{choice:?}");
+        assert_eq!(
+            read(&dir, "shopping.txt"),
+            "beans\n",
+            "the rest of the work comes in"
+        );
+        assert_eq!(
+            dir.join("menu (agent's version).txt").exists(),
+            copy.is_some(),
+            "{choice:?}"
+        );
+        if let Some(copy) = copy {
+            assert_eq!(read(&dir, "menu (agent's version).txt"), copy);
+        }
+        assert!(
+            save_folder(&dir, "after").unwrap().is_none(),
+            "all of it is in the history"
+        );
+    }
+}
+
+#[test]
+fn a_keep_is_undone_and_what_the_person_changed_after_it_stays() {
+    let (_t, dir, work) = both_changed("undo");
+    let choices = BTreeMap::from([("menu.txt".to_string(), Choice::Both)]);
+    let keep = keep_work(&dir, "main", &work, "keep", &choices).unwrap();
+    std::fs::write(dir.join("forms.txt"), "field trip: signed\n").unwrap();
+    save_folder(&dir, "later").unwrap().unwrap();
+    undo_keep(&dir, &keep, "undo").unwrap();
+    assert_eq!(read(&dir, "menu.txt"), "monday: salad\n");
+    assert!(!dir.join("shopping.txt").exists() && !dir.join("menu (agent's version).txt").exists());
+    assert_eq!(
+        read(&dir, "forms.txt"),
+        "field trip: signed\n",
+        "a later change of theirs stays"
+    );
+    assert!(undo_keep(&dir, "0".repeat(40).as_str(), "x").is_err());
+}
+
+#[test]
+fn a_keep_is_not_undone_over_a_later_change_to_the_agents_work() {
+    let (_t, dir, work) = both_changed("undo-refused");
+    let keep = keep_work(
+        &dir,
+        "main",
+        &work,
+        "keep",
+        &BTreeMap::from([("menu.txt".to_string(), Choice::Agents)]),
+    )
+    .unwrap();
+    std::fs::write(dir.join("shopping.txt"), "beans\nrice\n").unwrap();
+    save_folder(&dir, "later").unwrap().unwrap();
+    let e = undo_keep(&dir, &keep, "undo").unwrap_err();
+    assert!(e.contains("shopping.txt"), "{e}");
+    assert_eq!(read(&dir, "shopping.txt"), "beans\nrice\n");
+    assert!(in_progress(&dir).is_none());
+}
+
+#[test]
+fn the_agents_copy_beside_a_file_takes_a_free_name() {
+    let t = temp("beside");
+    std::fs::write(t.join("menu (agent's version).txt"), "x").unwrap();
+    assert_eq!(beside(&t, "menu.txt"), "menu (agent's version 2).txt");
+    assert_eq!(beside(&t, "a/.env"), "a/.env (agent's version)");
+    assert_eq!(beside(&t, "notes"), "notes (agent's version)");
 }

@@ -155,7 +155,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
         ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
-        ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
+        ("POST", ["api", "tasks", id, "merge"]) => {
+            engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
+        }
+        ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
         ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),

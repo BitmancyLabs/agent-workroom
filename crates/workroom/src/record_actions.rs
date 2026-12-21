@@ -202,6 +202,7 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a("task.unkeep", "took the task's kept work back out of {path}"),
     a(
         "task.after_finish_start",
         "started the command for after Finish: {command}",

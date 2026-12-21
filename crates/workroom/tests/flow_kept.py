@@ -59,8 +59,33 @@ def kept(base, others):
         status, said = h.finish(b)
         err = said.get("error", "")
         check(status == 409 and "both changed menu.txt" in err and not any(w in err.lower() for w in GIT_WORDS)
+              and said.get("api", {}).get("both_changed") == ["menu.txt"]
               and (family / "menu.txt").read_text() == "monday: curry\n" and not (family / ".git").exists(),
-              "when both changed a file, the work is not kept, the person's version stays, and the reason has no git word", f"{status} {said}")
+              "when both changed a file, the work is not kept until the person chooses, the file is named for the page, "
+              "the person's version stays, and the reason has no git word", f"{status} {said}")
+        status, said = h.finish(b, choices={"menu.txt": "nonsense"})
+        check(status == 400 and (family / "menu.txt").read_text() == "monday: curry\n",
+              "a choice that is not mine, agent or both is refused", f"{status} {said}")
+        status, said = h.finish(b, choices={"menu.txt": "both"})
+        copy = family / "menu (agent's version).txt"
+        check(status == 200 and (family / "menu.txt").read_text() == "monday: curry\n" and copy.is_file()
+              and copy.read_text().strip() == "monday: pasta",
+              "keeping both, the person's file stays where it is and the agent's is saved beside it", f"{status} {said} {names()}")
+
+        # The person changes their mind: the keep is undone, and what they changed since stays.
+        (family / "forms.txt").write_text("field trip: signed, paid\n")
+        status, said = h.call("POST", f"/api/tasks/{b}/unkeep")
+        vb = h.task(b)
+        check(status == 200 and not copy.exists() and (family / "menu.txt").read_text() == "monday: curry\n"
+              and (family / "forms.txt").read_text() == "field trip: signed, paid\n" and vb["task"]["state"] == "idle"
+              and pathlib.Path(vb["task"]["worktree"], "menu.txt").read_text().strip() == "monday: pasta",
+              "undone, the agent's work leaves the folder, the person's later change stays, and the task has its work again", f"{status} {said} {names()}")
+        status, said = h.call("POST", f"/api/tasks/{b}/unkeep")
+        check(status == 409 and h.entries("task.unkeep") and not any(w in said.get("error", "").lower() for w in GIT_WORDS),
+              "an undo is in the record, and there is nothing to undo a second time", f"{status} {said}")
+        status, said = h.finish(b, choices={"menu.txt": "mine"})
+        check(status == 200 and (family / "menu.txt").read_text() == "monday: curry\n" and not copy.exists(),
+              "the task's work can be kept again, this time keeping the person's version", f"{status} {said}")
 
         # After a restart, Workroom still keeps the folder: its history is found again from the database.
         h.kill(signal.SIGTERM)
