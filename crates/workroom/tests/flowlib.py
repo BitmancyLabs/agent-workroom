@@ -93,6 +93,18 @@ class Workroom:
                 raise AssertionError(f"POST /api/tasks/{tid}/prompt gave {status}: {said}")
             time.sleep(0.2)
 
+    def move(self, tid, step, secs=20, **more):
+        """Move a task to a step as the board does. As with a message, a task whose workflow has not yet taken its
+        turn's end up is answered 409 "acting on it now", and a person waits and moves it again; so does this."""
+        end = time.time() + secs
+        while True:
+            status, said = self.call("POST", f"/api/tasks/{tid}/move", {"step": step, **more})
+            if status == 200:
+                return said
+            if not (status == 409 and "acting on it now" in said.get("error", "")) or time.time() > end:
+                raise AssertionError(f"POST /api/tasks/{tid}/move gave {status}: {said}")
+            time.sleep(0.2)
+
     def finish(self, tid, **more):
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
         return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})

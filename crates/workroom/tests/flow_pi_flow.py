@@ -109,5 +109,29 @@ def pi_flow(base, others):
               and (login / ".pi" / "agent" / "models.json").is_file(),
               "a link left in place of Pi's folder is removed before the next turn, and nothing is written where it leads",
               str(sorted(p.name for p in victim.iterdir())))
+        # A launcher's own permission gate asks before a command it finds dangerous: Workroom's rules answer it as the
+        # command itself, so nobody is asked twice. Any other question of an extension is asked as before.
+        def ask_gate(line, rules=None):
+            if rules:
+                h.ok("POST", "/api/settings", {"key": "rules.commands", "value": rules})
+                c = h.ok("GET", "/api/consent")
+                h.call("POST", "/api/consent", {"hash": c["hash"]})
+            before = len(h.entries("permission.ask"))
+            h.ok("POST", f"/api/tasks/{t}/prompt", {"text": line})
+            try:
+                v = answer_all(h, t, decision="allow")
+            except AssertionError:
+                v = h.task(t); print(json.dumps({"state": v["task"]["state"], "perm": v["permissions"], "ev": v["events"][-5:]})[:1500]); raise
+            return says(v)[-1].strip().split("\n")[-1], len(h.entries("permission.ask")) - before
+        said, asked = ask_gate("piconfirm Dangerous command | Allow: rm -rf build?", rules="allow")
+        ruled = [e for e in h.entries("permission.rule") if "rm -rf build" in json.dumps(e["detail"])]
+        check(said == "Dangerous command: confirmed" and asked == 0 and ruled and ruled[-1]["detail"]["decision"] == "allow",
+              "a launcher's question about a command is answered by the rule for commands, with nobody asked", f"{said} {asked} {ruled[-1:]}")
+        said, asked = ask_gate("piconfirm Dangerous command | Allow: rm -rf build?", rules="deny")
+        check(said == "Dangerous command: declined" and asked == 0,
+              "and refused when the rule for commands says deny", f"{said} {asked}")
+        said, asked = ask_gate("piconfirm Shall I go on | Keep going with the plan?")
+        check(said == "Shall I go on: confirmed" and asked == 1,
+              "an extension's other questions are still asked of the person", f"{said} {asked}")
     finally:
         server.close()

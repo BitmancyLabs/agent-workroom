@@ -985,8 +985,11 @@ version on the network, and `PI_SANDBOX=off` turns off the container of a sandbo
 Workroom's sandbox is around it. On Bun, `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` keeps it from writing compiled files.
 
 **What it asks.** Pi itself asks nothing; a launcher's extension may ask before a call (a write outside the work
-folder, a dangerous command), and the adapter sends that to Workroom as a permission request, which your rules answer
-as for any ACP agent. Pi takes no MCP servers, so a task on it has no tools beyond its own.
+folder, a dangerous command), and the adapter sends that to Workroom as a permission request. When the question is
+about a command (`Allow: COMMAND?`) Workroom answers it as that command, and when it is about a write or an edit
+(`Allow write on PATH?`) as that write: your rules for commands and edits decide, as for the agent's own calls, so a
+command your rules allow is not asked of you a second time, and one they refuse is declined. Any other question of an
+extension is asked of you as before. Pi takes no MCP servers, so a task on it has no tools beyond its own.
 
 ## Model only
 
