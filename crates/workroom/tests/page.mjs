@@ -818,7 +818,7 @@ try {
     "a new folder is made empty, with nothing of git in it, and checked", await b.text("#pc-body"));
   await b.click("#pc-add"); await b.until(`document.querySelectorAll('#projects .project').length === ${nBefore + 2}`, "the new folder to be added");
   await b.click("#project-new"); await b.click("#project-picker [data-pick=browse]"); await b.wait("#project-picker [data-role=where]", 5000);
-  await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=where]'); i.value = ${JSON.stringify(base)}; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+  await b.type("#project-picker [data-role=where]", base); await b.key("Enter");
   await b.until("/field-notes[\\s\\S]*added/.test(document.querySelector('#project-picker-folders')?.textContent ?? '')", "the listing to know the new project", 15000);
   ok(true, "opened again, the dialog knows what was added");
   await b.click("#project-cancel");
