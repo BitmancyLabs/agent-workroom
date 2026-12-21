@@ -24,11 +24,14 @@ Workroom's default  >  This computer  >  Organization  >  Project  >  Task
 - **This computer says "Allow", a project says "Ask".** That project's agents ask; every other project's agents go
   ahead. To give the project the computer's value back, press "Use every project's" (Reset) under its setting.
 - **A project says "Allow", its organization's limit is "Ask".** Its agents ask. In the project's settings "Allow"
-  is locked, with the organization named, and its old value is crossed out in "Where each value comes from" until the
+  is locked, with the organization named, and its old value is crossed out in that setting's levels (Where these settings come from, Show levels) until the
   limit goes.
 - **A project lists its own places agents may reach.** That list takes the place of this computer's list; it does not
   add to it. Put the computer's places in the project's list too if the project still needs them. This holds for
   every list a project can set: places agents may reach, tool folders and more read-only folders.
+- **Words for agents add up; lists do not.** An organization's notes, a goal, a project's instructions and a named
+  agent's instructions are all told to the agent, in that order: each adds to the ones before. A list setting is the
+  other way round: the nearest list is the whole list. Each list says which it does where it is set.
 - **A value comes from an environment variable** (`WORKROOM_AGENT_KIND`, say). It wins over the settings file, and
   the page says which variable sets it. It is changed where Workroom is started, not on the page.
 
@@ -44,11 +47,18 @@ and folders are not limited by an organization: they stay with this computer and
 
 Since a limit only makes things stricter, changing one does not ask you to accept "Before you start" again.
 
+**Who may use an account.** A login is a shared thing, like a credential in a team's vault: each account (on Accounts,
+Edit) says which organizations' projects may use it, every one unless you pick some. The form says what uses the
+account now (named agents and open items), so you can see what a change touches. An account kept for some
+organizations is not offered to the others' projects and their tasks cannot start as it.
+
 ## Seeing it
 
-Open a project's settings. "Where each value comes from" lists each setting with its levels from left to right, the
-value in use marked, and a crossed-out value where the organization held one back. Its first line says which agent
-new work on the project runs as, and why: the default login, this computer's choice, or the project's own.
+Open a project's settings. "Where these settings come from" says first which agent new work runs as, and why. Then
+it lists only the settings something has changed from Workroom's defaults: each with its value and a badge saying
+where it comes from (set on this computer, set for this project, held back by the organization). "Show levels" on one
+setting shows its value at each level, left to right, the one in use marked and a value the organization held back
+crossed out. Everything still on Workroom's default is counted and folded, and "How levels work" folds the picture.
 
 Settings (this computer) starts with the same order as a picture, this computer marked, and gives each setting a
 chip saying whether its value is Workroom's default, set on this computer, or decided by an environment variable;
@@ -70,3 +80,6 @@ organization holds them, and `task` (`agent`, `model`, `effort`, `mode`, each `i
 Over the API, `GET /api/projects/N/settings` gives the same view as `levels`: `order`, the organization, and for each
 setting its `levels` (`builtin`, `computer`, `org`, `project`; none where that level does not set it), `in_use`,
 `from` (the level in use) and `held` (whether the organization held it back), plus `new_work`.
+
+An item made by another item's workflow (`create_items`) works as the item that made it: its agent, model, thinking
+and mode, unless a step of its workflow names an agent.

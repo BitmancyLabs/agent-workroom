@@ -1,0 +1,1 @@
+- Items an item makes (`create_items`) work as their maker: its named agent or agent, its model, thinking level and mode, unless a step names its own agent. Where the maker's agent is gone, they run as any new task of the project.

@@ -160,6 +160,20 @@ def orgs(base, others):
               "an empty limit takes it out, and the project's own rule holds again", (folder / "org.md").read_text())
         h.ok("POST", f"/api/projects/{pb}/settings", {"key": "rules.commands", "unset": True})
 
+        # A login only some organizations may use: offered to their projects, and to no other.
+        h.ok("POST", "/api/accounts", {"id": "desk", "kind": "claude", "label": "Desk plan", "login_dir": "~/logins/desk", "offer": True, "orgs": ["newsroom"]})
+        kinds = lambda project: [k["word"] for k in {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}[project]["kinds"]]
+        acct = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}["desk"]
+        check(acct.get("orgs") == ["newsroom"] and 'orgs = "newsroom"' in cfg.read_text() and "desk" in kinds(pb) and "desk" not in kinds(pa)
+              and h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "kind": "desk"})[0] in (400, 409)
+              and h.call("POST", "/api/accounts", {"id": "bad", "kind": "claude", "login_dir": "~/logins/bad", "orgs": ["News Room"]})[0] == 400,
+              "an account can be kept for some organizations: only their projects offer it or run as it, and an org that is not an id is refused",
+              json.dumps({"orgs": acct.get("orgs"), "pa": kinds(pa), "pb": kinds(pb)}))
+        h.ok("POST", "/api/accounts/desk", {"orgs": []})
+        check("desk" in kinds(pa) and "orgs" not in cfg.read_text().split("[accounts.desk]")[1].split("[")[0],
+              "an empty list gives it back to every organization", cfg.read_text())
+        h.ok("POST", "/api/accounts/desk/remove", {})
+
         # A quick chat is in the built-in organization unless it names one.
         c1 = h.ok("POST", "/api/chats", {"prompt": "argv"})
         c2 = h.ok("POST", "/api/chats", {"prompt": "argv", "org": "newsroom", "agent": "editor"})
