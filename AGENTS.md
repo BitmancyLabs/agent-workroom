@@ -25,8 +25,8 @@ This repository is public from the first push, and it is being filled piece by p
   `cargo build -p workroom` then one page file (about 30 to 40 s each); `LAYOUT_ONLY="VIEW WIDTH"` (see
   `pages-layout.mjs`) for one place at one width instead of all of them (about 200 s). `page.mjs` is one walk in
   which each step builds on the one before (about 110 s): it has no way to run one of its checks alone. In a
-  Workroom task, `run_check` keeps what the last run built (`target/`), so a build where no Rust changed takes a
-  second; build only the crate you need.
+  Workroom task, `run_check` keeps what the last run built (`target/`), so a build where no Rust changed only
+  checks what is there; build only the crate you need.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch when it conflicts with `main` (the merge queue
   tests every pull request on top of the newest `main`, so a branch that merges cleanly need not be brought up to date).

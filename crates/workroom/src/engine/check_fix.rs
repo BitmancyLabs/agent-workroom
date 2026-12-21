@@ -39,6 +39,10 @@ Use it instead of asking the person to run tests.";
 
 /// Tasks whose agent runs a check command now (`run_check`): one at a time each.
 static TRYING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
+/// Does the agent of task `task_id` run a check command right now (`run_check`)?
+pub(super) fn trying(task_id: i64) -> bool {
+    lock(&TRYING).contains(&task_id)
+}
 /// The longest name kept of one test.
 const MAX_NAME: usize = 200;
 
@@ -407,7 +411,7 @@ impl BrowserParts {
 pub(super) fn check_tool() -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME): it takes as long as they take. What a run builds in a folder the project ignores (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", RUN_CHECK_LIMIT.as_secs() / 60),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME): it takes as long as they take. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", RUN_CHECK_LIMIT.as_secs() / 60),
         "inputSchema": {
             "type": "object",
             "properties": {

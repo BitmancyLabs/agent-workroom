@@ -671,17 +671,22 @@ impl Engine {
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
-        // `keep_built`), so a run where nothing to build changed does not build it all again.
-        let keep = back.is_none().then(|| self.home.join("check-builds").join(run));
-        let mut handed: Vec<std::ffi::OsString> = Vec::new();
+        // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
+        // is made here, before the run, and only here: once a task's copies are dropped, nothing makes it again.
+        let keep = back
+            .is_none()
+            .then(|| self.home.join("check-builds").join(run))
+            .filter(|keep| crate::fsutil::private_dir(keep).is_ok());
+        let mut handed: Option<Vec<std::ffi::OsString>> = None;
         let end = match fence.hand_in(copy) {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => {
                 if let Some(keep) = &keep {
-                    handed = top_names(fence.work_copy());
-                    built_in(keep, fence.work_copy(), &handed);
+                    let names = top_names(fence.work_copy());
+                    built_in(keep, fence.work_copy(), &names);
+                    handed = Some(names);
                 }
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
@@ -696,8 +701,9 @@ impl Engine {
             }
         };
         fence.stop();
-        if let Some(keep) = &keep {
-            built_out(keep, fence.work_copy(), &handed, repo);
+        // A run whose work copy was never handed in built nothing worth keeping.
+        if let (Some(keep), Some(handed)) = (&keep, &handed) {
+            built_out(keep, fence.work_copy(), handed, repo);
         }
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
@@ -1084,8 +1090,10 @@ impl Engine {
     /// mid-copy.
     pub(super) fn drop_task_copies(&self, task_id: i64) {
         self.drop_task_check_copy(task_id);
-        // What the agent's runs of tests built (`built_out`).
-        let _ = std::fs::remove_dir_all(self.home.join("check-builds").join(format!("a{task_id}")));
+        // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
+        if !super::check_fix::trying(task_id) {
+            remove_tree(&self.home.join("check-builds").join(format!("a{task_id}")));
+        }
         self.drop_check_copy(&super::actions::command_copy(task_id));
     }
 
@@ -1232,11 +1240,34 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
     said
 }
 
+/// The most folders one run's end looks at to keep: a run that made more at the top of its work copy keeps the first.
+const MOST_KEPT: usize = 64;
+
 /// The names at the top of a folder.
 fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
     std::fs::read_dir(dir)
         .map(|r| r.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default()
+}
+
+/// Remove the folder at `path` and all in it, with no link followed and whatever its parts' permission bits (a run's
+/// own build output may have taken its own write bits away); anything else there (a file, a link) is removed itself,
+/// and a missing one is no error.
+fn remove_tree(path: &Path) {
+    if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    if let Ok(top) = fence::sys::open_dir_readable(path) {
+        let _ = fence::remove::empty_dir(&top);
+    }
+    let _ = std::fs::remove_dir(path);
+}
+
+/// Is `name` at `at` a folder a run may keep: a real folder (never a link) and not git's metadata.
+fn keepable(name: &std::ffi::OsStr, at: &Path) -> bool {
+    !fence::copy::is_git_metadata(&name.to_string_lossy())
+        && std::fs::symlink_metadata(at).is_ok_and(|m| m.is_dir())
 }
 
 /// What the agent's runs of tests in the check's sandbox keep between runs, in `keep` (Workroom's own folder for the
@@ -1247,43 +1278,40 @@ fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
 /// to the next in the check's sandbox and nowhere else, and are removed with the task's copies.
 fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
     for name in top_names(keep) {
+        let from = keep.join(&name);
         // What the agent's work copy has itself is its own: it is not replaced.
-        if handed.contains(&name) {
-            let _ = std::fs::remove_dir_all(keep.join(&name));
+        if handed.contains(&name) || !keepable(&name, &from) {
+            remove_tree(&from);
             continue;
         }
-        let _ = std::fs::rename(keep.join(&name), work.join(&name));
+        let _ = std::fs::rename(&from, work.join(&name));
     }
 }
 
 /// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
 /// those the repository's own ignore rules leave out, asked of git in the task's worktree by their names.
 fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Path) {
-    if crate::fsutil::private_dir(keep).is_err() {
-        return;
-    }
+    let mut asked = 0;
     for name in top_names(work) {
-        if handed.contains(&name) || fence::copy::is_git_metadata(&name.to_string_lossy()) {
+        if handed.contains(&name) {
             continue;
         }
         let at = work.join(&name);
-        if !std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_dir()) {
+        if !keepable(&name, &at) {
             continue;
         }
-        let Some(text) = name.to_str().filter(|n| fence::copy::path_refusal(n).is_none()) else {
+        let Some(text) = name
+            .to_str()
+            .filter(|n| fence::copy::path_refusal(n).is_none())
+        else {
             continue;
         };
-        let ignored = std::process::Command::new("git")
-            .args(["-C"])
-            .arg(repo)
-            .args(["check-ignore", "-q", "--", &format!("{text}/")])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
-        if ignored {
-            let _ = std::fs::remove_dir_all(keep.join(&name));
+        if asked == MOST_KEPT {
+            break;
+        }
+        asked += 1;
+        if worktree::ignores(repo, &format!("{text}/")) {
+            remove_tree(&keep.join(&name));
             let _ = std::fs::rename(&at, keep.join(&name));
         }
     }
@@ -1306,6 +1334,41 @@ mod tests {
             "the sandbox could not be made: no bwrap"
         ));
         assert!(!too_big_to_hand_in("the check failed"));
+    }
+
+    #[test]
+    fn a_kept_build_goes_even_when_it_took_its_own_permissions_away() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = testdir::TestDir::new("workroom-check", "remove-tree");
+        let keep = t.path().join("a7");
+        let locked = keep.join("target").join("locked");
+        std::fs::create_dir_all(locked.join("deep")).unwrap();
+        std::fs::write(locked.join("deep").join("f"), "x").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // A link at the top is removed, never followed: what it points at stays.
+        let outside = t.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("kept"), "x").unwrap();
+        std::os::unix::fs::symlink(&outside, keep.join("link")).unwrap();
+        remove_tree(&keep);
+        assert!(!keep.exists(), "the kept build was left");
+        assert!(outside.join("kept").exists(), "a link was followed");
+        remove_tree(&keep);
+    }
+
+    #[test]
+    fn a_run_gets_back_only_real_folders_its_work_copy_lacks() {
+        let t = testdir::TestDir::new("workroom-check", "built-in");
+        let (keep, work) = (t.path().join("keep"), t.path().join("work"));
+        for d in ["target", "src", ".git"] {
+            std::fs::create_dir_all(keep.join(d)).unwrap();
+        }
+        std::fs::create_dir_all(work.join("src")).unwrap();
+        std::fs::write(keep.join("loose"), "x").unwrap();
+        built_in(&keep, &work, &top_names(&work));
+        assert!(work.join("target").is_dir());
+        assert!(!work.join(".git").exists() && !work.join("loose").exists());
+        assert!(top_names(&keep).is_empty(), "{:?}", top_names(&keep));
     }
 
     #[test]
