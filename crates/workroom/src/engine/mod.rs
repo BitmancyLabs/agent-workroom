@@ -812,9 +812,11 @@ struct TurnEnd {
     limit: Option<rest::Limit>,
     /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
     parked: bool,
-    /// The agent stopped without a word after a rule refused one of its requests: what Workroom tells it in a turn
-    /// of its own, which starts at once after this one.
+    /// The agent stopped without a word after a rule refused one of its requests, or its reply was cut off at its
+    /// model's length limit: what Workroom tells it in a turn of its own, which starts at once after this one.
     follow_up: Option<String>,
+    /// The reply was cut off at the model's length limit (the follow-up, if any, asks the agent to go on).
+    cut_off: bool,
 }
 
 /// Shared state and locks for the running Workroom server.
@@ -826,7 +828,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `refusal_told`, `consent_word`, `agents`, `commands`, `intake`,
+/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `intake`,
 ///   `backup_next`, and `tidied` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
@@ -842,6 +844,9 @@ pub struct Engine {
     /// Sessions whose agent Workroom has told, in a turn it started by itself, why a rule refused a request the
     /// agent stopped on. Once in a row: an agent that stops again on a refusal is left to the person.
     refusal_told: Mutex<HashSet<i64>>,
+    /// Sessions whose agent's reply reached its model's length limit, with how many times in a row Workroom asked it
+    /// to go on (`acp.rs`, `after_cut_off`).
+    cut_off_told: Mutex<HashMap<i64, u32>>,
     /// The last check of the whole record, and the record and its anchor copy's database as they were when it ran.
     verified: Mutex<Option<((Seen, Seen), Value)>>,
     /// Where the last check that found the record intact stood, for the next to go on from (`report::verify_since`).
@@ -999,6 +1004,7 @@ impl Engine {
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
+            cut_off_told: Mutex::new(HashMap::new()),
             verified: Mutex::new(None),
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),

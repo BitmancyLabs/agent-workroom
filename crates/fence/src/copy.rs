@@ -15,7 +15,9 @@
 //!   attributes file is one way a work copy makes the host's git run a program. A rule on
 //!   names does not stop the others: a host repository whose own settings point into its tracked files, or a
 //!   bare repository under another name. Those are for whoever runs git on the host.) The repository's
-//!   own `.git` is never handed in.
+//!   own `.git` is never handed in. A new folder that holds a repository's records under another name (git's
+//!   own test: a `HEAD` file and `objects` and `refs` folders), such as a copy of `.git` an agent made to run
+//!   git with settings of its own, is left out too, with all under it.
 //! - **A copy that fails changes nothing**. Every file that will be written is first copied whole into a
 //!   staging folder beside the host folder. Only when the whole work copy has been read without an error are the
 //!   staged files moved into place, each in one step. A file that cannot be read, a folder that cannot be
@@ -252,6 +254,20 @@ struct Frame {
     rel: String,
     names: Vec<OsString>,
     next: usize,
+}
+
+/// The folder holds a git repository's records, by git's own test (`is_git_directory`): a file `HEAD` and the
+/// folders `objects` and `refs`. Nothing is followed: an entry that is a link is not the file or folder asked for.
+fn is_repository(dir: &OwnedFd) -> bool {
+    let kind = |name: &str| {
+        sys::meta_at(dir, OsStr::new(name))
+            .ok()
+            .flatten()
+            .map(|m| m.kind)
+    };
+    kind("HEAD") == Some(Kind::File)
+        && kind("objects") == Some(Kind::Dir)
+        && kind("refs") == Some(Kind::Dir)
 }
 
 fn join(rel: &str, name: &str) -> String {
@@ -1179,6 +1195,15 @@ fn out_step(
                     "folders nested more than {MAX_DEPTH} deep at {rel:?}"
                 ));
             }
+            let src = sys::open_pinned_dir(&pin).map_err(|e| cannot("read the folder", &rel, e))?;
+            // A new folder that is a repository's own records (a copy of a `.git` folder, or a bare repository):
+            // git's own test for one, a `HEAD` file with `objects` and `refs` folders beside it. Taken back, the
+            // project would hold a second repository that git can be made to run (its settings may name programs),
+            // and records that name this machine's folders. One the project already has is its own.
+            if host_meta.is_none() && handed.is_none() && is_repository(&src) {
+                leave(st, rel, "a copy of git's own records");
+                return Ok(None);
+            }
             let other = match (host_meta.map(|m| m.kind), &top.other) {
                 (None, _) => {
                     if handed.is_none() {
@@ -1195,7 +1220,6 @@ fn out_step(
                     return Ok(None);
                 }
             };
-            let src = sys::open_pinned_dir(&pin).map_err(|e| cannot("read the folder", &rel, e))?;
             let left = st.max_files.saturating_sub(st.count);
             let names = sys::names_in(&src, left).map_err(|e| cannot("list", &rel, e))?;
             Ok(Some(Frame {
@@ -1343,6 +1367,52 @@ mod tests {
             "a path twice"
         );
         assert!(List::parse(&format!("{text}f\t1\t2\tx\n")).is_err());
+    }
+
+    #[test]
+    fn a_new_copy_of_git_records_under_another_name_is_left_out_and_one_the_project_has_is_not() {
+        let base = scratch("gitcopy");
+        let (host, work) = (base.join("host"), base.join("work"));
+        // A project that keeps a bare repository of its own, as test material.
+        for dir in ["fixture.git/objects", "fixture.git/refs/heads"] {
+            std::fs::create_dir_all(host.join(dir)).expect("folders");
+        }
+        std::fs::write(host.join("fixture.git/HEAD"), "ref: refs/heads/main\n").expect("a file");
+        std::fs::create_dir_all(&work).expect("folders");
+        let limits = Limits::default();
+        let (list, _) = copy_in(&host, &work, &limits).expect("handed in");
+
+        // The agent copies a repository's records into the work copy to run git with settings of its own, as an
+        // agent whose git folder was read-only did: a HEAD, a config naming this machine's folders, refs, objects.
+        for dir in [".tmp-gv/objects/info", ".tmp-gv/refs/heads", "notes/refs"] {
+            std::fs::create_dir_all(work.join(dir)).expect("folders");
+        }
+        std::fs::write(work.join(".tmp-gv/HEAD"), "ref: refs/heads/main\n").expect("a file");
+        std::fs::write(
+            work.join(".tmp-gv/config"),
+            "[core]\n\tworktree = /srv/someone/work\n",
+        )
+        .expect("a file");
+        std::fs::write(
+            work.join(".tmp-gv/objects/info/alternates"),
+            "/srv/someone/repo/.git/objects\n",
+        )
+        .expect("a file");
+        // A folder named like a part of one, and a HEAD that is not one, are the project's work.
+        std::fs::write(work.join("notes/HEAD"), "a note\n").expect("a file");
+        std::fs::write(work.join("fixture.git/HEAD"), "ref: refs/heads/other\n").expect("an edit");
+
+        let (out, _) = copy_out(&work, &host, Some(&list), &limits, None).expect("taken back");
+        let left: Vec<&str> = out.left_out.iter().map(|(p, _)| p.as_str()).collect();
+        assert_eq!(left, [".tmp-gv"], "{:?}", out.left_out);
+        assert_eq!(out.left_out[0].1, "a copy of git's own records");
+        assert!(!host.join(".tmp-gv").exists());
+        assert_eq!(out.written, ["fixture.git/HEAD", "notes/HEAD"]);
+        assert_eq!(
+            std::fs::read_to_string(host.join("fixture.git/HEAD")).expect("reads"),
+            "ref: refs/heads/other\n",
+            "the project's own repository material comes back as any file does"
+        );
     }
 
     #[test]
