@@ -7,6 +7,7 @@
 //! found a change goes into the record as `folder.save`.
 
 use super::*;
+use std::collections::BTreeMap;
 
 impl Engine {
     /// Whether Workroom would keep `dir`'s history itself: never the whole file system, the home folder, Workroom's
@@ -67,6 +68,142 @@ impl Engine {
             .map_err(|e| no(500, e))?;
         }
         Ok(())
+    }
+}
+
+impl Engine {
+    /// Undo the keep of a task's work in a plain folder: what it brought into the folder goes, what the person changed
+    /// since stays, and the task is back as it was before the keep, with its work, to keep again or to discard.
+    /// Refused, with nothing changed, where the person changed since a file the agent's work brought.
+    pub fn unkeep(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.not_for_a_chat(task_id, "undo the keep of")?;
+        let _one_at_a_time = lock(&self.starting);
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let keep = task["merge_sha"].as_str().unwrap_or("").to_string();
+        if !is_kept(&project) {
+            return Err(no(
+                409,
+                "only work kept in a plain folder can be taken back out here",
+            ));
+        }
+        if task["state"] != TaskState::Merged || keep.is_empty() {
+            return Err(no(
+                409,
+                "this task's work is not kept in your folder, so there is nothing to undo",
+            ));
+        }
+        let folder = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        self.save_kept(
+            &project,
+            &format!("the keep of task {task_id}'s work was undone"),
+        )?;
+        let undone = worktree::undo_keep(&folder, &keep, &format!("Undo keeping task {task_id}'s work (Workroom)"))
+            .map_err(|e| {
+                no(
+                    409,
+                    format!("Not undone: {e}. Nothing in your folder changed. Put those files back as they were, or keep them as they are."),
+                )
+            })?;
+        // The task gets its own copy back, with its work, as it was before the keep.
+        let (branch, base) = (
+            task["branch"].as_str().unwrap_or(""),
+            project["base_branch"].as_str().unwrap_or(""),
+        );
+        let head = task["head_sha"].as_str().unwrap_or("");
+        let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        let copy = if branch.is_empty() || head.is_empty() || wt.as_os_str().is_empty() {
+            Err("the task had no copy of its own".to_string())
+        } else if wt.is_dir() {
+            Ok(())
+        } else {
+            worktree::branch_back(&folder, branch, head)
+                .and_then(|()| worktree::worktree_readd(&folder, &wt, branch, base).map(|_| ()))
+        };
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET merge_sha = '' WHERE id = ?1",
+                params![task_id],
+            )
+        })?;
+        let recorded = self.rec(
+            "person",
+            "task.unkeep",
+            &subject(task_id),
+            json!({"path": folder.to_string_lossy(), "kept": keep, "undone_by": undone,
+                "copy_back": copy.is_ok()}),
+        );
+        let text = match &copy {
+            Ok(()) => "Your folder is back as it was before you kept this task's work; what you changed since stays. \
+                       The task has its work again: keep it again when you like, or discard the task."
+                .to_string(),
+            Err(e) => format!(
+                "Your folder is back as it was before you kept this task's work; what you changed since stays. \
+                 The task's own copy could not be made again ({e}), so make a new task to do the work again."
+            ),
+        };
+        self.emit(task_id, 0, "note", json!({"text": text, "unkept": true}));
+        let (state, note) = if copy.is_ok() {
+            (TaskState::Idle, "the keep was undone")
+        } else {
+            (
+                TaskState::Discarded,
+                "the keep was undone; its copy could not be made again",
+            )
+        };
+        self.set_task(task_id, state, note);
+        recorded.map_err(|e| {
+            no(
+                500,
+                format!("undone, but the record could not be written: {e}"),
+            )
+        })?;
+        Ok(json!({"ok": true, "commit": undone, "copy_back": copy.is_ok()}))
+    }
+}
+
+/// The person's choices for files both they and the agent changed, from a request's `choices`: an object of file
+/// names, each `mine`, `agent` or `both`.
+pub(super) fn choices(given: Option<&Value>) -> R<BTreeMap<String, worktree::Choice>> {
+    let Some(given) = given.filter(|v| !v.is_null()) else {
+        return Ok(BTreeMap::new());
+    };
+    let Some(map) = given.as_object() else {
+        return Err(no(
+            400,
+            "`choices` must name each file with mine, agent or both",
+        ));
+    };
+    map.iter()
+        .map(|(file, word)| {
+            word.as_str()
+                .and_then(worktree::Choice::parse)
+                .map(|c| (file.clone(), c))
+                .ok_or_else(|| {
+                    no(
+                        400,
+                        format!("the choice for {file} must be mine, agent or both"),
+                    )
+                })
+        })
+        .collect()
+}
+
+/// Why a task's work did not come into a plain folder, in words without git. Both changed: the files are in
+/// `api.both_changed`, for the page to ask which version to keep of each.
+pub(super) fn refused(why: worktree::KeepRefused) -> Refusal {
+    match why {
+        worktree::KeepRefused::BothChanged(files) => Refusal {
+            status: 409,
+            text: format!(
+                "Not kept yet: you and the agent both changed {} since the task began. Choose for each which version \
+                 to keep: yours, the agent's, or both (the agent's is saved beside yours). Nothing in your folder changed.",
+                files.join(", ")
+            ),
+            api: Some(json!({"both_changed": files})),
+        },
+        worktree::KeepRefused::Other(e) => no(409, format!("Not kept: {e}. Nothing in your folder changed.")),
     }
 }
 

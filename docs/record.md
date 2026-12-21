@@ -87,6 +87,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
+| `task.unkeep` | took the task's kept work back out of {path} | Workroom |
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |
 | `task.setup` | ran the project's setup before the agent started: {command} | Workroom |

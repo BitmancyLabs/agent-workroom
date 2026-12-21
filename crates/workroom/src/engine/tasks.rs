@@ -750,7 +750,11 @@ impl Engine {
     /// merge of anything else is refused, so what is merged is always what was looked at. Nothing else stands between
     /// the person and the merge: whether a change is read by a second agent first is a step of the person's own
     /// workflow, not a rule of this program.
-    pub fn merge(&self, task_id: i64, seen: Option<&str>) -> R<Value> {
+    ///
+    /// `choices` is only for a plain folder Workroom keeps: for each file the person and the agent both changed, which
+    /// version they keep (`mine`, `agent` or `both`); a keep that meets such a file without a choice is refused with
+    /// the files listed in the answer's `api.both_changed`, and nothing changes.
+    pub fn merge(&self, task_id: i64, seen: Option<&str>, choices: Option<&Value>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
         let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
             return Err(no(
@@ -800,22 +804,18 @@ impl Engine {
         );
         // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
         self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
-        let kept_folder = kept::is_kept(&project);
-        let sha = worktree::merge(
-            Path::new(project["path"].as_str().unwrap_or("")),
-            base,
-            &head,
-            &message,
-        )
-        .map_err(|e| {
-            if kept_folder && e.contains("conflicts with") {
-                no(409, kept_conflict_words(&e))
-            } else if e.contains("conflicts with") {
-                no(409, format!("{e}. Press \"Update from {base}\": Workroom merges {base} into the task's branch and the agent resolves the conflicts; then merge again."))
-            } else {
-                no(409, e)
-            }
-        })?;
+        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let sha = if kept::is_kept(&project) {
+            let choices = kept::choices(choices)?;
+            worktree::keep_work(folder, base, &head, &message, &choices).map_err(kept::refused)?
+        } else if choices.is_some_and(|c| !c.is_null()) {
+            return Err(no(
+                400,
+                "`choices` is only for a plain folder whose history Workroom keeps",
+            ));
+        } else {
+            self.merge_repo(folder, base, &head, &message)?
+        };
         self.db(|c| {
             db::exec(
                 c,
@@ -869,6 +869,17 @@ impl Engine {
             )
         })?;
         Ok(json!({"ok": true, "merge_commit": sha}))
+    }
+
+    /// Merge a task's commit into the base branch of a repository of the person's own.
+    fn merge_repo(&self, repo: &Path, base: &str, head: &str, message: &str) -> R<String> {
+        worktree::merge(repo, base, head, message).map_err(|e| {
+            if e.contains("conflicts with") {
+                no(409, format!("{e}. Press \"Update from {base}\": Workroom merges {base} into the task's branch and the agent resolves the conflicts; then merge again."))
+            } else {
+                no(409, e)
+            }
+        })
     }
 
     /// Bring the base branch into the task's branch, in the task's worktree. Where both changed the same lines
@@ -1237,21 +1248,6 @@ impl Engine {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
     }
-}
-
-/// Why a task's work was not kept in a plain folder whose history Workroom keeps: the person and the agent both changed
-/// the same files since the task began. Said without git: the person never needs to know it is there.
-fn kept_conflict_words(e: &str) -> String {
-    let files = e
-        .split(" in: ")
-        .nth(1)
-        .and_then(|rest| rest.split(". ").next())
-        .unwrap_or("some files");
-    format!(
-        "Not kept: you and the agent both changed {files} since the task began, so keeping the agent's work would \
-         undo yours. Nothing in your folder changed. Press Update to give the agent your newest files, and it will \
-         bring the two together; then keep the work again."
-    )
 }
 
 /// For a merge into the project Workroom itself was built from (the program running now lies in its folder, as

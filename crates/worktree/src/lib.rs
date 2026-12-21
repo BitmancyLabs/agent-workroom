@@ -323,6 +323,8 @@ mod commit;
 pub use commit::*;
 mod history;
 pub use history::*;
+mod keeping;
+pub use keeping::*;
 mod merge;
 pub use merge::*;
 mod remote;
