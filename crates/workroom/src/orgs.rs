@@ -36,8 +36,10 @@
 //!
 //! An organization's files hold nothing of the machine: no sign-in, key, host name or path. They have no key that
 //! could: an agent names an account by its id, and the account itself stays in the settings file. So an
-//! organization cannot widen what the settings allow. It has no key for rules, network or folders at all; when it
-//! gets one, that key may only narrow.
+//! organization cannot widen what the settings allow. It has no key for network or folders at all. Its limits
+//! ([`LIMIT_KEYS`]: the rules, and which other items its agents may message or read) only narrow: each is the most
+//! its agents may do, whatever this computer's or a project's settings say, and a looser setting there is held to
+//! it. A file copied from someone else can make its agents ask more, never less.
 
 use std::path::{Path, PathBuf};
 
@@ -48,7 +50,55 @@ use crate::agent_files;
 /// The built-in organization: the settings folder itself.
 pub const DEFAULT: &str = "default";
 /// The keys an `org.md` header may have, in the order they are written.
-pub const KEYS: [&str; 3] = ["schema_version", "name", "about"];
+pub const KEYS: [&str; 9] = [
+    "schema_version",
+    "name",
+    "about",
+    "rules.edits",
+    "rules.commands",
+    "rules.read_commands",
+    "rules.other_tools",
+    "messages.reach",
+    "sessions.reach",
+];
+/// The limits an organization may set: settings of this computer's, by the same keys and words, that the
+/// organization can only make stricter for its own agents ([`Org::rules_cap`], [`Org::reach_cap`]).
+pub const LIMIT_KEYS: [&str; 6] = [
+    "rules.edits",
+    "rules.commands",
+    "rules.read_commands",
+    "rules.other_tools",
+    "messages.reach",
+    "sessions.reach",
+];
+
+/// The words a limit takes: its setting's own.
+pub fn limit_words(key: &str) -> &'static [&'static str] {
+    use crate::settings::Shape;
+    match crate::settings::setting(key).map(|s| s.shape) {
+        Some(Shape::Rule(words)) | Some(Shape::Word(words)) if LIMIT_KEYS.contains(&key) => words,
+        _ => &[],
+    }
+}
+
+/// How far a reach of messages or sessions goes: off least, then the item's family, its project, its goal.
+pub fn reach_rank(word: &str) -> u8 {
+    match word {
+        "family" => 1,
+        "project" => 2,
+        "goal" => 3,
+        _ => 0,
+    }
+}
+
+/// The one of two reaches that goes less far.
+pub fn stricter_reach<'a>(a: &'a str, b: &'a str) -> &'a str {
+    if reach_rank(b) < reach_rank(a) {
+        b
+    } else {
+        a
+    }
+}
 /// The one version of the file this program reads.
 pub const SCHEMA_VERSION: &str = "1";
 /// The longest standing notes.
@@ -67,6 +117,8 @@ pub struct Org {
     pub about: String,
     /// The file's body: what the organization's author agents are told.
     pub notes: String,
+    /// Its limits, each `(key, word)` of [`LIMIT_KEYS`], in that order. None: no limit, the settings decide.
+    pub limits: Vec<(String, String)>,
 }
 
 /// The settings folder, which holds the organizations.
@@ -118,7 +170,53 @@ impl Org {
         if self.notes.len() > MAX_NOTES {
             return Err(format!("the notes are longer than {} KB", MAX_NOTES >> 10));
         }
+        for (key, word) in &self.limits {
+            let words = limit_words(key);
+            if words.is_empty() {
+                return Err(format!("{key} is not a limit an organization has"));
+            }
+            if !words.contains(&word.as_str()) {
+                return Err(format!(
+                    "{key} is {}, not {word:?}",
+                    crate::words::or_list(words)
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// The word of one limit, when the organization sets it.
+    pub fn limit(&self, key: &str) -> Option<&str> {
+        self.limits
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, w)| w.as_str())
+    }
+
+    /// The most its agents' rules may let through: each rule it limits, and "allow" (no limit) for the rest. Taken
+    /// with [`agent::rules::Rules::stricter`] over the rules the settings give, so it only narrows them.
+    pub fn rules_cap(&self) -> agent::rules::Rules {
+        use agent::rules::Answer;
+        let answer = |key: &str| match self.limit(key) {
+            Some("deny") => Answer::Deny,
+            Some("ask") => Answer::Ask,
+            _ => Answer::Allow,
+        };
+        agent::rules::Rules {
+            edits: answer("rules.edits"),
+            commands: answer("rules.commands"),
+            other_tools: answer("rules.other_tools"),
+            read_commands: self.limit("rules.read_commands") != Some("ask"),
+        }
+    }
+
+    /// A reach (`messages.reach`, `sessions.reach`) as the organization lets its agents have it: the settings' word,
+    /// held to the organization's limit when that goes less far.
+    pub fn reach_cap<'a>(&'a self, key: &str, settings: &'a str) -> &'a str {
+        match self.limit(key) {
+            Some(cap) => stricter_reach(settings, cap),
+            None => settings,
+        }
     }
 
     /// Read an `org.md`. `id` is its folder's name.
@@ -134,9 +232,12 @@ impl Org {
             match key {
                 "schema_version" => version = Some(v),
                 "name" => org.name = v,
-                _ => org.about = v,
+                "about" => org.about = v,
+                limit => org.limits.push((limit.to_string(), v)),
             }
         }
+        org.limits
+            .sort_by_key(|(k, _)| LIMIT_KEYS.iter().position(|l| l == k));
         match version.as_deref() {
             Some(SCHEMA_VERSION) => {}
             Some(other) => {
@@ -163,6 +264,9 @@ impl Org {
         if !self.about.is_empty() {
             out.push_str(&format!("about: {}\n", self.about));
         }
+        for (key, word) in &self.limits {
+            out.push_str(&format!("{key}: {word}\n"));
+        }
         out.push_str("---\n");
         if !self.notes.is_empty() {
             out.push('\n');
@@ -173,7 +277,12 @@ impl Org {
     }
 
     pub fn json(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes})
+        let limits: serde_json::Map<String, Value> = self
+            .limits
+            .iter()
+            .map(|(k, w)| (k.clone(), json!(w)))
+            .collect();
+        json!({"id": self.id, "name": self.name, "about": self.about, "notes": self.notes, "limits": limits})
     }
 }
 
@@ -315,6 +424,7 @@ mod tests {
             name: "Newsroom".into(),
             about: "Drafts and checks the weekly letter".into(),
             notes: "Write in plain words.\n\n- name a source".into(),
+            limits: vec![],
         }
     }
 
@@ -343,12 +453,53 @@ mod tests {
         assert_eq!(Org::parse("newsroom", &bare.render()), Ok(bare));
     }
 
+    /// An organization's limits are read, written back as they were, and only narrow: an "allow" in the settings
+    /// is held to the organization's "ask", and a "deny" stays a "deny".
+    #[test]
+    fn limits_are_kept_and_only_narrow() {
+        use agent::rules::{Answer, Rules};
+        let text = "---\nschema_version: 1\nname: Home\nsessions.reach: family\nrules.commands: ask\n---\nBe careful.\n";
+        let org = Org::parse("home", text).unwrap();
+        assert_eq!(
+            org.limits,
+            vec![
+                ("rules.commands".to_string(), "ask".to_string()),
+                ("sessions.reach".to_string(), "family".to_string())
+            ]
+        );
+        assert_eq!(Org::parse("home", &org.render()).unwrap(), org);
+        let loose = Rules {
+            edits: Answer::Allow,
+            commands: Answer::Allow,
+            other_tools: Answer::Deny,
+            read_commands: true,
+        };
+        let held = loose.stricter(&org.rules_cap());
+        assert_eq!(
+            (
+                held.edits,
+                held.commands,
+                held.other_tools,
+                held.read_commands
+            ),
+            (Answer::Allow, Answer::Ask, Answer::Deny, true)
+        );
+        assert_eq!(org.reach_cap("sessions.reach", "goal"), "family");
+        assert_eq!(org.reach_cap("sessions.reach", "off"), "off");
+        assert_eq!(org.reach_cap("messages.reach", "goal"), "goal");
+        assert_eq!(org.json()["limits"]["rules.commands"], "ask");
+    }
+
     #[test]
     fn a_key_it_does_not_know_a_version_it_does_not_read_or_a_bad_value_refuses_the_file() {
         let refused = [
             // Nothing of the machine, and nothing that could widen what the settings allow, has a key.
             (
-                "schema_version: 1\nname: a\nrules.commands: allow\n",
+                "schema_version: 1\nname: a\nrules.commands: always\n",
+                "rules.commands is allow, ask or deny",
+            ),
+            (
+                "schema_version: 1\nname: a\nrules.network: allow\n",
                 "not a key an organization has",
             ),
             (

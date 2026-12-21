@@ -117,6 +117,32 @@ def orgs(base, others):
               "making and changing an organization, its agents and its projects is in the record, by the person, with the organization", str(acts))
         check(h.ok("GET", "/api/record/verify?fresh=1").get("ok") is True, "and the record still checks from its first entry", str(h.ok("GET", "/api/record/verify?fresh=1"))[:300])
 
+        # Limits: an organization can hold its projects' rules and reach stricter than the settings, never looser.
+        rules_of = lambda project: {p["id"]: p for p in h.ok("GET", "/api/state")["projects"]}[project]["agent"]["rules"]
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "rules.commands", "value": "allow"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        check(rules_of(pb)["commands"] == "allow", "a project's own rule lets its commands run without asking", json.dumps(rules_of(pb)))
+        for limits, why in (({"rules.commands": "always"}, "rules.commands"), ({"rules.network": "ask"}, "rules.network"), ({"sessions.reach": "everyone"}, "sessions.reach")):
+            status, said = h.call("POST", "/api/orgs/newsroom", {"limits": limits})
+            check(status == 400 and why in said.get("error", "") and "limits" not in (folder / "org.md").read_text() and why not in (folder / "org.md").read_text(),
+                  "a limit that is not a word its setting knows, or of a key that is not limited, is refused and nothing is written", str(said))
+        held = h.ok("POST", "/api/orgs/newsroom", {"limits": {"rules.commands": "ask", "sessions.reach": "family"}})
+        text = (folder / "org.md").read_text()
+        check(held["org"]["limits"] == {"rules.commands": "ask", "sessions.reach": "family"} and "rules.commands: ask\n" in text and "sessions.reach: family\n" in text
+              and "org-note-two" in text and rules_of(pb)["commands"] == "ask" and rules_of(pa)["commands"] == "ask",
+              "an organization's limit is a line of its org.md, and holds its project's own allow to ask at once, with no restart", text + json.dumps(rules_of(pb)))
+        listed = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
+        check(listed["newsroom"]["limits"] == {"rules.commands": "ask", "sessions.reach": "family"} and listed["default"]["limits"] == {},
+              "the organizations list says each one's limits", json.dumps({k: o.get("limits") for k, o in listed.items()}))
+        held_task = h.new_task(pb, "bash echo ran > b.txt\nsay done", title="Held", start=True)
+        v = h.wait(held_task, lambda v: v["permissions"])
+        check(v["permissions"][0]["tool"] == "Bash", "a command in the organization's project asks, though the project's own rule allows it", json.dumps(v["permissions"])[:300])
+        h.ok("POST", f"/api/tasks/{held_task}/stop"); h.wait(held_task, idle)
+        h.ok("POST", "/api/orgs/newsroom", {"limits": {"rules.commands": "", "sessions.reach": None}})
+        check("rules.commands" not in (folder / "org.md").read_text() and "sessions.reach" not in (folder / "org.md").read_text() and rules_of(pb)["commands"] == "allow",
+              "an empty limit takes it out, and the project's own rule holds again", (folder / "org.md").read_text())
+        h.ok("POST", f"/api/projects/{pb}/settings", {"key": "rules.commands", "unset": True})
+
         # A quick chat is in the built-in organization unless it names one.
         c1 = h.ok("POST", "/api/chats", {"prompt": "argv"})
         c2 = h.ok("POST", "/api/chats", {"prompt": "argv", "org": "newsroom", "agent": "editor"})
@@ -129,7 +155,7 @@ def orgs(base, others):
         (folder / "agents" / "by-hand.md").write_text("---\nname: By hand\nkind: claude\negress: example.com:443\n---\n")
         (folder / "agents" / "elsewhere.md").write_text("---\nname: Elsewhere\nkind: claude\naccount: nobody\n---\n")
         research = root / "orgs" / "research"; research.mkdir()
-        (research / "org.md").write_text("---\nschema_version: 1\nname: Research\nrules.commands: allow\n---\nnotes\n")
+        (research / "org.md").write_text("---\nschema_version: 1\nname: Research\nagent.egress: example.com:443\n---\nnotes\n")
         (root / "orgs" / "later").mkdir()
         (root / "orgs" / "later" / "org.md").write_text("---\nschema_version: 2\nname: Later\n---\n")
         by = {o["id"]: o for o in h.ok("GET", "/api/orgs")["orgs"]}
@@ -141,7 +167,7 @@ def orgs(base, others):
         check(h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "by-hand"})[0] == 400
               and h.call("POST", "/api/tasks", {"project_id": pb, "title": "x", "prompt": "x", "agent": "editor"})[0] == 200,
               "a task is not started as the wrong one, and still is as its neighbour")
-        check(by["research"]["ok"] is False and "rules.commands" in by["research"]["problem"] and by["research"]["problems"][0]["file"] == "orgs/research/org.md"
+        check(by["research"]["ok"] is False and "agent.egress" in by["research"]["problem"] and by["research"]["problems"][0]["file"] == "orgs/research/org.md"
               and by["later"]["ok"] is False and "schema_version" in by["later"]["problem"],
               "an org.md with a key that could widen the rules, or of a version this program does not read, is said and the organization is not used", json.dumps([by["research"], by["later"]])[:500])
         s1, d1 = h.call("POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "research"})

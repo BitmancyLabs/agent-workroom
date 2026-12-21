@@ -207,15 +207,19 @@ impl Engine {
                 kinds.insert(0, first);
             }
             project["kinds"] = json!(kinds);
+            // As its organization holds them: what the project's agents run with.
+            let rules = a
+                .rules
+                .stricter(&self.org_limits(agents.org_of(&dir)).rules_cap());
             project["agent"] = json!({
                 "id": a.id,
                 "kind": a.kind.name(),
                 "network": a.reaches(),
                 "rules": {
-                    "edits": a.rules.edits.word(),
-                    "commands": a.rules.commands.word(),
-                    "other_tools": a.rules.other_tools.word(),
-                    "read_commands": if a.rules.read_commands { "allow" } else { "ask" },
+                    "edits": rules.edits.word(),
+                    "commands": rules.commands.word(),
+                    "other_tools": rules.other_tools.word(),
+                    "read_commands": if rules.read_commands { "allow" } else { "ask" },
                 },
             });
         }

@@ -562,7 +562,12 @@ pub(super) fn orgs_main(settings: &Settings) -> ExitCode {
     let mut wrong = 0;
     for l in crate::orgs::list(&root) {
         match &l.org {
-            Ok(org) => println!("{}   {}   {}", l.id, org.name, l.folder.display()),
+            Ok(org) => {
+                println!("{}   {}   {}", l.id, org.name, l.folder.display());
+                for (key, word) in &org.limits {
+                    println!("  limit {key} = {word}   (no project of it goes further)");
+                }
+            }
             Err(why) => {
                 wrong += 1;
                 println!("{}   NOT USED: {why}   {}", l.id, l.folder.display());

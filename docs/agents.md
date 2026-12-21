@@ -566,6 +566,8 @@ Write in plain words. Name a source for every figure.
 | `schema_version` | `1`. Another number is a file this Workroom does not read |
 | `name` | What you call it, one line |
 | `about` | One line on what it is for. Optional |
+| `rules.edits`, `rules.commands`, `rules.other_tools`, `rules.read_commands` | A limit: the most its agents' rule may allow (`allow`, `ask` or `deny`). Optional |
+| `messages.reach`, `sessions.reach` | A limit: the farthest its agents reach other items (`off`, `family`, `project` or `goal`). Optional |
 
 The rest of the file is the organization's standing notes. The header is read as `key: value` lines, one line each,
 like a named agent's.
@@ -573,8 +575,15 @@ like a named agent's.
 **What the files may not hold.** Nothing of the machine: no sign-in, key, host name, absolute path or secret. There
 is no key that could hold one. An agent names an [account](#accounts) by its id only, and the account, with its
 login folder, stays in the settings file of the machine it is on. An organization cannot widen what the settings
-allow: it has no key for rules, network or folders, and a file that has one (`rules.commands: allow`, say) is refused.
-When organizations get such keys, they will only narrow.
+allow: it has no key for network or folders, and a file that has one (`agent.egress: example.com:443`, say) is refused.
+
+**Limits only narrow.** A rule or reach key in `org.md` is a limit, not a setting: each project of the organization
+runs with its own value or the limit, whichever is stricter. With `rules.commands: ask` a project whose own table says
+`rules.commands = "allow"` still asks before each command; a project set to `deny` stays at `deny`. With
+`sessions.reach: family` no agent of the organization reads past its own item's family, whatever the settings say. A
+limit of `allow` (or `goal` for a reach) holds nothing back. Limits are read at each request, so a change holds for the
+next step of every task with no restart, and since they only narrow, "Before you start" is not asked again. Settings
+-> Where each value comes from shows, for a project, each level's value and which one holds.
 
 **A file that is wrong is said and not used, never half-used.**
 
@@ -588,7 +597,7 @@ When organizations get such keys, they will only narrow.
   `org.md` is what removing an organization leaves when you keep other files in it: adding an organization with that
   id makes it in that folder, with those files.
 
-`GET /api/orgs` and `workroom config orgs` list every organization with each such file and what is wrong with it;
+`GET /api/orgs` and `workroom config orgs` list every organization with its limits, each such file and what is wrong with it;
 the command ends with 1 when there is one. A running Workroom reads the files each time it needs them, so a mended
 file is used with no restart.
 
@@ -650,9 +659,9 @@ Over the API, each change in the record, by the person:
 
 | Request | What it does |
 |---|---|
-| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
-| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
-| `POST /api/orgs/ID` | Change `name`, `about` or `notes`; a key left out stays. For `default` this writes its `org.md` the first time |
+| `GET /api/orgs` | Every organization: `id`, `name`, `about`, `notes`, its `agents` as `GET /api/orgs/ID/agents` gives them, each without a `file`, the ids of the `projects` in it, its `limits` (`{"rules.commands": "ask"}`), its `folder`, whether it is the built-in one, and `problems`: each file that is not used (`file`, from the settings folder, and `problem`) |
+| `POST /api/orgs` | Make one: `{"id", "name", "about", "notes", "limits"}`. Without an id it is named after its name. Writes `orgs/ID/org.md` and makes `agents/` and `workflows/` beside it |
+| `POST /api/orgs/ID` | Change `name`, `about`, `notes` or `limits`; a key left out stays. In `limits` a key with an empty word (or `null`) takes that limit out, and one not named stays; a key that is not a limit, or a word its setting does not know, is refused (400). For `default` this writes its `org.md` the first time |
 | `POST /api/orgs/ID/initiative` | Setup's question, how much its agents decide on their own: `{"choice": "finish" | "ask" | ""}` writes that answer as the first paragraph of its notes ("How much agents decide on their own: ..."), replacing the one there, or takes it out; the record has it as a change of the notes. `GET /api/orgs` gives each organization's `initiative`: the choice, `own` for a paragraph the person reworded, or empty. Workroom has no answer of its own |
 | `POST /api/orgs/ID/remove` | Remove its `org.md` and its named agents' files; the record keeps what each said. Refused while a project is in it, and for `default`. Other files you keep in the folder are left, and the folder with them; `POST /api/orgs` with the same id makes the organization there again, with them |
 | `GET /api/orgs/ID/agents`, `POST /api/orgs/ID/agents`, `POST /api/orgs/ID/agents/AGENT`, `POST /api/orgs/ID/agents/AGENT/remove` | The organization's named agents: the [requests below](#named-agents) |

@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// The built-in organization's id, for a task from before there were organizations.
+fn orgs_default() -> String {
+    crate::orgs::DEFAULT.into()
+}
+
 impl Engine {
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
@@ -125,9 +130,16 @@ impl Engine {
         let task = self.task(task_id)?;
         let project = self.row("projects", task.project_id)?;
         let kind = task.kind.as_str();
-        let agent = self
+        let mut agent = self
             .agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
+        // The task's organization may hold its rules stricter than the settings, never looser.
+        let org = if task.org.is_empty() {
+            orgs_default()
+        } else {
+            task.org.clone()
+        };
+        agent.rules = agent.rules.stricter(&self.org_limits(&org).rules_cap());
         Ok(agent)
     }
 
