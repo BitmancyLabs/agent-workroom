@@ -621,6 +621,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
       border-left:1px solid var(--wb-panelborder); box-shadow:-12px 0 30px var(--shadow); animation:details-in var(--wb-dur) var(--ease-wb, ease-out); }
     #task.info-open::before { content:""; position:absolute; inset:0; background:var(--scrim); z-index:8; }
     #task.info-open .details-head.phone-only { display:flex !important; align-items:center; gap:8px; margin-bottom:6px; }
+    #task.info-open.side-wide .details { width:min(720px, calc(100% - 48px)); }
   }
 }
 @keyframes details-in { from { transform:translateX(24px); opacity:0; } }
@@ -670,9 +671,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }
-#t-actions { display:none; }
 .phone-only { display:none !important; }
-#t-info { display:inline-flex; align-items:center; gap:6px; margin-left:auto; padding:5px 10px; font-size:12.5px; }
 .need .age { display:none; }
 .mini-list { display:flex; flex-direction:column; gap:2px; max-width:760px; }
 .mini { display:flex; align-items:center; gap:10px; border:0; background:none; text-align:left; padding:7px 4px; border-radius:6px; font-size:13px; }
@@ -698,9 +697,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   #tabbar button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; border:0; background:none; color:var(--wb-muted); font-size:11px; padding:6px 0; min-height:52px; min-width:0; position:relative; }
   #tabbar button.on { color:var(--wb-ink); }
   #tabbar .tab-new { color:var(--wb-bright); } #tabbar .tab-new:disabled { color:var(--wb-dim); }
-  /* A task on a phone: its next steps under the title, and the reply box kept in view above the tab bar. */
-  #t-actions:not(:empty) { display:flex; gap:8px; overflow-x:auto; margin-top:10px; scrollbar-width:none; }
-  #t-actions button { flex:none; padding:8px 12px; }
+  /* A task on a phone: the reply box kept in view above the tab bar. */
   #pane-session .composer { margin-top:6px; box-shadow:none; }
   .cm-hint { display:none; }
   /* One row: +, mode, ring, model, send. The two menus give way before the row wraps. */
@@ -717,30 +714,29 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   .cm-tb.has-short .lbl { display:none; } .cm-tb .lbl-s { display:inline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .queue-list { max-height:32vh; overflow-y:auto; }
   .queue-list .qi { flex-wrap:wrap; } .queue-list .qi .t { flex-basis:calc(100% - 30px); }
-  /* The task's head is one line: back, its number, the title, how it stands, Info. How much it cost and its check
-     follow on one short line each; the rest is behind Info. */
+  /* The task's head is one line: back, its number, the title, how it stands, the panel button. How much it cost and its check
+     follow on one short line each; the rest is in the panel. */
   .task-head { display:grid; grid-template-columns:auto minmax(0, 1fr) auto auto; align-items:center; gap:8px; flex-wrap:nowrap; }
   .task-head .crumbs { grid-column:1; white-space:nowrap; display:flex; align-items:center; gap:4px; }
   .task-head .crumbs button { font-size:22px; line-height:1; text-decoration:none; min-width:28px; min-height:36px; }
   .task-head h2 { grid-column:2; font-size:16px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
   .task-head #t-state { grid-column:3; white-space:nowrap; }
-  .task-head #t-info { grid-column:4; margin-left:0; padding:3px 9px; min-height:36px; }
+  .task-head #t-panel { grid-column:4; margin-left:0; }
   #t-meta, #t-check { margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .task-main > .tabs { margin:8px 0 4px; }
   .task-main > .tabs button { padding-top:6px; padding-bottom:6px; }
   /* The reply box has its own Stop. */
-  #t-actions [data-for=act-stop] { display:none; }
-  #t-actions:not(:has(> button:not([data-for=act-stop]))) { display:none; }
   .cm-pop { left:0; right:0; width:auto; }
   #tabbar .count { position:absolute; top:2px; left:calc(50% + 6px); font-size:10px; }
   #task { display:flex; flex-direction:column; flex:1; min-height:0; }
   /* A kit page in the same frame (an open team chat, pages/Team.tsx) takes the height left in the same way. */
   #main.full > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
   #task .task-main { flex:1; min-height:0; overflow-y:auto; padding-bottom:8px; }
-  .phone-only { display:flex !important; } #t-info.phone-only { display:inline-flex !important; }
-  /* A task's details: a sheet behind its Info button, over the conversation. */
+  .phone-only { display:flex !important; }
+  /* A task's panel: the same panel as on a narrow window, over the conversation from the right. */
   .details { display:none; }
-  #task.info-open .details { display:flex; position:fixed; left:0; right:0; bottom:var(--toast-room, 0px); max-height:calc(var(--vvh, 100dvh) - 56px); z-index:9; border:1px solid var(--wb-panelborder); border-bottom:0; border-radius:16px 16px 0 0; box-shadow:0 -12px 30px var(--shadow); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
+  #task.info-open .details { display:flex; position:fixed; top:0; right:0; bottom:var(--toast-room, 0px); width:min(320px, calc(100% - 40px)); z-index:9; border-left:1px solid var(--wb-panelborder); box-shadow:-12px 0 30px var(--shadow); padding-bottom:max(16px, env(safe-area-inset-bottom)); animation:details-in var(--wb-dur) var(--ease-wb, ease-out); }
+  #task.info-open.side-wide .details { width:calc(100% - 40px); }
   #task.info-open::before { content:""; position:fixed; inset:0; background:var(--scrim); z-index:8; }
   .details-head { align-items:center; gap:8px; margin-bottom:6px; }
   .cs-door.shut .cs-arrow { background:repeating-linear-gradient(180deg, var(--bad) 0 6px, transparent 6px 10px); }
@@ -771,7 +767,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   body:has(#composer:focus-within, #room-say:focus-within) #tabbar, :root[data-keyboard=up] #tabbar { display:none; }
 }
 /* A short screen (a small phone, or the keyboard up): the chat and the reply box come before the task's details, which
-   stay behind Info. */
+   stay in the panel. */
 @media (max-width: 640px) and (max-height: 640px) {
   #t-meta, #t-check { display:none; }
   .task-head h2 { font-size:15px; }
@@ -831,7 +827,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 @media (max-width: 640px) {
   /* What is left above the keyboard is short: the task's head keeps its title, and the tabs and the working row step
      aside (the box has its own Stop) until the box is left. */
-  body:has(#composer:focus-within) :is(#t-meta, #t-check, #t-actions, .task-main > .tabs, #working) { display:none !important; }
+  body:has(#composer:focus-within) :is(#t-meta, #t-check, #working) { display:none !important; }
   body:has(#composer:focus-within) .task-head h2 { font-size:15px; }
   body:has(#composer:focus-within) .chat { min-height:48px; }
   body:has(#composer:focus-within) .queue-list { max-height:calc(var(--vvh, 100dvh) * 0.22); }
