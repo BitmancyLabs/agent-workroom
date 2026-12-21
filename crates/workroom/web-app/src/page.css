@@ -626,6 +626,16 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 @keyframes details-in { from { transform:translateX(24px); opacity:0; } }
 @media (prefers-reduced-motion: reduce) { #task.info-open .details { animation:none; } }
 
+/* Beside the conversation the panel has tabs (Overview, Changes, Record, Messages), as Claude Code's panes: a pane
+   other than Overview widens it, and is laid out by the panel's own width (the "side" container), not the page's. */
+.details { container:side / inline-size; }
+.d-body { display:contents; }
+.details.d-tabbed { padding-top:4px; }
+.details > .tabs { margin:0 0 2px; position:sticky; top:-4px; z-index:2; background:var(--side); flex:none; gap:0; overflow-x:auto; scrollbar-width:none; }
+.details > .tabs button { padding:9px 7px 8px; font-size:13px; white-space:nowrap; flex:none; }
+#task.side-wide { grid-template-columns:minmax(0, 1fr) min(720px, 56%, calc(100% - 400px)); }
+.details.d-pane > section:not([hidden]) { min-width:0; }
+
 /* ------------------------------------------------------------ review and finish */
 #task.reviewing { grid-template-columns:minmax(0, 1fr); }
 #task.reviewing .details { display:none; }
@@ -655,6 +665,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 #rv-record { color:var(--wb-muted); line-height:1.6; overflow-wrap:anywhere; }
 @container main (max-width: 944px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
 @container main (max-width: 604px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
+@container side (max-width: 944px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
+@container side (max-width: 604px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
 
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }

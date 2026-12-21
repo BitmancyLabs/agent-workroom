@@ -346,7 +346,7 @@ try {
   await shot("task.png");
 
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/<b>hello/.test(document.querySelector('#diff').textContent)", "the diff");
-  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("document.querySelector('#details').offsetParent === null"), "Review & finish lists the files and says what Finish takes", await b.text("#pane-changes"));
+  ok(/a\.txt/.test(await b.text("#rv-files")) && /Finishing takes/.test(await b.text(".finish-bar")) && await b.evaluate("!!document.querySelector('#details #pane-changes') && !document.querySelector('#pane-session').hidden"), "Changes, in the panel beside the conversation, lists the files and says what Finish takes", await b.text("#pane-changes"));
   ok(/check passed/.test(await b.text("#rv-tested")) && /test -f a\.txt/.test(await b.text("#rv-tested")) && /the commit you read/.test(await b.text("#rv-tested")), "Review & finish says how the work was tested: the project's check, on the commit read", await b.text("#rv-tested"));
   await shot("changes.png");
   // The branch moves on after the person looked, without the page being told.
