@@ -4,6 +4,33 @@
 //   node pages-folders.mjs WORKROOM [PICTURE-FOLDER]
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
+import zlib from "node:zlib";
+
+// A zip of the given files, deflated, as Word and Excel write them (CRC-32 by hand: older Node has no zlib.crc32).
+const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (b) => { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zipOf(files) {
+  const parts = [], central = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const raw = Buffer.from(text), packed = zlib.deflateRawSync(raw), n = Buffer.from(name);
+    const head = Buffer.alloc(30); head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(8, 8);
+    head.writeUInt32LE(crc32(raw), 14); head.writeUInt32LE(packed.length, 18); head.writeUInt32LE(raw.length, 22); head.writeUInt16LE(n.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(8, 10);
+    c.writeUInt32LE(crc32(raw), 16); c.writeUInt32LE(packed.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(head, n, packed); central.push(c, n); at += 30 + n.length + packed.length;
+  }
+  const cd = Buffer.concat(central), end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(central.length / 2, 8); end.writeUInt16LE(central.length / 2, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, cd, end]);
+}
+const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const docx = (paragraphs) => zipOf({ "[Content_Types].xml": "<Types/>", "word/document.xml":
+  `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>${paragraphs.map((p) => `<w:p><w:r><w:t xml:space="preserve">${esc(p)}</w:t></w:r></w:p>`).join("")}</w:body></w:document>` });
+const xlsx = (rows) => zipOf({ "xl/workbook.xml": `<workbook><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
+  "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => typeof v === "number"
+    ? `<c r="${String.fromCharCode(65 + j)}${i + 1}"><v>${v}</v></c>` : `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`).join("")}</row>`).join("")}</sheetData></worksheet>` });
 
 const w = await startWorkroom("pages-folders");
 const { b, ok, get, post } = w;
@@ -113,5 +140,38 @@ try {
     "undone, the agent's copy leaves the folder, the person's file and the first task's work stay");
   await b.until("!document.querySelector('#act-merge').hidden", "Keep to be offered again after the undo");
   ok(true, "the task can be kept again after the undo");
+
+  // A Word document and an Excel workbook the agent changed: Review & finish shows the paragraphs and the cells that
+  // changed, not a diff of zipped files, so a person who never opens a diff reads what they would keep.
+  fs.writeFileSync(`${notes}/letter.docx`, docx(["Dear neighbour,", "The fence is ours.", "Thanks, Sam"]));
+  fs.writeFileSync(`${notes}/budget.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1200], ["Food", 300]]));
+  const id3 = (await post("/api/tasks", { project_id: pid, title: "Letter and budget", prompt: "say I will read them." })).id;
+  await post(`/api/tasks/${id3}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${id3}`)).task.state === "idle", "the third task's first turn to end");
+  const copyOf = (await get(`/api/tasks/${id3}`)).task.worktree;
+  fs.writeFileSync(`${copyOf}/letter.docx`, docx(["Dear neighbour,", "The fence is ours.", "Shall we paint it together?", "Thanks, Sam"]));
+  fs.writeFileSync(`${copyOf}/budget.xlsx`, xlsx([["Item", "Cost"], ["Rent", 1250], ["Power", 90], ["Food", 300]]));
+  await post(`/api/tasks/${id3}/prompt`, { text: "say Done." });
+  await waitFor(async () => (await get(`/api/tasks/${id3}/diff`)).files?.length === 2, "the changed document and workbook to be in the work");
+  await b.goto(`${w.url}#task-${id3}`);
+  await b.wait(`#t-key[data-id="${id3}"]`, 20000);
+  await b.click("[data-tab=changes]");
+  await b.wait("#rv-files [data-file='letter.docx']", 10000);
+  await b.click("#rv-files [data-file='letter.docx']");
+  await b.wait("#preview[data-preview=document] .preview-doc", 10000);
+  const letter = await b.text("#preview");
+  ok(/1 paragraph added, 0 taken out/.test(letter) && await b.text("#preview .preview-doc p.add") === "Shall we paint it together?"
+    && !/word\/document\.xml|Binary/i.test(letter) && await b.text("#rv-files [data-file='letter.docx']") === "letter.docx",
+    "a changed Word document shows its paragraphs, the one the agent added marked, and the file list counts no lines for it", letter);
+  await w.shot("kept-folder-document.png");
+  await b.click("#rv-files [data-file='budget.xlsx']");
+  await b.wait("#preview[data-preview=sheets] [data-sheet=Budget] table", 10000);
+  const sheet = await b.text("#preview");
+  ok(/2 rows changed/.test(sheet) && await b.evaluate("document.querySelector('#preview td.changed').textContent") === "12501200"
+    && await b.evaluate("document.querySelector('#preview td.changed .was').textContent") === "1200"
+    && await b.evaluate("document.querySelector('#preview tr.add').textContent") === "3Power90"
+    && await b.evaluate("document.querySelectorAll('#preview tr.changed, #preview tr.add, #preview tr.del').length") === 2,
+    "a changed spreadsheet shows its cells, the changed one saying what it was and the added row marked, the rows below it not", sheet);
+  await w.shot("kept-folder-sheet.png");
 } catch (e) { await w.done(e); }
 await w.done();

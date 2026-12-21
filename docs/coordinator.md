@@ -14,7 +14,7 @@ In the project's settings, **Coordinator**:
 |---|---|
 | On | Turned on the first time, its conversation is made (a quick chat named "Coordinator of NAME") and asked where the project stands; it starts nothing in that first turn. Turned off, it has none of its tools and hears no news; its conversation stays as a quick chat, and turning it on again goes on in it |
 | Runs as | A named agent of the project's organization ([agents.md](agents.md#named-agents)), or the project's own agent. A change applies to a new conversation |
-| Work it finds | **Starts tasks itself** (the default), or **Proposes them to you**: each waits in Needs you for your Start, as `propose_task` does |
+| Work it finds | **Proposes them to you** (the default): each waits in Needs you for your Start, as `propose_task` does; or **Starts tasks itself**, when you choose it |
 | News a day | How often in a day news of the project may start it, 1 to 200 (24 by default) |
 
 **New conversation** starts it afresh; the old one stays as a quick chat. Its conversation is listed as

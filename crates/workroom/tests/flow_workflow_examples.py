@@ -104,10 +104,10 @@ def workflow_examples(base, others):
         # Bug review: one agent that only reads, whose list waits for the person. It takes no check command.
         listed = {x["id"]: x for x in h.ok("GET", "/api/workflow-examples")["examples"]}
         bug = listed.get("bug-review", {})
-        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Plan, build and review", "Build and review", "Bug review", "Draft and approve", "Research and decide"]
+        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Draft and approve", "Research and decide", "Plan, build and review", "Build and review", "Bug review"]
               and bug.get("takes_check") is False and bug.get("prompts") == ["prompts/bug-review.md"]
               and bug.get("agents") == [{"id": "bug-reviewer", "name": "Bug reviewer"}],
-              "the templates are listed in order, Bug review with its one prompt and its one agent", json.dumps(listed)[:600])
+              "the templates are listed in order, those for any kind of work first, Bug review with its one prompt and its one agent", json.dumps(listed)[:600])
         s_check, said_check = h.call("POST", "/api/orgs/default/workflow-examples/bug-review", {"check": "make test"})
         made = h.ok("POST", "/api/orgs/default/workflow-examples/bug-review", {})
         got = h.ok("GET", "/api/orgs/default/workflows/bug-review")
@@ -180,6 +180,13 @@ def workflow_examples(base, others):
               and (org_dir / "agents" / "writer.md").is_file() and (org_dir / "agents" / "researcher.md").is_file(),
               "an example organization is made in one step with its notes, two example workflows and their agents, the person's name kept",
               json.dumps([home, wfs])[:900])
+        # With no login chosen, an example's agents run as what new work runs as, not the program its files name.
+        h.ok("POST", "/api/settings", {"key": "agent.kind", "value": "copilot"})
+        h.ok("POST", "/api/orgs", {"id": "plain", "name": "Plain"})
+        h.ok("POST", "/api/orgs/plain/workflow-examples/draft-and-approve", {})
+        writer = (root / "orgs" / "plain" / "agents" / "writer.md").read_text()
+        check("kind: copilot" in writer and "kind: claude" not in writer,
+              "an example added with no login chosen runs its agents as the person's default login", writer[:400])
         s_bad, bad = h.call("POST", "/api/orgs", {"example": "castle", "name": "Castle"})
         check(s_bad == 404 and not (root / "orgs" / "castle").exists(),
               "an example organization that is not there is refused, and nothing is made", json.dumps([s_bad, bad])[:400])

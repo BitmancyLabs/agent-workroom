@@ -1,7 +1,7 @@
 """The flow check's `kept` part, in a Workroom of its own: `flow.py WORKROOM --only kept` runs it alone.
 What the parts share is in flowlib.py."""
 import pathlib, signal
-from flowlib import check, idle, Workroom
+from flowlib import answer_all, check, idle, says, Workroom
 
 GIT_WORDS = ("git", "commit", "branch", "merge", "repository", "worktree")
 
@@ -41,6 +41,15 @@ def kept(base, others):
               "a task starts from the person's newest files, saved for them first", (wt / "menu.txt").read_text())
         check(any("copy of your folder" in n for n in notes) and not any("Worktree made on branch" in n for n in notes),
               "the task's first note says it works on a copy of the folder, with no git words", notes)
+
+        # What its agent is told: a copy of the person's folder kept by Workroom, with no branch, merge or pull request,
+        # so it does not say those words to someone who never used git.
+        h.prompt(a, "argv")
+        told = " ".join(says(answer_all(h, a)))
+        check("a copy of the person's folder" in told and "Keep the work puts your changes into their folder" in told
+              and not any(w in told for w in ("git worktree", "task's branch", "base branch", "Push branch", "pull request")),
+              "the agent of a plain folder is told of the folder and Keep the work, not of branches, merges or pull requests",
+              told[-1500:])
 
         # Meanwhile the person changes another file. Finish brings the agent's work in and keeps theirs.
         (family / "forms.txt").write_text("field trip: signed\n")

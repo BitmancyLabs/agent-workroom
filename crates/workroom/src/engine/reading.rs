@@ -643,7 +643,13 @@ impl Engine {
         .iter()
         .find(|(end, _)| lower.ends_with(&format!(".{end}")))
         .map(|(_, t)| *t);
-        let max = if picture.is_some() { PICTURE } else { TEXT };
+        // A Word document or an Excel workbook is read for its text (`office`), from up to a picture's size.
+        let office = office::kind_of(path);
+        let max = if picture.is_some() || office.is_some() {
+            PICTURE
+        } else {
+            TEXT
+        };
         let Some((bytes, cut)) = worktree::blob_at(&dir, &commit, path, max) else {
             return Ok(json!({"path": path, "side": side, "kind": "missing"}));
         };
@@ -653,6 +659,15 @@ impl Engine {
                 "data": base64ct::Base64::encode_string(&bytes)})
             }
             Some(_) => json!({"path": path, "side": side, "kind": "too_large", "max": max}),
+            None if office.is_some() && cut => {
+                json!({"path": path, "side": side, "kind": "too_large", "max": max})
+            }
+            None if office.is_some() => {
+                let mut v = office::read(path, &bytes);
+                v["path"] = json!(path);
+                v["side"] = json!(side);
+                v
+            }
             None if bytes.contains(&0) => {
                 json!({"path": path, "side": side, "kind": "binary", "size": bytes.len()})
             }

@@ -14,7 +14,8 @@ import { act } from "../lib/api";
 import { useConfirm } from "@/components/workbench/confirm";
 import { FilePreview, previewOf } from "./Preview";
 
-export type DiffFile = { path: string; add: number; del: number; lines: string[] };
+// `binary`: git has no lines to count for it (a picture, a Word document, a workbook): no +0 −0 is shown.
+export type DiffFile = { path: string; add: number; del: number; lines: string[]; binary?: boolean };
 export function parsePatch(patch?: string): DiffFile[] {
   const files: DiffFile[] = [];
   let f: DiffFile | null = null;
@@ -23,7 +24,8 @@ export function parsePatch(patch?: string): DiffFile[] {
     if (m) { f = { path: m[2], add: 0, del: 0, lines: [] }; files.push(f); continue; }
     if (!f) continue;
     f.lines.push(line);
-    if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
+    if (line.startsWith("Binary files ")) f.binary = true;
+    else if (line.startsWith("+") && !line.startsWith("+++")) f.add++;
     else if (line.startsWith("-") && !line.startsWith("---")) f.del++;
   }
   return files;
@@ -100,7 +102,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         </div>
         <div className="box rv-edited">
           <div><b id="rv-count">{diff ? `Edited ${count} file${count === 1 ? "" : "s"}` : ""}</b> <span id="rv-lines" className="mono small">{diff ? <><span className="add">{`+${add}`}</span> <span className="del">{`−${del}`}</span></> : null}</span></div>
-          <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.path}>{`${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
+          <div id="rv-short" className="mono small">{files.slice(0, 2).map((f) => <div key={f.path}>{f.binary ? f.path : `${f.path} +${f.add}${f.del ? ` −${f.del}` : ""}`}</div>)}{files.length > 2 ? <div className="dim">{`+${files.length - 2} more`}</div> : null}</div>
         </div>
       </div>
       {chat ? <div className="box finish-bar">
@@ -137,7 +139,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           <div id="rv-files">
             <button className={`rf ${file ? "" : "on"}`} type="button" onClick={() => setFile(null)}><span className="p">All files</span></button>
             {files.map((f) => <button key={f.path} className={`rf ${file === f.path ? "on" : ""}`} type="button" title={f.path} data-file={f.path} onClick={() => setFile(f.path)}>
-              <span className="p">{f.path}</span><span className="add">{`+${f.add}`}</span><span className="del">{`−${f.del}`}</span></button>)}
+              <span className="p">{f.path}</span>{f.binary ? null : <><span className="add">{`+${f.add}`}</span><span className="del">{`−${f.del}`}</span></>}</button>)}
           </div>
         </div>
         <div className="box rv-diff">

@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  AlertTriangle, ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -321,8 +321,9 @@ export default function ProjectPage() {
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
               <SharedList projectId={p.id} />
             </Side>
-            <Side id="pp-check" icon={p.check_command ? CircleCheck : AlertTriangle} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Set one"}>
-              {p.check_command ? <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code> : <p className="text-xs text-muted-foreground">None: no command checks the work after a turn.</p>}
+            {/* A check is optional: a project of letters or notes needs none, so having none is not shown as a warning. */}
+            <Side id="pp-check" icon={CircleCheck} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Add one"}>
+              {p.check_command ? <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
             </Side>
           </aside>
         </div>
