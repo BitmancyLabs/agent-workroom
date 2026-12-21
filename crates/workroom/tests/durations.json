@@ -45,7 +45,8 @@
   "project_files": 2
  },
  "page": {
-  "pages-layout.mjs": 182,
+  "pages-layout-narrow.mjs": 62,
+  "pages-layout-wide.mjs": 54,
   "page.mjs": 106,
   "pages-accounts.mjs": 56,
   "pages-board.mjs": 56,

@@ -66,7 +66,7 @@ class SharesTest(unittest.TestCase):
 
     def test_a_command_weighs_what_its_test_file_took(self):
         weight = side_by_side.command_weight(DURATIONS["page"])
-        self.assertEqual(weight("node crates/workroom/tests/pages-layout.mjs target/debug/workroom"), DURATIONS["page"]["pages-layout.mjs"])
+        self.assertEqual(weight("node crates/workroom/tests/pages-layout-narrow.mjs target/debug/workroom"), DURATIONS["page"]["pages-layout-narrow.mjs"])
         self.assertEqual(weight("node crates/workroom/tests/pages-new-one.mjs target/debug/workroom"), side_by_side.UNLISTED)
 
     def test_a_shard_is_one_of_n(self):
