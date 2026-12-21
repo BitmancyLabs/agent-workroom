@@ -258,7 +258,9 @@ fn a_task_finished_without_an_update_does_not_bring_the_set_aside_work_back() {
     // What is staged in the project folder is the person's, and never goes into the task's commit.
     write(&project, "staged.txt", "mine\n");
     git(&project, &["add", "staged.txt"]).unwrap();
-    let why = merge(&project, "main", &mine, &work, "Merge task T2").unwrap_err();
+    let why = merge(&project, "main", &mine, &work, "Merge task T2")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(why.contains("staged"), "{why}");
     git(&project, &["rm", "-q", "--cached", "staged.txt"]).unwrap();
     let sha = merge(&project, "main", &mine, &work, "Merge task T2").unwrap();
@@ -289,7 +291,9 @@ fn a_task_finished_without_an_update_does_not_bring_the_set_aside_work_back() {
     .unwrap();
     write(&wt, "a.txt", "another\n");
     let work = save(&wt, "task");
-    let why = merge(&project, "main", &mine, &work, "Merge task T3").unwrap_err();
+    let why = merge(&project, "main", &mine, &work, "Merge task T3")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(why.contains("conflicts with main in: a.txt"), "{why}");
     assert_eq!(head_of(&project, "main").unwrap(), sha);
     assert_eq!(read(&project, "a.txt"), "fixed there\n");

@@ -6,7 +6,7 @@
   "every part and file runs in exactly one shard. Update it from a CI log when a part's time changes a lot."
  ],
  "flow": {
-  "account_limits": 81,
+  "account_limits": 81, "combine": 8, "waiting_asks": 7,
   "harder": 66,
   "leads": 53,
   "messages": 52,
@@ -70,7 +70,7 @@
   "pages-messages.mjs": 16,
   "pages-dictation.mjs": 15,
   "pages-team.mjs": 14,
-  "pages-base.mjs": 13,
+  "pages-base.mjs": 20,
   "pages-plain-http.mjs": 12,
   "pages-goals.mjs": 11,
   "pages-kit.mjs": 10,

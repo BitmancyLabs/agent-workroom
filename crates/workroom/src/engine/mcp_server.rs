@@ -14,6 +14,7 @@
 //! - `leads`: `project_status`, `task_summary`, `start_task` (a project's coordinator)
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
+//! - `update_waits`: `bring_in_newest` (the project's newest version, into the task when the turn ends)
 //! - `check_fix`: `run_check` (the project's check, or a command of the agent's, in the check's sandbox)
 
 use super::*;
@@ -183,6 +184,9 @@ impl Engine {
             if self.workroom_server_for(task_id) {
                 l.push(proposals::propose_tool());
                 l.push(shares::share_tool());
+                if let Some((base, kept)) = self.newest_for(task_id) {
+                    l.push(update_waits::newest_tool(&base, kept));
+                }
             }
             if let Some(p) = self.lead_project(task_id) {
                 l.extend(leads::lead_tools(leads::may_make(&p)));
@@ -275,6 +279,15 @@ impl Engine {
                         v["_meta"] = json!({ "workroom/state": state });
                         (v, proxy::Sent::default())
                     }
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "bring_in_newest" => {
+                let kept = self
+                    .running_turn(sid)
+                    .and_then(|_| self.bring_in_newest(task_id));
+                match kept {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }

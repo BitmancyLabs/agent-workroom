@@ -616,6 +616,8 @@ struct TurnHandle {
     unit: Option<String>,
     /// Permission requests a person has not answered yet, by our id.
     pending: HashMap<i64, Pending>,
+    /// The same requests as the gate decided them, kept to be decided again when the person allows more.
+    held: HashMap<i64, Arc<gate::Held>>,
 }
 
 /// A request of the agent's that waits for a person, with what is needed to answer it.

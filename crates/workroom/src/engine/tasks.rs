@@ -802,9 +802,11 @@ impl Engine {
         self.not_while_flowing(task_id)?;
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if worktree::merge_head(wt).is_some() {
-            return Err(no(
-                409,
-                "the update from the base branch is not concluded: send a follow-up so the agent resolves the conflicts",
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            return Err(combine_first(
+                project["base_branch"].as_str().unwrap_or(""),
+                &worktree::unmerged(wt).unwrap_or_default(),
+                true,
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
@@ -915,23 +917,27 @@ impl Engine {
         head: &str,
         message: &str,
     ) -> R<String> {
-        worktree::merge(repo, base, was, head, message).map_err(|e| {
-            if e.contains("conflicts with") {
-                no(409, format!("{e}. Press \"Update from {base}\": Workroom merges {base} into the task's branch and the agent resolves the conflicts; then merge again."))
-            } else {
-                no(409, e)
-            }
+        worktree::merge(repo, base, was, head, message).map_err(|e| match e {
+            worktree::NotMerged::Clash(files) => combine_first(base, &files, false),
+            worktree::NotMerged::Other(why) => no(409, why),
         })
     }
 
     /// Bring the base branch into the task's branch, in the task's worktree. Where both changed the same lines
-    /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge.
+    /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge. Asked for again
+    /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
+    /// asked again.
     pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
+        self.update_by(task_id, "person")
+    }
+
+    /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
+    pub(super) fn update_by(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
-        let conflicts = {
+        let (base, files, again) = {
             let _one_at_a_time = lock(&self.starting);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
@@ -940,7 +946,7 @@ impl Engine {
             if state == TaskState::Working
                 || (state == TaskState::Idle && self.running_session(task_id)?.is_some())
             {
-                return self.update_when_turn_ends(task_id, &task, "person");
+                return self.update_when_turn_ends(task_id, &task, by);
             }
             if state != TaskState::Idle {
                 return Err(no(
@@ -957,90 +963,99 @@ impl Engine {
             );
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
             if worktree::merge_head(wt).is_some() {
-                return Err(no(
-                    409,
-                    "the last update is not concluded: send a follow-up so the agent resolves the conflicts",
-                ));
-            }
-            // Anything Workroom brought back and could not commit goes onto the branch first.
-            self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
-                .map_err(|e| no(409, e))?;
-            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
-            let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
-            // A plain folder: the person's newest files are what the task is brought up to.
-            self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
-            let base_tip =
-                worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
+                // The last update waits for its author: it is asked again, on what is left.
+                let left = turn::still_marked(wt).unwrap_or_default();
+                let left = if left.is_empty() {
+                    worktree::unmerged(wt).unwrap_or_default()
+                } else {
+                    left
+                };
+                self.emit(task_id, 0, "note", json!({"text": format!("The agent is asked again to combine this task with {base}{}.", in_files(&left)), "combine": left}));
+                (base.to_string(), left, true)
+            } else {
+                // Anything Workroom brought back and could not commit goes onto the branch first.
+                self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
                     .map_err(|e| no(409, e))?;
-            let outcome = worktree::merge_base_in(
-                wt,
-                task["base_sha"].as_str().unwrap_or(""),
-                base,
-                &format!("Merge {base} into {branch} (Workroom)"),
-            )
-            .map_err(|e| no(409, e))?;
-            match first {
-                Some(Value::Null) => {}
-                Some(note) => {
-                    self.emit(task_id, 0, "note", note);
+                // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+                let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
+                // A plain folder: the person's newest files are what the task is brought up to.
+                self.save_kept(&project, &format!("task {task_id} was brought up to date"))?;
+                let base_tip =
+                    worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
+                        .map_err(|e| no(409, e))?;
+                let outcome = worktree::merge_base_in(
+                    wt,
+                    task["base_sha"].as_str().unwrap_or(""),
+                    base,
+                    &format!("Merge {base} into {branch} (Workroom)"),
+                )
+                .map_err(|e| no(409, e))?;
+                match first {
+                    Some(Value::Null) => {}
+                    Some(note) => {
+                        self.emit(task_id, 0, "note", note);
+                    }
+                    // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
+                    None => self.look_at_base_remote(
+                        task_id,
+                        0,
+                        if matches!(outcome, worktree::Updated::UpToDate) {
+                            base_remote::Look::UpdateUpToDate
+                        } else {
+                            base_remote::Look::Update
+                        },
+                    ),
                 }
-                // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
-                None => self.look_at_base_remote(
-                    task_id,
-                    0,
-                    if matches!(outcome, worktree::Updated::UpToDate) {
-                        base_remote::Look::UpdateUpToDate
-                    } else {
-                        base_remote::Look::Update
-                    },
-                ),
-            }
-            match outcome {
-                worktree::Updated::UpToDate => {
-                    self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from this project's {base}.")}));
-                    return self.task_view(task_id);
-                }
-                worktree::Updated::Merged(sha) => {
-                    self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
-                            params![base_tip, sha, task_id],
+                match outcome {
+                    worktree::Updated::UpToDate => {
+                        self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from this project's {base}.")}));
+                        return self.task_view(task_id);
+                    }
+                    worktree::Updated::Merged(sha) => {
+                        self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
+                                params![base_tip, sha, task_id],
+                            )
+                        })?;
+                        // The work copies in the sandboxes are of the files before the update.
+                        self.drop_task_lives(task_id);
+                        self.rec(
+                            by,
+                            "task.update",
+                            &subject(task_id),
+                            json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
                         )
-                    })?;
-                    // The work copies in the sandboxes are of the files before the update.
-                    self.drop_task_lives(task_id);
-                    self.rec(
-                        "person",
-                        "task.update",
-                        &subject(task_id),
-                        json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
-                    )
-                    .map_err(|e| no(500, e))?;
-                    self.emit(task_id, 0, "note", json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])}));
-                    self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
-                    return self.task_view(task_id);
-                }
-                worktree::Updated::Conflicts(files) => {
-                    self.drop_task_lives(task_id);
-                    self.rec(
-                        "person",
-                        "task.update",
-                        &subject(task_id),
-                        json!({"base": base, "base_sha": base_tip, "conflicts": files}),
-                    )
-                    .map_err(|e| no(500, e))?;
-                    self.emit(task_id, 0, "note", json!({"text": format!("{base} and the task's branch both changed: {}. The author is asked to resolve it.", files.join(", "))}));
-                    (base.to_string(), files)
+                        .map_err(|e| no(500, e))?;
+                        self.emit(task_id, 0, "note", json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])}));
+                        self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
+                        // What the merge made is new: the last check was of the work before it.
+                        self.check_after_turn(task_id);
+                        return self.task_view(task_id);
+                    }
+                    worktree::Updated::Conflicts(files) => {
+                        self.drop_task_lives(task_id);
+                        self.rec(
+                            by,
+                            "task.update",
+                            &subject(task_id),
+                            json!({"base": base, "base_sha": base_tip, "conflicts": files}),
+                        )
+                        .map_err(|e| no(500, e))?;
+                        self.emit(task_id, 0, "note", json!({"text": format!("{base} and this task both changed: {}. The agent is combining the two versions.", files.join(", ")), "combine": files}));
+                        (base.to_string(), files, false)
+                    }
                 }
             }
         };
-        let (base, files) = conflicts;
         let text = format!(
-            "Workroom merged the branch {base} into your task's branch, and these files have conflicts: {}.\n\
+            "Workroom merged the branch {base} into your task's branch, and {}these files have conflicts: {}.\n\
              In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
              conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
+             Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
              Do not run git: Workroom concludes the merge when your turn ends.",
+            if again { "it is not concluded yet: " } else { "" },
             files.join(", ")
         );
         let s = self.author_session(task_id)?;
@@ -1290,6 +1305,39 @@ impl Engine {
         for s in sessions {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
+    }
+}
+
+/// The files of a clash, to follow a sentence; nothing when they are not known.
+fn in_files(files: &[String]) -> String {
+    if files.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", files.join(", "))
+    }
+}
+
+/// Finish refused because the base has newer work on the same files: the two have to be combined in the task first,
+/// which its agent does at an Update. The answer's `api.combine` says so to the page, which asks the person there and
+/// then, with one button, instead of naming another button to look for.
+fn combine_first(base: &str, files: &[String], under_way: bool) -> Refusal {
+    Refusal {
+        status: 409,
+        text: if under_way {
+            format!(
+                "Not finished, and nothing changed: this task and newer work in {base} are not fully combined yet{}. \
+                 Update from {base} asks the agent to go on with it; then finish again.",
+                in_files(files)
+            )
+        } else {
+            format!(
+                "Not finished, and nothing changed: {base} has newer work on the same {}{}. Update from {base} lets \
+                 the agent combine the two; then finish again.",
+                if files.len() == 1 { "file" } else { "files" },
+                in_files(files)
+            )
+        },
+        api: Some(json!({"combine": {"base": base, "files": files, "under_way": under_way}})),
     }
 }
 

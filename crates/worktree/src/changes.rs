@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Whether two commits hold exactly the same files. False when either cannot be read.
+pub fn same_files(dir: &Path, a: &str, b: &str) -> bool {
+    let tree = |c: &str| {
+        (!c.is_empty())
+            .then(|| one_line(dir, &["rev-parse", "--verify", &format!("{c}^{{tree}}")]).ok())
+            .flatten()
+    };
+    a == b && !a.is_empty() || tree(a).is_some_and(|t| Some(t) == tree(b))
+}
+
 /// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).
 fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     Ok(split_names(&git(dir, args)?))

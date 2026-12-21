@@ -257,7 +257,7 @@ impl Engine {
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
                 problem.get_or_insert(text);
             } else if !marked.is_empty() {
-                let text = format!("these files still have conflict markers, so the update is not concluded: {}. Send a follow-up asking the agent to resolve them", marked.join(", "));
+                let text = format!("these files still have conflict markers, so the two versions are not combined yet: {}. Press Finish or Update to have the agent go on with it", marked.join(", "));
                 self.emit(
                     task_id,
                     sid,
@@ -312,7 +312,7 @@ impl Engine {
                                     params![base_tip, task_id],
                                 )
                             });
-                            self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the conflicts are resolved and committed."}));
+                            self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the agent combined the two versions, and the result is committed."}));
                         }
                         commit = sha;
                     }

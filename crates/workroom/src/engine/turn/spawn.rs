@@ -399,6 +399,7 @@ impl Engine {
             child: child.clone(),
             unit: unit.clone(),
             pending: HashMap::new(),
+            held: HashMap::new(),
         });
         if key.is_some() {
             live.may_park.store(ctx.turn_id, Ordering::SeqCst);
@@ -605,6 +606,7 @@ impl Engine {
                         child: program.child.clone(),
                         unit: program.unit.clone(),
                         pending: HashMap::new(),
+                        held: HashMap::new(),
                     });
                     close_input(live);
                     return self.program_ended(live, ctx, program, end, None);

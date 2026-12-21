@@ -11,6 +11,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   edit PATH OLD|NEW        ask to use Edit, replacing OLD with NEW in the file (each \\n a line break), and do it if allowed
   bash COMMAND             ask to use Bash, and run it if allowed
   bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
+  bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
+                           side, then run each that is allowed as its answer comes; says which ran and which did not
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
   cat PATH                 read a file with Read, without asking, as `read` does, and say its first line or why it
                            could not be read (a folder shared with the task is read so, at /opt/ref/NAME)
@@ -69,6 +71,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   onask WORD               later in this conversation, when Workroom asks again for an outcome ("could not read an
                            outcome from your last turn"), answer with a line and `OUTCOME: WORD`, as a model that
                            follows the ask does
+  onclash PATH TEXT        later in this conversation, when Workroom has merged newer work in and asks to have the files
+                           with conflicts combined, write TEXT to PATH, as an agent that combines the two does
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
@@ -280,6 +284,27 @@ def tool(name, tool_input, ask, asked_input=None):
                 return tid, True, r.get("updatedInput", tool_input)
             return tid, False, r.get("message", "denied")
 
+def tools_at_once(name, inputs):
+    """Show several tool calls and ask about all of them before any is answered. Yields each as its answer comes:
+    (its place in `inputs`, the call's id, allowed, input or message)."""
+    waits = {}
+    for n, tool_input in enumerate(inputs):
+        tid, rid = "toolu_" + uuid.uuid4().hex[:16], str(uuid.uuid4())
+        out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": tool_input}]}, "session_id": sid})
+        out({"type": "control_request", "request_id": rid, "request": {"subtype": "can_use_tool", "tool_name": name, "display_name": name, "input": tool_input, "tool_use_id": tid}})
+        waits[rid] = (n, tid, tool_input)
+    while waits:
+        msg = read()
+        if msg is None:
+            sys.exit(0)
+        if msg.get("type") == "user":
+            keep(msg)
+        elif msg.get("type") == "control_response" and msg["response"].get("request_id") in waits:
+            n, tid, tool_input = waits.pop(msg["response"]["request_id"])
+            r = msg["response"].get("response", {})
+            ok = r.get("behavior") == "allow"
+            yield n, tid, ok, r.get("updatedInput", tool_input) if ok else r.get("message", "denied")
+
 def result_of(tid, text, is_error=False):
     out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": is_error}]}, "session_id": sid})
 
@@ -330,6 +355,8 @@ while True:
     # Asked again for its outcome by Workroom, it answers with the word it was told to keep for that (`onask`).
     if "could not read an outcome from your last turn" in prompt and state.get("onask"):
         ending = state["onask"]
+    if "these files have conflicts: " in prompt and state.get("onclash"):
+        prompt += "\nwritenow " + state["onclash"]
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -368,6 +395,17 @@ while True:
                 result_of(tid, got, True); last = f"not allowed to edit {name}: {got}"
             if not quiet:
                 say(last)
+        elif verb == "bashall":
+            commands, ran = rest.split("|"), {}
+            for n, tid, ok, got in tools_at_once("Bash", [{"command": c} for c in commands]):
+                if ok:
+                    r = subprocess.run(["/bin/bash", "-c", got["command"]], capture_output=True, text=True, timeout=600)
+                    result_of(tid, r.stdout + r.stderr or f"exit {r.returncode}", r.returncode != 0)
+                else:
+                    result_of(tid, got, True)
+                ran[n] = ok
+            last = "ran " + ", ".join(c for n, c in enumerate(commands) if ran[n]) + "; not run " + ", ".join(c for n, c in enumerate(commands) if not ran[n])
+            say(last)
         elif verb in ("bash", "bashd"):
             what, _, command = rest.partition("|") if verb == "bashd" else ("", "", rest)
             tid, ok, got = tool("Bash", {"command": command, **({"description": what} if what else {})}, ask=True)
@@ -406,6 +444,8 @@ while True:
             blank = rest.strip() or "after"
         elif verb == "onask":
             state["onask"] = rest.strip(); save_state(state)
+        elif verb == "onclash":
+            state["onclash"] = rest.strip(); save_state(state)
         elif verb == "ask":
             parts = rest.split("|")
             q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}

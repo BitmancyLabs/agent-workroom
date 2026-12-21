@@ -108,7 +108,9 @@ fn a_file_both_changed_is_not_overwritten() {
     let work = commit_all(&wt, "agent", "agent").unwrap().unwrap();
     std::fs::write(dir.join("menu.txt"), "monday: curry\n").unwrap();
     save_folder(&dir, "yours").unwrap().unwrap();
-    let why = merge(&dir, "main", "", &work, "Keep").unwrap_err();
+    let why = merge(&dir, "main", "", &work, "Keep")
+        .unwrap_err()
+        .words("the task's branch", "main");
     assert!(why.contains("menu.txt"), "{why}");
     assert_eq!(
         std::fs::read_to_string(dir.join("menu.txt")).unwrap(),

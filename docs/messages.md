@@ -72,6 +72,14 @@ pick another), and starts it; **Dismiss** drops it. Over the API: `POST /api/pro
 `{"project_id": N}` (optional; `"start": false` makes it without starting it) and `POST /api/proposals/ID/dismiss`.
 Each is decided once.
 
+### The newest version: `bring_in_newest`
+
+An agent asked to finish when the project has moved on brings the newest version into its own task, so you are not
+sent to press Update first. Every agent given the server has the tool, in a task with a work copy; it takes no input.
+The update is made when the turn ends, as your own Update is. Where both sides changed the same lines, the agent is
+given the files to combine in a turn of its own, and the project's check, if there is one, runs on the result. Nothing
+goes into your project: Finish stays yours.
+
 ### A folder to read: `ask_for_folder`
 
 An agent that needs to read a folder its sandbox does not show asks for it; you pick the folder and allow it on a card,

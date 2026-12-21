@@ -24,6 +24,7 @@
 use super::*;
 
 /// A request to use a tool, as the gate decides it.
+#[derive(Clone)]
 pub(super) struct Asked {
     /// The tool, by Workroom's name for it (an ACP agent's kind of call is named by `rules::acp_tool`).
     pub tool: String,
@@ -342,6 +343,15 @@ impl Engine {
             .ok()?;
         if let Some(h) = lock(&live.turn).as_mut() {
             h.pending.insert(perm_id, asked.pending.clone());
+            h.held.insert(
+                perm_id,
+                Arc::new(Held {
+                    asked: asked.clone(),
+                    rules: ctx.rules.clone(),
+                    mode: ctx.mode.to_string(),
+                    read_only: ctx.read_only,
+                }),
+            );
         }
         self.emit(
             task_id,
@@ -358,6 +368,75 @@ impl Engine {
         );
         self.notice_ask(task_id, perm_id, &tool, &asked.what);
         Some(perm_id)
+    }
+}
+
+/// A request that waits for the person, with what the gate decided it by: an "always allow" the person gives
+/// meanwhile is looked at against it whole ([`Engine::allow_covered`]), not against the start of it that is stored.
+pub(super) struct Held {
+    asked: Asked,
+    rules: agent::rules::Rules,
+    mode: String,
+    read_only: bool,
+}
+
+impl Engine {
+    /// The person allowed something always: the other requests that wait and are covered by it now go ahead, in this
+    /// task or (`project`) in every task of its project. An agent often asks for several things at once, and each of
+    /// them was asked before the answer: without this the person is asked again for what they just allowed for good.
+    ///
+    /// Each is decided again by the whole gate ([`decide`]), as if it were asked now. Only what comes out as allowed
+    /// is answered; everything else goes on waiting for the person.
+    pub(super) fn allow_covered(self: &Arc<Self>, task_id: i64, project: bool) {
+        let waiting = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT p.id, p.session_id, p.task_id, p.tool, p.asked_ts FROM permissions p \
+                     JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND (p.task_id = ?1 OR \
+                     (?2 AND t.project_id = (SELECT project_id FROM tasks WHERE id = ?1))) ORDER BY p.id",
+                    params![task_id, project],
+                )
+            })
+            .unwrap_or_default();
+        for p in waiting {
+            let (perm_id, sid, of) = (
+                p["id"].as_i64().unwrap_or(0),
+                p["session_id"].as_i64().unwrap_or(0),
+                p["task_id"].as_i64().unwrap_or(0),
+            );
+            let Some(live) = lock(&self.live).get(&sid).cloned() else {
+                continue;
+            };
+            let Some(held) = lock(&live.turn)
+                .as_ref()
+                .and_then(|h| h.held.get(&perm_id).cloned())
+            else {
+                continue;
+            };
+            // Asked of a tool as it was before a change: what is allowed always is the tool as it is now.
+            let (tool, asked_ts) = (&held.asked.tool, p["asked_ts"].as_i64().unwrap_or(0));
+            if !matches!(self.tool_changed_since(tool, of, asked_ts), Ok(None)) {
+                continue;
+            }
+            let grants = self.grants(of);
+            let work = lock(&live.fence).work_copy().to_path_buf();
+            let standing = Standing {
+                rules: self
+                    .task_agent(of)
+                    .map(|agent| agent.rules.stricter(&held.rules))
+                    .map_err(|e| e.text),
+                grants: &grants,
+                mode: &held.mode,
+                plan_approved: live.plan_approved.load(Ordering::SeqCst),
+                read_only: held.read_only,
+                work: Some(&work),
+            };
+            if let Gate::Allow(why) = decide(&held.asked, &standing) {
+                // One the person answers in the same moment is theirs: this answer is then refused, or taken once.
+                let _ = self.answer_as(perm_id, &json!({"decision": "allow"}), Some(&why));
+            }
+        }
     }
 }
 

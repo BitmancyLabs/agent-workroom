@@ -143,13 +143,14 @@ def harder(base, others):
         (repo / "both.txt").write_text("main-side\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "main writes the same file")
         before = git(repo, "rev-parse", "HEAD").strip()
         status, data = h.finish(t, anyway=True)
-        check(status == 409 and "conflicts with main in: both.txt" in data["error"] and "Update from main" in data["error"]
+        check(status == 409 and "main has newer work on the same file: both.txt" in data["error"] and "Update from main" in data["error"]
+              and data["api"]["combine"] == {"base": "main", "files": ["both.txt"], "under_way": False}
               and git(repo, "rev-parse", "HEAD").strip() == before and git(repo, "status", "--porcelain") == "",
               "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
         h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)
         status, data = h.finish(t, anyway=True)
         check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and "<<<<<<<" in (wt / "both.txt").read_text()
-              and status == 409 and "not concluded" in data["error"],
+              and status == 409 and "not fully combined yet: both.txt" in data["error"] and data["api"]["combine"]["under_way"] is True,
               "a conflict the author did not resolve is not committed, and the task cannot be merged in that state", str(v["turns"][-1]))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write both.txt both-sides"}); v = answer_all(h, t)
         assert h.finish(t, anyway=True)[0] == 200
@@ -717,7 +718,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status, d = h.call("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "carry": "../up"})
         check(status == 400 and "below the project's top" in d.get("error", ""), "a folder to carry in outside the project is refused", str(d))
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt"})
-        t5 = new("Carried", "writenow deps/lib.txt installed-package", proj=p22)
+        t5 = new("Carried", "writenow deps/lib.txt installed-package\nwritenow uses-it.txt x", proj=p22)
         h.ok("POST", f"/api/tasks/{t5}/start"); v = h.wait(t5, done)
         check((pathlib.Path(v["task"]["worktree"]) / "deps" / "lib.txt").is_file() and v["check"]["state"] == "failed",
               "an ignored folder the agent made is not in the check unless the project names it", str(v["check"]))

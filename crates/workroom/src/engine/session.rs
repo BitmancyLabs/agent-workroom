@@ -5,6 +5,17 @@ use crate::keys;
 
 impl Engine {
     pub fn answer(self: &Arc<Self>, perm_id: i64, body: &Value) -> R<Value> {
+        self.answer_as(perm_id, body, None)
+    }
+
+    /// [`Engine::answer`], by the person, or by an "always allow" of theirs that covers the request now (`rule`: why
+    /// it is allowed), which is written down as every request a rule decides.
+    pub(super) fn answer_as(
+        self: &Arc<Self>,
+        perm_id: i64,
+        body: &Value,
+        rule: Option<&str>,
+    ) -> R<Value> {
         let decision = body["decision"].as_str().unwrap_or("");
         if !["allow", "allow_always", "deny"].contains(&decision) {
             return Err(no(400, "decision is allow, allow_always or deny"));
@@ -157,6 +168,7 @@ impl Engine {
             };
             // Taken out under the lock: a second answer to the same request finds nothing to answer.
             h.pending.remove(&perm_id);
+            h.held.remove(&perm_id);
             (!response.is_null()).then(|| (response.to_string(), h.stdin.clone()))
         };
         // ACP has no place for the person's words with a refusal (above): they go to the agent as the person's next
@@ -242,6 +254,21 @@ impl Engine {
                 None => Ok(0),
             }
         })?;
+        if let Some(why) = rule {
+            self.emit(
+                task_id,
+                sid,
+                "answer",
+                json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": why, "by": "rule"}),
+            );
+            self.note(
+                task_id,
+                "workroom",
+                "permission.rule",
+                json!({"session": sid, "permission": perm_id, "tool": tool, "decision": decision, "why": why}),
+            );
+            return Ok(json!({"ok": true}));
+        }
         self.emit(
             task_id,
             sid,
@@ -263,6 +290,9 @@ impl Engine {
             } else {
                 self.leave_plan_mode(task_id)?;
             }
+        }
+        if always {
+            self.allow_covered(task_id, scope == "project");
         }
         Ok(json!({"ok": true}))
     }
