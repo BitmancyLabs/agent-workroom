@@ -1,0 +1,559 @@
+//! A project's check in its own CI, when the person asks for it (`check_ci`): instead of running the check on this
+//! machine, Workroom pushes the commit to be checked to a branch of the project's GitHub remote and reads how the
+//! remote's checks ended. For a project whose CI is quicker than this machine (runners side by side), or that tests
+//! what this machine cannot.
+//!
+//! - **Pushed as the person, never as the agent.** The commit pushed has the task commit's files and the person's own
+//!   git identity (`git commit-tree`, as Finish's merge is theirs), on the branch `workroom-check/tN`, written over at
+//!   each check and deleted once it is read. The push runs in the project folder with the person's sign-in and their
+//!   own git hooks: a pre-push check (a leak gate) still refuses what it refuses. Nothing asks a question.
+//! - **Outside the sandbox.** In CI the agent's code runs with the network and with whatever the CI gives a push to
+//!   the branch, which is why the setting's words say to give it no secret. A commit that changes `.github/` (the
+//!   workflows that decide what a run is given) is never pushed: the check ends with an error that says so.
+//! - **Read with gh**, from the repository the push went to (its owner and name read from the remote's address, so a
+//!   fork's checks are read from the fork). The commit's check runs, waited for until every one has ended and every
+//!   check suite with runs is complete (a job waiting on another has no run yet), for [`CI_WAIT`] at most; a failed
+//!   one's log, when it is a GitHub Actions job, for the lines that say a failure and its last lines.
+//! - **The same result as a local check.** It is kept, shown, recorded and sent back to the agent as any check is.
+//!   What the agent's code cannot have caused (a cancelled run, one waiting for approval, a run the CI could not
+//!   start, the wait running out) ends with an error, which goes to the person, not back to the agent.
+//!
+//! The person's CI must run on pushes to `workroom-check/*` branches; when no check starts within [`CI_START`], the
+//! check could not run, and says so. GitHub (github.com) only.
+
+use super::check::{tail, CheckEnd};
+use super::*;
+
+/// The branch a task's commit is pushed to for its check, before the task's name (`workroom-check/t7`).
+pub(super) const CI_BRANCH: &str = "workroom-check/";
+/// The longest Workroom waits for the remote's checks to end.
+const CI_WAIT: Duration = Duration::from_secs(45 * 60);
+/// How long a commit may have no check run before Workroom says the CI does not run on the branch.
+const CI_START: Duration = Duration::from_secs(4 * 60);
+/// How long a push or one gh call may take.
+const CI_CALL: Duration = Duration::from_secs(300);
+/// How many times in a row gh may fail to answer before the check gives up (GitHub refuses a call now and then).
+const GH_TRIES: u32 = 4;
+/// The ends of a check run that the code it ran can have caused: sent back to the agent.
+const FAILED: [&str; 2] = ["failure", "timed_out"];
+/// The ends of a check run that are not a pass and that the code did not cause: the check ends with an error.
+const NOT_RUN: [&str; 4] = ["cancelled", "action_required", "startup_failure", "stale"];
+/// The ends of a check run that say nothing was checked.
+const NOTHING: [&str; 2] = ["skipped", "neutral"];
+/// The last lines kept of a failed job's log.
+const LOG_LINES: usize = 25;
+/// The most of a failed job's log read: a long log's failures are often at its end.
+const MAX_LOG: u64 = 32 << 20;
+/// gh's answers about a commit's check runs and suites, a line each (its `--jq`).
+const RUNS_JQ: &str =
+    r#".check_runs[] | [.id, .name, .status, (.conclusion // ""), (.html_url // "")] | @tsv"#;
+const SUITES_JQ: &str = r#".check_suites[] | select(.latest_check_runs_count > 0) | .status"#;
+
+/// Does the project run its check in its CI?
+pub(super) fn in_ci(project: &Value) -> bool {
+    project["check_ci"].as_str() == Some("github")
+}
+
+/// A GitHub repository's owner and name from a remote's address (`https://github.com/o/r.git`, or an ssh one, scp-like
+/// or `ssh://`); None for any other host, or a name gh could take for something else.
+pub(super) fn github_repo(url: &str) -> Option<(String, String)> {
+    let path = if let Some(i) = url.find("://") {
+        let rest = &url[i + 3..];
+        let end = rest.find('/')?;
+        let host = rest[..end].rsplit('@').next()?;
+        let host = host.split(':').next()?;
+        if !host.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        &rest[end + 1..]
+    } else {
+        let (who, path) = url.split_once(':')?;
+        if !who.rsplit('@').next()?.eq_ignore_ascii_case("github.com") {
+            return None;
+        }
+        path
+    };
+    let path = path.trim_end_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    let (owner, repo) = path.split_once('/')?;
+    let fine = |n: &str| {
+        !n.is_empty()
+            && !n.starts_with(['-', '.'])
+            && n.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    };
+    (fine(owner) && fine(repo)).then(|| (owner.to_string(), repo.to_string()))
+}
+
+/// A line of a GitHub Actions log without the time at its start (`2026-12-21T00:20:21.0252745Z `).
+fn without_time(line: &str) -> &str {
+    match line.split_once(' ') {
+        Some((t, rest)) if t.len() >= 20 && t.ends_with('Z') && t.as_bytes()[4] == b'-' => rest,
+        _ => line,
+    }
+}
+
+/// What a failed job's log says: its lines that said a failure, then its last lines.
+pub(super) fn log_words(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().map(without_time).collect();
+    let said: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| check_fix::says_failure(l))
+        .take(check_fix::MAX_SEEN)
+        .collect();
+    let from = lines.len().saturating_sub(LOG_LINES);
+    let mut out = String::new();
+    if !said.is_empty() {
+        out.push_str("Lines that said something failed:\n");
+        out.push_str(&said.join("\n"));
+        out.push('\n');
+    }
+    out.push_str("Its last lines:\n");
+    out.push_str(&lines[from..].join("\n"));
+    out
+}
+
+/// One check of a commit: its id, name, whether it ended, how, and its page.
+type Run = (i64, String, bool, String, String);
+
+/// The checks of a commit, from gh's lines ([`RUNS_JQ`]); None when a line is not one.
+fn runs_of(lines: &str) -> Option<Vec<Run>> {
+    lines
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let f: Vec<&str> = l.split('\t').collect();
+            let [id, name, status, conclusion, page] = f[..] else {
+                return None;
+            };
+            Some((
+                id.parse().ok()?,
+                name.replace("\\t", " ").replace("\\n", " "),
+                status == "completed",
+                conclusion.to_string(),
+                page.to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// How a commit's checks ended, once every one has: the state of the check and why.
+fn verdict(runs: &[Run]) -> (&'static str, String) {
+    let named = |ends: &[&str]| -> Vec<&Run> {
+        runs.iter()
+            .filter(|r| ends.contains(&r.3.as_str()))
+            .collect()
+    };
+    let names = |rs: &[&Run]| {
+        rs.iter()
+            .map(|r| format!("{} {}", r.1, r.3))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let failed = named(&FAILED);
+    if !failed.is_empty() {
+        let only: Vec<&str> = failed.iter().map(|r| r.1.as_str()).collect();
+        return (
+            "failed",
+            format!(
+                "in the project's CI, {} of {} checks did not pass ({})",
+                failed.len(),
+                runs.len(),
+                only.join(", ")
+            ),
+        );
+    }
+    let not_run = named(&NOT_RUN);
+    if !not_run.is_empty() {
+        return (
+            "error",
+            format!(
+                "in the project's CI, {} of {} checks did not run to an end ({}): not something the commit's code did, so nothing was sent to the agent",
+                not_run.len(),
+                runs.len(),
+                names(&not_run)
+            ),
+        );
+    }
+    if runs.iter().all(|r| NOTHING.contains(&r.3.as_str())) {
+        return (
+            "error",
+            format!(
+                "in the project's CI, every one of its {} checks was skipped: nothing was checked",
+                runs.len()
+            ),
+        );
+    }
+    ("passed", String::new())
+}
+
+impl Engine {
+    /// One command of git or gh in the project folder, as the person, asking nothing: its output (up to `max`
+    /// bytes), or why not.
+    fn ci_run(&self, dir: &Path, program: &str, args: &[&str], max: u64) -> Result<String, String> {
+        let env = [
+            ("GIT_TERMINAL_PROMPT", "0".to_string()),
+            ("GCM_INTERACTIVE", "never".to_string()),
+            (
+                "GIT_SSH_COMMAND",
+                "ssh -o BatchMode=yes -o ConnectTimeout=10".to_string(),
+            ),
+            ("GH_PROMPT_DISABLED", "1".to_string()),
+            ("GH_NO_UPDATE_NOTIFIER", "1".to_string()),
+            ("GH_HOST", "github.com".to_string()),
+        ];
+        let out = crate::ask::ask_up_to(Path::new(program), args, CI_CALL, &env, Some(dir), max)?;
+        if out.status.success() {
+            Ok(out.stdout)
+        } else {
+            Err(format!(
+                "`{program} {}` ended with {}: {}",
+                args.first().copied().unwrap_or(""),
+                out.status
+                    .code()
+                    .map_or("a signal".into(), |c| c.to_string()),
+                clip_ends(
+                    &redact(format!("{}{}", out.stdout, out.stderr).trim()),
+                    1500
+                )
+            ))
+        }
+    }
+
+    /// The check of `head` (task `key`, such as `t7`) in the project's CI. See the module's words.
+    pub(super) fn check_in_ci(&self, project: &Value, head: &str, key: &str) -> CheckEnd {
+        let error = |why: String| CheckEnd {
+            state: "error",
+            exit_code: None,
+            output: String::new(),
+            why,
+        };
+        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        if entry::find_program("gh").is_none() {
+            return error(
+                "the check runs in the project's CI, which Workroom reads with gh, and gh is not on this machine's PATH"
+                    .into(),
+            );
+        }
+        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        if !publish::plain(&base) {
+            return error(
+                "the project's base branch has a name that cannot be pushed safely".into(),
+            );
+        }
+        let Some((remote, url)) = worktree::push_remote(&dir, &base) else {
+            return error(format!(
+                "the check runs in the project's CI, and the project has no remote to push to: its {base} follows none, and it has no origin"
+            ));
+        };
+        let Some((owner, repo)) = github_repo(&url) else {
+            return error(format!(
+                "the check runs in the project's CI on GitHub, and the project's remote {remote} ({url}) is not a repository on github.com: nothing was pushed"
+            ));
+        };
+        let git = |args: &[&str]| self.ci_run(&dir, "git", args, crate::ask::MAX_ANSWER);
+        let branch = format!("{CI_BRANCH}{key}");
+        // The commit to push: the task commit's files, by the person, on the commit it shares with the base.
+        let made = (|| -> Result<(String, String), String> {
+            let tree = git(&["rev-parse", &format!("{head}^{{tree}}")])?;
+            let parent = git(&["merge-base", &base, head])?;
+            let workflows = git(&["diff", "--name-only", parent.trim(), head, "--", ".github"])?;
+            let message = format!(
+                "Workroom check of task {key} at {}",
+                &head[..head.len().min(10)]
+            );
+            let commit = git(&[
+                "commit-tree",
+                tree.trim(),
+                "-p",
+                parent.trim(),
+                "-m",
+                &message,
+            ])?;
+            Ok((commit.trim().to_string(), workflows.trim().to_string()))
+        })();
+        let commit = match made {
+            Ok((_, workflows)) if !workflows.is_empty() => {
+                let files: Vec<&str> = workflows.lines().take(5).collect();
+                return error(format!(
+                    "the commit changes .github/ ({}), which decides what the project's CI runs and gives a run, so it was not pushed to CI: \
+                     check it on this machine (turn off running the check in CI) or undo that change",
+                    files.join(", ")
+                ));
+            }
+            Ok((c, _)) => c,
+            Err(e) => {
+                return error(format!(
+                    "the commit to push for the check could not be made: {e}"
+                ))
+            }
+        };
+        let refspec = format!("{commit}:refs/heads/{branch}");
+        if let Err(e) = git(&["push", "--force", "--quiet", &remote, &refspec]) {
+            return error(format!(
+                "the push to {remote} ({url}) for the check was refused or failed: {e}"
+            ));
+        }
+        let end = self.ci_read(
+            &dir,
+            (&owner, &repo),
+            &commit,
+            &format!("to {branch} on {remote} ({url})"),
+        );
+        // Read: the branch goes, so a task's last commit is not left on the remote. Its checks keep their pages.
+        let _ = git(&["push", "--quiet", &remote, &format!(":refs/heads/{branch}")]);
+        end
+    }
+
+    /// How the CI's checks of the pushed `commit` ended, read from `owner/repo` with gh; `pushed` says where it went.
+    fn ci_read(
+        &self,
+        dir: &Path,
+        (owner, repo): (&str, &str),
+        commit: &str,
+        pushed: &str,
+    ) -> CheckEnd {
+        let mut said = format!(
+            "[Workroom] The check runs in the project's CI: the commit's files were pushed as {} {pushed}.\n",
+            &commit[..commit.len().min(10)]
+        );
+        let ended = |state: &'static str, why: String, said: &str| CheckEnd {
+            state,
+            exit_code: None,
+            output: said.to_string(),
+            why,
+        };
+        let gh = |what: &str, jq: &str| {
+            let path = format!("repos/{owner}/{repo}/commits/{commit}/{what}?per_page=100");
+            self.ci_run(
+                dir,
+                "gh",
+                &["api", "--paginate", &path, "--jq", jq],
+                crate::ask::MAX_ANSWER,
+            )
+        };
+        let started = std::time::Instant::now();
+        let mut wait = Duration::from_secs(3);
+        let mut refused = 0;
+        let runs = loop {
+            std::thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(20));
+            let asked = gh("check-runs", RUNS_JQ).and_then(|lines| {
+                let runs = runs_of(&lines).ok_or_else(|| {
+                    format!(
+                        "gh's answer about the commit's checks could not be read: {}",
+                        clip(&lines, 300)
+                    )
+                })?;
+                let suites = gh("check-suites", SUITES_JQ)?;
+                Ok((runs, suites))
+            });
+            let (runs, suites) = match asked {
+                Ok(got) => {
+                    refused = 0;
+                    got
+                }
+                Err(e) => {
+                    refused += 1;
+                    if refused >= GH_TRIES {
+                        return ended("error", format!("the commit's checks could not be read from {owner}/{repo} ({refused} tries): {e}"), &said);
+                    }
+                    continue;
+                }
+            };
+            if runs.is_empty() && started.elapsed() > CI_START {
+                return ended(
+                    "error",
+                    format!(
+                        "no check of the project's CI started on the pushed commit within {} minutes: its CI must run on pushes to {CI_BRANCH}* branches",
+                        CI_START.as_secs() / 60
+                    ),
+                    &said,
+                );
+            }
+            // A job that waits on another has no run until that one ends, so every suite must be complete too.
+            if !runs.is_empty()
+                && runs.iter().all(|r| r.2)
+                && suites.lines().all(|s| s.trim() == "completed")
+            {
+                break runs;
+            }
+            if started.elapsed() > CI_WAIT {
+                let left: Vec<&str> = runs.iter().filter(|r| !r.2).map(|r| r.1.as_str()).collect();
+                return ended(
+                    "error",
+                    format!(
+                        "the project's CI had not ended after {} minutes ({}still running)",
+                        CI_WAIT.as_secs() / 60,
+                        if left.is_empty() {
+                            String::new()
+                        } else {
+                            format!("{} ", left.join(", "))
+                        }
+                    ),
+                    &said,
+                );
+            }
+        };
+        said.push_str(&format!(
+            "{} checks ran: {}\n",
+            runs.len(),
+            runs.iter()
+                .map(|r| format!("{} {}", r.1, if r.3.is_empty() { "ended" } else { &r.3 }))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+        let (state, why) = verdict(&runs);
+        if state != "failed" {
+            return CheckEnd {
+                state,
+                exit_code: (state == "passed").then_some(0),
+                output: said,
+                why,
+            };
+        }
+        for (id, name, _, conclusion, page) in runs
+            .iter()
+            .filter(|r| FAILED.contains(&r.3.as_str()))
+            .take(6)
+        {
+            said.push_str(&format!("\n== {name}: {conclusion} {page}\n"));
+            let log = self.ci_run(
+                dir,
+                "gh",
+                &[
+                    "api",
+                    &format!("repos/{owner}/{repo}/actions/jobs/{id}/logs"),
+                ],
+                MAX_LOG,
+            );
+            match log {
+                Ok(log) => said.push_str(&log_words(&log)),
+                Err(_) => said.push_str("(its log could not be read here; open its page)"),
+            }
+            said.push('\n');
+        }
+        let why = format!(
+            "{why}{}",
+            check_fix::failures_words(&check_fix::failures(&said))
+        );
+        ended("failed", why, &tail(&said, 30 * 1024))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_jobs_log_is_read_for_what_failed_without_its_times() {
+        let log = "2026-12-21T00:20:21.0252745Z ok     the menu opens\n\
+                   2026-12-21T00:20:22.0000000Z FAILED the dialog closes [timed out]\n\
+                   2026-12-21T00:20:23.0000000Z ##[error]Process completed with exit code 1.\n";
+        let words = log_words(log);
+        assert!(words.starts_with(
+            "Lines that said something failed:\nFAILED the dialog closes [timed out]\n"
+        ));
+        assert!(words.ends_with("##[error]Process completed with exit code 1."));
+        assert!(!words.contains("2026-12-21T"));
+        assert_eq!(
+            check_fix::failures(&words).tests,
+            ["the dialog closes [timed out]"]
+        );
+        assert_eq!(without_time("a plain line"), "a plain line");
+    }
+
+    #[test]
+    fn the_checks_of_a_commit_are_read_from_ghs_lines() {
+        let lines = "5\tpage (1 of 3)\tcompleted\tfailure\thttps://x/5\n6\tflow\tin_progress\t\t\n";
+        let runs = runs_of(lines).unwrap();
+        assert_eq!(
+            runs[0],
+            (
+                5,
+                "page (1 of 3)".into(),
+                true,
+                "failure".into(),
+                "https://x/5".into()
+            )
+        );
+        assert!(!runs[1].2 && runs[1].3.is_empty());
+        assert_eq!(runs_of("").unwrap(), vec![]);
+        assert!(runs_of("not a line of runs").is_none());
+        assert!(runs_of("x\ta\tcompleted\tsuccess\t").is_none());
+        assert!(in_ci(&json!({"check_ci": "github"})) && !in_ci(&json!({})));
+    }
+
+    #[test]
+    fn only_what_the_code_can_have_caused_goes_back_as_a_failure() {
+        let run =
+            |name: &str, end: &str| (1, name.to_string(), true, end.to_string(), String::new());
+        let (state, why) = verdict(&[
+            run("lint", "success"),
+            run("page", "failure"),
+            run("flow", "cancelled"),
+        ]);
+        assert_eq!(state, "failed");
+        assert!(why.contains("1 of 3 checks did not pass (page)"), "{why}");
+        for end in NOT_RUN {
+            let (state, why) = verdict(&[run("lint", "success"), run("page", end)]);
+            assert_eq!(state, "error", "{end}");
+            assert!(
+                why.contains(&format!("page {end}"))
+                    && why.contains("nothing was sent to the agent"),
+                "{why}"
+            );
+        }
+        assert_eq!(
+            verdict(&[run("a", "skipped"), run("b", "neutral")]).0,
+            "error"
+        );
+        assert_eq!(
+            verdict(&[run("a", "skipped"), run("b", "success")]),
+            ("passed", String::new())
+        );
+        assert_eq!(verdict(&[run("a", "timed_out")]).0, "failed");
+    }
+
+    #[test]
+    fn the_repository_is_read_from_the_remotes_address_on_github_only() {
+        let both = |o: &str, r: &str| Some((o.to_string(), r.to_string()));
+        assert_eq!(
+            github_repo("https://github.com/acme/widget.git"),
+            both("acme", "widget")
+        );
+        assert_eq!(
+            github_repo("https://github.com/acme/widget/"),
+            both("acme", "widget")
+        );
+        assert_eq!(
+            github_repo("https://someone@github.com/acme/widget"),
+            both("acme", "widget")
+        );
+        assert_eq!(
+            github_repo("git@github.com:acme/widget.git"),
+            both("acme", "widget")
+        );
+        assert_eq!(
+            github_repo("ssh://git@github.com/acme/w.x-y_z"),
+            both("acme", "w.x-y_z")
+        );
+        assert_eq!(
+            github_repo("ssh://git@GitHub.com:22/acme/widget.git"),
+            both("acme", "widget")
+        );
+        for not in [
+            "https://gitlab.com/acme/widget.git",
+            "https://github.com.evil.example/acme/widget",
+            "git@example.com:acme/widget.git",
+            "/srv/git/widget.git",
+            "https://github.com/acme",
+            "https://github.com/acme/widget/extra",
+            "https://github.com/-x/widget",
+            "https://github.com/acme/wid get",
+        ] {
+            assert_eq!(github_repo(not), None, "{not}");
+        }
+    }
+}
