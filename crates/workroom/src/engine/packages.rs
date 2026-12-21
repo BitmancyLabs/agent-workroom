@@ -68,12 +68,26 @@ pub(super) fn build_requires(pyproject: &str) -> Vec<String> {
     else {
         return Vec::new();
     };
-    inside
-        .split(',')
-        .map(|s| s.trim().trim_matches(|c| c == '"' || c == '\''))
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
+    // Each requirement is a quoted string, which may hold commas of its own (`"flit_core >=3.12,<5"`).
+    let mut out = Vec::new();
+    let mut quote: Option<char> = None;
+    let mut word = String::new();
+    for c in inside.chars() {
+        match quote {
+            Some(q) if c == q => {
+                let w = word.trim();
+                if !w.is_empty() {
+                    out.push(w.to_string());
+                }
+                word.clear();
+                quote = None;
+            }
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None => {}
+        }
+    }
+    out
 }
 
 /// What pip and uv are told in a sandbox that shows the folder `dir`: where the packages are, and, `offline`, not to
@@ -148,6 +162,16 @@ pub(super) fn named_in(list: &str, text: &str) -> Vec<(String, String)> {
             (!name.is_empty()).then(|| (name.to_string(), version.trim().to_string()))
         })
         .collect()
+}
+
+/// A package's name as pip compares them, from a requirement: `Flit_Core >=3.12` is `flit-core`.
+fn package_key(requirement: &str) -> String {
+    requirement
+        .split(|c: char| c.is_whitespace() || "<>=!~;[(".contains(c))
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
+        .replace(['_', '.'], "-")
 }
 
 /// The first `NAME==VERSION` pip names in `log` after `marker`, as `NAME VERSION`.
@@ -348,17 +372,39 @@ fn download(
         run(cmd, &scratch.join(format!("list-{n}.log")), started)
             .map_err(|why| Failed::plain(plain_failure(&why, list, version), why))?;
     }
-    let tools = std::fs::read_to_string(project.join("pyproject.toml"))
+    // The build tools the lists do not pin already: a list's pin is the version the project installs.
+    let pinned: Vec<String> = lists
+        .iter()
+        .flat_map(|l| {
+            named_in(
+                l,
+                &std::fs::read_to_string(project.join(l)).unwrap_or_default(),
+            )
+        })
+        .map(|(n, _)| package_key(&n))
+        .collect();
+    let tools: Vec<String> = std::fs::read_to_string(project.join("pyproject.toml"))
         .map(|t| build_requires(&t))
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|t| !pinned.contains(&package_key(t)))
+        .collect();
     if !tools.is_empty() {
         let mut cmd = pip_cmd();
         cmd.args(&tools);
         if let Err(why) = run(cmd, &scratch.join("build.log"), started) {
+            let names: Vec<&str> = tools
+                .iter()
+                .map(|t| {
+                    t.split(|c: char| c.is_whitespace() || "<>=!~;[(".contains(c))
+                        .next()
+                        .unwrap_or(t)
+                })
+                .collect();
             left.push(format!(
-                "the build tools pyproject.toml names ({}): {}",
-                tools.join(", "),
-                why.lines().last().unwrap_or("")
+                "{}, which pyproject.toml needs to build the project. {}",
+                names.join(", "),
+                plain_failure(&why, "pyproject.toml", version)
             ));
         }
     }
@@ -696,6 +742,10 @@ mod tests {
             vec!["hatchling"]
         );
         assert!(build_requires("[project]\nrequires = [\"no\"]\n").is_empty());
+        assert_eq!(
+            build_requires("[build-system]\nrequires = [\"flit_core >=3.12,<5\"]\n"),
+            vec!["flit_core >=3.12,<5"]
+        );
     }
 
     #[test]
@@ -730,6 +780,7 @@ mod tests {
         );
         let lock = "version = 1\n\n[[package]]\nname = \"me\"\nversion = \"0.1.0\"\nsource = { editable = \".\" }\n\n\
                     [[package]]\nname = \"idna\"\nversion = \"3.10\"\nsource = { registry = \"https://pypi.org/simple\" }\n";
+        assert_eq!(package_key("Flit_Core >=3.12,<5"), package_key("flit-core"));
         assert_eq!(
             named_in("uv.lock", lock),
             vec![("idna".to_string(), "3.10".to_string())]

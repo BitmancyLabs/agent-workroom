@@ -1,5 +1,21 @@
 [
   {
+    "id": "2026-12-21-levels-card",
+    "date": "2026-12-21",
+    "title": "Where settings come from, redesigned",
+    "body": "A project's Settings tab now starts with one card: who new work runs as, then a row for each setting changed from Workroom's defaults with a pill saying where it comes from. Open a row to see every level.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-own-git-repos-in-tests",
+    "date": "2026-12-21",
+    "title": "Tests that make their own git repository work in a task",
+    "body": "An agent running a project's tests that set up a git repository of their own (in a temporary folder) no longer gets the task's history in its place. Git in the task's folder still reads that history, as before.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-push-in-your-name",
     "date": "2026-12-21",
     "title": "Pushes go out in your name",
@@ -12,6 +28,14 @@
     "date": "2026-12-21",
     "title": "Problems say one plain line",
     "body": "When something goes wrong, such as a check that could not run or a push that was stopped, Workroom now says what happened in one short line. Everything the program printed is still there, folded under Details. Long messages no longer spill over the conversation in smaller windows.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-21-venv-links-come-back",
+    "date": "2026-12-21",
+    "title": "An agent's Python environment survives a restart",
+    "body": "A .venv or node_modules folder an agent set up keeps working after Workroom restarts. Links that stay inside the project, or point at the system's or a tool folder's programs, now come back with the work. Any other link is still left out.",
     "open": "",
     "moved": []
   },

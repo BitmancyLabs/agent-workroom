@@ -252,7 +252,7 @@ def harder(base, others):
         for name, path in asks.items():
             (repo4 / f"{name}.json").write_text(json.dumps({"tool_name": "Read", "tool_input": {"file_path": path}, "cwd": "@WORK@"}) + "\n")
         (repo4 / "wall.sh").write_text("""cat /etc/claude-code/managed-settings.json > seen.json
-echo "git=$GIT_DIR" > seen.txt
+echo "git=$(git rev-parse --absolute-git-dir)" > seen.txt
 : > .bashrc; chmod 444 .bashrc; : > empty.txt
 for f in managed-settings.json other.json; do (echo x >> /etc/claude-code/$f) 2>/dev/null && echo "wrote $f" >> seen.txt; done
 mkdir /etc/claude-code/managed-settings.d 2>/dev/null && echo "made a folder" >> seen.txt

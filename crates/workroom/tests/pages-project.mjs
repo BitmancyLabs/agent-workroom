@@ -263,8 +263,25 @@ try {
   await b.wait("#pp-settings-parts [data-part=rules]", 10000);
   await b.wait("#pp-levels [data-level-key='new_work']", 10000);
   const parts = await b.evaluate("[...document.querySelectorAll('#pp-settings-parts [data-part]')].map((e) => e.dataset.part)");
-  ok(["levels", "instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
-    "the project's Settings tab lists every part of its settings, and where each value comes from", JSON.stringify(parts));
+  ok(["instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
+    "the project's Settings tab lists every part of its settings", JSON.stringify(parts));
+  // Where its values come from is the tab's first card: which agent new work runs as, then only what is changed from
+  // Workroom's defaults, each with where it comes from; the default login's program, which the first line answers, is
+  // not listed again; a long value is cut short on its row (all of it on hover), and nothing runs off the side.
+  const card = await b.evaluate(`(() => { const c = document.querySelector('#pp-levels'); const rows = [...c.querySelectorAll('[data-level-key]')];
+    const prog = c.querySelector("[data-level-key='agent.program'] [title]");
+    return { first: c.compareDocumentPosition(document.querySelector('#pp-settings-parts')) === Node.DOCUMENT_POSITION_FOLLOWING,
+      keys: rows.map((r) => r.dataset.levelKey), changed: [...c.querySelectorAll('#pp-levels-list [data-level-key]')].map((r) => r.dataset.levelKey),
+      badge: c.querySelector("#pp-levels-list [data-level-key='agent.program'] [data-badge]")?.textContent ?? "",
+      cut: prog ? prog.scrollWidth > prog.clientWidth && prog.title.length > 20 : false, fits: c.scrollWidth <= c.clientWidth + 1 }; })()`);
+  ok(card.first && card.keys[0] === "new_work" && !card.keys.includes("agent.kind") && card.changed.includes("agent.program") && /Set at start/.test(card.badge)
+    && card.cut && card.fits,
+    "the Settings tab starts with where its values come from: who new work runs as, then what is changed and by whom, long values cut short", JSON.stringify(card));
+  await b.click("#pp-levels-list [data-level-key='agent.program'] [data-levels-toggle]");
+  await b.wait("#pp-levels-list [data-level-key='agent.program'] [data-level='computer'][data-on]", 5000);
+  ok(await b.evaluate("document.querySelector(\"#pp-levels-list [data-level-key='agent.program'] [data-levels-toggle]\").getAttribute('aria-expanded') === 'true' && !document.querySelector(\"#pp-levels-list [data-level-key='agent.program'] button[data-level='computer']\")"),
+    "opening a row shows every level with this computer's in use; a value given where Workroom is started has no place to change it on the page");
+  await w.shot("project-settings-levels.png");
   await b.click("#pp-settings-parts [data-part=rules]");
   await b.wait("#project-settings:not([hidden]) #ps-body [data-section=rules]", 10000);
   ok(await b.evaluate("location.hash.endsWith('/settings') && !document.querySelector('#project-settings').hidden"), "a part opens the project's settings there");
