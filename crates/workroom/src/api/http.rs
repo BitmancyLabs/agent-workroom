@@ -209,16 +209,8 @@ pub(super) fn respond_with(
     body: &[u8],
     more: &str,
 ) {
-    let head = format!(
-        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: {PAGE_RULES}\r\n\
-         {more}Connection: close\r\n\r\n",
-        reason(status),
-        body.len()
-    );
-    let _ = stream.write_all(head.as_bytes());
-    let _ = stream.write_all(body);
-    let _ = stream.flush();
+    let more = format!("Cache-Control: no-store\r\n{more}");
+    respond_cached(stream, status, content_type, body, &more, PAGE_RULES)
 }
 
 /// The page's own files change only with a new build of Workroom. A browser keeps each one and asks each time
