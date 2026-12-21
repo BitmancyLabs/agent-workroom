@@ -83,6 +83,9 @@ try {
   await b.wait("#account-key-model-only", 5000);
   ok(await b.evaluate("document.querySelector('#account-keys-page')?.href === 'https://platform.openai.com/api-keys'"),
     "an OpenAI key is run by Model only, and the form links to where a key is made");
+  const keyNote = await b.text("#account-key-model-only");
+  ok(/Model only/.test(keyNote) && !/\bagent\b/i.test(keyNote),
+    "the key form calls Model only the model with basic tools, never an agent", keyNote);
   const secret = "sk-first-install-made-up-0000-1111";
   await b.type("#account-form input[name=label]", "My OpenAI");
   await b.type("#account-form input[name=model]", "some-model");

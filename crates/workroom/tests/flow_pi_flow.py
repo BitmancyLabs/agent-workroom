@@ -1,7 +1,7 @@
 """The flow check's `pi_flow` part, in a Workroom of its own: `flow.py WORKROOM --only pi_flow` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, shutil
-from flowlib import answer_all, check, FAKE_ACP, ModelServer, new_repo, says, Workroom
+from flowlib import answer_all, check, FAKE_ACP, idle, ModelServer, new_repo, says, Workroom
 
 
 def stand_in_pi(me):
@@ -133,5 +133,18 @@ def pi_flow(base, others):
         said, asked = ask_gate("piconfirm Shall I go on | Keep going with the plan?")
         check(said == "Shall I go on: confirmed" and asked == 1,
               "an extension's other questions are still asked of the person", f"{said} {asked}")
+        # A question the launcher stops waiting for (it gives up after a while, as if refused): when the command it
+        # held ends, the question is taken away and the person is told why, not left with a card nobody reads.
+        h.ok("POST", "/api/settings", {"key": "rules.commands", "value": "ask"})
+        c = h.ok("GET", "/api/consent")
+        h.call("POST", "/api/consent", {"hash": c["hash"]})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "pigiveup Bash write outside working directory | Allow: echo hi > /tmp/x?"})
+        v = h.wait(t, idle, secs=60)
+        gone = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("by") == "workroom"]
+        rec = h.entries("permission.gone")
+        check(says(v)[-1].strip().endswith("gave up") and gone and "stopped waiting" in gone[-1]["message"]
+              and all(p["state"] != "pending" for p in v["permissions"]) and len(rec) == 1,
+              "a launcher's question it stopped waiting for is taken away when the command it held ends, and the "
+              "person is told why", json.dumps([gone, v["permissions"][-2:], rec])[:1200])
     finally:
         server.close()

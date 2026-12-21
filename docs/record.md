@@ -138,6 +138,7 @@ prints it as it is. Another document that names an action names one of these.
 | `permission.ask` | asks to use {tool} | Workroom |
 | `permission.answer` | answered a request to use {tool} | Workroom |
 | `permission.rule` | answered by a rule: {what} | Workroom |
+| `permission.gone` | took away a question the agent stopped waiting for | Workroom |
 | `permission.rule_dropped` | took out an "always allow" of commands that start with {prefix}: it let any code through | Workroom |
 | `work.commit` | committed {commit} | Workroom |
 | `work.takeback` | brought back {written} files | Workroom |
