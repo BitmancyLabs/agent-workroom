@@ -127,17 +127,88 @@ impl Engine {
         let kind = task.kind.as_str();
         let agent = self
             .agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
-            .ok_or_else(|| {
-                no(
-                    409,
-                    format!(
-                        "this task was made to run {kind}, which the settings no longer offer, and it is not run \
-                         with another agent or login instead: add it to agent.kinds in Settings (an account must \
-                         also be in the settings file, as [accounts.{kind}])"
-                    ),
-                )
-            })?;
+            .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
         Ok(agent)
+    }
+
+    /// What a task's page shows when the settings no longer offer what it runs as, so it cannot take a turn: what it
+    /// runs as, and who took it out of the agents a person may choose and when, as the record has it
+    /// ([`Engine::agent_turned_off`]). None while the task can run.
+    pub(crate) fn agent_off(&self, task_id: i64) -> Option<Value> {
+        let task = self.task(task_id).ok()?;
+        let project = self.row("projects", task.project_id).ok()?;
+        if self
+            .agent_of_kind(project["path"].as_str().unwrap_or(""), &task.kind)
+            .is_some()
+        {
+            return None;
+        }
+        Some(self.agent_turned_off(&task.kind))
+    }
+
+    /// The last change in the record that took `kind` out of the agents a person may choose for a task: a change of
+    /// `agent.kinds` that no longer names it (made on the page or with `workroom config`), or the removal of the
+    /// account of that id. Gives `kind`, its name as a person reads it, the setting it is turned on with, and, when
+    /// the record has such a change and nothing after it named the word again, the entry's time, actor, action and
+    /// `via`. No time means the record has no such change: the settings file was edited by hand, say.
+    pub(crate) fn agent_turned_off(&self, kind: &str) -> Value {
+        let mut off: Option<Value> = None;
+        let mut had: Option<bool> = None;
+        for e in self.record_lines().unwrap_or_default() {
+            let d = &e["detail"];
+            let names = match e["action"].as_str().unwrap_or("") {
+                "settings.set" if d["key"] == "agent.kinds" => d["value"]
+                    .as_str()
+                    .map(|v| v.split(',').any(|w| w.trim() == kind)),
+                "settings.unset" if d["key"] == "agent.kinds" => Some(false),
+                "settings.account.remove" if d["id"] == kind => {
+                    off = Some(e.clone());
+                    had = Some(false);
+                    continue;
+                }
+                _ => None,
+            };
+            match names {
+                Some(true) => off = None,
+                // Only a change that took the word out: one that never named it, after another that did not either,
+                // says nothing of when it went.
+                Some(false) if had != Some(false) => off = Some(e.clone()),
+                _ => {}
+            }
+            if names.is_some() {
+                had = names;
+            }
+        }
+        let mut said = json!({
+            "kind": kind,
+            "name": self.account_name(kind),
+            "setting": "agent.kinds",
+            "setting_label": crate::settings::setting("agent.kinds").map_or("agent.kinds", |s| s.label),
+        });
+        if let Some(e) = off {
+            said["at"] = e["ts"].clone();
+            said["actor"] = e["actor"].clone();
+            said["action"] = e["action"].clone();
+            said["via"] = e["detail"]["via"].clone();
+        }
+        said
+    }
+
+    /// Why a task whose agent the settings no longer offer cannot take a turn, in words for the person.
+    fn turned_off_words(&self, kind: &str) -> String {
+        let off = self.agent_turned_off(kind);
+        let name = off["name"].as_str().unwrap_or(kind);
+        let label = off["setting_label"].as_str().unwrap_or("agent.kinds");
+        let how = match (off["action"].as_str(), off["via"].as_str()) {
+            (Some("settings.account.remove"), _) => " Its account was removed in Settings.".to_string(),
+            (Some(_), Some("page")) => " It was turned off in Settings; the task's page says when.".to_string(),
+            (Some(_), _) => " It was turned off with workroom config; the task's page says when.".to_string(),
+            (None, _) => " The record has no change that turned it off: the settings file may have been edited by hand.".to_string(),
+        };
+        format!(
+            "This task runs {name}, which is turned off, so it cannot take a turn.{how} Turn it back on in Settings, \
+             under {label}, to send it work: a task never runs as another agent instead."
+        )
     }
 
     /// The agent a task's sandbox and turns run: [`Engine::agent_of_task`] with the task's tools (MCP servers), as

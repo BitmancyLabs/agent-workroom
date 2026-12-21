@@ -177,7 +177,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 .get("limit")
                 .and_then(|t| t.parse().ok())
                 .unwrap_or(500);
-            engine.record_entries(task, limit)
+            let actions = req.query.get("actions").map(String::as_str);
+            engine.record_entries(task, actions, limit)
         }
         ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {

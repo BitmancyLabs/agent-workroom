@@ -430,7 +430,7 @@ impl Engine {
     /// An item's entries of the record, newest last, by their place in the record.
     fn record_of_item(&self, item: i64, args: &Value) -> R<(String, (i64, i64), String)> {
         let limit = number(args, "limit", 80, MAX_ENTRIES);
-        let all = self.record_entries(Some(item), usize::MAX)?;
+        let all = self.record_entries(Some(item), None, usize::MAX)?;
         let entries = all["entries"].as_array().cloned().unwrap_or_default();
         let numbered: Vec<(i64, Value)> = entries
             .into_iter()

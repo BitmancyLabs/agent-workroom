@@ -29,6 +29,7 @@ import { SharedFolders } from "../task/Shares";
 import { useNamedAgents } from "./NewTask";
 import { ProjectNewTasks, ProjectPauseArchive } from "../pages/ProjectControls";
 import { go } from "../lib/route";
+import { SettingsChanges } from "./SettingsChanges";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -361,6 +362,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
     return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
   });
   const advanced = v.settings.filter((r: any) => r.by === "environment");
+  // Changes is the page's own section: the settings' changes from the record, not settings of their own.
+  const sections: [string, string][] = [...v.sections, ["changes", "Changes"]];
+  const labelOf = (k: string) => v.settings.find((r: any) => r.key === k)?.label ?? k;
   const waiting = v.settings.filter((r: any) => r.restart);
   return (
     <div className="panel settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" key={n}>
@@ -373,7 +377,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       <p className="dim small settings-scope">These are every project's settings. A project can have its own rules, network and tools, in place of these: <button type="button" className="link" id="settings-to-projects" onClick={() => setSection("advanced")}>see each project</button>.</p>
       <div className="settings-grid">
         <nav id="settings-nav" className="settings-nav" aria-label="Sections of the settings">
-          {v.sections.map(([k, words]: [string, string]) => {
+          {sections.map(([k, words]) => {
             const count = k === "advanced" ? advanced.length : 0;
             return <button key={k} type="button" data-section={k} aria-current={String(section === k) as "true" | "false"} className={section === k ? "on" : undefined} onClick={() => setSection(k)}>
               {words}{waiting.some((r: any) => r.section === k) ? <span className="dot info" title="a change here waits for a restart"></span> : null}
@@ -381,9 +385,10 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
           })}
         </nav>
         <div id="settings-body" className="settings-body">
-          {v.sections.map(([k, words]: [string, string]) => (
+          {sections.map(([k, words]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
               <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
+              {k === "changes" && section === k ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
               {k === "advanced" ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>

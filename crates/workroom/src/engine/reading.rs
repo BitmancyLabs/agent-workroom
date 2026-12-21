@@ -484,6 +484,8 @@ impl Engine {
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.
             "network": agent.as_ref().map(|a| a.reaches()),
+            // The settings no longer offer what the task runs as: who took it out, and when (`agent_turned_off`).
+            "agent_off": self.agent_off(task_id),
             // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
             // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
             "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),
@@ -652,7 +654,8 @@ impl Engine {
         })
     }
 
-    pub fn record_entries(&self, task_id: Option<i64>, limit: usize) -> R<Value> {
+    /// Every entry of the record, oldest first, as its lines read now.
+    pub(crate) fn record_lines(&self) -> R<Vec<Value>> {
         let path = crate::paths::record_file(&self.home);
         let _lock = ledger::record::read_lock(&path);
         let text = match std::fs::read_to_string(&path) {
@@ -660,10 +663,24 @@ impl Engine {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(no(500, format!("the record cannot be read: {e}"))),
         };
-        let want = task_id.map(subject);
-        let mut entries: Vec<Value> = text
+        Ok(text
             .lines()
             .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .collect())
+    }
+
+    /// The record's last `limit` entries: a task's (`task_id`), or those whose action starts with `actions` (such as
+    /// `settings.`, the changes of the settings), or all.
+    pub fn record_entries(
+        &self,
+        task_id: Option<i64>,
+        actions: Option<&str>,
+        limit: usize,
+    ) -> R<Value> {
+        let want = task_id.map(subject);
+        let mut entries: Vec<Value> = self
+            .record_lines()?
+            .into_iter()
             // A task's entries: those about it, and the decisions an earlier version kept for it, which are about
             // their area and name the task.
             .filter(|e| {
@@ -671,6 +688,9 @@ impl Engine {
                     e["subject"] == s
                         || (e["action"] == "decision" && e["detail"]["task"].as_i64() == task_id)
                 })
+            })
+            .filter(|e| {
+                actions.is_none_or(|a| e["action"].as_str().is_some_and(|n| n.starts_with(a)))
             })
             .collect();
         let total = entries.len();

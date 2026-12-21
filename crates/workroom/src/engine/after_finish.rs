@@ -134,7 +134,7 @@ impl Engine {
                 ),
             ));
         }
-        let entries = self.record_entries(Some(task_id), usize::MAX)?;
+        let entries = self.record_entries(Some(task_id), None, usize::MAX)?;
         let last = entries["entries"]
             .as_array()
             .and_then(|l| l.iter().rev().find(|e| e["action"] == "task.merge"))
