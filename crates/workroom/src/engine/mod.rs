@@ -94,6 +94,7 @@ mod rest;
 mod restart;
 mod rooms;
 mod said;
+mod serving;
 mod session;
 mod session_reading;
 mod settings_page;

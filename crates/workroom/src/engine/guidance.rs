@@ -145,6 +145,10 @@ impl Engine {
         if let Some(text) = self.earlier_note(ctx) {
             out.push_str(&text);
         }
+        // How its model server serves it: whether helpers it starts run beside it or take turns (`serving.rs`).
+        if let Some(text) = self.serving_note(ctx) {
+            out.push_str(&text);
+        }
         out
     }
 

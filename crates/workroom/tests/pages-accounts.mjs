@@ -461,6 +461,36 @@ esac
   await post("/api/accounts/qwen-typo/remove");
   models.close();
 
+  // A server that answers one agent at a time (llama.cpp's --parallel 1) says so on its row, with the room each agent
+  // gets; an account that says its model takes more than that room is told to make it smaller.
+  const slots = http.createServer((req, res) => {
+    const body = req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen-4" }] }
+      : req.url.startsWith("/props") ? { total_slots: 1, default_generation_settings: { n_ctx: 32768 } } : null;
+    res.writeHead(body ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(body ?? {}));
+  });
+  await new Promise((r) => slots.listen(0, "127.0.0.1", r));
+  await b.click("#account-add");
+  await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "One at a time");
+  await b.type("#account-form input[name=base_url]", `http://127.0.0.1:${slots.address().port}`);
+  await b.type("#account-form input[name=model]", "qwen-4");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  await press("Done"); await noDialog();
+  const oneRow = "#account-list li[data-account=one-at-a-time]";
+  await b.until(`/one agent at a time/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say how many it answers at once");
+  ok(/Answers one agent at a time: other agents and helpers on it wait their turn\. Each gets room for 32,768 tokens\./.test(await b.text(oneRow)),
+    "a model server's row says it answers one agent at a time, and the room each gets", await b.text(oneRow));
+  await post("/api/accounts/one-at-a-time", { context_tokens: 131072 });
+  await b.reload();
+  await b.until(`/gives each agent room for 32,768/.test(document.querySelector('${oneRow}')?.innerText ?? '')`, "the row to say the context size is too large");
+  ok(/says its model takes 131,072 tokens, but the server gives each agent room for 32,768: set its context size to 32,768/.test(await b.text(oneRow)),
+    "an account whose context size is more than the server gives each agent is told to make it smaller", await b.text(oneRow));
+  await post("/api/accounts/one-at-a-time/remove");
+  slots.close();
+
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
