@@ -304,7 +304,7 @@ try {
   // The task's details: a sheet behind Info, not a long scroll below the conversation.
   ok(await b.evaluate("document.querySelector('#details').offsetParent === null") && await b.visible("#t-info"), "on a phone a task's details are behind an Info button");
   await b.click("#t-info");
-  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Branch/.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
+  ok(await b.evaluate("(() => { const d = document.querySelector('#details').getBoundingClientRect(); return d.height > 100 && d.bottom > innerHeight - 120 && /Where it stands/i.test(document.querySelector('#details').innerText); })()"), "Info opens the details as a sheet from the bottom");
   await shot("phone-info.png");
   await b.click("#details-close");
   // More: the side column as a sheet, with a box to find a task, Settings at its bottom left, and the record and the

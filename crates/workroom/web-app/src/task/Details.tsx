@@ -1,9 +1,9 @@
-// The panel beside the conversation: what the task is, where it stands, what it changed, and the wall around it. On a
+// The panel beside the conversation, as cards: where the task stands and what to do next, what it changed, the task
+// and its agent, the wall around it, the work it is connected to, and (folded) what a developer opens it with. On a
 // phone it opens over the task from Info.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
 import { CHECK_WORDS, local, restWords, short, stageOf } from "../lib/words";
-import { TaskStatePill } from "./finish";
 import { cost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
@@ -29,8 +29,9 @@ function KV({ id, className, pairs }: { id: string; className: string; pairs: Pa
   return <dl id={id} className={className}>{pairs.filter(Boolean).flatMap((p) => { const [k, v, cls] = p as [string, ReactNode, string?]; return [<dt key={`${k}-t`}>{k}</dt>, <dd key={`${k}-d`} className={cls ?? ""}>{v}</dd>]; })}</dl>;
 }
 
-export function Details({ v, st, now, files, diffPending, fileCount, onClose, children }: {
-  v: any; st: any; now: number; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void; children: ReactNode;
+export function Details({ v, st, now, files, diffPending, fileCount, onClose, onReview, primary, more }: {
+  v: any; st: any; now: number; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void;
+  onReview?: () => void; primary: ReactNode; more: ReactNode;
 }) {
   const { task, project, sessions } = v;
   const rules = st?.agent?.rules ?? {};
@@ -57,65 +58,90 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
   const chat = !!v.chat;
   // A plain folder Workroom keeps the history of: no branch or base is shown, and the copy is said in plain words.
   const kept = !!project.history;
-  const pill = <TaskStatePill task={ended} base={project.base_branch} />;
   const c = v.check;
+  // Where it stands, in a sentence a first-time person reads at a glance; the pill in the task's head says it short.
+  const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
+    resting: `Its account is ${restWords(task)}`, running: "Working on it", yours: chat ? "Answered, your turn" : "Waiting for you to look it over",
+    finish: "Done in its workflow", ended: "Done in its workflow", finished: "Finished", chat: "Answered", new: "Not started yet", other: task.state };
+  const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
+    : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;
+  const checkTone = !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad";
+  const showWork = !chat && task.worktree && !["merged", "discarded"].includes(task.state);
   return (
     <aside id="details" className="details" aria-label="Details of this task">
       <div className="phone-only details-head"><b>Details</b><span className="grow" /><button id="details-close" className="link" type="button" onClick={onClose}>Close</button></div>
-      <KV id="d-facts" className="kv" pairs={[
-        ["State", pill],
-        // A coordinator's conversation is a quick chat of its own, about one project: that project is named.
-        ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
-        // The goal it counts toward, as it was when the task was put in it.
-        !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
-        !chat && !kept && task.branch ? ["Branch", task.branch, "mono small"] : null,
-        // Where the task's work is on this machine, to open in an editor or a terminal: its git worktree. Gone once the
-        // task is finished or discarded.
-        !chat && task.worktree && !["merged", "discarded"].includes(task.state) ? ["Work copy",
-          <span className="grid gap-1"><CopyText id="d-worktree" text={task.worktree} what="work copy's folder" className="mt-0.5" />
-            {kept ? <span className="dim small">The task's copy of your folder.</span>
-              : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null,
-        !chat && !kept && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
-        ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? " (turned off in Settings)" : task.kind ? " (chosen for this task)" : ""}`],
-        task.agent_name ? ["Started as", task.agent_name] : null,
-        // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
-        task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
-        // The account it runs as is said too: a step with no agent of its own gives the turn to the item's, which may run
-        // as another account than the step's agent that worked last.
-        replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
-        ["Model", task.model || "agent's default"],
-        ["Goes ahead", goesAhead(task, rules, v.rules)],
-        ["Runtime", <span id="d-runtime">{`${spentWords(spent)}${usd ? ` · ${cost(usd)}` : ""}`}</span>],
-        !usd && noCost ? ["Cost", <span id="d-no-cost" title={noCost}>not known</span>] : null]} />
-      <h4 className="sec">Status</h4>
-      <KV id="d-status" className="kv mono small" pairs={[
-        ["agent", agentWords[0], agentWords[1]],
-        ["changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "no change yet"],
-        !chat && ["check", !project.check_command ? "none set (the project's settings)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
-          !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
-        ["denied", String(denied), denied ? "bad" : ""]]} />
-      {task.lead_of ? <><h4 className="sec">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></> : null}
-      {chat ? null : <Links taskId={task.id} st={st} />}
-      {chat ? null : <Requests task={task} st={st} />}
-      <h4 className="sec">Shared folders</h4>
-      <SharedFolders id="d-shares" taskId={task.id} st={st} />
-      <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>
-      <div id="d-files" className="files mono small">
-        {files.length ? files.slice(0, 12).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)
-          : <div className="dim">nothing yet</div>}
-        {files.length > 12 ? <div className="dim">{`and ${files.length - 12} more`}</div> : null}
-      </div>
-      <h4 className="sec">The wall</h4>
-      <div id="d-wall" className="wall">
-        <div className="cell wide" title={sees ? local(sees) : ""}><div className="l">Sees</div><div className="v">{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</div></div>
-        <div className="cell wide"><div className="l">Network</div><div id="d-network" className="v ">{!network ? "not known: the settings no longer offer its account" : network.length
-          // Each address whole (a host and its port are not split across lines); the list breaks between them.
-          ? network.map((x: string, i: number) => <span key={x}>{i ? ", " : ""}<span className="inline-block max-w-full">{x.replace(/:443$/, "")}</span></span>) : "none"}</div></div>
-        <div className="cell"><div className="l">Denied</div><div className={`v ${denied ? "bad" : ""}`}>{`${denied} in this task`}</div></div>
-        <div className="cell"><div className="l">Sandbox</div><div className="v ok">{a.sandbox ?? ""}</div></div>
-      </div>
-      <div className="grow" />
-      <div className="details-actions">{children}</div>
+      {/* Where it stands and what to do next come first: the buttons are never under the fold. */}
+      <section id="d-now" className="d-now" aria-label="Where it stands">
+        <span className="d-label">Where it stands</span>
+        <b id="d-standing" className={agentWords[1]}>{standing[stage] ?? task.state}</b>
+        <div className="details-actions">{primary}{onReview && fileCount ? <button id="d-review" type="button" onClick={onReview}>{chat ? "See the files" : "Review changes"}</button> : null}</div>
+        <div className="details-more" aria-label="More you can do">{more}</div>
+      </section>
+
+      <section className="d-card" aria-labelledby="d-changes-h">
+        <h4 id="d-changes-h" className="d-card-h">{chat ? "Files" : "Changes"}</h4>
+        <KV id="d-status" className="kv small" pairs={[
+          ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
+          !chat && ["Check", checkWords, checkTone]]} />
+        {files.length ? <div id="d-files" className="files mono small">
+          {files.slice(0, 8).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)}
+          {files.length > 8 ? <div className="dim">{`and ${files.length - 8} more`}</div> : null}
+        </div> : <div id="d-files" hidden />}
+      </section>
+
+      <section className="d-card" aria-labelledby="d-agent-h">
+        <h4 id="d-agent-h" className="d-card-h">{chat ? "Chat" : "Task"}</h4>
+        <KV id="d-facts" className="kv" pairs={[
+          // A coordinator's conversation is a quick chat of its own, about one project: that project is named.
+          ["Project", task.lead_of ? `${CHAT_WORDS}, coordinator of ${st?.projects?.find((p: any) => p.id === Number(task.lead_of))?.name ?? "a project"}` : chat ? CHAT_WORDS : project.name],
+          // The goal it counts toward, as it was when the task was put in it.
+          !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
+          ["Agent", `${taskAgentName(st, task) ?? "the project's"}${v.agent_off ? " (turned off in Settings)" : task.kind ? " (chosen for this task)" : ""}`],
+          task.agent_name ? ["Started as", task.agent_name] : null,
+          // On a workflow of your own: the agent a step put on the item, and who a message written now goes to.
+          task.agent_on ? ["Worked last", <span id="d-agent-on">{task.agent_on.name || task.agent_on.agent || "the item's agent"}</span>] : null,
+          // The account it runs as is said too: a step with no agent of its own gives the turn to the item's, which may run
+          // as another account than the step's agent that worked last.
+          replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
+          ["Model", task.model || "agent's default"],
+          ["Goes ahead", goesAhead(task, rules, v.rules)],
+          ["Runtime", <span id="d-runtime">{`${spentWords(spent)}${usd ? ` · ${cost(usd)}` : ""}`}</span>],
+          !usd && noCost ? ["Cost", <span id="d-no-cost" title={noCost}>not known</span>] : null]} />
+      </section>
+
+      {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}
+
+      <section className="d-card" aria-labelledby="d-wall-h">
+        <h4 id="d-wall-h" className="d-card-h">Safety</h4>
+        <KV id="d-wall" className="kv" pairs={[
+          ["Sandbox", a.sandbox ?? "", a.sandbox && a.sandbox !== "not fenced" ? "ok" : "bad"],
+          ["Internet", <span id="d-network">{!network ? "not known: the settings no longer offer its account" : network.length
+            // Each address whole (a host and its port are not split across lines); the list breaks between them.
+            ? network.map((x: string, i: number) => <span key={x}>{i ? ", " : ""}<span className="inline-block max-w-full">{x.replace(/:443$/, "")}</span></span>) : "none"}</span>],
+          ["Sees", <span title={sees ? local(sees) : ""}>{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</span>],
+          ["Blocked", denied ? `${denied} in this task` : "nothing so far", denied ? "bad" : ""]]} />
+      </section>
+
+      <section className="d-card d-connected" aria-label="Connected work">
+        {chat ? null : <Links taskId={task.id} st={st} />}
+        {chat ? null : <Requests task={task} st={st} />}
+        <h4 className="sec">Shared folders</h4>
+        <SharedFolders id="d-shares" taskId={task.id} st={st} />
+      </section>
+
+      {/* What a developer opens the work with: the branch, what it started from, and its folder on this machine. */}
+      {!chat && (!kept || showWork) ? <details id="d-dev" className="d-dev">
+        <summary>Details for developers</summary>
+        <KV id="d-dev-facts" className="kv small" pairs={[
+          !kept && task.branch ? ["Branch", task.branch, "mono"] : null,
+          !kept ? ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono"] : null,
+          // Where the task's work is on this machine, to open in an editor or a terminal: its git worktree. Gone once the
+          // task is finished or discarded.
+          showWork ? ["Work copy",
+            <span className="grid gap-1"><CopyText id="d-worktree" text={task.worktree} what="work copy's folder" className="mt-0.5" />
+              {kept ? <span className="dim small">The task's copy of your folder.</span>
+                : <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span>}</span>] : null]} />
+      </details> : null}
     </aside>
   );
 }
