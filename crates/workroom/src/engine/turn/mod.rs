@@ -416,6 +416,25 @@ impl Engine {
             }
             None => text.to_string(),
         };
+        // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
+        // conversation is new. A fallback in the same turn tells it already. The agent has read nothing of the item
+        // either, so it is told what it is, with what was attached to it, unless a step's agent is told that below.
+        let taken_over = moved
+            .as_ref()
+            .map(|(from, to, _)| Self::fallback_told(from, to))
+            .or_else(|| self.moved_told(task_id))
+            .map(|told| {
+                if switch.is_some() {
+                    return told;
+                }
+                extra.add(self.task_attached(task_id));
+                let item = actions::item_told(
+                    task["title"].as_str().unwrap_or(""),
+                    task["prompt"].as_str().unwrap_or(""),
+                    &text,
+                );
+                format!("{told}\n\n{item}")
+            });
         // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
         // is there: the message names where.
         self.save_attached(task_id, sid, &live, &mut extra);
@@ -428,20 +447,10 @@ impl Engine {
             );
         }
         // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
-        // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
-        // conversation is new. A fallback in the same turn tells it already.
-        let moved_by_person = if moved.is_none() {
-            self.moved_told(task_id)
-        } else {
-            None
-        };
         extra.preface = preface_of(
             given_preface,
             switch.as_ref().map(|sw| sw.told.as_str()),
-            moved
-                .as_ref()
-                .map(|(from, to, _)| Self::fallback_told(from, to))
-                .or(moved_by_person),
+            taken_over,
             tokens,
         );
         // And the agent that takes it over from another is said, on the item and in the record, as is a move to

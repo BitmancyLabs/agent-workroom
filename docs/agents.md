@@ -101,6 +101,13 @@ in the same work, and its agent is told so first. Moved to another program, the 
 back to that program's defaults. Only a person moves a task this way, never while a turn runs, and not while a step of
 its workflow has put a named agent of its own on it: that agent's file says what it runs as.
 
+Any task can be moved the same way at any time: the Agent menu beside the model in its reply box lists what its project
+offers. When a turn fails because its account is used up (a monthly quota, a usage limit, no credit left) or is not
+signed in, the page says so above the reply box with the same choice (`account_stop` of the task's view), and "Switch
+and go on" also gives the new agent what the first one left undone (`"go_on": true`): the person's messages since the
+last turn that ended well. Files attached to those later messages are not sent again; those attached to the task itself
+are. A failed check is not sent to an agent whose account can do no more.
+
 ## Accounts
 
 An account is a login you already have: this machine, an agent program, and the folder that program keeps one login

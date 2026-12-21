@@ -462,6 +462,7 @@ impl Engine {
         }
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);
+        let step_agent = super::runs_as::step_agent(&task);
         let agent = self.task_agent(task_id).ok();
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
@@ -500,6 +501,10 @@ impl Engine {
             "network": agent.as_ref().map(|a| a.reaches()),
             // The settings no longer offer what the task runs as: who took it out, and when (`agent_turned_off`).
             "agent_off": self.agent_off(task_id),
+            // Its account's limit is used up, or it is not signed in: the page offers another agent there.
+            "account_stop": self.account_stop(task_id),
+            // The agent the step it is in put on it, whose file says what it runs as: the task cannot be moved then.
+            "step_agent": step_agent,
             // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
             // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
             "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),

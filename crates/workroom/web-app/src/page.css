@@ -184,7 +184,7 @@ table.record .r-raw { font-family:var(--mono); font-size:12px; white-space:pre-w
 .diff .add { background:var(--diff-add); color:var(--diff-add-ink); } .diff .del { background:var(--diff-del); color:var(--diff-del-ink); } .diff .hunk { color:var(--wb-bright); } .diff .file { font-weight:700; background:var(--hover); padding-top:3px; padding-bottom:3px; margin-top:6px; }
 .banner { padding:10px 12px; border-radius:9px; margin-bottom:12px; border:1px solid transparent; }
 .banner.ok { background:var(--ok-soft); color:var(--ok-ink); border-color:var(--ok-line); } .banner.bad { background:var(--bad-soft); color:var(--bad-ink); border-color:var(--bad-line); } .banner.info { background:var(--wb-tint); color:var(--wb-highlight); border-color:var(--info-line); }
-.banner button { margin-left:8px; }
+.banner button { margin-left:8px; } .banner .run-as button { margin-left:0; }
 ul.plain { margin:4px 0; padding-left:18px; }
 .facts { display:grid; grid-template-columns:150px minmax(0, 1fr); gap:8px 14px; }
 .facts dt { color:var(--wb-muted); } .facts dd { margin:0; overflow-wrap:anywhere; }
@@ -502,6 +502,7 @@ table.projects td { vertical-align:middle; }
 .cm-chip.pic img { width:44px; height:44px; object-fit:cover; border-radius:6px; }
 #task-attach { display:inline-flex; align-items:center; gap:6px; }
 #task-chips { margin:0; }
+.composer { container:composer / inline-size; }
 .cm-bar { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:2px; }
 .cm-tb { display:inline-flex; align-items:center; gap:5px; font-size:13px; color:var(--wb-muted); background:none; border:1px solid transparent; border-radius:999px; padding:4px 10px; min-height:32px; max-width:100%; }
 .cm-tb:hover, .cm-tb[aria-expanded=true] { background:var(--hover2); color:var(--wb-ink); border-color:transparent; }
@@ -509,6 +510,7 @@ table.projects td { vertical-align:middle; }
 .cm-tb .lbl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cm-tb .sub { color:var(--wb-dim); }
 .cm-tb .lbl-s, .cm-tb.ctx .pct { display:none; }
+.cm-tb.agent .lbl { max-width:18ch; }
 .cm-tb.plan { color:var(--violet); } .cm-tb.edits { color:var(--warn); }
 .cm-send { width:34px; height:34px; border-radius:50%; border:0; padding:0; background:var(--wb-ink); color:var(--wb-panel); font-size:17px; font-weight:700; display:grid; place-items:center; flex:none; }
 .cm-send:hover { background:var(--wb-secondary); }
@@ -549,6 +551,25 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .ctx-ring circle { fill:none; stroke-width:3; } .ctx-ring .track { stroke:var(--wb-panelborder); } .ctx-ring .fill { stroke:var(--wb-bright); stroke-linecap:round; }
 .cm-tb.ctx.warn { color:var(--warn); } .cm-tb.ctx.warn .ctx-ring .fill { stroke:var(--warn); }
 .cm-tb.ctx.full { color:var(--bad); } .cm-tb.ctx.full .ctx-ring .fill { stroke:var(--bad); }
+/* The bar stays on one row, by the width of the box and not of the window: a side column takes room too. First Thinking
+   is its icon and the menus give way; in the narrowest box the agent is its icon as well, and the rest their short
+   words. What is chosen is in each menu, with a check. */
+@container composer (max-width:700px) {
+  .cm-bar { flex-wrap:nowrap; gap:2px; }
+  .cm-tb { padding:4px 7px; min-width:0; flex:0 1 auto; }
+  .cm-tb.round, .cm-tb.ctx, .cm-tb.effort { flex:none; }
+  .cm-tb.effort .lbl, .cm-tb.effort .lbl-s { display:none; }
+  .cm-tb.ctx .lbl { display:none; }
+  .cm-tb.ctx .pct { display:inline; }
+}
+@container composer (max-width:520px) {
+  .cm-tb.agent { flex:none; }
+  .cm-tb.agent .lbl { display:none; }
+  .cm-tb > span[aria-hidden]:first-child:not(:empty) { display:none; }
+  .cm-tb.round > span[aria-hidden]:first-child { display:inline; }
+  .cm-tb .sub { display:none; }
+  .cm-tb.has-short .lbl { display:none; } .cm-tb .lbl-s { display:inline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+}
 .cm-menu .ctx-big { padding:4px 8px 2px; font-size:14px; font-variant-numeric:tabular-nums; } .cm-menu .ctx-big.warn b { color:var(--warn); } .cm-menu .ctx-big.full b { color:var(--bad); }
 .cm-menu .ctx-bar { margin:6px 8px 4px; height:6px; border-radius:999px; background:var(--wb-panelborder); overflow:hidden; }
 .cm-menu .ctx-bar i { display:block; height:100%; width:0; background:var(--wb-bright); } .cm-menu .ctx-bar.warn i { background:var(--warn); } .cm-menu .ctx-bar.full i { background:var(--bad); }
@@ -709,18 +730,6 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   /* A task on a phone: the reply box kept in view above the tab bar. */
   #pane-session .composer { margin-top:6px; box-shadow:none; }
   .cm-hint { display:none; }
-  /* One row: +, mode, ring, model, send. The two menus give way before the row wraps. */
-  .cm-bar { flex-wrap:nowrap; gap:2px; }
-  .cm-tb { padding:4px 7px; min-width:0; flex:0 1 auto; }
-  .cm-tb.round, .cm-tb.ctx, .cm-tb.effort { flex:none; }
-  /* Thinking is its icon on a phone; the level is in its menu, with a check. */
-  .cm-tb.effort .lbl, .cm-tb.effort .lbl-s { display:none; }
-  .cm-tb > span[aria-hidden]:first-child:not(:empty) { display:none; }
-  .cm-tb.round > span[aria-hidden]:first-child { display:inline; }
-  .cm-tb .sub { display:none; }
-  .cm-tb.ctx .lbl { display:none; }
-  .cm-tb.ctx .pct { display:inline; }
-  .cm-tb.has-short .lbl { display:none; } .cm-tb .lbl-s { display:inline; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .queue-list { max-height:32vh; overflow-y:auto; }
   .queue-list .qi { flex-wrap:wrap; } .queue-list .qi .t { flex-basis:calc(100% - 30px); }
   /* The task's head is one line: back, its number, the title, how it stands, the panel button. How much it cost and its check

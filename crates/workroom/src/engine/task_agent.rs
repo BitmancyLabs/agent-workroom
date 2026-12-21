@@ -168,12 +168,10 @@ impl Engine {
         // The person can move it to another agent in place (`set_runs_as`), unless a step of its workflow put a named
         // agent of its own on it: that agent's file says what it runs as.
         let row = self.row("tasks", task_id).ok()?;
-        let own = actions::own_agent_of(&row);
-        let step_agent = !task.own_agent.is_empty()
-            && own["named_agent"].as_str() != Some(task.named_agent.as_str());
-        off["movable"] = json!(!step_agent);
-        if step_agent {
-            off["step_agent"] = json!({"id": task.named_agent, "name": task.agent_name});
+        let step = super::runs_as::step_agent(&row);
+        off["movable"] = json!(step.is_none());
+        if let Some(step) = step {
+            off["step_agent"] = step;
         }
         Some(off)
     }

@@ -67,7 +67,7 @@ export function baseModelOptions(st: any, projectId: string, kind = ""): Option[
     const said = (report?.models ?? []).find((m: any) => m.value === "default")?.description;
     return [["", k.model, said || "The one model this account runs: no other can be chosen"]];
   }
-  const models = modelsOf(report).filter((m: any, i: number, all: any[]) => all.findIndex((x: any) => x.value === m.value) === i);
+  const models = modelsOf(report);
   const claude = !k || k.word === "claude" || k.name === "Claude Code";
   const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
   const first: Option = dflt ? ["", dflt.name ?? "Default", dflt.description || "What the agent uses when no model is named"]
