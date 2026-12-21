@@ -94,10 +94,10 @@ try {
   // A new agent runs as the person's default login only when it is signed in: Claude Code's own login is not here, so a
   // new agent takes the first signed-in one, the model server, and not Claude Code because it came first.
   await w.open("agents");
-  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-account", 10000);
-  const runsAs = "document.querySelector('#ag-account button')?.getAttribute('aria-label') ?? ''";
-  await b.until(`/^Account: Llama on this machine/.test(${runsAs})`, "the new agent to run as the signed-in model server").catch(() => {});
-  ok(/^Account: Llama on this machine/.test(await b.evaluate(runsAs)), "a new agent runs as the first signed-in login when the default login is not signed in", await b.evaluate(runsAs));
+  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-runs", 10000);
+  const runsAs = "document.querySelector('#ag-runs button')?.getAttribute('aria-label') ?? ''";
+  await b.until(`/^Runs as: Llama on this machine/.test(${runsAs})`, "the new agent to run as the signed-in model server").catch(() => {});
+  ok(/^Runs as: Llama on this machine/.test(await b.evaluate(runsAs)), "a new agent runs as the first signed-in login when the default login is not signed in", await b.evaluate(runsAs));
   await w.open("accounts");
   await b.wait("#account-list li[data-account=llama-on-this-machine]", 20000);
 
@@ -134,6 +134,39 @@ try {
   ok((await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine")?.kind === "pi"
     && (await get(`/api/tasks/${user.id}`)).events.some((e) => e.kind === "note" && /now runs Pi/.test(e.data.text ?? "")),
     "Switch anyway changes the program and tells the item its next turn starts a new conversation");
+
+  // An agent is set to run as that account by its own name, in one menu of every login, under its program's name: no
+  // program is picked first, and a program that runs only on a model server is not offered with no server.
+  await w.open("agents");
+  await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-runs button", 10000);
+  await b.type("#ag-name", "Server helper");
+  await b.click("#ag-runs button");
+  await b.wait("[cmdk-item]", 5000);
+  const menu = await b.evaluate(`[...document.querySelectorAll('[cmdk-group]')].map((g) => [g.querySelector('[cmdk-group-heading]')?.innerText.trim() ?? '',
+    [...g.querySelectorAll('[cmdk-item]')].map((i) => i.innerText.split('\\n')[0].trim())])`);
+  const listed = (await get("/api/accounts")).accounts;
+  ok(listed.every((a) => menu.some(([g, items]) => g === a.kind_name && items.includes(a.label))),
+    "Runs as lists every login Accounts lists, each under its program's name", JSON.stringify(menu));
+  ok(menu.some(([g, items]) => g === "Pi" && items.includes("Llama on this machine")) && !menu.some(([, items]) => items.includes("Pi")),
+    "an account of a program that runs only on a model server is offered by its own name, and the program is never offered without one", JSON.stringify(menu));
+  await choose("Llama on this machine");
+  await b.until("document.querySelector('#ag-runs')?.dataset.kind === 'pi' && document.querySelector('#ag-runs')?.dataset.account === 'llama-on-this-machine'", "the agent to run as the Pi account");
+  ok(/It runs Pi/.test(await b.text("#ag-form #ag-thinks")), "the form says which program that account runs", await b.text("#ag-form #ag-thinks"));
+  await b.click("#ag-save");
+  await b.until("fetch('/api/orgs/default/agents').then((r) => r.json()).then((v) => v.agents.some((a) => a.id === 'server-helper'))", "the agent to be saved");
+  const helper = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "server-helper");
+  ok(helper?.ok && helper.kind === "pi" && helper.account === "llama-on-this-machine", "the saved agent's file names the account and its program", JSON.stringify(helper));
+  // Back to a program's own login: its program comes with it, and the account is no longer named.
+  await b.click("#ag-runs button"); await b.wait("[cmdk-item]", 5000);
+  await choose("Claude Code");
+  await b.until("document.querySelector('#ag-runs')?.dataset.kind === 'claude' && document.querySelector('#ag-runs')?.dataset.account === ''", "the agent to run as Claude Code's own login");
+  await b.click("#ag-save");
+  await b.until("fetch('/api/orgs/default/agents').then((r) => r.json()).then((v) => v.agents.some((a) => a.id === 'server-helper' && a.kind === 'claude' && !a.account))", "the change to be saved").catch(() => {});
+  const back = (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "server-helper");
+  ok(back?.kind === "claude" && !back.account, "picking a program's own login names that program and no account", JSON.stringify(back));
+  await post("/api/orgs/default/agents/server-helper/remove");
+  await w.open("accounts");
+  await b.wait("#account-list li[data-account=llama-on-this-machine]", 20000);
   await post("/api/accounts/llama-on-this-machine", { kind: "claude", fresh: true });
 
   // Model only: the server's model itself, with no agent program around it.

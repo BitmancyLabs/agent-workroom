@@ -8,6 +8,14 @@
     "moved": []
   },
   {
+    "id": "2026-12-21-agent-runs-as",
+    "date": "2026-12-21",
+    "title": "Pick what an agent runs as in one menu",
+    "body": "On Agents, Program and Account are now one choice, Runs as. It lists every login, key and model server on Accounts by the name you gave it, grouped by program.",
+    "open": "agents",
+    "moved": []
+  },
+  {
     "id": "2026-12-21-fold-panels",
     "date": "2026-12-21",
     "title": "Hide the side column and a task's details",
