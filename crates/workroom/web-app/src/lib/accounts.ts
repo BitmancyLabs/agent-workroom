@@ -68,6 +68,16 @@ export const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url"
 /** Signed in, or needs no sign-in: what new work can run as without the person doing more. */
 export const signedIn = (a: Pick<Account, "signed_in">) => a.signed_in === "yes" || a.signed_in === "none";
 
+/** The login a new agent runs as until the person picks another, of the logins offered whose program is on this
+ *  machine: the one new work runs as when the person named it (agent.default) or it is signed in; else the first
+ *  signed-in login; else the one new work runs as. Workroom's own starting kind (Claude Code) is no reason to pick a
+ *  login nobody signed in to over one the person uses. */
+export function preferredLogin(accounts: Account[]): Account | undefined {
+  const ls = accounts.filter((a) => a.offered && a.found);
+  const own = ls.find((a) => a.new_work_default);
+  return (own && (!own.always_offered || signedIn(own)) ? own : undefined) ?? ls.find(signedIn) ?? own ?? ls[0];
+}
+
 export type Readiness = { tone: Tone; icon: ComponentType<{ className?: string }>; words: string; why: string };
 
 /** Whether an account can run a turn now, in the same words wherever it is shown: Accounts' rows, an agent's card and

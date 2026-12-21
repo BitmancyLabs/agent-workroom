@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
-import { programOption, readiness, type Account, type Readiness } from "@/lib/accounts";
+import { preferredLogin, programOption, readiness, type Account, type Readiness } from "@/lib/accounts";
 import { lower1 } from "../lib/words";
 import { isChatProject } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -200,14 +200,16 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const budgetsQ = useBudgets({ staleTime: 10_000 });
   const taken = (useOrgAgents(org).data?.agents ?? []).map((a) => a.id);
   const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
-  // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
-  // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
-  const newWork = accounts?.find((x) => x.new_work_default && !x.always_offered);
+  // A new agent runs as the person's default login, else the first signed-in one (preferredLogin), until the person
+  // picks another. (The account "" of a kind is its default login.) Where that is the default login of agent.kind,
+  // this machine's default program below says the same, and answers sooner.
+  const preferred = accounts ? preferredLogin(accounts) : undefined;
+  const newWork = preferred && !preferred.always_offered ? preferred : undefined;
   const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
-  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? "claude" };
+  const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? BLANK.kind };
   const [d, setD] = useState<Draft>(first);
-  // A new agent opened before the programs and accounts have answered starts on "claude". Once they answer it takes
-  // what new work runs as, else this machine's default program, unless the person has already chosen how it thinks.
+  // A new agent opened before the accounts have answered starts on this machine's default program. Once they answer it
+  // takes the login above, unless the person has already chosen how it thinks.
   const [chose, setChose] = useState(false);
   useEffect(() => {
     if (start || chose) return;

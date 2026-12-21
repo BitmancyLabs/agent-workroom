@@ -7,8 +7,9 @@ from flowlib import check, idle, new_repo, record_of, says, Workroom
 def session_reading(base, others):
     """Reading other sessions: Workroom serves list_sessions, read_session and search_sessions on its own server,
     through the sandbox's proxy, so the reader is the session's item and not what an agent says it is. An agent reads
-    the other items of its project, finished and discarded ones too, and those of its goal in another project of its
-    organization (sessions.reach goal, the default), never another project's otherwise. What it reads comes between
+    the other items of its project, finished and discarded ones too (sessions.reach project, the default), and, asked
+    for with sessions.reach goal, those of its goal in another project of its organization; never another project's
+    otherwise. What it reads comes between
     marker lines as another task's words, with sign-in tokens taken out, and each read is in the record. It only
     reads: the other item is not changed, and nothing starts. With sessions.reach off, and messages off too, the agent
     is given no server at all."""
@@ -44,6 +45,14 @@ def session_reading(base, others):
     before_reviewed = h.task(reviewed)
     reader = started(pa, "Look into the review", "say ready", goal="parser-work")
 
+    # By default it reads its own project only: the goal's item in another project is not listed.
+    v = turn(reader, "wr list_sessions {}")
+    seen = {i["item"] for i in json.loads(said(v) or "{}").get("items", [])}
+    check(seen == {reader, reviewed, dropped}, "by default (sessions.reach project) an agent lists its own project's items only", str(seen))
+
+    # Organization-wide reading is the person's choice: sessions.reach goal, and "Before you start" asks again.
+    h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "goal"})
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     # The tools are on the agent's list; it lists what it can read, its own item marked.
     v = turn(reader, "wr list_sessions {}")
     listed = json.loads(said(v) or "{}").get("items", [])

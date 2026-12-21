@@ -354,3 +354,35 @@ fn a_project_may_take_away_but_not_add_without_asking() {
         )
     ));
 }
+
+#[test]
+fn an_accepted_goal_reach_covers_the_same_project_only() {
+    let accepted = |f: &Facts| Last {
+        action: "consent.accept".into(),
+        ts: 1,
+        hash: hash(f),
+        version: VERSION,
+        facts: f.to_json(),
+    };
+    let goal = accepted(&facts().with_messages("goal").with_sessions("goal"));
+    // Same project only, for messages, for reading or both: narrower, so the acceptance of the goal covers it.
+    for narrower in [
+        facts().with_messages("project").with_sessions("goal"),
+        facts().with_messages("goal").with_sessions("project"),
+        facts().with_messages("project").with_sessions("project"),
+        facts().with_messages("project"),
+        facts(),
+    ] {
+        assert!(accepts(Some(&goal), &narrower), "{:?}", narrower.intake);
+    }
+    // The other way is wider: an acceptance of the project only asks again for the goal.
+    let project = accepted(&facts().with_messages("project").with_sessions("project"));
+    for wider in [
+        facts().with_messages("project").with_sessions("goal"),
+        facts().with_messages("goal").with_sessions("project"),
+    ] {
+        assert!(!accepts(Some(&project), &wider), "{:?}", wider.intake);
+    }
+    // Family is not weighed against the goal: it asks again.
+    assert!(!accepts(Some(&goal), &facts().with_sessions("family")));
+}

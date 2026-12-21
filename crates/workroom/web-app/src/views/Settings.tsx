@@ -490,6 +490,9 @@ export function ProjectSettingsDialog() {
   );
 }
 
+// What a check's failure leads to, by the number of turns the agent may take to fix it (`check_fix`; 2 when not set).
+const fixWords = (n: string) => n === "0" ? "Never: wait for me" : n === "1" ? "Agent tries once more" : `Agent tries up to ${n} more times${n === "2" ? " (the default)" : ""}`;
+
 // The command Workroom runs on a task's work after each turn of the agent: any command that ends with 0 when the work is
 // fine (tests, a linter, a build, a spell check). Empty means no check. It gets the files of the task's commit; a
 // prepare step runs first, and the folders named last (ignored ones, such as installed packages) are carried in from
@@ -536,16 +539,17 @@ function ProjectCheck({ p }: { p: any }) {
     <section className="settings-sec" data-section="check" id="ps-check"><h3 className="text-balance">Check after each turn</h3>
       <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>
       {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Empty: no check.", command, setCommand, "e.g. make test (none)")}
+      {/* Right under the command: what Workroom does when it fails is the first thing to know about a check. */}
+      <div className="setting" data-key="check.fix">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-fix">When the check fails</label><div className="setting-help">Workroom gives the agent what failed and lets it try again, up to this many turns in a row, before the task waits for you. Each of those turns uses your agent's usage. A message of yours starts the count again. Never: every failure waits for you.</div></div>
+        <div className="setting-control"><select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); setWhy(""); }}>
+          {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{fixWords(n)}</option>)}</select></div>
+      </div>
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
       <div className="setting" data-key="check.when">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Only when asked</label><div className="setting-help">Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.</div></div>
         <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
-      </div>
-      <div className="setting" data-key="check.fix">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-fix">Send a failure back to the agent</label><div className="setting-help">When the check fails after a turn, Workroom sends the agent the tests that failed and the end of the output, and the agent fixes them. This many times in a row; your own message starts the count again. 0: never.</div></div>
-        <div className="setting-control"><select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); setWhy(""); }}>
-          {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{n === "0" ? "Never" : n === "1" ? "Once" : `${n} times`}</option>)}</select></div>
       </div>
       <div className="setting" data-key="check.nested">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-nested">It starts sandboxes of its own</label><div className="setting-help">For tests that start bubblewrap, a container or a browser with its own sandbox. The check may then make namespaces of its own inside its sandbox, which lets the code it runs reach more of this machine's kernel; it still has no network and no sign-in. Turn it on only for a project whose tests need it.</div></div>

@@ -19,7 +19,7 @@ import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
-import { readiness, signedIn, type Account } from "../lib/accounts";
+import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
 import { lower1 } from "../lib/words";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
@@ -216,11 +216,10 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // first ready one is picked, the agent every project runs first.
   const accountsQ = useAccounts({ enabled: !!example && newAgents.length > 0 });
   const loginsOf = (accounts: Account[]) => accounts.filter((a) => a.offered && a.found);
-  // What new work runs as when nobody chooses (agent.default) is the person's own pick, ready or not.
-  const bestOf = (ls: Account[]) => ls.find((a) => a.new_work_default) ?? ls.find((a) => a.always_offered && signedIn(a)) ?? ls.find(signedIn) ?? ls[0];
+  // Unless the person picks one: their default login, else the first signed-in one, as for a new agent.
   const logins = loginsOf(accountsQ.data?.accounts ?? []);
   const [runsAs, setRunsAs] = useState("");
-  const chosen = logins.find((a) => a.id === runsAs) ?? bestOf(logins);
+  const chosen = logins.find((a) => a.id === runsAs) ?? preferredLogin(logins);
   const loginOptions: PickOption[] = logins.map((a) => ({ value: a.id, label: a.label,
     description: `${a.kind_name}, ${lower1(readiness(a).words)}` }));
   // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
@@ -245,7 +244,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           const r = await accountsQ.refetch();
           if (!r.data) { setWhy(`Your accounts could not be read, so there is no login for the agents it adds to run as${r.error ? `: ${(r.error as Error).message}` : ""}. Try again.`); return; }
           const ls = loginsOf(r.data.accounts ?? []);
-          account = ls.find((a) => a.id === runsAs) ?? bestOf(ls);
+          account = ls.find((a) => a.id === runsAs) ?? preferredLogin(ls);
         }
         const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(account && newAgents.length ? { account: account.id } : {}),
           ...(example.takes_check && checkText.trim() ? { check: checkText.trim() } : {}) });

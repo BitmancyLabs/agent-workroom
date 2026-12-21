@@ -323,6 +323,25 @@ fn within(then: &Value, now: &Value) -> bool {
     }
 }
 
+/// Every line of `now` is in `then`, or is the narrower reach of a line `then` has: messages or reading of the same
+/// project only, where the whole goal was accepted (`goal` is `project` and more).
+fn intake_within(then: &Value, now: &Value) -> bool {
+    let narrower = [
+        (messages_line("project"), messages_line("goal")),
+        (sessions_line("project"), sessions_line("goal")),
+    ];
+    match (then.as_array(), now.as_array()) {
+        (Some(t), Some(n)) => n.iter().all(|x| {
+            t.contains(x)
+                || narrower.iter().any(|(less, more)| {
+                    x.as_str() == *less
+                        && more.is_some_and(|m| t.iter().any(|y| y.as_str() == Some(m)))
+                })
+        }),
+        _ => false,
+    }
+}
+
 /// Each rule of `now` lets through no more than the same rule of `then`.
 fn rules_within(then: &Value, now: &Value) -> bool {
     let (Some(t), Some(n)) = (then.as_array(), now.as_array()) else {
@@ -378,7 +397,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     }
     // Nothing starts by itself now that did not when accepted. An acceptance from before there was intake had none.
     let started_then = then.get("intake").cloned().unwrap_or_else(|| json!([]));
-    if !within(&started_then, &now_json["intake"]) {
+    if !intake_within(&started_then, &now_json["intake"]) {
         return false;
     }
     // Each tool (MCP server) an agent may be given now was there, as it is, when accepted: a new one, or one whose

@@ -5,8 +5,8 @@
 //! could only say it cannot see it. These tools give it that view, from Workroom's side of the sandbox, on the same
 //! server as the message tools (`messages/`): `list_sessions`, `read_session` and `search_sessions`.
 //!
-//! **What it can read** (`sessions.reach`): every other item of its project and of its goal in the organization's
-//! other projects (`goal`, the default), of its project only (`project`), of its item's family only (`family`: the
+//! **What it can read** (`sessions.reach`): every other item of its project (`project`, the default), those and
+//! every item of its goal in the organization's other projects (`goal`, asked for), of its item's family only (`family`: the
 //! item that made it, the items it made, and those made beside it), or none (`off`, and then no agent is given the
 //! tools). Finished and discarded items are read too: looking into what happened is the point. Never an item of
 //! another organization, a quick chat (the person's own), or an item of another project outside its goal. Its own

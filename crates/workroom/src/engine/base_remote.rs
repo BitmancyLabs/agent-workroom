@@ -64,7 +64,8 @@ impl Engine {
         let Ok(project) = self.row("projects", task.project_id) else {
             return;
         };
-        if project["kind"] == chats::CHATS {
+        // A plain folder has no remote: its history is Workroom's own, kept out of sight.
+        if project["kind"] == chats::CHATS || super::kept::is_kept(&project) {
             return;
         }
         let dir = project["path"].as_str().unwrap_or("").to_string();
@@ -138,7 +139,7 @@ impl Engine {
         let by_itself = crate::settings::Settings::load()
             .map(|s| s.base_updates_itself())
             .unwrap_or(false);
-        if !by_itself || project["kind"] == chats::CHATS {
+        if !by_itself || project["kind"] == chats::CHATS || super::kept::is_kept(project) {
             return None;
         }
         let dir = project["path"].as_str().unwrap_or("");
@@ -266,6 +267,12 @@ impl Engine {
         let project = self.row("projects", project_id)?;
         if project["kind"] == chats::CHATS {
             return Err(no(400, "quick chats have no base branch"));
+        }
+        if super::kept::is_kept(&project) {
+            return Err(no(
+                400,
+                "this project is a plain folder, so it follows no remote to update from",
+            ));
         }
         let task_id = body["task"].as_i64().unwrap_or(0);
         if task_id > 0 && self.task(task_id)?.project_id != project_id {

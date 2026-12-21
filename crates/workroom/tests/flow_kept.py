@@ -1,6 +1,7 @@
 """The flow check's `kept` part, in a Workroom of its own: `flow.py WORKROOM --only kept` runs it alone.
 What the parts share is in flowlib.py."""
 import pathlib, signal
+import time
 from flowlib import answer_all, check, idle, says, Workroom
 
 GIT_WORDS = ("git", "commit", "branch", "merge", "repository", "worktree")
@@ -112,6 +113,20 @@ def kept(base, others):
         seen = h.ok("POST", "/api/projects/check", {"path": str(fresh)})
         check(fresh.is_dir() and not any(fresh.iterdir()) and seen["keep"] and "branch" not in made,
               "a new folder is made empty, with nothing of git in it, and offered to be kept", f"{made} {seen}")
+
+        # A plain folder has no remote: even with base.check_remote at update, its tasks fetch nothing and say nothing
+        # of a base behind one, and Update from the base is refused in plain words.
+        h.ok("POST", "/api/settings", {"key": "base.check_remote", "value": "update"})
+        d = h.new_task(p, "say hello", title="No remote here", start=True)
+        vd = h.wait(d, lambda v: idle(v) and v["turns"])
+        time.sleep(2)  # a look at a remote would come on a thread of its own: give it the time it takes
+        texts = [e["data"].get("text", "") for e in vd["events"] if e["kind"] == "note"]
+        check(not h.entries("task.base_behind", task=d) and not h.entries("task.base_fetch_failed", task=d)
+              and not h.entries("project.base_update") and not any("behind" in t or "fetched" in t for t in texts),
+              "a kept folder's task never looks at a remote", texts)
+        status, said = h.call("POST", f"/api/projects/{p['id']}/update-base", {"task": d})
+        check(status == 400 and "plain folder" in said.get("error", "") and not any(w in said.get("error", "").lower() for w in GIT_WORDS),
+              "Update from the base is refused for a kept folder, in plain words", f"{status} {said}")
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the kept-folder checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

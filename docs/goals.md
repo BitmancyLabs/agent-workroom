@@ -64,8 +64,9 @@ A goal that is removed leaves its tasks as they are: each keeps the goal's name.
 With `messages.reach` set to `goal` ([messages.md](messages.md#who-can-be-reached)), an agent at work may message the
 agents of its own project's items, as with `project`, and those of its goal's items in the organization's other
 projects. No other project's item is reached. "Before you start" names the setting, so turning it on asks again.
-An agent may also read the conversations of every item of its goal, in any of the goal's projects, read-only
-(`sessions.reach`, `goal` by default; [messages.md](messages.md#reading-other-sessions)).
+With `sessions.reach` set to `goal`, an agent may also read the conversations of every item of its goal, in any of
+the goal's projects, read-only ([messages.md](messages.md#reading-other-sessions)); by default it reads its own
+project's only.
 
 ## Asking another goal
 

@@ -31,6 +31,14 @@ try {
   // A project with no check is not warned about: a check is optional, and a project of letters or notes needs none.
   ok(/which is fine/.test(await b.text("#pp-check")) && !(await b.evaluate("!!document.querySelector('#pp-check [class*=triangle], #pp-check [class*=alert]')")),
     "with no check, the check card says it is optional, with no warning", await b.text("#pp-check"));
+  // With a check, the card says plainly what a failure leads to: the agent's own tries (each a turn of its usage) first.
+  await post(`/api/projects/${pid}/check-command`, { command: "true" });
+  await b.until("/tries up to 2 more times before the task waits for you/.test(document.querySelector('#pp-check-fix')?.textContent ?? '')", "the check card to say a failure goes back twice");
+  await post(`/api/projects/${pid}/check-command`, { command: "true", fix_rounds: 0 });
+  await b.until("/^When it fails, the task waits for you\\.$/.test(document.querySelector('#pp-check-fix')?.textContent ?? '')", "the check card to say a failure waits for the person");
+  ok(true, "with a check, the card says how many times the agent tries again before a failure waits for the person");
+  await post(`/api/projects/${pid}/check-command`, { command: "", fix_rounds: 2 });
+  await b.until("!document.querySelector('#pp-check-fix') && /which is fine/.test(document.querySelector('#pp-check').textContent)", "the check to be gone again");
   ok(await b.evaluate("document.querySelector('#pp-say').dataset.to") === "task", "with no coordinator, the box starts a task");
   await w.shot("project-empty.png");
 
