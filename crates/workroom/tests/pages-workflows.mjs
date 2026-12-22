@@ -33,7 +33,7 @@ try {
   await b.click("#wf-add-step");
   await b.wait(node("new-step")); // the id is free again: the step added before is drafting now
   // A change of one step leaves the other boxes where a hand can take them: none is hidden, not for one frame.
-  await b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(node("drafting"))}); window.hid = 0;
+  await b.evaluate(`(() => { const e = document.querySelector('.react-flow__node[data-id="drafting"]'); window.hid = 0;
     new MutationObserver(() => { if (e.style.visibility === "hidden") window.hid++; }).observe(e, { attributes: true, attributeFilter: ["style"] }); })()`);
   await fill("#wf-step-name", "Checking");
   // A step that is new takes its id from the name it is given, and the address follows it.
