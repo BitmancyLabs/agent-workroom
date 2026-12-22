@@ -347,9 +347,10 @@ pub fn find(
 }
 
 /// The variables a launcher's local-model extension reads for the account's server, as the sandbox reaches it
-/// (`base_url`, with `/v1`): the address, the model, a placeholder for a key, and the model's size when the account
-/// says it. Pi itself reads the model list Workroom writes ([`models_json`]); these are for a launcher that brings a
-/// provider extension of its own in place of that list.
+/// (`base_url`, with `/v1`): the address, the model, a placeholder for a key, and, when the account says the model's
+/// size, that size and the longest reply to ask for ([`longest_reply`]). Pi itself reads the model list Workroom
+/// writes ([`models_json`]); these are for a launcher that brings a provider extension of its own in place of that
+/// list.
 pub fn server_env(
     server: &crate::server::ModelServer,
     base_url: &str,
@@ -364,8 +365,22 @@ pub fn server_env(
     ];
     if let Some(tokens) = server.context_tokens {
         out.push(("PI_LOCAL_CTX", tokens.to_string()));
+        out.push((
+            "PI_LOCAL_MAX_TOKENS",
+            longest_reply(tokens.get()).to_string(),
+        ));
     }
     out
+}
+
+/// The longest reply Pi asks for when a model list names no other, in tokens.
+const PI_LONGEST_REPLY: u32 = 16_384;
+
+/// The longest reply a launcher's provider is told to ask for, in tokens, its thinking included: what Pi itself asks
+/// for, or a quarter of a small model's size, so the conversation keeps the rest. Left to itself a provider may stop
+/// far sooner (at 4,096), which cuts a thinking model off before it has written a word.
+fn longest_reply(context_tokens: u32) -> u32 {
+    (context_tokens / 4).min(PI_LONGEST_REPLY)
 }
 
 /// Pi's model list for the session (`~/.pi/agent/models.json`): one provider, [`PROVIDER`], at the account's server
@@ -605,11 +620,17 @@ mod tests {
         assert!(env.contains(&("PI_LOCAL_BASE_URL", "http://127.0.0.1:8080/v1".into())));
         assert!(env.contains(&("PI_LOCAL_MODEL", "qwen-4".into())));
         assert!(env.contains(&("PI_LOCAL_CTX", "65536".into())));
+        assert!(env.contains(&("PI_LOCAL_MAX_TOKENS", "16384".into())));
+        // A large model's reply is no longer than Pi's own; a small one's leaves room for the conversation.
+        for (size, reply) in [(1_000_000, "16384"), (32_768, "8192"), (1024, "256")] {
+            let env = server_env(&server(Some(size)), "http://127.0.0.1:8080");
+            assert!(env.contains(&("PI_LOCAL_MAX_TOKENS", reply.into())));
+        }
         // Without a size the program finds its own: none is made up.
         let s = server(None);
         assert!(!models_json(&s, "http://127.0.0.1:8080").contains("contextWindow"));
         assert!(!server_env(&s, "http://127.0.0.1:8080")
             .iter()
-            .any(|(n, _)| *n == "PI_LOCAL_CTX"));
+            .any(|(n, _)| ["PI_LOCAL_CTX", "PI_LOCAL_MAX_TOKENS"].contains(n)));
     }
 }

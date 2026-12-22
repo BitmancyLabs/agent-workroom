@@ -1079,7 +1079,9 @@ session, in place of whatever is there:
 | `~/.pi/agent/settings.json` | That model as the default, and `quietStartup`, so the adapter does not send Pi's start-up summary as the first words of a reply |
 
 A launcher that brings a local-model provider of its own reads the same server from `PI_LOCAL_BASE_URL` (with `/v1`),
-`PI_LOCAL_MODEL`, `PI_LOCAL_API_KEY` (the placeholder) and, when the account sets `context_tokens`, `PI_LOCAL_CTX`.
+`PI_LOCAL_MODEL`, `PI_LOCAL_API_KEY` (the placeholder) and, when the account sets `context_tokens`, `PI_LOCAL_CTX` and
+`PI_LOCAL_MAX_TOKENS`, the longest reply to ask for, thinking included: a quarter of `context_tokens`, at most 16384,
+which is what Pi itself asks for.
 `PI_OFFLINE=1` and `PI_SKIP_VERSION_CHECK=1` keep Pi and the adapter from looking for a newer model catalogue or
 version on the network, and `PI_SANDBOX=off` turns off the container of a sandbox extension a launcher may load:
 Workroom's sandbox is around it. On Bun, `BUN_RUNTIME_TRANSPILER_CACHE_PATH=0` keeps it from writing compiled files.
