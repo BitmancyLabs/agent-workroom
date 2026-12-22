@@ -11,7 +11,7 @@
 
 use std::process::ExitStatus;
 
-use super::org_files::{cannot_remove, inside, FileEntry};
+use super::org_files::{free_id, OrgFile};
 use super::said;
 use super::*;
 use crate::agent_files;
@@ -571,36 +571,23 @@ impl Engine {
         // The id is made from the name, never sent: two agents may have one name, so a taken id gets `-2`, `-3`
         // and so on (docs/agents.md). Everything else that is made with an id the request gives is refused with
         // 409 when the id is taken; the page sends no id for an agent, so this one is not.
-        let stem = agent_files::id_from(body["name"].as_str().unwrap_or(""));
-        let mut id = stem.clone();
-        let mut n = 2;
-        while dir.join(format!("{id}.md")).exists() {
-            id = format!(
-                "{}-{n}",
-                stem.chars()
-                    .take(36)
-                    .collect::<String>()
-                    .trim_end_matches('-')
-            );
-            n += 1;
-        }
+        let id = free_id(
+            &dir,
+            agent_files::id_from(body["name"].as_str().unwrap_or("")),
+        );
         let a = agent_files::NamedAgent::from_json(&id, body);
         a.check().map_err(|why| no(400, why))?;
         self.check_effort(&a, None)?;
         a.check_here(&self.agents()).map_err(|why| no(400, why))?;
         let file = agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
-        let mut detail = a.json();
-        detail["file"] = json!(inside(&root, &file));
-        detail["org"] = json!(org);
-        self.record_written(
-            &file,
-            None,
-            FileEntry {
-                action: "named_agent.add",
-                subject: "agents",
-                detail,
-            },
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "named_agent.add",
+            subject: "agents",
+        };
+        self.record_org_file(at, None, a.json())?;
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
@@ -648,18 +635,14 @@ impl Engine {
             return Ok(json!({"ok": true, "agent": a.json(), "same": true}));
         }
         agent_files::save(&dir, &a).map_err(|why| no(500, why))?;
-        let mut detail = a.json();
-        detail["file"] = json!(inside(&root, &file));
-        detail["org"] = json!(org);
-        self.record_written(
-            &file,
-            Some(&before),
-            FileEntry {
-                action: "named_agent.change",
-                subject: "agents",
-                detail,
-            },
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "named_agent.change",
+            subject: "agents",
+        };
+        self.record_org_file(at, Some(&before), a.json())?;
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
@@ -670,16 +653,14 @@ impl Engine {
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("named agent", id))?;
-        let detail = json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
-        self.remove_recorded(
-            &[&file],
-            FileEntry {
-                action: "named_agent.remove",
-                subject: "agents",
-                detail,
-            },
-            cannot_remove,
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "named_agent.remove",
+            subject: "agents",
+        };
+        self.remove_org_file(at, id, &before)?;
         Ok(json!({"ok": true}))
     }
 }

@@ -253,6 +253,17 @@ impl Engine {
             .spawn(move || me.children_check(task_id));
     }
 
+    /// Whether the step a task is in says what follows `trigger`, and is not a final one.
+    pub(super) fn step_listens(&self, task: &Value, trigger: &str) -> bool {
+        self.version(task["workflow_sha"].as_str().unwrap_or(""))
+            .ok()
+            .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())
+            .is_some_and(|s| {
+                s["final"] != json!(true)
+                    && s["on"][trigger].as_array().is_some_and(|a| !a.is_empty())
+            })
+    }
+
     /// Whether a task waits for the items it made, they have all ended, and its step says what follows that.
     pub(super) fn children_due(&self, task_id: i64) -> bool {
         let Ok(task) = self.row("tasks", task_id) else {
@@ -276,16 +287,7 @@ impl Engine {
         if !matches!(self.running_session(task_id), Ok(None)) {
             return false;
         }
-        let listens = self
-            .version(task["workflow_sha"].as_str().unwrap_or(""))
-            .ok()
-            .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())
-            .is_some_and(|s| {
-                s["final"] != json!(true)
-                    && s["on"]["children_done"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-            });
+        let listens = self.step_listens(&task, "children_done");
         let children = self.children_of(task_id);
         listens && !children.is_empty() && children.iter().all(|c| c["ended"] == json!(true))
     }

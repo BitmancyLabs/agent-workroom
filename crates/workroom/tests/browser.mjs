@@ -211,7 +211,16 @@ async function openBrowserOnce(profileParent, args) {
     async drag(css, to, steps = 12) {
       const mid = (sel) => evaluate(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       await until(`!!document.querySelector(${q(css)})`, `${css} to be there to drag`);
-      const from = await mid(css);
+      // Pressed once it stands still, as a hand does: a graph that has just got a box waits a moment, then glides to fit
+      // it (`Fit` in pages/workflows/Graph.tsx), and a small handle measured on the way is somewhere else by the press.
+      let from = await mid(css);
+      for (let still = 0, i = 0; still < 4 && i < 60; i++) {
+        await sleep(40);
+        const now = await mid(css);
+        still = now && from && now.x === from.x && now.y === from.y ? still + 1 : 0;
+        from = now;
+      }
+      if (!from) throw new Error(`page: ${css} went away before it could be dragged`);
       const end = typeof to === "string" ? await mid(to) : { x: from.x + to.dx, y: from.y + to.dy };
       if (!end) throw new Error(`page: there is no ${to} to drag to`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: from.x, y: from.y, button: "none", buttons: 0 });

@@ -157,7 +157,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
-   hooks, to `workroom-check/tN` on the project's GitHub remote (written over each time, deleted once read), waits
+   hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
    for that commit's checks and check suites (`gh api` on the repository the push went to, 45 minutes at most), and
    reads a failed GitHub Actions job's log for what failed. The commit is as public as the repository. In CI the
    agent's code runs outside the sandbox, with the network and whatever the CI gives a push to the branch, so the

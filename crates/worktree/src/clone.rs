@@ -99,7 +99,7 @@ fn clone_hint(said: &str) -> &'static str {
 
 /// Where the person's git finds its settings and keys, and how this machine reaches the network: what [`clone`] and
 /// [`fetch_upstream`] take from Workroom's own environment, and nothing else.
-pub(super) const PERSON_ENV: [&str; 14] = [
+const PERSON_ENV: [&str; 14] = [
     "HOME",
     "XDG_CONFIG_HOME",
     "SSH_AUTH_SOCK",
@@ -115,6 +115,31 @@ pub(super) const PERSON_ENV: [&str; 14] = [
     "SSL_CERT_FILE",
     "SSL_CERT_DIR",
 ];
+
+/// Start `c`, a git command that reaches a remote with the person's own sign-in (their git settings, SSH agent and
+/// keys, a credential helper): of the environment it gets PATH and [`PERSON_ENV`] alone, and it can ask nothing, neither
+/// itself nor through `ssh` (`GIT_SSH_COMMAND`). What it says goes to its error output, which the caller reads.
+pub(super) fn spawn_as_person(c: &mut Command, ssh: &str) -> Result<std::process::Child, String> {
+    c.env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+        )
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env("GIT_SSH_COMMAND", ssh)
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    for name in PERSON_ENV {
+        if let Some(v) = std::env::var_os(name) {
+            c.env(name, v);
+        }
+    }
+    c.spawn()
+        .map_err(|e| format!("git could not be started: {e}"))
+}
 
 /// Clone the repository at `url` into `into`, which must not exist yet. The one call here, besides
 /// [`person_identity`], that reads the person's own git settings and environment: the point is to reach their
@@ -144,27 +169,8 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
         "--",
         url,
     ])
-    .arg(into)
-    .env_clear()
-    .env(
-        "PATH",
-        std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
-    )
-    .env("GIT_TERMINAL_PROMPT", "0")
-    .env("GCM_INTERACTIVE", "never")
-    .env("GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
-    .env("LC_ALL", "C.UTF-8")
-    .stdin(std::process::Stdio::null())
-    .stdout(std::process::Stdio::null())
-    .stderr(std::process::Stdio::piped());
-    for name in PERSON_ENV {
-        if let Some(v) = std::env::var_os(name) {
-            c.env(name, v);
-        }
-    }
-    let mut child = c
-        .spawn()
-        .map_err(|e| format!("git could not be started: {e}"))?;
+    .arg(into);
+    let mut child = spawn_as_person(&mut c, "ssh -o BatchMode=yes")?;
     // As in a fetch: what ssh, or a connection it keeps for later, holds open after git has ended is not waited for.
     let err = Drain::start(child.stderr.take(), 64 * 1024);
     let status = match wait_bounded(&mut child, timeout, None, |_| {}) {

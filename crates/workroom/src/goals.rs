@@ -50,8 +50,6 @@ pub const STATUSES: [&str; 3] = ["active", "paused", "done"];
 pub const MAX_NOTES: usize = agent_files::MAX_INSTRUCTIONS;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
-/// The most goal files read from one organization.
-const MAX_GOALS: usize = 200;
 
 /// A goal as its file says it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -202,37 +200,8 @@ pub struct Listed {
 
 /// Every `.md` file of the folder, by name. A folder that is not there is an empty one.
 pub fn list(dir: &Path) -> Vec<Listed> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = read
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md") && p.is_file())
-        .collect();
-    files.sort();
-    files.truncate(MAX_GOALS);
-    files
-        .into_iter()
-        .map(|file| {
-            let id = file
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let goal = if !id_ok(&id) {
-                Err("its file name is not lower-case letters, digits and dashes".into())
-            } else {
-                match std::fs::metadata(&file) {
-                    Ok(m) if m.len() > (MAX_NOTES as u64) + 4096 => {
-                        Err("the file is too long to be a goal".into())
-                    }
-                    _ => std::fs::read_to_string(&file)
-                        .map_err(|e| format!("it cannot be read: {e}"))
-                        .and_then(|t| Goal::parse(&id, &t)),
-                }
-            };
-            Listed { id, file, goal }
-        })
+    agent_files::read_folder(dir, "a goal", Goal::parse)
+        .map(|(id, file, goal)| Listed { id, file, goal })
         .collect()
 }
 
@@ -252,15 +221,7 @@ pub fn load(dir: &Path, id: &str) -> Result<Goal, String> {
 /// Write a goal's file, in place of any with its id. Written whole, then moved into place.
 pub fn save(dir: &Path, g: &Goal) -> Result<PathBuf, String> {
     g.check()?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let path = dir.join(format!("{}.md", g.id));
-    crate::fsutil::write_atomic(
-        &path,
-        g.render().as_bytes(),
-        crate::fsutil::WriteOpts::PLAIN,
-    )
-    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(path)
+    agent_files::write_file(dir, &g.id, &g.render())
 }
 
 #[cfg(test)]

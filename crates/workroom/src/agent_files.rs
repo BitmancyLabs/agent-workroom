@@ -65,7 +65,7 @@ const MAX_NAME: usize = 60;
 const MAX_VALUE: usize = 300;
 /// The longest instructions.
 pub const MAX_INSTRUCTIONS: usize = 16 << 10;
-/// The most named agents read from the folder.
+/// The most files read from one folder of named agents or goals.
 const MAX_FILES: usize = 200;
 
 /// A named agent as its file says it.
@@ -443,6 +443,53 @@ impl NamedAgent {
     }
 }
 
+/// Every `.md` file of a folder with one thing (`what`: "a named agent", "a goal") in each, by name: its id (the
+/// file's name), the file, and what `parse` made of the id and the text, or why it cannot be used. A folder that is
+/// not there is an empty one.
+pub(crate) fn read_folder<T>(
+    dir: &Path,
+    what: &'static str,
+    parse: impl Fn(&str, &str) -> Result<T, String>,
+) -> impl Iterator<Item = (String, PathBuf, Result<T, String>)> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "md") && !p.is_dir())
+        .collect();
+    files.sort();
+    files.truncate(MAX_FILES);
+    files.into_iter().map(move |file| {
+        let id = file
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let read = if !id_ok(&id) {
+            Err("its file name is not lower-case letters, digits and dashes".into())
+        } else {
+            match std::fs::metadata(&file) {
+                Ok(m) if m.len() > (MAX_INSTRUCTIONS as u64) + 4096 => {
+                    Err(format!("the file is too long to be {what}"))
+                }
+                _ => std::fs::read_to_string(&file)
+                    .map_err(|e| format!("it cannot be read: {e}"))
+                    .and_then(|t| parse(&id, &t)),
+            }
+        };
+        (id, file, read)
+    })
+}
+
+/// Write the text of `ID.md` in such a folder, in place of any there: whole, then moved into place.
+pub(crate) fn write_file(dir: &Path, id: &str, text: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    let path = dir.join(format!("{id}.md"));
+    crate::fsutil::write_atomic(&path, text.as_bytes(), crate::fsutil::WriteOpts::PLAIN)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    Ok(path)
+}
+
 /// One file of the folder: the agent it holds, or why it cannot be used.
 pub struct Listed {
     pub id: String,
@@ -452,37 +499,8 @@ pub struct Listed {
 
 /// Every `.md` file of the folder, by name. A folder that is not there is an empty one.
 pub fn list(dir: &Path) -> Vec<Listed> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut files: Vec<PathBuf> = read
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "md"))
-        .collect();
-    files.sort();
-    files.truncate(MAX_FILES);
-    files
-        .into_iter()
-        .map(|file| {
-            let id = file
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let agent = if !id_ok(&id) {
-                Err("its file name is not lower-case letters, digits and dashes".into())
-            } else {
-                match std::fs::metadata(&file) {
-                    Ok(m) if m.len() > (MAX_INSTRUCTIONS as u64) + 4096 => {
-                        Err("the file is too long to be a named agent".into())
-                    }
-                    _ => std::fs::read_to_string(&file)
-                        .map_err(|e| format!("it cannot be read: {e}"))
-                        .and_then(|t| NamedAgent::parse(&id, &t)),
-                }
-            };
-            Listed { id, file, agent }
-        })
+    read_folder(dir, "a named agent", NamedAgent::parse)
+        .map(|(id, file, agent)| Listed { id, file, agent })
         .collect()
 }
 
@@ -502,15 +520,7 @@ pub fn load(dir: &Path, id: &str) -> Result<NamedAgent, String> {
 /// Write a named agent's file, in place of any with its id. Written whole, then moved into place.
 pub fn save(dir: &Path, a: &NamedAgent) -> Result<PathBuf, String> {
     a.check()?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let path = dir.join(format!("{}.md", a.id));
-    crate::fsutil::write_atomic(
-        &path,
-        a.render().as_bytes(),
-        crate::fsutil::WriteOpts::PLAIN,
-    )
-    .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    Ok(path)
+    write_file(dir, &a.id, &a.render())
 }
 
 #[cfg(test)]

@@ -188,7 +188,7 @@ function HeldBanner({ p, held }: { p: any; held: "paused" | "archived" }) {
 }
 
 // What the project's new tasks run as, in words: its agent, model and thinking level, or Workroom's default.
-function newTasksWords(st: any, p: any): string {
+function newTasksWords(p: any): string {
   const kinds: any[] = p.kinds ?? [];
   const agent = p.task_kind ? (kinds.find((k) => k.word === p.task_kind)?.name ?? p.task_kind) : "";
   const parts = [agent, p.task_model, p.task_effort ? `thinking ${p.task_effort}` : ""].filter(Boolean);
@@ -274,7 +274,7 @@ export default function ProjectPage() {
   }
   const waiting = tasks.filter((t) => groupOf(t) === "you" && !isArchived(t)).length;
   const held = heldOf(p);
-  const runs = newTasksWords(st, p);
+  const runs = newTasksWords(p);
   const leadOn = p.lead_on === 1;
   return (
     <div id="project-page" data-project={p.id} className="contents">

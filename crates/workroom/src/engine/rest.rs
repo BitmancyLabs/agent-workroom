@@ -542,27 +542,18 @@ impl Engine {
             };
             match started {
                 Ok(_) => {
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        json!({"text": if restart {
-                            "Workroom has started again: the agent goes on with the turn the restart cut."
-                        } else {
-                            "The account's usage limit has reset: Workroom started the cut turn again."
-                        }}),
-                    );
+                    let said = if restart {
+                        "Workroom has started again: the agent goes on with the turn the restart cut."
+                    } else {
+                        "The account's usage limit has reset: Workroom started the cut turn again."
+                    };
+                    self.tell(task_id, sid, said);
                 }
                 Err(e) => {
                     let tries = r["tries"].as_i64().unwrap_or(0) + 1;
                     if tries >= MOST_TRIES {
                         drop_row();
-                        self.emit(
-                            task_id,
-                            sid,
-                            "note",
-                            json!({"text": format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text), "error": true}),
-                        );
+                        self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text));
                     } else {
                         let _ = self.db(|c| {
                             db::exec(
@@ -573,12 +564,7 @@ impl Engine {
                         });
                         // Said once: the tries after it say nothing more until the last.
                         if tries == 1 {
-                            self.emit(
-                                task_id,
-                                sid,
-                                "note",
-                                json!({"text": format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries), "error": true}),
-                            );
+                            self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries));
                         }
                     }
                 }

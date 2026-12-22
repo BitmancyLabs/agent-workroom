@@ -814,11 +814,13 @@ impl Engine {
                 );
             }
             Err(e) => {
-                self.emit(
+                self.tell_failed(
                     task_id,
                     0,
-                    "note",
-                    json!({"text": format!("The failed check could not be sent to the agent: {}", e.text), "error": true}),
+                    &format!(
+                        "The failed check could not be sent to the agent: {}",
+                        e.text
+                    ),
                 );
             }
         }

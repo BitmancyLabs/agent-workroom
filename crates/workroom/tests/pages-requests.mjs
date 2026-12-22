@@ -5,14 +5,9 @@
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-requests");
-const { b, ok, get, post, pick } = w;
+const { b, ok, get, post, turn, pick } = w;
 const pid = w.project.id;
 const view = (id) => get(`/api/tasks/${id}`);
-async function turn(id, text) {
-  const before = (await view(id)).turns.length;
-  await post(`/api/tasks/${id}/prompt`, { text });
-  await waitFor(async () => { const v = await view(id); return v.task.state === "idle" && v.turns.length > before; }, `item ${id}'s turn`);
-}
 
 try {
   await post("/api/orgs/default/goals", { name: "Product" });
