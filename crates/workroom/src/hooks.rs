@@ -21,6 +21,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde_json::Value;
 use sha2::Sha256;
 
+pub use crate::names::pointer_ok;
+
 /// The most a request's body may hold. The specification asks senders to stay under 20 KB.
 pub const MAX_BODY: usize = 256 * 1024;
 /// How far a request's time may be from this machine's, either way, in seconds.
@@ -43,7 +45,7 @@ const MAX_TITLE: usize = 120;
 /// A hook's id as the settings and the address name it: a lower-case letter, then lower-case letters, digits and
 /// dashes, 40 at most.
 pub fn id_ok(id: &str) -> bool {
-    crate::workflows::word_ok(id)
+    crate::names::word_ok(id)
 }
 
 /// A new key, as text.
@@ -243,11 +245,6 @@ fn one_line(text: &str) -> String {
         Some((at, _)) => format!("{}…", &flat[..at]),
         None => flat,
     }
-}
-
-/// Is this a JSON pointer (RFC 6901) a hook may name for its items' titles?
-pub fn pointer_ok(pointer: &str) -> bool {
-    pointer.starts_with('/') && pointer.len() <= 200 && !pointer.chars().any(char::is_control)
 }
 
 /// The title of an item made from a request: the text or number the hook's pointer finds in a JSON body, marked

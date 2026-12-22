@@ -96,7 +96,6 @@
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
 
 mod file;
 pub use file::*;
@@ -104,7 +103,7 @@ pub use file::*;
 mod table;
 pub use table::*;
 
-use crate::budgets::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
+use crate::budget_table::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
@@ -115,8 +114,6 @@ use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 // The parts of the module, whose items are named as the module's own.
 mod agents;
 pub use agents::*;
-mod cli;
-pub use cli::*;
 mod named;
 mod projects;
 
@@ -196,7 +193,7 @@ const HOOKS: &str = "hooks";
 pub const HOOK_KEYS: [&str; 4] = ["project", "workflow", "org", "title"];
 
 /// The table of the file that holds the accounts, one table per account id.
-const ACCOUNTS: &str = "accounts";
+pub(crate) const ACCOUNTS: &str = "accounts";
 
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
 /// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
@@ -252,10 +249,11 @@ fn fallback_ok(v: &str) -> Result<(), String> {
 }
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
-const CONTEXT_TOKENS: &str = "context_tokens";
+pub(crate) const CONTEXT_TOKENS: &str = "context_tokens";
 
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
-const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
+pub(crate) const NOT_IN_THE_FILE: [&str; 6] =
+    ["key", "api_key", "apikey", "token", "secret", "password"];
 
 /// The table of the file that holds the tools (MCP servers), one table per id.
 const MCP: &str = "mcp";
@@ -272,7 +270,7 @@ fn key_of_env(var: &str) -> Option<&'static str> {
     SETTINGS.iter().find(|s| s.var == var).map(|s| s.key)
 }
 
-fn env_of_key(key: &str) -> Option<&'static str> {
+pub(crate) fn env_of_key(key: &str) -> Option<&'static str> {
     setting(key).map(|s| s.var)
 }
 
@@ -579,6 +577,17 @@ pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf
         .or_else(|| set("HOME").map(|h| PathBuf::from(h).join(".local/share/workroom")))
 }
 
+/// The data folder as `start` uses it: the one `given` or the settings name ([`home_folder`]), made when it
+/// is not there, by its real path.
+pub fn data_folder(given: Option<String>, settings: &Settings) -> Result<PathBuf, String> {
+    let home = home_folder(given, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
+    std::fs::create_dir_all(&home).map_err(|e| format!("cannot make {}: {e}", home.display()))?;
+    std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))
+}
+
+/// The port the page listens on when nothing says another.
+pub const DEFAULT_PORT: u16 = 7480;
+
 /// The port: `--port`, else the setting, else the default.
 pub fn port(given: Option<u16>, settings: &Settings) -> Result<u16, String> {
     match given {
@@ -594,7 +603,7 @@ pub fn port(given: Option<u16>, settings: &Settings) -> Result<u16, String> {
                     }
                 )
             }),
-            None => Ok(crate::api::DEFAULT_PORT),
+            None => Ok(DEFAULT_PORT),
         },
     }
 }
@@ -729,4 +738,4 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

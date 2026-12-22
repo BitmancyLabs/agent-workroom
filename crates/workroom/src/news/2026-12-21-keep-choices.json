@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "05:54",
+  "title": "Choose which version to keep, and undo a keep",
+  "body": "In a folder Workroom keeps, when you and an agent both changed a file, you choose to keep yours, the agent's, or both (the agent's is saved beside yours). Changed your mind? Undo keeping on the task's page takes the agent's work back out and leaves your later changes alone.",
+  "open": "",
+  "moved": []
+}

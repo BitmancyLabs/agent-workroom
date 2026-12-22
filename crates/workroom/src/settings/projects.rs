@@ -64,7 +64,7 @@ impl Settings {
                 let org = self.project_org(&dir);
                 (dir, org)
             })
-            .filter(|(_, org)| org != crate::orgs::DEFAULT)
+            .filter(|(_, org)| org != crate::names::DEFAULT_ORG)
             .collect()
     }
 
@@ -86,7 +86,7 @@ impl Settings {
             .and_then(|t| t.get(PROJECT_ORG))
             .and_then(Item::as_str)
             .filter(|id| !id.is_empty())
-            .unwrap_or(crate::orgs::DEFAULT)
+            .unwrap_or(crate::names::DEFAULT_ORG)
             .to_string()
     }
 

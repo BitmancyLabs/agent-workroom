@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "09:04",
+  "title": "Run a project's check only when you ask",
+  "body": "In a project's settings, under Check after each turn, Only when asked leaves the check to Run the check on a task, for a check that takes long. A task's first check now starts from the build output of the project's last merged task, not from nothing.",
+  "open": "",
+  "moved": []
+}

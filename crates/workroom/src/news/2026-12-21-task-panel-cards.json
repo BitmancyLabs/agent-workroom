@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "15:12",
+  "title": "A clearer panel beside each task",
+  "body": "The panel beside a task now starts with where it stands and its next step, so Finish is never below the fold. Below that are short cards for its changes, the task, safety and connected work. The branch and work folder are under Details for developers.",
+  "open": "",
+  "moved": []
+}

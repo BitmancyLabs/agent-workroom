@@ -1,0 +1,17 @@
+{
+  "date": "2026-12-16",
+  "time": "23:59",
+  "title": "A new frame, and your organization's pages",
+  "body": "The left column groups the views, with a switcher for the organization you work in. New pages: Organizations, Agents (each framed as a person), Workflows (a graph you drag), Board, Schedules and webhooks, Accounts, Usage and budgets, Tools.",
+  "open": "",
+  "moved": [
+    {
+      "was": "Settings, a row of the left column",
+      "now": "the bottom left corner"
+    },
+    {
+      "was": "Record and Sandbox, rows of the left column",
+      "now": "the ··· menu beside Settings"
+    }
+  ]
+}

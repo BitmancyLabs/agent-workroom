@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "09:03",
+  "title": "Tools for the sandbox, found for you",
+  "body": "Setup and Add project now name the toolchains and package caches this machine has that agents and checks are not shown (Rust, cargo's packages, Node.js, npm's cache, Playwright's browsers), with the exact setting that shows them read-only.",
+  "open": "",
+  "moved": []
+}

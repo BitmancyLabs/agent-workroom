@@ -421,7 +421,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
     });
     out.extend(synced(dir));
     // Workroom passes the project's instruction files to the agent as the task's copy has them: only committed ones.
-    for name in crate::engine::PROJECT_NOTE_FILES {
+    for name in crate::folders::PROJECT_NOTE_FILES {
         let committed = worktree::file_at(dir, "HEAD", name, 1 << 20);
         let here = dir.join(name).is_file();
         match (committed, here) {

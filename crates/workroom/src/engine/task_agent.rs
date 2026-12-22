@@ -89,9 +89,11 @@ impl Engine {
                 .and_then(|r| r.value.clone())
                 .filter(|v| !v.is_empty())
         };
-        let page_port = crate::api::listening_port()
+        let page_port = self
+            .cfg
+            .page_port
             .or_else(|| started("port").and_then(|p| p.parse::<u16>().ok()))
-            .unwrap_or(crate::api::DEFAULT_PORT);
+            .unwrap_or(crate::settings::DEFAULT_PORT);
         port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 

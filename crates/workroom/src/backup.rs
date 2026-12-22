@@ -122,7 +122,7 @@ impl Copier {
         if self.left_out.len() < MOST_NAMED {
             let rel = path.strip_prefix(&self.base).unwrap_or(path);
             let named = format!("{}/{}: {why}", self.label, rel.display());
-            self.left_out.push(crate::engine::clip(&named, 300));
+            self.left_out.push(crate::words::clip(&named, 300));
         } else if self.left_out.len() == MOST_NAMED {
             self.left_out.push("and more".into());
         }

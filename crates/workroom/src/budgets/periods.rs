@@ -4,16 +4,6 @@ use super::*;
 
 // ---------------------------------------------------------------------------------------------- periods
 
-/// The time zone of a budget: the one it names, from the system's time zone database, or the machine's own.
-pub fn zone(name: Option<&str>) -> Result<TimeZone, String> {
-    match name {
-        Some(name) => TimeZone::get(name).map_err(|e| {
-            format!("tz {name:?} is not a time zone this machine knows (a name like Europe/Berlin, or UTC): {e}")
-        }),
-        None => Ok(TimeZone::system()),
-    }
-}
-
 pub(super) fn zoned(ts: i64, tz: &TimeZone) -> Result<ZonedDateTime, String> {
     Timestamp::from_second(ts)
         .map(|t| t.to_zoned_datetime(tz.clone()))
