@@ -1,12 +1,24 @@
 // The bare call to Workroom's API, below everything that reads or changes something there. What a person does goes
 // through `act` or `send` (api.ts), which also say what happened and read the page's state again.
+import { signInEnded } from "./signin";
 
 /** A refusal: its words, its status, and what a caller can do about it apart from the words (the answer's `api`). */
 export class ApiError extends Error { status = 0; api: Record<string, unknown> | null = null; }
 
-// One call to Workroom's API. A refusal comes back as an error in the server's own words.
+// How a call is refused when this browser's sign-in ended: 401, 403 once there is no password at all, and 413 for a body
+// longer than a browser that is not signed in may send. Each has other causes too, so the server is asked.
+const MAY_HAVE_ENDED = [401, 403, 413];
+
+// One call to Workroom's API. A refusal comes back as an error in the server's own words. When the sign-in ended, the
+// answer waits until the person signed in again: a read is then made again, so no part of the page is replaced by an
+// error; a change was not made, and is not made later by itself: its error says so, and the caller keeps what was typed.
 export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  const call = () => fetch(path, { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
+  let res = await call();
+  if (MAY_HAVE_ENDED.includes(res.status) && await signInEnded()) {
+    if (method === "POST") { const e = new ApiError("Not done: your sign-in had ended. Do it again now that you are signed in."); e.status = 401; throw e; }
+    res = await call();
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) { const e = new ApiError(data.error ?? `${res.status}`); e.status = res.status; e.api = data.api ?? null; throw e; }
   return data as T;

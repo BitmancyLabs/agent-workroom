@@ -31,9 +31,9 @@ pub fn file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
 
 /// Where the page's sign-ins are kept for these settings: `page-sessions`, beside the password and with its reach,
 /// so that a restart (an update, a deploy) does not sign every browser out (`api::Gate`). Each line is one session:
-/// the SHA-256 of its token (never the token, so the file cannot be used to sign in), when it ends, and the
-/// fingerprint of the password hash it was made under. Only its owner may read it. Setting or clearing the password
-/// removes it.
+/// the SHA-256 of its token (never the token, so the file cannot be used to sign in), when it ends if it is not used
+/// again, the fingerprint of the password hash it was made under, and when it was made. Only its owner may read it.
+/// Setting or clearing the password removes it.
 pub fn sessions_file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
     settings_file
         .and_then(Path::parent)

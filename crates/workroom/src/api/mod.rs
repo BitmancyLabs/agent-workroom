@@ -18,7 +18,7 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -361,7 +361,9 @@ fn handle(
             return to_https(&mut stream, &req);
         }
     }
-    if !own(peer, &req, port) {
+    // Let in by its sign-in, not as this user's own.
+    let by_sign_in = !own(peer, &req, port);
+    if by_sign_in {
         let Some(hash) = gate.password() else {
             if gate.in_setup() {
                 let from = stream_peer(&stream);
@@ -381,6 +383,21 @@ fn handle(
     if let Err((status, why)) = admit(&req) {
         return respond_json(&mut stream, status, &json!({"error": why}));
     }
+    // Use by a person makes the sign-in last on, in the browser too.
+    let cookie = if by_sign_in && is_use(&req) {
+        gate.used(&req, now()).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    if req.method == "POST" && req.path == "/api/used" {
+        let kind = "application/json; charset=utf-8";
+        return respond_with(&mut stream, 200, kind, b"{\"ok\":true}", &cookie);
+    }
+    if req.method == "GET" && req.path == "/api/signin" {
+        // An open page asks this to tell a sign-in that ended (`signed_out`, `setting_up` and the refusal above answer
+        // it then) from a server that is only out of reach.
+        return respond_json(&mut stream, 200, &json!({"signed_in": true}));
+    }
     if req.method == "POST" && req.path == "/api/signout" {
         gate.sign_out(&req);
         let _ = engine.rec(
@@ -399,7 +416,13 @@ fn handle(
     }
     if req.method == "GET" && req.path == "/api/events" {
         let _ = stream.set_read_timeout(None);
-        return events(&engine, &req, &mut stream);
+        // A stream outlives the request that opened it, so its sign-in is asked for again while it runs.
+        let still = || {
+            gate.password()
+                .is_some_and(|hash| gate.signed_in(&req, &hash, now()))
+        };
+        let still: Option<&dyn Fn() -> bool> = if by_sign_in { Some(&still) } else { None };
+        return events(&engine, &req, &mut stream, still);
     }
     if req.method == "GET" && req.path == "/api/health" {
         // Its own status: 503 when Workroom cannot go on with its work, so a monitor needs read nothing else.
@@ -420,7 +443,9 @@ fn handle(
         };
     }
     match asset(&req.path).filter(|_| req.method == "GET") {
-        Some(_) if matches!(req.path.as_str(), "/" | "/index.html") => respond_page(&mut stream),
+        Some(_) if matches!(req.path.as_str(), "/" | "/index.html") => {
+            respond_page(&mut stream, &cookie)
+        }
         Some((kind, text)) => respond_kept(&mut stream, &req, kind, text),
         None => respond(
             &mut stream,

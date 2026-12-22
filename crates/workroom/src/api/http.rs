@@ -376,7 +376,7 @@ pub(super) fn page_with_nonce(nonce: &str) -> (String, String) {
     (page, rules)
 }
 
-pub(super) fn respond_page(stream: &mut Conn) {
+pub(super) fn respond_page(stream: &mut Conn, more: &str) {
     let Ok(nonce) = password::random_hex::<16>() else {
         return respond(
             stream,
@@ -391,7 +391,7 @@ pub(super) fn respond_page(stream: &mut Conn) {
         200,
         "text/html; charset=utf-8",
         page.as_bytes(),
-        "Cache-Control: no-store\r\n",
+        &format!("Cache-Control: no-store\r\n{more}"),
         &rules,
     )
 }

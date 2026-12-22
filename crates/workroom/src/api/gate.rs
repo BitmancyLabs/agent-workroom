@@ -6,9 +6,15 @@ use std::path::Path;
 
 /// The name of the cookie that carries a signed-in browser's session.
 pub(super) const COOKIE: &str = "workroom_session";
-/// How long a sign-in lasts. A session also ends when the password changes or clears, and at sign-out. It outlives a
-/// restart of the program: sessions are kept in `page-sessions` beside the password ([`password::sessions_file_for`]).
+/// How long a sign-in lasts without use by a person ([`is_use`]), and how long the browser keeps its cookie. Each use
+/// starts both again. A session also ends when the password changes or clears, and at sign-out. It outlives a restart
+/// of the program: sessions are kept in `page-sessions` beside the password ([`password::sessions_file_for`]).
 pub(super) const SESSION_SECS: i64 = 7 * 24 * 3600;
+/// The longest a sign-in lasts, however much it is used.
+pub(super) const SESSION_MOST_SECS: i64 = 90 * 24 * 3600;
+/// Use is written to the sessions file only once it moved a session's end by this much, not at every use. A
+/// restart may so end a sign-in this much early, never late.
+pub(super) const SESSION_KEEP_SECS: i64 = 3600;
 /// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
 /// They are counted for each address a guess comes from (an IPv6 address by its /64, which one network is given
 /// whole), so one address cannot lock out another; all addresses together get [`TRIES_PER_HOUR_ALL`], so many
@@ -20,7 +26,12 @@ pub(super) const TRIES_PER_HOUR_ALL: usize = 300;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Session {
+    /// When it ends if it is not used again.
     expires: i64,
+    /// `expires` as the sessions file has it.
+    kept: i64,
+    /// When the browser signed in.
+    made: i64,
     /// The fingerprint of the password it was made under.
     under: [u8; 32],
 }
@@ -59,7 +70,8 @@ fn unhex32(word: &str) -> Option<[u8; 32]> {
 }
 
 /// The sessions kept in `file` that have not ended by `at`. A line that does not read is passed over: the browser
-/// it was for signs in again.
+/// it was for signs in again. A line of three words is from before a sign-in was renewed by use: it was made
+/// [`SESSION_SECS`] before its end.
 fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
     let Ok(text) = std::fs::read_to_string(file) else {
         return HashMap::new();
@@ -70,7 +82,17 @@ fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
             let key = unhex32(words.next()?)?;
             let expires: i64 = words.next()?.parse().ok()?;
             let under = unhex32(words.next()?)?;
-            (expires > at).then_some((key, Session { expires, under }))
+            let made = match words.next() {
+                Some(word) => word.parse().ok()?,
+                None => expires.checked_sub(SESSION_SECS)?,
+            };
+            let session = Session {
+                expires,
+                kept: expires,
+                made,
+                under,
+            };
+            (expires > at).then_some((key, session))
         })
         .collect()
 }
@@ -78,7 +100,7 @@ fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
 fn write_sessions(file: &Path, sessions: &HashMap<[u8; 32], Session>) -> Result<(), String> {
     let mut lines: Vec<String> = sessions
         .iter()
-        .map(|(key, s)| format!("{} {} {}\n", hex(key), s.expires, hex(&s.under)))
+        .map(|(key, s)| format!("{} {} {} {}\n", hex(key), s.expires, hex(&s.under), s.made))
         .collect();
     lines.sort();
     crate::fsutil::write_atomic(
@@ -93,7 +115,7 @@ fn session_key(token: &str) -> [u8; 32] {
     password::fingerprint(token) // leak-gate: allow password module call, no secret
 }
 
-fn cookie_of(req: &Request) -> Option<&str> {
+pub(super) fn cookie_of(req: &Request) -> Option<&str> {
     cookie_in(&req.headers)
 }
 
@@ -185,16 +207,40 @@ impl Gate {
             session_key(&token),
             Session {
                 expires: at + SESSION_SECS,
+                kept: at + SESSION_SECS,
+                made: at,
                 under: password::fingerprint(hash), // leak-gate: allow password module call, no secret
             },
         );
-        self.keep(&sessions);
+        self.keep(&mut sessions);
         Ok(token)
+    }
+
+    /// A person used the page with this browser's sign-in: it now lasts [`SESSION_SECS`] from here, but never past
+    /// [`SESSION_MOST_SECS`] from when it was made. Returns the cookie line that has the browser keep it as long; none
+    /// for a sign-in that has ended, which stays ended.
+    pub(super) fn used(&self, req: &Request, at: i64) -> Option<String> {
+        let token = cookie_of(req)?;
+        let mut sessions = lock(&self.sessions);
+        let s = sessions.get_mut(&session_key(token))?;
+        if s.expires <= at {
+            return None;
+        }
+        let end = (at + SESSION_SECS).min(s.made.saturating_add(SESSION_MOST_SECS));
+        s.expires = s.expires.max(end);
+        if s.expires - s.kept >= SESSION_KEEP_SECS {
+            self.keep(&mut sessions);
+        }
+        Some(session_cookie(req, token))
     }
 
     /// Write the sessions down, so that the next start knows them. A failure is said in the log and changes nothing
     /// else: the session holds until the program stops, as it did before sessions were kept.
-    fn keep(&self, sessions: &HashMap<[u8; 32], Session>) {
+    fn keep(&self, sessions: &mut HashMap<[u8; 32], Session>) {
+        // Counted as kept even when the write fails, so a full disk is tried again after an hour, not every request.
+        for s in sessions.values_mut() {
+            s.kept = s.expires;
+        }
         if let Some(file) = &self.sessions_file {
             if let Err(e) = write_sessions(file, sessions) {
                 eprintln!("workroom: page sign-ins are not kept across a restart: {e}");
@@ -310,7 +356,7 @@ impl Gate {
         if let Some(token) = cookie_of(req) {
             let mut sessions = lock(&self.sessions);
             if sessions.remove(&session_key(token)).is_some() {
-                self.keep(&sessions);
+                self.keep(&mut sessions);
             }
         }
     }
@@ -338,8 +384,18 @@ fn too_many_in(wrong: &mut HashMap<String, VecDeque<i64>>, from: &str, at: i64) 
     last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
 }
 
-/// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when the browser came over
-/// HTTPS: to Workroom itself, or to a proxy in front that says so.
+/// Is this request use of the page by a person? Opening or reloading it is, and so is what the page sends, at most
+/// once an hour, when the person presses, types or scrolls in it (`web-app/src/lib/signin.ts`). No other request is:
+/// an open page makes them by itself too, whenever an agent does something.
+pub(super) fn is_use(req: &Request) -> bool {
+    matches!(
+        (req.method.as_str(), req.path.as_str()),
+        ("GET", "/" | "/index.html") | ("POST", "/api/used")
+    )
+}
+
+/// The cookie line for a session, new or used, or for ending one (`token` empty). Marked Secure when the browser came
+/// over HTTPS: to Workroom itself, or to a proxy in front that says so.
 pub(super) fn session_cookie(req: &Request, token: &str) -> String {
     let secure = req.secure
         || req
