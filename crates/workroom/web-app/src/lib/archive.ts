@@ -1,5 +1,5 @@
 import { logAction } from "@/components/workbench/log";
-import { toast } from "../shell/toast";
+import { toast } from "./toast";
 import { act, api } from "./api";
 
 // Whether a task (as /api/state or /api/tasks/ID gives it) is archived.

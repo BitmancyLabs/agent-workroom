@@ -22,7 +22,7 @@ import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { preferredLogin, readiness, signedIn, type Account } from "../lib/accounts";
 import { lower1 } from "../lib/words";
 import { getRoute, replace, useRoute } from "../lib/route";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import {
   againWorkflows, WORKFLOW_KEYS, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,

@@ -22,8 +22,9 @@ import { isChatProject } from "../lib/chats";
 import { go, place, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
 import { stageOf } from "../lib/words";
-import { newTask, taskBody } from "../views/NewTask";
-import { openProjectSettings } from "../views/Settings";
+import { newTask } from "../lib/newTask";
+import { taskBody } from "../views/NewTask";
+import { openProjectSettings } from "../lib/openSettings";
 
 // What happens when the project's check fails, in a line (`check_fix`, 2 when not set): said where the check is shown,
 // since each try is a turn of the agent's that uses its usage.

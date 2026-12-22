@@ -10,7 +10,7 @@ import { CUT_FINISH, local, seconds, short } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { CheckPill } from "./pills";
 import { Markdown } from "../lib/Markdown";
-import { useVerified } from "../shell/record";
+import { useVerified } from "../lib/record";
 import { act } from "../lib/api";
 import { useConfirm } from "@/components/workbench/confirm";
 import { FilePreview, previewOf } from "./Preview";

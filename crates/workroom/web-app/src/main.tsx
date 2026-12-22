@@ -4,6 +4,8 @@ import { setNonce } from "get-nonce";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { ErrorBoundary } from "@/components/workbench/error-boundary";
+// First of the page's own files: the built page keeps the order they are first imported in, and packs smallest this way.
+import { markReady, Shell } from "./shell/Shell";
 import { live, type LiveEvent } from "./live";
 import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
@@ -12,8 +14,7 @@ import { queryClient } from "./lib/query";
 import { taskChanged } from "./lib/queries";
 import { getRoute } from "./lib/route";
 import { setTheme, themeChoice } from "./lib/theme";
-import { markReady, Shell } from "./shell/Shell";
-import { toast } from "./shell/toast";
+import { toast } from "./lib/toast";
 import { startViewport } from "./shell/viewport";
 import { openSetup, setupDone } from "./views/Setup";
 import "./ui.css";

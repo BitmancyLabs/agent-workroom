@@ -8,7 +8,7 @@ import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, capital, local, short } from "./words";
 import { getAppState } from "./appState";
-import { runsAsName } from "../task/chatView";
+import { runsAsName } from "./runsAs";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };

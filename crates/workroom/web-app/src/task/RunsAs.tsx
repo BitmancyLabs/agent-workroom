@@ -9,7 +9,8 @@ import { Choose, type Option } from "@/lib/Choose";
 import { send } from "@/lib/api";
 import { go } from "@/lib/route";
 import { hm } from "@/lib/time";
-import { CHAT, newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
+import { CHAT } from "@/lib/newTask";
+import { newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
 import type { View } from "../chat/Composer";
 import { taskAgentName } from "./chatView";
 

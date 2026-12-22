@@ -2,8 +2,8 @@
 // Where the page names a task's project, a chat is named as what it is.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { api } from "./api";
-import { newTask } from "../views/NewTask";
-import { toast } from "../shell/toast";
+import { newTask } from "./newTask";
+import { toast } from "./toast";
 
 export const CHAT_WORDS = "Quick chat";
 export const isChatProject = (st: any, id: number) => st?.chats_project != null && st.chats_project === id;

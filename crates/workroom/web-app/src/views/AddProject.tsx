@@ -8,7 +8,7 @@ import { Icon } from "../lib/icons";
 import { byId, hide, show } from "../lib/overlay";
 import { seconds } from "../lib/words";
 import type { Check } from "../lib/queries";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 
 const STATUS_WORDS: Record<Check["status"], [string, string]> = { pass: ["ok", "ok"], warn: ["look at this", "warn"], fail: ["cannot be added", "bad"] };
 export function ChecksTable({ v }: { v: any }) {

@@ -11,7 +11,7 @@ import { act, api } from "../lib/api";
 import { loadState } from "../lib/appState";
 import { Choose, type Option } from "../lib/Choose";
 import { effortsOf } from "../task/chatView";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import { baseModelOptions, newTaskAgentOptions, ownKindOf } from "../views/NewTask";
 
 // Whether a project is held, and how: archived comes before paused, as the server says it.

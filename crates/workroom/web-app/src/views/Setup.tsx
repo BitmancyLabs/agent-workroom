@@ -5,7 +5,8 @@
 import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
-import { acceptConsent, getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
+import { acceptConsent } from "../lib/acceptConsent";
+import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
 import { Icon } from "../lib/icons";
 import { hide, show } from "../lib/overlay";
 import { FolderGit2, ShieldCheck } from "lucide-react";
@@ -13,7 +14,7 @@ import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import type { Check } from "../lib/queries";
 import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
-import { carry, toast } from "../shell/toast";
+import { carry, toast } from "../lib/toast";
 import { addChecked, checkFolder, ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./NewTask";

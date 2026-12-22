@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { go } from "../lib/route";
 import { READY_STATE, finishLeft } from "../lib/words";
-import { toast } from "./toast";
+import { toast } from "../lib/toast";
 
 // The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
 // With notifications on, each new one, and each task that becomes ready for the person, is a browser notification

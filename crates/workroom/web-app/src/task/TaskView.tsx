@@ -30,7 +30,8 @@ import { FlowBar } from "./FlowBar";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
-import { carry, progress, settle, toast } from "../shell/toast";
+import { carry, progress, settle, toast } from "../lib/toast";
+import type { Tab } from "../lib/openTask";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -38,8 +39,6 @@ import { logAction } from "@/components/workbench/log";
 import { Button } from "@/components/ui/button";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
-
-export type Tab = "session" | "changes" | "record" | "messages";
 
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {

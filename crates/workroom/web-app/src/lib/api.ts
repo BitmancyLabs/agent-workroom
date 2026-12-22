@@ -1,18 +1,12 @@
 import { reloadSoon } from "./appState";
+import { api, type ApiError } from "./call";
 import { loadConsent } from "./consent";
 import { queryClient } from "./query";
-import { toast, whereNow } from "../shell/toast";
+import { toast, whereNow } from "./toast";
 
-/** A refusal: its words, its status, and what a caller can do about it apart from the words (the answer's `api`). */
-export class ApiError extends Error { status = 0; api: Record<string, unknown> | null = null; }
-
-// One call to Workroom's API. A refusal comes back as an error in the server's own words.
-export async function api<T = any>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const res = await fetch(path, { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new ApiError(data.error ?? `${res.status}`); e.status = res.status; e.api = data.api ?? null; throw e; }
-  return data as T;
-}
+// The bare call is a file of its own (call.ts), below the state and the consent that `act` reads again. What those two
+// need of the API they take from there; everything else takes it from here.
+export { api, ApiError } from "./call";
 
 // Run an action; show what the program answered, refusals included, in its own words. Then everything shown is asked
 // for again.

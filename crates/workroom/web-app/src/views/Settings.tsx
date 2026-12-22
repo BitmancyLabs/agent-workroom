@@ -12,7 +12,7 @@ import { ConsentNote } from "@/components/app/consent";
 import { act, api } from "../lib/api";
 import { loadConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
-import { byId, hide, show } from "../lib/overlay";
+import { byId, hide } from "../lib/overlay";
 import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
@@ -22,7 +22,8 @@ import { Lock } from "lucide-react";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago, dateTime, rel } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
+import { openProjectSettings, openSettings, projectFns, projectQueued, queueSection, queueSettings, settingsFns, settingsN } from "../lib/openSettings";
 import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
 import { FolderPick } from "../components/app/folder-pick";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -338,20 +339,6 @@ function BrowserRows({ keys }: { keys: string[] }) {
 // ------------------------------------------------------------------ every project's settings
 
 const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set on this computer, in the settings file", default: () => "Workroom's default" };
-let settingsN = 0;
-let queueSettings: any = null;
-let queueSection = "rules";
-const settingsFns = new Set<() => void>();
-export async function openSettings(section?: string) {
-  try {
-    queueSettings = await api("GET", "/api/settings");
-    if (section) queueSection = section;
-    settingsN++;
-    for (const fn of settingsFns) fn();
-    show("settings");
-    setTimeout(() => byId("settings-close")?.focus());
-  } catch (e) { toast((e as Error).message, true); }
-}
 
 export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [v, setV] = useState<any>(queueSettings);
@@ -451,28 +438,6 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 // ------------------------------------------------------------------ a project's own settings
 
 // Each setting a project can have, with its own value, or the one every project has and a way back to it.
-let projectQueued: any = null;
-const projectFns = new Set<() => void>();
-// `section`: the part to bring into view and focus (its first box), else the dialog's Done.
-// `section` may also be one of the settings' own groups (rules, network, agent: their `data-section`), and `key` one
-// setting's row, brought into view instead.
-export async function openProjectSettings(id: number, section?: "check" | "instructions" | "coordinator" | "shares" | "new-tasks" | "pause" | "after" | "setup" | "packages" | "levels" | string, key?: string) {
-  try {
-    projectQueued = await api("GET", `/api/projects/${id}/settings`);
-    for (const fn of projectFns) fn();
-    show("project-settings");
-    // The dialog draws on the next render, which the first opening may not have had yet: wait a few frames for it.
-    let tries = 0;
-    const place = () => {
-      const part = key ? document.querySelector<HTMLElement>(`#ps-body .setting[data-key="${key}"]`)
-        : section ? byId(`ps-${section}`) ?? document.querySelector<HTMLElement>(`#ps-body [data-section="${section}"]`) : byId("ps-close");
-      if (!part && tries++ < 30) { requestAnimationFrame(place); return; }
-      if ((section || key) && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("textarea, input")?.focus(); }
-      else part?.focus();
-    };
-    setTimeout(place);
-  } catch (e) { toast((e as Error).message, true); }
-}
 const words = (x: string | null | undefined) => (x === null || x === undefined ? "the default" : x === "" ? "none" : CHOICE_WORDS[x] ?? x);
 
 export function ProjectSettingsDialog() {

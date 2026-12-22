@@ -6,8 +6,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { act, api } from "../lib/api";
 import { isChatProject, placeName } from "../lib/chats";
 import { Markdown } from "../lib/Markdown";
-import { toast } from "../shell/toast";
-import { openTask } from "../shell/Shell";
+import { toast } from "../lib/toast";
+import { openTask } from "../lib/openTask";
 import { CardButton, Fold, FromTask, MD_IN_CARD, WaitCard } from "./WaitCard";
 
 export const proposalsOf = (st: any): any[] => st?.proposals ?? [];

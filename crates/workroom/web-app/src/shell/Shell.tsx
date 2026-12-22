@@ -27,23 +27,28 @@ import { stageOf, waitsOnYou } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
-import { TaskView, type Tab } from "../task/TaskView";
+import { TaskView } from "../task/TaskView";
 import { StatePill } from "../task/pills";
 import { BellPhone, BellRow } from "./Bell";
 import { Updated } from "./Updated";
 import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
-import { checkRecord, recordSoon, useVerified } from "./record";
-import { Toast, toast } from "./toast";
+import { checkRecord, recordSoon, useVerified } from "../lib/record";
+import { Toast } from "./toast";
+import { toast } from "../lib/toast";
+import { dropWant, want } from "../lib/openTask";
+import { byId } from "../lib/overlay";
 import { api } from "../lib/api";
 import { isArchived, setArchived } from "../lib/archive";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
-import { CHAT, newTask, NewTask } from "../views/NewTask";
+import { CHAT, newTask } from "../lib/newTask";
+import { NewTask } from "../views/NewTask";
 import { placeName } from "../lib/chats";
-import { openSettings, ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
+import { openSettings } from "../lib/openSettings";
+import { ProjectSettingsDialog, SettingsDialog } from "../views/Settings";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
 import { useRooms } from "../pages/Team";
@@ -51,22 +56,12 @@ import { useRooms } from "../pages/Team";
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
 const STAGE_DOT: Record<string, string> = { asks: "bg-wb-s-amber", held: "bg-wb-s-amber", failed: "bg-wb-s-red", yours: "bg-wb-s-amber", finish: "bg-wb-s-green", ended: "bg-wb-dim", running: "bg-wb-bright wb-live", finished: "bg-wb-dim", new: "bg-wb-dim", other: "bg-wb-dim", chat: "bg-wb-dim", resting: "bg-wb-dim" };
-const byId = (id: string) => document.getElementById(id);
 
 // The page says when it has read Workroom's state the first time; until then no view is chosen.
 let ready = false;
 const readyFns = new Set<() => void>();
 export function markReady() { ready = true; for (const fn of readyFns) fn(); }
 const useReady = () => useSyncExternalStore((fn) => { readyFns.add(fn); return () => readyFns.delete(fn); }, () => ready);
-
-// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab). It is for that task only, and
-// only until the page goes somewhere else: a task opened later opens on its conversation.
-let want: { tab: Tab; n: number; id: number } | undefined;
-let wantN = 0;
-export function openTask(id: number, tab?: Tab) {
-  want = tab ? { tab, n: ++wantN, id } : undefined;
-  go(`task-${id}`);
-}
 
 // The menus and confirms that close on their own Escape. Only these: the sidebar's and a tooltip's parts are named
 // "-content" too (as are tabs), and focus there must not keep Escape from closing a dialog.
@@ -96,7 +91,7 @@ export function Shell() {
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => { if (["state", "ask", "answer", "check"].includes(e.kind)) recordSoon(); } }), []);
   useEffect(() => { if (isReady && route.view === "task") reloadSoon(); }, [isReady, route]);
-  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) want = undefined; }, [route]);
+  useEffect(() => { if (want && !(route.view === "task" && route.task === want.id)) dropWant(); }, [route]);
 
   // Escape closes the open dialogs, but not "Before you start" or the setup steps, which are closed by their buttons.
   // A menu or a confirm open over a dialog takes its own Escape: it closes, and the dialog under it stays.

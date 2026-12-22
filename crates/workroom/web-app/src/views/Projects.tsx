@@ -4,7 +4,7 @@
 import { openProjectDialog } from "./AddProject";
 import { FolderGit2 } from "lucide-react";
 import { NothingYet } from "@/components/app/nothing-yet";
-import { openProjectSettings } from "./Settings";
+import { openProjectSettings } from "../lib/openSettings";
 import { go, place } from "../lib/route";
 
 // A project's check, in short: the command, or that there is none, and the way to its settings, where it is changed.

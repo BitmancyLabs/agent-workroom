@@ -8,7 +8,7 @@ import { actionWords, detailWords, useRecordActions, whoWords } from "../lib/rec
 import { showConsent, useConsent } from "../lib/consent";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
-import { openProjectSettings, openSettings } from "./Settings";
+import { openProjectSettings, openSettings } from "../lib/openSettings";
 import { local } from "../lib/words";
 import { clockTime } from "../lib/time";
 

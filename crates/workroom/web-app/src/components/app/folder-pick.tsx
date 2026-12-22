@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
-import { toast } from "@/shell/toast";
+import { toast } from "@/lib/toast";
 
 export function FolderPick({ id, use, words = "Use this folder", onCancel }: { id: string; use: (path: string) => void; words?: string; onCancel: () => void }) {
   const [dir, setDir] = useState<any>(null);

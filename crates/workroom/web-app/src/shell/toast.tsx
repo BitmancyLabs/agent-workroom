@@ -1,62 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck } from "lucide-react";
-import { getRoute, useRoute } from "../lib/route";
+import { useRoute } from "../lib/route";
+import { putAway, shown, useShown, whereOf, type Shown } from "../lib/toast";
 import { toastPlaced } from "./viewport";
 
-// What the program says back: one short line in a strip at the bottom of the window (#toast, a row of the frame), which
-// pushes the page up instead of covering it. A note goes after 4 seconds, a refusal or an error, which says what to do
-// next, after 15; either waits while the pointer or focus is on it. It is about the view it was said in: going to
-// another view puts it away, however soon the person goes, unless the action that said it moves the page there itself
-// and says so (`carry`: Discard, then the Overview). An answer that comes after the person left the view the action
-// was taken in (`act` says where: `from`) is about that view: a note of it is not shown on another, a refusal is. A
-// note put away (gone by its time, closed, left behind) stays away: the strip drawn again does not bring it back, and
-// each note slides in once. An action
-// ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is reduced) and is
-// read out by a screen reader: a note politely, a refusal at once.
-//
-// A note that says something is under way ("The agent is starting in its sandbox.") is a progress note: it goes as a
-// note does, and also as soon as what it reports is over (`settle`).
-type ToastAction = { label: string; run: () => void } | null;
-// `where`: the view it was said in, which it is about (`carry` makes it the next one, as the route names it).
-type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; gone: boolean; where: string };
-let shown: Shown | null = null;
-let n = 0;
-const fns = new Set<() => void>();
-const say = (next: Shown) => { shown = next; for (const fn of fns) fn(); return next.n; };
-const whereOf = (r: ReturnType<typeof getRoute>) => (r.view === "task" ? `task-${r.task}` : r.view);
-/** The view the page shows now, as a note names the one it is about. */
-export const whereNow = () => whereOf(getRoute());
-/** Show a note, or a refusal with `bad`. Its number is returned. `from`: the view the action that said it was taken
- *  in, when that may not be the one shown now; a note about a view left is kept from the one shown. */
-export function toast(text: string, bad = false, action: ToastAction = null, from?: string): number {
-  const where = whereNow();
-  if (!bad && from !== undefined && from !== where) return ++n;
-  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, gone: false, where });
-}
-/** Show a progress note: what is under way. Its number is what `settle` takes. */
-export function progress(text: string): number {
-  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, gone: false, where: whereOf(getRoute()) });
-}
-/** The note shown now is about the view the page goes to next, `to` (as the address names it), by the action that said
- *  it (Discard, then the Overview): it stays there. Called just before that action moves the page. */
-export function carry(to: string) {
-  if (shown) shown.where = /^task-\d+$/.test(to) ? to : to.split(/[/?]/)[0];
-}
-/** The note shown is put away: it does not come back when the strip is drawn again. */
-function putAway(el: HTMLElement) {
-  el.hidden = true;
-  if (shown && !shown.gone) say({ ...shown, gone: true });
-}
-/** What progress note `id` reported is over: it goes, if it is still the one shown. */
-export function settle(id: number) {
-  if (shown && shown.n === id && shown.progress && !shown.gone) say({ ...shown, gone: true });
-}
+// The strip at the bottom of the window (#toast, a row of the frame) that shows what the program says back
+// (lib/toast.ts, which says what a note is about and when it no longer is), and pushes the page up instead of covering
+// it. A note goes after 4 seconds, a refusal or an error, which says what to do next, after 15; either waits while the
+// pointer or focus is on it. The strip drawn again does not bring back a note put away, and each note slides in once.
+// An action ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is
+// reduced) and is read out by a screen reader: a note politely, a refusal at once.
+
 // Where the pointer was last seen to move, by the whole page: a strip that slides in under a pointer at rest (the
 // strip pushes the page up, so it often lands where the button just pressed was) is not one the person points at.
 let pointer = { x: NaN, y: NaN };
 if (typeof window !== "undefined") window.addEventListener("pointermove", (e) => { pointer = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
-const useShown = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => shown);
 const NOTE_MS = 4000;
 const BAD_MS = 15000;
 

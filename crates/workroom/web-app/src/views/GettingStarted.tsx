@@ -8,7 +8,7 @@ import { readiness } from "../lib/accounts";
 import { isChatProject } from "../lib/chats";
 import { go, place } from "../lib/route";
 import { openProjectDialog } from "./AddProject";
-import { newTask } from "./NewTask";
+import { newTask } from "../lib/newTask";
 
 const HIDDEN = "workroom.getting-started.hidden";
 
