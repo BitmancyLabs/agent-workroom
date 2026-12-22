@@ -112,6 +112,7 @@ mod session_reading;
 mod settings_page;
 mod setup;
 mod shares;
+mod standing;
 mod task_agent;
 use task_agent::*;
 mod tasks;
@@ -775,7 +776,7 @@ struct TurnEnd {
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
+/// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
 /// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `intake`,
 ///   `backup_next`, and `tidied` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
@@ -805,6 +806,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
+    /// Tasks with a turn that runs, or has ended while what follows it (the check, the workflow, a waiting message)
+    /// has not begun yet, each with how many such turns (`standing.rs`).
+    following: Mutex<HashMap<i64, usize>>,
     /// Held while a new check copy is seeded from its project's seed, and while a merge puts a new seed in its place
     /// (`check.rs`): a copy is never seeded from two seeds at once.
     seeding: Mutex<()>,
@@ -960,6 +964,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),

@@ -1,0 +1,159 @@
+# `workroom task`: tasks from a terminal or a script
+
+`workroom task` starts, follows and finishes tasks from outside the page: a script, a scheduled job, an agent outside
+Workroom, or you in a terminal. It talks to the Workroom that runs on this machine, and does what the page's own
+buttons do, by the same rules.
+
+```sh
+cd ~/code/site
+workroom task start "Fix the broken link on the start page"
+workroom task wait 12
+workroom task finish 12
+```
+
+## An example: start a task and wait for it
+
+[`examples/run-task.sh`](examples/run-task.sh) starts a task, waits for it, and finishes it when its work is there:
+
+```sh
+#!/bin/sh
+# Start a task, wait for it, and finish it when its work is there. Needs jq.
+# usage: run-task.sh PROJECT TEXT
+task=$(workroom task start "$2" --project "$1" --json) || exit 1
+id=$(printf '%s\n' "$task" | jq .id)
+
+workroom task wait "$id" --timeout 3600
+case $? in
+  0) workroom task finish "$id" ;;
+  3) echo "Task $id needs you: workroom task show $id" >&2; exit 3 ;;
+  4) echo "Task $id still works after an hour" >&2; exit 4 ;;
+  *) workroom task show "$id" >&2; exit 1 ;;
+esac
+```
+
+It merges work nobody has read. Leave the `finish` out to read the diff on the page first.
+
+## The commands
+
+| Command | What it does |
+|---|---|
+| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional |
+| `list` | The open tasks, newest first. `--all` adds the finished, discarded and archived ones |
+| `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
+| `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
+| `send TASK TEXT` | Sends the agent a message. While a turn runs, the message waits for its end |
+| `answer TASK ANSWER...` | Answers what the agent asks: one answer for each question, in quotes |
+| `answer TASK --allow` or `--deny` | Answers a request to use a tool, or a plan. `--message WHY` goes with `--deny` |
+| `update TASK` | Brings newer work of the base branch into the task |
+| `finish TASK` | Merges it, as Finish on the page does |
+
+- **The text** of `start` and `send` is an argument, `-` for standard input, or `--file FILE`.
+- **The project** is the one whose folder you are in, or `--project` with its name, folder or id.
+- **The agent** is one the project offers, by id or name: an agent program or account (`claude`, `"Claude Code"`), or
+  a named agent of its organization. Without it, the project's own agent runs the task. A wrong name lists the right
+  ones.
+- **The title** is the first line of the text when you give none.
+- **Several requests at once:** `answer` asks you to name one with `--request N`; `show` prints the numbers.
+- **`finish` refuses** a task that is not ready, such as one whose check failed. `--anyway` finishes it as it is.
+  `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
+- **The port** is the one of the settings; `--port N` names another.
+
+## How a command ends
+
+| Exit code | Meaning |
+|---|---|
+| 0 | It was done. For `wait`: the work is there (ready to finish, finished, or done with nothing to merge) |
+| 1 | It could not be done. For `wait`: the task went wrong (a failed or stopped turn, a failed check or command after Finish, discarded) |
+| 2 | The command was called wrongly |
+| 3 | `wait` only: the task needs an answer or a decision, or was never started |
+| 4 | `wait` only: the time is up and the task still works |
+
+A wait does not end between a turn and what follows it: the check, the workflow's next step, a message in the line, or
+a rest until a usage limit resets. It also goes on when Workroom starts again, if it is back within a minute.
+
+## For a program: `--json`
+
+Every command takes `--json`. It then prints one JSON value on standard output. A refusal is `{"error": WORDS}` on
+standard error, with the same exit codes. `list` prints an array of tasks; every other command prints one task as it
+stands after the command.
+
+In both:
+
+| Field | What it holds |
+|---|---|
+| `id`, `title`, `project`, `project_id`, `created_ts` | The task |
+| `standing` | Where it stands, in one word (below) |
+| `needs_you` | `true` when it waits on a person, also to finish it |
+| `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
+| `agent`, `model` | The named agent and the model, empty when none was chosen |
+| `state` | The state Workroom stores. Use `standing`: `idle` alone does not say whether the work is done |
+
+For one task also:
+
+| Field | What it holds |
+|---|---|
+| `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
+| `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
+| `last_turn` | Its last turn |
+| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed. `null` when none ran |
+| `errors` | What went wrong since the last message: `ts`, `text` |
+| `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
+| `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
+| `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
+| `merge_commit` | After `finish` only: the commit it made |
+
+The words of `standing`:
+
+| `wait` | Words |
+|---|---|
+| goes on | `working`, `resting` (a usage limit), `waits_for_items` (tasks it made), `finishing` (the command after Finish runs) |
+| ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
+| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started` |
+| ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
+
+## Who may use it
+
+Any program that runs as you on this machine, as with the page itself
+([architecture.md](architecture.md#the-http-apis-answers)); there is no key. An agent in Workroom's sandbox cannot
+reach it. The record names what the command does as done by `person`, as it does for the page: it does not tell the two
+apart. So an outside agent that you let run `workroom task answer --allow` answers in your place.
+
+What an agent wrote is printed without the characters that move a terminal's cursor or hide words, so a request to
+run a command reads as what it is.
+
+## The requests behind it
+
+The command adds no rule of its own. A program can use the API itself:
+
+- `GET /api/tasks?project=N&all=1`: `{"tasks": [...]}`, both parameters optional
+- `GET /api/tasks/N/status?wait=SECONDS`: one task. With `wait` (at most 50), the answer comes when the task no longer
+  goes on by itself, or when the time is up
+
+Every change is sent as JSON, also one with no body:
+
+```sh
+curl http://127.0.0.1:7480/api/tasks/12/start -H 'content-type: application/json' -d '{}'
+```
+
+## What it does not do
+
+- **Discard, stop, archive:** on the page.
+- **Decide in a workflow, let in work from outside, pick a folder an agent asks for, start a proposed task:** `show`
+  says that it waits, and the page answers it. "Always allow" is on the page too.
+- **Show the diff:** `git diff` with the task's `branch`, or the page. For a plain folder, `finish` takes every
+  changed file; choosing among them is on the page.
+- **Attach files, set a goal or pick a workflow at the start:** the project's workflow is used.
+- **Quick chats** are not in the list.
+- **Wait for several tasks at once:** run one `wait` for each.
+- **Another machine's Workroom:** that needs the page password, which the command does not take.
+
+## How it compares
+
+It follows what similar tools do from the command line, read in their documentation in December 2026: a noun and a
+verb (`gh agent-task create`, `paperclipai issue create`, `jules remote new`, `codex cloud exec`), the text as an
+argument, from standard input or from a file, words by default and `--json` for programs, and errors as JSON on
+standard error.
+
+Two things differ. Most say `create` and `get`; this says `start` and `show`, because the page says Start and the
+command also starts the agent. Few have a command that waits, and those tell little by their exit code; here 3 and 4
+tell "it needs you" and "the time is up" from "it went wrong".

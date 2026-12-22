@@ -70,6 +70,8 @@ There are no dates. The order is what the next piece needs.
 - Notifications and What's new: a bell that lists what happened (an item ready, an ask, a failed turn, a held
   message, a budget warning, an item a schedule or webhook made, a team chat's round), and a window of the changes
   you will notice after an update ([notices.md](notices.md))
+- `workroom task`: start, follow, answer and finish tasks from a terminal or a script, in words or as JSON
+  ([task-command.md](task-command.md))
 - Looking after its own data: a backup of the database, the record and the settings once a day, the newest seven
   kept (`backup.keep`); `GET /api/health` for a deploy script or a monitor on the machine; a merged task's worktree
   and branch cleared, and agents' raw lines forgotten after 30 days

@@ -39,6 +39,7 @@ mod sandbox_tools;
 mod service;
 mod settings;
 mod setup;
+mod task_cli;
 mod task_state;
 #[cfg(test)]
 mod test_script;
@@ -70,6 +71,7 @@ type Run = fn(&[String]) -> ExitCode;
 const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("setup", Some("setup"), setup::main),
     ("start", Some("start"), api::main),
+    ("task", Some("task COMMAND"), task_cli::main),
     ("doctor", Some("doctor"), doctor::main),
     ("service", Some("service COMMAND"), service::main),
     ("consent", Some("consent COMMAND"), consent::main),
@@ -170,7 +172,7 @@ mod tests {
     fn the_usage_line_names_every_command_a_person_types_in_its_order() {
         assert_eq!(
             usage_line(),
-            "usage: workroom --version | setup | start | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | password COMMAND | record COMMAND | wall-settings [--home DIR]"
+            "usage: workroom --version | setup | start | task COMMAND | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | password COMMAND | record COMMAND | wall-settings [--home DIR]"
         );
         let names: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
         for (i, name) in names.iter().enumerate() {

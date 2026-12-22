@@ -121,6 +121,20 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             ),
             None => engine.task_view(id_of(id)?),
         },
+        // Where tasks stand, for a program that follows them (`engine::standing`, docs/task-command.md).
+        ("GET", ["api", "tasks"]) => engine.tasks_standing(
+            req.query.get("project").map(|p| id_of(p)).transpose()?,
+            req.query.get("all").is_some_and(|v| v == "1"),
+        ),
+        ("GET", ["api", "tasks", id, "status"]) => {
+            let wait = match req.query.get("wait") {
+                Some(secs) => secs
+                    .parse()
+                    .map_err(|_| no(400, "wait is a number of seconds"))?,
+                None => 0,
+            };
+            engine.task_status(id_of(id)?, wait)
+        }
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
         // One changed file as it was and as it is, for the Changes view's previews.
         ("GET", ["api", "tasks", id, "file"]) => engine.task_file(

@@ -354,6 +354,10 @@ typo) leaves agents with the settings from before, and the panel says why.
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.
 
+The same works from a terminal or a script: `workroom task start "Fix the login page"` in the project's folder, then
+`workroom task wait N` and `workroom task finish N`, with `--json` for programs
+([docs/task-command.md](docs/task-command.md)).
+
 An agent has the programs in `/usr/bin` and nothing from your home folder. To give it more, such as a Node.js or Rust
 installation, name the tool's own folder: `workroom config set agent.tools /path/to/node`, with a colon between two
 folders. Agents can read everything in such a folder. Their commands and the project's check have no network, so a
@@ -394,6 +398,7 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/agents.md](docs/agents.md): the agent programs, accounts, local models, organizations, named agents and tools
 - [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
+- [docs/task-command.md](docs/task-command.md): `workroom task`, tasks from a terminal or a script
 - [docs/messages.md](docs/messages.md): messages between agents
 - [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
 - [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new

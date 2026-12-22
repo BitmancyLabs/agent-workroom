@@ -143,7 +143,13 @@ fn a_change_is_taken_only_as_json_from_its_own_page() {
         &[host, json, ("origin", "http://127.0.0.1:7480")]
     ))
     .is_ok());
-    assert_eq!(admit(&req("POST", &[host])).unwrap_err().0, 415);
+    // Also with no body, as these have none; the refusal says what to send, to be copied.
+    let (status, why) = admit(&req("POST", &[host])).unwrap_err();
+    assert_eq!(status, 415);
+    assert!(
+        why.contains("-H 'content-type: application/json' -d '{}'"),
+        "{why}"
+    );
     assert_eq!(
         admit(&req("POST", &[host, ("content-type", "text/plain")]))
             .unwrap_err()

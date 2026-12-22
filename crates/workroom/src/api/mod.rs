@@ -146,6 +146,10 @@ fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
     }
 }
 
+/// The answer to a change that is not sent as JSON: what to send, to be copied.
+const NOT_JSON: &str = "a change is sent as JSON, also one with no body. With curl, add -H 'content-type: application/json' \
+     and the body; for a change with no body: -H 'content-type: application/json' -d '{}'";
+
 /// If it changes something, does the request come from Workroom's own page? A page on another site can then not
 /// post to it. Its origin must be the very host it is addressed to.
 fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
@@ -166,12 +170,14 @@ fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
     if req.method != "POST" {
         return Err((405, "only GET and POST are used here"));
     }
+    // Also for a change with no body: a second lock beside the origin below, since another site's page cannot send this
+    // type without the browser asking first.
     if !req
         .headers
         .get("content-type")
         .is_some_and(|c| c.starts_with("application/json"))
     {
-        return Err((415, "send JSON (content-type: application/json)"));
+        return Err((415, NOT_JSON));
     }
     if let Some(origin) = req.headers.get("origin") {
         let host = req.headers.get("host").map(String::as_str).unwrap_or("");

@@ -310,6 +310,12 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 | 404 | The path is no request of the API, or the thing the path names is not there: `there is no task 5`, `there is no organization "news"` (a text id in quotes). A read that names its thing in the query, as `GET /api/orgs/ORG/prompts?path=P` does, counts it as the path |
 | 408 | The request did not arrive in time: its head within 10 seconds of the connection, its body at some 16 KB a second (10 seconds at least), so that slow senders cannot hold every connection |
 | 409 | The request is right but cannot be done as things are now: an id taken, a thing in use, a file that cannot be used |
+| 415 | A change is not sent as JSON (`content-type: application/json`), also one with no body: the answer says what to send |
+
+The answer to making a task says what will run it, as a read of the task does: `runs_as`, the agent program or
+account, and `runs_as_name`, its name. `kind` beside them is only what was chosen for this task, and is empty when that
+is the project's own agent. A program that follows a task reads `GET /api/tasks/N/status`
+([task-command.md](task-command.md#the-requests-behind-it)).
 
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
