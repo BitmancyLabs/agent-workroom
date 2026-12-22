@@ -8,9 +8,9 @@
 //! - **Set by the person only**, in the project's settings (`POST /api/projects/N/after-finish`), and written to the
 //!   record (`project.after_finish`). An agent cannot reach the page's API, and no workflow action sets it.
 //! - **Started by the person's Finish only**: nothing else runs it. Finish's confirm names it before anything is merged.
-//! - **Run on this machine, outside the sandbox**, in the project folder, as the person: `/bin/sh -c COMMAND` with
-//!   Workroom's own environment and `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`, `WORKROOM_MERGE_COMMIT` and
-//!   `WORKROOM_PROJECT`. What it runs is the merged work, which the person read before pressing Finish: a Makefile an
+//! - **Run on this machine, outside the sandbox**, in the project folder, as the person: with bash, or sh where there
+//!   is none (`shell.rs`), Workroom's own environment (but what would change how bash reads the command) and
+//!   `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`, `WORKROOM_MERGE_COMMIT` and `WORKROOM_PROJECT`. What it runs is the merged work, which the person read before pressing Finish: a Makefile an
 //!   agent changed is run as changed. That is what running `make` in the project folder after a merge does too.
 //! - **Written to the record** when it starts (`task.after_finish_start`) and when it ends (`task.after_finish`), with
 //!   how it ended and the end of what it printed; the task's conversation says both.
@@ -31,9 +31,11 @@ const LIMIT: Duration = Duration::from_secs(3600);
 const KEPT: usize = 4000;
 
 /// The shell lines that run the command and leave how it ended where Workroom looks. Everything it uses comes in
-/// variables, so nothing of the command is quoted into it.
+/// variables, so nothing of the command is quoted into it; the shell that runs the command (`shell::line`) is its
+/// argument. That shell is not given the variables bash reads a file or its options from: sh took no notice of them,
+/// and one the person exported for their terminal could fail the command.
 const WRAPPER: &str = r#"run="$WORKROOM_AFTER_FINISH_RUN"
-/usr/bin/timeout --kill-after=30 "$WORKROOM_AFTER_FINISH_LIMIT" /bin/sh -c "$WORKROOM_AFTER_FINISH" >"$run/log" 2>&1 </dev/null
+/usr/bin/timeout --kill-after=30 "$WORKROOM_AFTER_FINISH_LIMIT" /usr/bin/env -u BASH_ENV -u SHELLOPTS -u BASHOPTS "$1" -c "$WORKROOM_AFTER_FINISH" >"$run/log" 2>&1 </dev/null
 echo $? >"$run/status.new" && mv "$run/status.new" "$run/status""#;
 
 /// The variables of the person's environment a systemd unit is given: its manager's own may lack them.
@@ -194,6 +196,7 @@ impl Engine {
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
             .and_then(|()| {
+                let (shell, line) = shell::line(command);
                 let vars = [
                     ("WORKROOM_TASK", task_id.to_string()),
                     ("WORKROOM_BRANCH", branch.to_string()),
@@ -203,14 +206,14 @@ impl Engine {
                     ),
                     ("WORKROOM_MERGE_COMMIT", merged.to_string()),
                     ("WORKROOM_PROJECT", dir.to_string_lossy().into_owned()),
-                    ("WORKROOM_AFTER_FINISH", command.to_string()),
+                    ("WORKROOM_AFTER_FINISH", line),
                     (
                         "WORKROOM_AFTER_FINISH_RUN",
                         run.to_string_lossy().into_owned(),
                     ),
                     ("WORKROOM_AFTER_FINISH_LIMIT", LIMIT.as_secs().to_string()),
                 ];
-                launch(&dir, &run, &vars)
+                launch(&dir, &run, shell, &vars)
             });
         match began {
             Ok(how) => {
@@ -435,7 +438,7 @@ fn last_words(said: &str) -> Option<String> {
 
 /// Start the wrapper outside Workroom's own process tree, and say how: as a systemd unit of its own where the user
 /// manager is there, else as a process group of its own.
-fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, String> {
+fn launch(dir: &Path, run: &Path, shell: &str, vars: &[(&str, String)]) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     if !dir.is_dir() {
         return Err(format!("the project folder {} is not there", dir.display()));
@@ -459,7 +462,7 @@ fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, Str
         for (name, value) in vars {
             c.arg(format!("--setenv={name}={value}"));
         }
-        c.args(["/bin/sh", "-c", WRAPPER])
+        c.args(["/bin/sh", "-c", WRAPPER, "after-finish", shell])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -474,7 +477,7 @@ fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, Str
         }
     }
     let mut child = Command::new("/bin/sh")
-        .args(["-c", WRAPPER])
+        .args(["-c", WRAPPER, "after-finish", shell])
         .current_dir(dir)
         .envs(vars.iter().map(|(k, v)| (*k, v.as_str())))
         .stdin(Stdio::null())
@@ -494,6 +497,28 @@ fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_command_is_not_given_what_the_person_set_for_their_own_bash() {
+        let run = testdir::TestDir::new("workroom-after-finish", "own-bash");
+        let own = run.path().join("own.sh");
+        std::fs::write(&own, "echo sourced; exit 9\n").unwrap();
+        let (shell, line) = shell::line("echo /no-such-file*; echo \"ran$not_set\"; exit 3");
+        let ended = Command::new("/bin/sh")
+            .args(["-c", WRAPPER, "after-finish", shell])
+            .env("WORKROOM_AFTER_FINISH_RUN", run.path())
+            .env("WORKROOM_AFTER_FINISH_LIMIT", "20")
+            .env("WORKROOM_AFTER_FINISH", line)
+            .env("BASH_ENV", &own)
+            .env("BASHOPTS", "failglob")
+            .env("SHELLOPTS", "nounset")
+            .status()
+            .unwrap();
+        assert!(ended.success());
+        let read = |name: &str| std::fs::read_to_string(run.path().join(name)).unwrap();
+        assert_eq!(read("log"), "/no-such-file*\nran\n");
+        assert_eq!(read("status").trim(), "3");
+    }
 
     #[test]
     fn the_pull_requests_and_last_words_of_what_it_printed_are_found() {

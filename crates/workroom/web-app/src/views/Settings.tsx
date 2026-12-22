@@ -617,7 +617,7 @@ function ProjectCheck({ p }: { p: any }) {
   return (
     <section className="settings-sec" data-section="check" id="ps-check"><h3 className="text-balance">Check after each turn</h3>
       <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>
-      {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Empty: no check.", command, setCommand, "e.g. make test (none)")}
+      {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Run by bash, or by sh where the machine has no bash. Empty: no check.", command, setCommand, "e.g. make test (none)")}
       {/* Right under the command: what Workroom does when it fails is the first thing to know about a check. */}
       <div className="setting" data-key="check.fix">
         <div className="setting-text"><label className="setting-label" htmlFor="ps-check-fix">When the check fails</label><div className="setting-help">Workroom gives the agent what failed and lets it try again, up to this many turns in a row, before the task waits for you. Each of those turns uses your agent's usage. A message of yours starts the count again. Never: every failure waits for you.</div></div>
@@ -666,7 +666,7 @@ function ProjectSetup({ p }: { p: any }) {
     <section className="settings-sec" data-section="setup" id="ps-setup"><h3 className="text-balance">Setup before the agent starts</h3>
       <p className="dim small">Workroom runs this on a task's work copy before the agent starts in a new sandbox (its first turn, and after the sandbox is made again), in a sandbox of its own with no network and no sign-in, as the check. What it installs is there when the agent starts, so the agent need not ask for packages it cannot download. When it fails, the conversation says so and the agent starts without it.</p>
       <div className="setting" data-key="task_setup">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-setup-command">Setup command</label><div className="setting-help">One shell command, such as an install from the package cache the sandbox is shown. Empty: none.</div></div>
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-setup-command">Setup command</label><div className="setting-help">One shell command, such as an install from the package cache the sandbox is shown. Run by bash, or by sh where the machine has no bash. Empty: none.</div></div>
         <div className="setting-control"><input id="ps-setup-command" type="text" className="mono" value={command} placeholder="e.g. npm ci (none)" autoComplete="off" spellCheck={false}
           onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
       </div>
@@ -755,7 +755,7 @@ function ProjectAfterFinish({ p }: { p: any }) {
     <section className="settings-sec" data-section="after-finish" id="ps-after"><h3 className="text-balance">After Finish</h3>
       <p className="dim small">Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</p>
       <div className="setting" data-key="after_finish">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-after-command">Command after Finish</label><div className="setting-help">One shell command. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs.</div></div>
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-after-command">Command after Finish</label><div className="setting-help">One shell command, run by bash, or by sh where the machine has no bash. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs.</div></div>
         <div className="setting-control"><input id="ps-after-command" type="text" className="mono" value={command} placeholder="e.g. make deploy (none)" autoComplete="off" spellCheck={false}
           onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
       </div>

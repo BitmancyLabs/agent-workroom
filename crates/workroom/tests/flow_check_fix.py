@@ -66,7 +66,8 @@ def check_fix(base, others):
 
     # The agent runs only what failed itself, on its work copy as it is now (not committed), in the check's sandbox:
     # the tool says how it ended and names the failed tests, and the conversation and the record say it ran.
-    one = 'grep -q bug calc.txt && { echo "FAILED tests/test_calc.py::test_add - assert 3 == 4"; exit 1; } || echo "1 passed"'
+    # Its command needs bash (pipefail): dash would end at its first words.
+    one = 'set -o pipefail; grep -q bug calc.txt && { echo "FAILED tests/test_calc.py::test_add - assert 3 == 4"; exit 1; } || echo "1 passed"'
     h.prompt(t, "writenow calc.txt bug again\nwr run_check " + json.dumps({"command": one}) + "\nwritenow calc.txt fixed\nwr run_check {}")
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 3 and checks(v)[-1]["state"] == "passed", secs=90)
     said = [x for x in says(v) if "run_check" in x or "passed" in x or "failed" in x]
@@ -103,6 +104,15 @@ def check_fix(base, others):
     after = record_of(h, t, "check.tried")[-1]
     check(after["state"] == "passed" and not left.exists(),
           "a run_check after one a restart cut off is not refused for the folder it left behind", json.dumps([after, says(v)[-1:]])[:900])
+    # Bash ends with 127 for an unset variable as for a program that is not there: each is said as what it is.
+    ran = len(record_of(h, t, "check.tried"))
+    h.prompt(t, "wr run_check " + json.dumps({"command": "set -u; echo $not_set"}) + "\nwr run_check " + json.dumps({"command": "no-such-program"}))
+    v = h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) >= ran + 2, secs=90)
+    unset, missing = record_of(h, t, "check.tried")[-2:]
+    told = json.dumps(says(v)[-4:])
+    check(unset["state"] == "failed" and "the shell stopped at `not_set: unbound variable`" in told
+          and missing["state"] == "error" and told.count("a program it names is not there") == 1,
+          "a command an unset variable ended is not said to lack a program; one that lacks a program is", json.dumps([unset, missing, told])[:1200])
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})

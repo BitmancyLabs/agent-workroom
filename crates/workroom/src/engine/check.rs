@@ -744,10 +744,7 @@ impl Engine {
     }
 
     fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
-        let argv: Vec<OsString> = ["/bin/sh", "-c", command]
-            .iter()
-            .map(OsString::from)
-            .collect();
+        let argv = shell::argv(command);
         let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None);
         let output = ran.output;
         let outcome = match ran.end {
@@ -780,6 +777,15 @@ impl Engine {
             }
             FencedEnd::Ended(outcome) => outcome,
         };
+        // Bash ends a command with 127 for an unset variable too (`set -u`): that is a failure, as it is with sh.
+        if let (Outcome::Program(127), Some(said)) = (&outcome, shell::stopped_at(&output)) {
+            return CheckEnd {
+                state: "failed",
+                exit_code: Some(127),
+                why: format!("it ended with 127: the shell stopped at `{said}`"),
+                output,
+            };
+        }
         match outcome {
             Outcome::Program(0) => CheckEnd {
                 state: "passed",

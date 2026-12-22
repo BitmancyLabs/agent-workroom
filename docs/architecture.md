@@ -134,6 +134,23 @@ copy of your files. What it wrote comes back through one checked path, and you r
    what a sandbox is handed (4 GiB, or 200,000 files) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
+   The commands you write for a project (the check, its prepare step, the setup and the command after Finish) and an
+   agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
+   when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure
+   inside `$(...)` still stops a command under `set -e`, as with sh (bash before 4.4 cannot do that, and goes on).
+   The command after Finish, and what it starts, is not given `BASH_ENV`, `SHELLOPTS` or `BASHOPTS` from your
+   environment. A line written for dash, the sh of Debian and Ubuntu, does something else in these places:
+   - `{a,b}` becomes `a b`; quote it to keep it as written.
+   - `echo "a\tb"` prints the `\t` as written; `printf` prints a tab with either shell.
+   - `cmd &> file` sends both outputs to the file; sh runs `cmd` in the background and empties the file.
+   - `$'...'` is a string with escapes; sh keeps the `$`.
+   - `UID` cannot be set; write `env UID=1000 cmd`.
+   - After `. FILE` for a file that is not there, or a `set` option bash does not know, the command goes on unless
+     `set -e` is on; sh stops.
+   - With `set -u`, an unset variable ends the command with 127; sh ends it with 2. A check then says it failed, and
+     at which variable.
+
+   For sh itself, write `sh -c '...'`, or put the lines in a script and run `sh SCRIPT`.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an

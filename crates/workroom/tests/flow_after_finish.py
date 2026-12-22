@@ -36,8 +36,9 @@ def after_finish(base, others):
               "where no command is set, nothing runs after Finish")
 
         # One that outlives the Workroom that started it: Workroom is stopped while it runs, and the next one says it.
+        # It needs bash (pipefail): dash would end at its first words.
         marker = base / "after-marker.txt"
-        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"sleep 3; echo \"$WORKROOM_TASK $WORKROOM_BRANCH\" > {marker}; echo deployed"})
+        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": f"set -o pipefail; sleep 3; echo \"$WORKROOM_TASK $WORKROOM_BRANCH\" > {marker}; echo deployed"})
         t1 = finished("Deploy across a restart", "b.txt")
         branch = h.task(t1)["task"]["branch"]
         until(lambda: any("Running this project's own step after Finish" in n for n in notes(t1)), "the start note")
