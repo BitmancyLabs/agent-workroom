@@ -207,12 +207,9 @@ impl Engine {
             return None;
         }
         let project = self
-            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .project(task["project_id"].as_i64().unwrap_or(0))
             .ok()?;
-        Some((
-            project["base_branch"].as_str().unwrap_or("").to_string(),
-            ended["changed"] == json!(true),
-        ))
+        Some((project.base_branch.clone(), ended["changed"] == json!(true)))
     }
 
     /// GET /api/notices: the notices not cleared, newest first, each with where it opens and whether what it tells

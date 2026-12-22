@@ -102,13 +102,13 @@ half made in your work copy. If your work needs it, tell the person what failed 
 impl Engine {
     /// Set or clear a project's setup. An empty command means none.
     pub fn set_task_setup(&self, project_id: i64, body: &Value) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "a quick chat has no work copy to set up"));
         }
         let command = setup_command(body).map_err(|e| no(400, e))?;
-        if project["task_setup"].as_str() == Some(command.as_str()) {
-            return Ok(project);
+        if project.task_setup == command {
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(

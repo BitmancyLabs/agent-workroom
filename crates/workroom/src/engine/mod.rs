@@ -1118,6 +1118,19 @@ impl Engine {
         .ok_or_else(|| not_found("task", id))
     }
 
+    /// A project's row, typed as [`Engine::task`] is.
+    fn project(&self, id: i64) -> R<rows::Project> {
+        self.db(|c| {
+            db::typed_one(
+                c,
+                "SELECT * FROM projects WHERE id = ?1",
+                params![id],
+                rows::Project::from_row,
+            )
+        })?
+        .ok_or_else(|| not_found("project", id))
+    }
+
     /// A turn's row, typed as [`Engine::task`] is.
     fn turn(&self, id: i64) -> R<rows::Turn> {
         self.db(|c| {

@@ -18,8 +18,8 @@ pub const MAX_ABOUT: usize = 300;
 impl Engine {
     /// Set or clear a project's instructions. Empty means none.
     pub fn set_instructions(&self, project_id: i64, body: &Value) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "quick chats have no project instructions"));
         }
         let text = body["text"]
@@ -33,8 +33,8 @@ impl Engine {
                 format!("a project's instructions are at most {MAX_INSTRUCTIONS} characters"),
             ));
         }
-        if project["instructions"].as_str() == Some(text.as_str()) {
-            return Ok(project);
+        if project.instructions == text {
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(
@@ -63,8 +63,8 @@ impl Engine {
     /// left as it is when not sent. The name is how the page and the agents call it; its folder does not change. In
     /// the record: `project.describe`, by the person.
     pub fn describe_project(&self, project_id: i64, body: &Value) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, "quick chats are not a project to rename"));
         }
         let one_line = |key: &str, most: usize, empty_ok: bool| -> R<Option<String>> {
@@ -94,12 +94,10 @@ impl Engine {
                 "send {\"name\": \"...\"}, {\"about\": \"...\"} or both",
             ));
         }
-        let name = name.unwrap_or_else(|| project["name"].as_str().unwrap_or("").to_string());
-        let about = about.unwrap_or_else(|| project["about"].as_str().unwrap_or("").to_string());
-        if project["name"].as_str() == Some(name.as_str())
-            && project["about"].as_str() == Some(about.as_str())
-        {
-            return Ok(project);
+        let name = name.unwrap_or_else(|| project.name.clone());
+        let about = about.unwrap_or_else(|| project.about.clone());
+        if project.name == name && project.about == about {
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(
@@ -112,7 +110,7 @@ impl Engine {
             "person",
             "project.describe",
             &format!("project/{project_id}"),
-            json!({"project": project_id, "name": name, "was": project["name"], "about": about}),
+            json!({"project": project_id, "name": name, "was": project.name, "about": about}),
         )
         .map_err(|e| {
             no(
@@ -127,10 +125,10 @@ impl Engine {
     /// The project's instructions as they are now, for the agent of a turn on it.
     pub(in crate::engine) fn instructions_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
-        let project = self.row("projects", task.project_id).ok()?;
-        let text = project["instructions"].as_str().unwrap_or("").trim();
-        let name = project["name"].as_str().unwrap_or("");
-        let about = project["about"].as_str().unwrap_or("").trim();
+        let project = self.project(task.project_id).ok()?;
+        let text = project.instructions.trim();
+        let name = project.name.as_str();
+        let about = project.about.trim();
         let goal = if about.is_empty() {
             String::new()
         } else {

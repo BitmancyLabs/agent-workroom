@@ -137,10 +137,10 @@ impl Engine {
 
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
         let task = self.task(task_id)?;
-        let project = self.row("projects", task.project_id)?;
+        let project = self.project(task.project_id)?;
         let kind = task.kind.as_str();
         let mut agent = self
-            .agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
+            .agent_of_kind(project.path.as_str(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
         // The task's organization may hold its rules stricter than the settings, never looser.
         let org = if task.org.is_empty() {
@@ -157,9 +157,9 @@ impl Engine {
     /// ([`Engine::agent_turned_off`]). None while the task can run.
     pub(crate) fn agent_off(&self, task_id: i64) -> Option<Value> {
         let task = self.task(task_id).ok()?;
-        let project = self.row("projects", task.project_id).ok()?;
+        let project = self.project(task.project_id).ok()?;
         if self
-            .agent_of_kind(project["path"].as_str().unwrap_or(""), &task.kind)
+            .agent_of_kind(project.path.as_str(), &task.kind)
             .is_some()
         {
             return None;

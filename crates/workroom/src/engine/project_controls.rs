@@ -19,9 +19,9 @@ use super::*;
 
 impl Engine {
     /// A person's project, for a change of its own: the quick chats' project is Workroom's.
-    fn persons_project(&self, project_id: i64, what: &str) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"].as_str() == Some(chats::CHATS) {
+    fn persons_project(&self, project_id: i64, what: &str) -> R<rows::Project> {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(409, format!("quick chats are not a project to {what}")));
         }
         Ok(project)
@@ -45,17 +45,16 @@ impl Engine {
                 "send {\"kind\": ...}, {\"model\": ...}, {\"effort\": ...} or more of them",
             ));
         }
-        let was = |key: &str| project[key].as_str().unwrap_or("").to_string();
-        let kind = kind.unwrap_or_else(|| was("task_kind"));
-        let model = model.unwrap_or_else(|| was("task_model"));
-        let effort = effort.unwrap_or_else(|| was("task_effort"));
+        let kind = kind.unwrap_or_else(|| project.task_kind.clone());
+        let model = model.unwrap_or_else(|| project.task_model.clone());
+        let effort = effort.unwrap_or_else(|| project.task_effort.clone());
         if !composer::valid_choice(&model) || !composer::valid_choice(&effort) {
             return Err(no(
                 400,
                 "a model or thinking level is a name the agent offers: letters, digits, dots and dashes",
             ));
         }
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.path.as_str();
         if !kind.is_empty() && self.agent_of_kind(dir, &kind).is_none() {
             let offered: Vec<String> = self
                 .agents_offered(dir)
@@ -70,8 +69,9 @@ impl Engine {
                 ),
             ));
         }
-        if kind == was("task_kind") && model == was("task_model") && effort == was("task_effort") {
-            return Ok(project);
+        if kind == project.task_kind && model == project.task_model && effort == project.task_effort
+        {
+            return self.row("projects", project_id);
         }
         self.db(|c| {
             db::exec(
@@ -85,7 +85,7 @@ impl Engine {
             "project.new_tasks",
             &format!("project/{project_id}"),
             json!({"project": project_id, "kind": kind, "model": model, "effort": effort,
-                "was": {"kind": was("task_kind"), "model": was("task_model"), "effort": was("task_effort")}}),
+                "was": {"kind": project.task_kind, "model": project.task_model, "effort": project.task_effort}}),
         )
         .map_err(|e| no(500, format!("the change could not be written to the record: {e}")))?;
         self.emit(0, 0, "state", json!({"project": project_id}));
@@ -111,14 +111,14 @@ impl Engine {
     /// coordinator's conversation, the project it coordinates) is paused or archived.
     pub(super) fn project_held(&self, project_id: i64, lead_of: i64) -> Option<String> {
         let id = if lead_of > 0 { lead_of } else { project_id };
-        let project = self.row("projects", id).ok()?;
-        let name = project["name"].as_str().unwrap_or("");
-        if project["archived_ts"].as_i64().unwrap_or(0) > 0 {
+        let project = self.project(id).ok()?;
+        let name = project.name.as_str();
+        if project.archived_ts > 0 {
             return Some(format!(
                 "the project {name:?} is archived: unarchive it on its page first"
             ));
         }
-        if project["paused_ts"].as_i64().unwrap_or(0) > 0 {
+        if project.paused_ts > 0 {
             return Some(format!(
                 "the project {name:?} is paused: resume it on its page first"
             ));
@@ -128,11 +128,8 @@ impl Engine {
 
     /// The same, for a task by its id.
     pub(super) fn task_held(&self, task_id: i64) -> Option<String> {
-        let task = self.row("tasks", task_id).ok()?;
-        self.project_held(
-            task["project_id"].as_i64().unwrap_or(0),
-            task["lead_of"].as_i64().unwrap_or(0),
-        )
+        let task = self.task(task_id).ok()?;
+        self.project_held(task.project_id, task.lead_of)
     }
 
     /// Stop what runs in the project now (its tasks' turns and workflow commands, and its coordinator's turn), and
@@ -176,7 +173,7 @@ impl Engine {
             } else {
                 "project.resume"
             };
-            let mut detail = json!({"project": project_id, "name": project["name"]});
+            let mut detail = json!({"project": project_id, "name": project.name});
             if paused {
                 detail["stopped"] = json!(stopped);
             }
@@ -227,7 +224,7 @@ impl Engine {
             } else {
                 "project.unarchive"
             };
-            let mut detail = json!({"project": project_id, "name": project["name"]});
+            let mut detail = json!({"project": project_id, "name": project.name});
             if archived {
                 detail["stopped"] = json!(stopped);
                 detail["tasks"] = json!(tasks);

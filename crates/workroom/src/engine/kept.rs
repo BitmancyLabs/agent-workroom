@@ -13,11 +13,9 @@ impl Engine {
     /// Whether a task's project is a plain folder Workroom keeps the history of: what the task says is then said
     /// without git words.
     pub(super) fn task_is_kept(&self, task_id: i64) -> bool {
-        self.row("tasks", task_id)
-            .ok()
-            .and_then(|t| t["project_id"].as_i64())
-            .and_then(|p| self.row("projects", p).ok())
-            .is_some_and(|p| is_kept(&p))
+        self.task(task_id)
+            .and_then(|t| self.project(t.project_id))
+            .is_ok_and(|p| p.is_kept())
     }
 
     /// Whether Workroom would keep `dir`'s history itself: never the whole file system, the home folder, Workroom's
