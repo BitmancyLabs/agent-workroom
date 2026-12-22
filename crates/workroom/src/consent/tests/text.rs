@@ -684,6 +684,134 @@ fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there(
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// A machine with no agent program: when new work runs as another account, nothing is said of what the program's own
+/// account can do, as it runs nothing; when it does not, its sentences are there. The good to know follows the
+/// program that is missing, but the settings' own "none" is said before that.
+#[test]
+fn with_no_agent_program_its_own_account_is_spoken_of_only_when_new_work_runs_as_it() {
+    let line = "Claude Code, account local: /usr/local/bin/claude; no sign-in file; connects only to your own model \
+                server http://127.0.0.1:8010 (model qwen)";
+    let mut f = facts();
+    f.program = String::new();
+    f.sign_in = None;
+    f.choices = vec![line.into()];
+    let own = [
+        "Claude Code's default account",
+        "Connect to api.anthropic.com",
+        "Reach the network from a command they run",
+    ];
+    let said = |f: &Facts| {
+        let t = text(f);
+        format!("{} {}", t["can"], t["cannot"])
+    };
+    let before = said(&f);
+    for sentence in own {
+        assert!(before.contains(sentence), "{sentence}: {before}");
+    }
+    f.new_work = Some(line.into());
+    let after = said(&f);
+    for sentence in own {
+        assert!(!after.contains(sentence), "{sentence}: {after}");
+    }
+    assert_eq!(
+        text(&f)["good_to_know"][1],
+        "No agent program is on this machine, so no sign-in of one is shown to agents."
+    );
+    f.sign_in_none = true;
+    let good = text(&f)["good_to_know"][1].to_string();
+    assert!(good.contains("because your settings say none"), "{good}");
+}
+
+/// The account new work runs as, offered in a project too: the summary says it once, as new work's, while the
+/// details keep a line for each place it is offered in and call only the very line new work runs as that.
+#[test]
+fn new_works_account_offered_in_a_project_too_is_said_once_and_keeps_both_details() {
+    let line = |place: &str| {
+        format!("GitHub Copilot CLI{place}: /usr/local/bin/copilot; no sign-in file; connects only to a.example:443")
+    };
+    let mut f = facts();
+    f.choices = vec![line(""), line(" in /srv/game")];
+    f.new_work = Some(line(""));
+    let t = text(&f);
+    let can = t["can"].to_string();
+    assert!(
+        can.contains("Run GitHub Copilot CLI for new work") && !can.contains("instead, in a task"),
+        "{can}"
+    );
+    let labels: Vec<&str> = t["details"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["label"].as_str())
+        .filter(|l| l.contains("GitHub Copilot CLI"))
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "New work runs as: GitHub Copilot CLI",
+            "Also offered for a task: GitHub Copilot CLI in /srv/game"
+        ]
+    );
+}
+
+/// The whole order of the two lists, where each step has something to say.
+#[test]
+fn what_agents_can_and_cannot_do_is_said_in_one_order() {
+    let mut f = facts();
+    f.kind = AgentKind::Copilot;
+    f.choices = vec![
+        "Pi, account gate: /p; no sign-in file; connects only to https://g.example, where Workroom's proxy adds your API key (header x)".into(),
+        "Pi, account mine: /p; no sign-in file; connects only to your own model server http://127.0.0.1:1 (model m)".into(),
+        "Claude Code, account lost: /p; no sign-in file; connects only to a.example:443".into(),
+        "Claude Code, account work: /p; sign-in /s; connects only to a.example:443".into(),
+        "Pi, account new: /p; no sign-in file; connects only to your own model server http://127.0.0.1:2 (model m)".into(),
+    ];
+    f.new_work = f.choices.last().cloned();
+    f.tools = vec!["/opt/node".into()];
+    f.mcp = vec!["files: the program /opt/files in the sandbox".into()];
+    f.searches = Some("a search service".into());
+    let t = text(&f);
+    let starts = |list: &Value, with: &[&str]| {
+        let lines = list.as_array().unwrap();
+        assert_eq!(lines.len(), with.len(), "{list}");
+        for (line, start) in lines.iter().zip(with) {
+            assert!(line.as_str().unwrap().starts_with(start), "{start}: {line}");
+        }
+    };
+    starts(
+        &t["can"],
+        &[
+            "Work on a copy",
+            "Run Pi, account new for new work",
+            "Look back through",
+            "Run GitHub Copilot CLI with your sign-in",
+            "Connect to api.anthropic.com",
+            "Reach the same places",
+            "Run Claude Code, account work instead",
+            "Run Claude Code, account lost instead",
+            "Run Pi, account mine instead",
+            "Run Pi, account gate instead",
+            "Read the tool and other folders",
+            "Use the tools (MCP servers)",
+            "Ask Workroom to search the web",
+            "Ask Workroom to read any public web page",
+        ],
+    );
+    f.sign_in = None;
+    f.network.clear();
+    starts(
+        &text(&f)["cannot"],
+        &[
+            "See your home folder",
+            "Use a sign-in of yours",
+            "Use the network on GitHub Copilot CLI's default account",
+            "Change your project's own files",
+            "Push your work",
+            "Change your rules",
+        ],
+    );
+}
+
 /// New work that runs as a model server of the person's own (`agent.default`) is said as that, first, with the one
 /// place it reaches: not as an account "you choose for a task", and the program's own network list is said as
 /// that account's. It is what the text says, not what agents can reach, so picking it asks nothing again.

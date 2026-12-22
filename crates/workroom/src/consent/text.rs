@@ -432,88 +432,171 @@ fn folder_name(dir: &str) -> String {
         .unwrap_or_else(|| dir.to_string())
 }
 
-/// The text: a short summary that a person reads (what agents can and can't do, their rules, what is good to know),
-/// and the details it rests on (paths, the network list with ports, each project's own settings), which the page
-/// keeps folded. All of it is hashed, so a change in the details asks again too.
-pub fn text(f: &Facts) -> Value {
-    let claude = f.kind == AgentKind::Claude;
-    let mut can = vec!["Work on a copy of a project you add, never on the original".to_string()];
-    let mut cannot = vec!["See your home folder, your keys or your other projects".to_string()];
-    // New work runs as another account than the program's own (`agent.default`): it is said first, with the place it
-    // reaches, and what the program's own account does is said as what a task gets when it is chosen for it.
-    let new_work = f
-        .new_work
-        .as_deref()
-        .map(|line| (choice_name(line, &f.names), line));
-    if let Some((who, line)) = &new_work {
-        can.push(new_work_line(who, line));
+/// The facts, with the answers that more than one step of the text asks for.
+struct Setup<'a> {
+    facts: &'a Facts,
+    /// The agent program is Claude Code.
+    claude: bool,
+    /// What new work runs as (`agent.default`) when that is another account than the program's own: its name, and
+    /// its line of [`Facts::choices`].
+    new_work: Option<(String, &'a str)>,
+    /// The text says what the program's own account can do. It does not where that account runs nothing: on a machine
+    /// with no agent program, once new work runs as another account.
+    own_account_said: bool,
+}
+
+impl<'a> Setup<'a> {
+    fn of(facts: &'a Facts) -> Setup<'a> {
+        let new_work = facts
+            .new_work
+            .as_deref()
+            .map(|line| (choice_name(line, &facts.names), line));
+        Setup {
+            facts,
+            claude: facts.kind == AgentKind::Claude,
+            own_account_said: !facts.program.is_empty() || new_work.is_none(),
+            new_work,
+        }
     }
-    can.push("Look back through that project's saved history without changing it".to_string());
-    let chosen = if new_work.is_some() {
-        format!(
-            " when a task runs as {}'s default account, which you choose for it",
-            f.kind.name()
-        )
-    } else {
-        String::new()
-    };
-    // What an agent bills its work to follows the accounts that are there: a sign-in only where one is shown. The
-    // program's own account of a machine with no agent program runs nothing, so nothing is said of it when new work
-    // runs as another.
-    let own_runs = !f.program.is_empty() || new_work.is_none();
-    match (&f.sign_in, claude) {
-        _ if !own_runs => {}
-        (Some(_), true) => can.push(format!(
-            "Use your Claude sign-in{chosen}: their work counts against your Claude plan or API account"
+
+    /// What follows a sentence about the program's own account when new work runs as another one: a task gets it
+    /// only when the person chooses that account for it. Nothing when new work runs as the program's own.
+    fn when_own_account_chosen(&self) -> String {
+        if self.new_work.is_some() {
+            format!(
+                " when a task runs as {}'s default account, which you choose for it",
+                self.facts.kind.name()
+            )
+        } else {
+            String::new()
+        }
+    }
+
+    /// Is this line of [`Facts::choices`] the account new work runs as? The same account, by its id, not one with
+    /// the same label.
+    fn is_new_work(&self, line: &str) -> bool {
+        self.new_work
+            .as_ref()
+            .is_some_and(|(_, new_work)| choice_id(new_work) == choice_id(line))
+    }
+}
+
+/// What agents can and can't do. Each step below says one thing, in either list or in both, and the lists read in
+/// the order the steps are called in.
+#[derive(Default)]
+struct Abilities {
+    can: Vec<String>,
+    cannot: Vec<String>,
+}
+
+fn abilities(s: &Setup) -> Abilities {
+    let mut say = Abilities::default();
+    say_the_copy(&mut say);
+    say_new_work(s, &mut say);
+    say_history(&mut say);
+    say_own_sign_in(s, &mut say);
+    say_own_network(s, &mut say);
+    say_other_accounts(s, &mut say);
+    say_added_folders(s, &mut say);
+    say_tools(s, &mut say);
+    say_web(s, &mut say);
+    say_never(&mut say);
+    say
+}
+
+/// Always: what an agent works on, and what it is not shown.
+fn say_the_copy(say: &mut Abilities) {
+    say.can
+        .push("Work on a copy of a project you add, never on the original".into());
+    say.cannot
+        .push("See your home folder, your keys or your other projects".into());
+}
+
+/// Only when new work runs as another account than the program's own: which, and the place it reaches.
+fn say_new_work(s: &Setup, say: &mut Abilities) {
+    if let Some((who, line)) = &s.new_work {
+        say.can.push(new_work_line(who, line));
+    }
+}
+
+/// Always.
+fn say_history(say: &mut Abilities) {
+    say.can
+        .push("Look back through that project's saved history without changing it".into());
+}
+
+/// The sign-in of the program's own account, and what its work is billed to: by whether a sign-in file is shown,
+/// then by the program.
+fn say_own_sign_in(s: &Setup, say: &mut Abilities) {
+    if !s.own_account_said {
+        return;
+    }
+    let kind = s.facts.kind;
+    let when_chosen = s.when_own_account_chosen();
+    match (&s.facts.sign_in, s.claude) {
+        (Some(_), true) => say.can.push(format!(
+            "Use your Claude sign-in{when_chosen}: their work counts against your Claude plan or API account"
         )),
-        (Some(_), false) => can.push(format!(
-            "Run {} with your sign-in{chosen}: their work counts against {}",
-            f.kind.name(),
-            f.kind.account()
+        (Some(_), false) => say.can.push(format!(
+            "Run {} with your sign-in{when_chosen}: their work counts against {}",
+            kind.name(),
+            kind.account()
         )),
-        (None, _) => cannot.push(format!(
+        (None, _) => say.cannot.push(format!(
             "Use a sign-in of yours on {}'s default account: none is shown to them, so a task that runs as that \
              account is not signed in",
-            f.kind.name()
+            kind.name()
         )),
     }
-    if !own_runs {
-    } else if f.network.is_empty() && f.choices.is_empty() {
-        cannot.push(
+}
+
+/// Where the program's own account connects, and whether its commands do too. With no network, the sentence depends
+/// on whether a task can run another account: what that one reaches is said with it (`say_other_accounts`).
+fn say_own_network(s: &Setup, say: &mut Abilities) {
+    let f = s.facts;
+    if !s.own_account_said {
+        return;
+    }
+    if !f.network.is_empty() {
+        let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
+        say.can.push(format!(
+            "Connect to {}, and nowhere else{}",
+            and_list(&places),
+            s.when_own_account_chosen()
+        ));
+        // Only Claude Code's own command sandbox, switched on by the wall, takes the network from its commands.
+        if s.claude {
+            say.cannot
+                .push("Reach the network from a command they run".into());
+        } else {
+            say.can
+                .push("Reach the same places from a command they run".into());
+        }
+    } else if f.choices.is_empty() {
+        say.cannot.push(
             "Use the network: they have no network at all, so they can't reach their model either"
                 .into(),
         );
-    } else if f.network.is_empty() {
-        // The default account reaches nothing, and another account is offered: what that one reaches is said
-        // with it, below.
-        cannot.push(format!(
+    } else {
+        say.cannot.push(format!(
             "Use the network on {}'s default account: it has none. Each other account a task can run reaches only \
              what is listed for it",
             f.kind.name()
         ));
-    } else {
-        let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
-        can.push(format!(
-            "Connect to {}, and nowhere else{chosen}",
-            and_list(&places)
-        ));
-        // Only Claude Code's own command sandbox, switched on by the wall, takes the network from its commands.
-        if claude {
-            cannot.push("Reach the network from a command they run".into());
-        } else {
-            can.push("Reach the same places from a command they run".into());
-        }
     }
-    // The other accounts a task can run, each said as what it is: a sign-in, a model server of the person's
-    // own, or an API key. One sentence for each way, naming the accounts of that way.
+}
+
+/// The other accounts a task can run: one sentence for each way to a model that has some, naming the accounts of
+/// that way. The account new work runs as is left out: `say_new_work` said it.
+fn say_other_accounts(s: &Setup, say: &mut Abilities) {
+    let f = s.facts;
     for way in [Way::SignIn, Way::NoSignIn, Way::OwnServer, Way::ApiKey] {
         let mut names: Vec<String> = Vec::new();
         let mut seen: Vec<&str> = Vec::new();
         for line in f.choices.iter().filter(|line| Way::of(line) == way) {
+            // Each account once, by its id: one offered in several projects has a line for each.
             let id = choice_id(line);
-            // Each account once, by its id; what new work runs as is said above, once (the same account, not one
-            // with the same label).
-            if !seen.contains(&id) && new_work.as_ref().is_none_or(|(_, l)| choice_id(l) != id) {
+            if !seen.contains(&id) && !s.is_new_work(line) {
                 seen.push(id);
                 names.push(choice_name(line, &f.names));
             }
@@ -522,7 +605,7 @@ pub fn text(f: &Facts) -> Value {
             continue;
         }
         let who = or_list(&names);
-        can.push(match way {
+        say.can.push(match way {
             Way::SignIn => format!(
                 "Run {who} instead, in a task you choose it for: with your sign-in, reaching that program's own \
                  places, as the details list them"
@@ -543,10 +626,20 @@ pub fn text(f: &Facts) -> Value {
             ),
         });
     }
-    if !f.tools.is_empty() || !f.extra_ro.is_empty() {
-        can.push("Read the tool and other folders you added, without changing them".into());
+}
+
+/// Only when the settings name tool folders or other folders.
+fn say_added_folders(s: &Setup, say: &mut Abilities) {
+    if !s.facts.tools.is_empty() || !s.facts.extra_ro.is_empty() {
+        say.can
+            .push("Read the tool and other folders you added, without changing them".into());
     }
-    let tool_ids: Vec<String> = f
+}
+
+/// Only when the settings name tools (MCP servers).
+fn say_tools(s: &Setup, say: &mut Abilities) {
+    let tool_ids: Vec<String> = s
+        .facts
         .mcp
         .iter()
         .map(|line| {
@@ -556,75 +649,107 @@ pub fn text(f: &Facts) -> Value {
         })
         .collect();
     if !tool_ids.is_empty() {
-        can.push(format!(
+        say.can.push(format!(
             "Use the tools (MCP servers) you set up, {}, in a task of a named agent whose file lists them. Each call \
              of a tool comes to your rules for other tools first",
             and_list(&tool_ids)
         ));
     }
+}
+
+/// What Workroom does on the web for an agent: searches only when the settings turn them on, pages always.
+fn say_web(s: &Setup, say: &mut Abilities) {
     // Said whichever agent runs: an account whose own search works is not given Workroom's, another one is.
-    if let Some(service) = &f.searches {
-        can.push(format!(
+    if let Some(service) = &s.facts.searches {
+        say.can.push(format!(
             "Ask Workroom to search the web, where they have no working web search of their own: the words of each \
              search leave this computer and go to {service}. Each search comes to your rules for other tools first"
         ));
     }
-    can.push(
+    say.can.push(
         "Ask Workroom to read any public web page: Workroom fetches it and gives them its text. This computer \
          and your own network cannot be read that way. Each page comes to your rules for other tools first"
             .into(),
     );
-    cannot.push("Change your project's own files: that happens only when you finish a task or keep its work".into());
-    cannot.push("Push your work anywhere".into());
-    cannot.push("Change your rules, or answer a question for you".into());
+}
 
-    let (rules, rules_note) = rules_rows(&f.rules);
+/// Always: what stays with the person.
+fn say_never(say: &mut Abilities) {
+    say.cannot.extend(
+        [
+            "Change your project's own files: that happens only when you finish a task or keep its work",
+            "Push your work anywhere",
+            "Change your rules, or answer a question for you",
+        ]
+        .map(String::from),
+    );
+}
 
-    let projects = if f.projects.is_empty() {
-        Value::Null
+/// The sentence that names the projects with settings of their own; null when there is none.
+fn projects_sentence(f: &Facts) -> Value {
+    if f.projects.is_empty() {
+        return Value::Null;
+    }
+    let names: Vec<String> = f
+        .projects
+        .iter()
+        .map(|line| folder_name(line.split_once(": ").map_or(line.as_str(), |(dir, _)| dir)))
+        .collect();
+    let (has, its) = if names.len() == 1 {
+        ("has", "its")
     } else {
-        let names: Vec<String> = f
-            .projects
-            .iter()
-            .map(|line| folder_name(line.split_once(": ").map_or(line.as_str(), |(dir, _)| dir)))
-            .collect();
-        json!(format!(
-            "{} {} settings of {} own, in place of the ones above. The details list them.",
-            and_list(&names),
-            if names.len() == 1 { "has" } else { "have" },
-            if names.len() == 1 { "its" } else { "their" },
-        ))
+        ("have", "their")
     };
+    json!(format!(
+        "{} {has} settings of {its} own, in place of the ones above. The details list them.",
+        and_list(&names)
+    ))
+}
 
-    let mut good = vec![
-        "The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this \
-         machine's kernel, the core of its system."
+/// What becomes of the sign-in file, or why none is shown.
+fn sign_in_note(s: &Setup) -> String {
+    let f = s.facts;
+    match (&f.sign_in, s.claude) {
+        (Some(_), true) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
+                            away from it, but nobody has yet tested that by trying to get past it."
             .to_string(),
-    ];
-    good.push(match &f.sign_in {
-        Some(_) if !claude => format!(
+        (Some(_), false) => format!(
             "The agent program reads your {} sign-in file when it starts. Workroom takes the file out of the \
              sandbox before the agent gets your prompt, so its tools and commands should not find it, but nobody \
              has yet tested that with the real program. Where your sign-in and Workroom's data folder are on two \
              different disks, the file stays for the whole turn, and the Sandbox tab says so.",
             f.kind.name()
         ),
-        // The settings say none: that is what the person asked for, not a sign-in that is missing.
-        None if f.sign_in_none => {
-            let name = if claude { "Claude" } else { f.kind.name() };
+        // None is shown, for the first of these reasons that holds. The settings say none: that is what the person
+        // asked for, not a sign-in that is missing.
+        (None, _) if f.sign_in_none => {
+            let name = if s.claude { "Claude" } else { f.kind.name() };
             format!(
                 "No {name} sign-in file is shown to agents, because your settings say none \
                  (agent.login_file): none is meant to be shown, and nothing is missing."
             )
         }
-        None if f.program.is_empty() => "No agent program is on this machine, so no sign-in of one is shown to agents.".to_string(),
-        None if !claude => "No sign-in file of the agent program was found, so none is shown to agents.".to_string(),
-        Some(_) => "Agents can read your Claude sign-in file, which the agent program needs. Their tools are kept \
-                    away from it, but nobody has yet tested that by trying to get past it."
+        (None, _) if f.program.is_empty() => {
+            "No agent program is on this machine, so no sign-in of one is shown to agents.".to_string()
+        }
+        (None, true) => {
+            "No Claude sign-in file is shown to agents: none was found, or your settings say none.".to_string()
+        }
+        (None, false) => {
+            "No sign-in file of the agent program was found, so none is shown to agents.".to_string()
+        }
+    }
+}
+
+/// What is good to know, in the order it is read.
+fn good_to_know(s: &Setup) -> Vec<String> {
+    let f = s.facts;
+    let mut good = vec![
+        "The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this \
+         machine's kernel, the core of its system."
             .to_string(),
-        None => "No Claude sign-in file is shown to agents: none was found, or your settings say none."
-            .to_string(),
-    });
+    ];
+    good.push(sign_in_note(s));
     if f.mcp.iter().any(|line| line.contains(": the program ")) {
         good.push(
             "A tool that is a program runs inside the agent's sandbox. It sees what the agent program sees there, \
@@ -655,58 +780,23 @@ pub fn text(f: &Facts) -> Value {
          password."
             .to_string(),
     );
+    good
+}
 
-    // Each line of the details: what it is, its values, and whether they are written as code (paths, places).
-    let row = |label: &str, items: Vec<String>, code: bool| json!({"label": label, "items": items, "code": code});
-    let mut details = vec![
-        {
-            let signed = if f.sign_in.is_some() {
-                "signed in as you"
-            } else {
-                "with no sign-in shown to it"
-            };
-            let label = if claude {
-                format!("Agent program, unmodified, {signed}")
-            } else {
-                format!(
-                    "Agent program ({}, over the Agent Client Protocol), unmodified, {signed}",
-                    f.kind.name()
-                )
-            };
-            let program = match &f.args {
-                Some(words) => format!(
-                    "{} {} (words of your own, agent.args)",
-                    f.program,
-                    words.join(" ")
-                ),
-                None => f.program.clone(),
-            };
-            row(&label, vec![program], true)
-        },
-        match &f.sign_in {
-            Some(file) => row(
-                "Sign-in file shown to agents, read-only",
-                vec![file.clone()],
-                true,
-            ),
-            None if f.sign_in_none => row(
-                "Sign-in file shown to agents",
-                vec!["none: your settings say none (agent.login_file)".into()],
-                false,
-            ),
-            None => row(
-                "Sign-in file shown to agents",
-                vec!["none found".into()],
-                false,
-            ),
-        },
-        if f.network.is_empty() {
-            row("Network", vec!["none".into()], false)
-        } else {
-            row("Network", f.network.clone(), true)
-        },
-        row("Data folder", vec![f.data.clone()], true),
-        row(
+/// One line of the details: what it is, its values, and whether they are written as code (paths, places).
+fn detail(label: &str, items: Vec<String>, code: bool) -> Value {
+    json!({"label": label, "items": items, "code": code})
+}
+
+/// The details, in the order they are read: the lines every machine has, then one for each thing the settings add.
+fn details(s: &Setup) -> Vec<Value> {
+    let f = s.facts;
+    let mut rows = vec![
+        program_detail(s),
+        sign_in_detail(f),
+        network_detail(f),
+        detail("Data folder", vec![f.data.clone()], true),
+        detail(
             "In each project you add",
             vec![
                 "A branch and a worktree for each task. Finishing a task merges its branch.".into(),
@@ -716,68 +806,145 @@ pub fn text(f: &Facts) -> Value {
             ],
             false,
         ),
-        if claude {
-            row("Also shown to agents, read-only", vec!["/usr".into()], true)
-        } else {
-            // The system's trusted certificates too, where they are: without them the agent can't renew its sign-in.
-            let mut seen = vec!["/usr".to_string()];
-            seen.extend(agent::entry::SYSTEM_CERTS.iter().map(|p| p.to_string()));
-            row(
-                "Also shown to agents, read-only (the certificates where there are some)",
-                seen,
-                true,
-            )
-        },
+        system_folders_detail(s),
     ];
     if !f.tools.is_empty() {
-        details.push(row("Tool folders, read-only", f.tools.clone(), true));
+        rows.push(detail("Tool folders, read-only", f.tools.clone(), true));
     }
     if !f.extra_ro.is_empty() {
-        details.push(row("Other folders, read-only", f.extra_ro.clone(), true));
+        rows.push(detail("Other folders, read-only", f.extra_ro.clone(), true));
     }
-    for line in &f.choices {
-        let (who, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
-        let label = if f.new_work.as_deref() == Some(line.as_str()) {
-            format!("New work runs as: {who}")
-        } else {
-            format!("Also offered for a task: {who}")
-        };
-        details.push(row(
-            &label,
-            rest.split("; ").map(str::to_string).collect(),
-            true,
-        ));
-    }
-    for line in &f.mcp {
-        let (id, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
-        details.push(row(
-            &format!("Tool (MCP server) {id}, for a named agent that lists it"),
-            rest.split("; ").map(str::to_string).collect(),
-            true,
-        ));
-    }
-    for line in &f.projects {
-        let (dir, rest) = line.split_once(": ").unwrap_or((line.as_str(), ""));
-        let mut items = vec![dir.to_string()];
-        items.extend(rest.split("; ").map(str::to_string));
-        details.push(row(&format!("Project {}", folder_name(dir)), items, true));
-    }
-
+    rows.extend(f.choices.iter().map(|line| account_detail(f, line)));
+    rows.extend(f.mcp.iter().map(|line| tool_detail(line)));
+    rows.extend(f.projects.iter().map(|line| project_detail(line)));
     if !f.intake.is_empty() {
-        details.push(row("Starts by itself", f.intake.clone(), true));
+        rows.push(detail("Starts by itself", f.intake.clone(), true));
     }
+    rows
+}
 
+/// The agent program, with the words that start it when the person gave them.
+fn program_detail(s: &Setup) -> Value {
+    let f = s.facts;
+    let signed = if f.sign_in.is_some() {
+        "signed in as you"
+    } else {
+        "with no sign-in shown to it"
+    };
+    let label = if s.claude {
+        format!("Agent program, unmodified, {signed}")
+    } else {
+        format!(
+            "Agent program ({}, over the Agent Client Protocol), unmodified, {signed}",
+            f.kind.name()
+        )
+    };
+    let program = match &f.args {
+        Some(words) => format!(
+            "{} {} (words of your own, agent.args)",
+            f.program,
+            words.join(" ")
+        ),
+        None => f.program.clone(),
+    };
+    detail(&label, vec![program], true)
+}
+
+/// The sign-in file; without one, whether the settings say none or none was found.
+fn sign_in_detail(f: &Facts) -> Value {
+    match &f.sign_in {
+        Some(file) => detail(
+            "Sign-in file shown to agents, read-only",
+            vec![file.clone()],
+            true,
+        ),
+        None if f.sign_in_none => detail(
+            "Sign-in file shown to agents",
+            vec!["none: your settings say none (agent.login_file)".into()],
+            false,
+        ),
+        None => detail(
+            "Sign-in file shown to agents",
+            vec!["none found".into()],
+            false,
+        ),
+    }
+}
+
+fn network_detail(f: &Facts) -> Value {
+    if f.network.is_empty() {
+        detail("Network", vec!["none".into()], false)
+    } else {
+        detail("Network", f.network.clone(), true)
+    }
+}
+
+/// The folders of the system. For another program than Claude Code the trusted certificates too, where they are:
+/// without them the agent can't renew its sign-in.
+fn system_folders_detail(s: &Setup) -> Value {
+    if s.claude {
+        return detail("Also shown to agents, read-only", vec!["/usr".into()], true);
+    }
+    let mut shown = vec!["/usr".to_string()];
+    shown.extend(agent::entry::SYSTEM_CERTS.iter().map(|p| p.to_string()));
+    detail(
+        "Also shown to agents, read-only (the certificates where there are some)",
+        shown,
+        true,
+    )
+}
+
+/// One account a task can run. "New work runs as" is said of the very line, not of each line of that account: the
+/// same account offered in a project is still said as offered (unlike `Setup::is_new_work`, which goes by the id).
+fn account_detail(f: &Facts, line: &str) -> Value {
+    let (who, rest) = line.split_once(": ").unwrap_or((line, ""));
+    let label = if f.new_work.as_deref() == Some(line) {
+        format!("New work runs as: {who}")
+    } else {
+        format!("Also offered for a task: {who}")
+    };
+    detail(&label, parts_of(rest), true)
+}
+
+/// One tool (MCP server).
+fn tool_detail(line: &str) -> Value {
+    let (id, rest) = line.split_once(": ").unwrap_or((line, ""));
+    let label = format!("Tool (MCP server) {id}, for a named agent that lists it");
+    detail(&label, parts_of(rest), true)
+}
+
+/// One project with settings of its own: its folder, then what it sets.
+fn project_detail(line: &str) -> Value {
+    let (dir, rest) = line.split_once(": ").unwrap_or((line, ""));
+    let mut items = vec![dir.to_string()];
+    items.extend(parts_of(rest));
+    detail(&format!("Project {}", folder_name(dir)), items, true)
+}
+
+/// What a line of the facts says after its name, in its parts.
+fn parts_of(rest: &str) -> Vec<String> {
+    rest.split("; ").map(str::to_string).collect()
+}
+
+/// The text: a short summary that a person reads (what agents can and can't do, their rules, what is good to know),
+/// and the details it rests on (paths, the network list with ports, each project's own settings), which the page
+/// keeps folded. All of it is hashed, so a change in the details asks again too: people accept these exact words,
+/// in this order.
+pub fn text(f: &Facts) -> Value {
+    let s = Setup::of(f);
+    let Abilities { can, cannot } = abilities(&s);
+    let (rules, rules_note) = rules_rows(&f.rules);
     json!({
         "intro": INTRO,
         // What the page draws above the text: where new work's agents connect, and where the other accounts' do.
-        "picture": picture(f, new_work.as_ref()),
+        "picture": picture(f, s.new_work.as_ref()),
         "can": can,
         "cannot": cannot,
         "rules": rules,
         "rules_note": rules_note,
-        "projects": projects,
-        "good_to_know": good,
-        "details": details,
+        "projects": projects_sentence(f),
+        "good_to_know": good_to_know(&s),
+        "details": details(&s),
     })
 }
 
