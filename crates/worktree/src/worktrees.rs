@@ -1,6 +1,31 @@
 //! A task's worktree and branch: added, checked, set aside, removed and pruned.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use super::*;
+
+/// Do `work` while nothing else here adds, removes or lists worktrees of the same repository. git keeps an entry for
+/// each worktree of a repository and reads all of them to add one or to say where a branch is checked out, and it gives
+/// up on an entry that another command has half written or half removed. So two tasks of one project that started in
+/// the same moment could fail each other. Other repositories go on meanwhile.
+fn alone<T>(repo: &Path, work: impl FnOnce() -> T) -> T {
+    static HELD: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
+    // The project may be given by another path, or be a worktree itself: the entries are in the one shared folder.
+    let entries = one_line(repo, &["rev-parse", "--git-common-dir"])
+        .ok()
+        .and_then(|common| repo.join(common).canonicalize().ok())
+        .unwrap_or_else(|| repo.to_path_buf());
+    let its = HELD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_default()
+        .entry(entries)
+        .or_default()
+        .clone();
+    let _held = its.lock().unwrap_or_else(|e| e.into_inner());
+    work()
+}
 
 /// A new worktree on a new branch, from the base branch's commit. Returns the commit it starts from.
 pub fn worktree_add(
@@ -15,7 +40,9 @@ pub fn worktree_add(
     )
     .map_err(|_| format!("the base branch {base} is not in the repository"))?;
     let wt = worktree.to_string_lossy();
-    git(repo, &["worktree", "add", "-b", branch, &wt, &base_sha])?;
+    alone(repo, || {
+        git(repo, &["worktree", "add", "-b", branch, &wt, &base_sha])
+    })?;
     Ok(base_sha)
 }
 
@@ -119,7 +146,9 @@ pub fn ignored_in_copy(worktree: &Path, copy: &Path, index: &Path) -> Result<Vec
 /// Take a task's worktree out of the repository again. The branch stays.
 pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
     let wt = worktree.to_string_lossy();
-    git(repo, &["worktree", "remove", "--force", &wt]).map(|_| ())
+    alone(repo, || {
+        git(repo, &["worktree", "remove", "--force", &wt]).map(|_| ())
+    })
 }
 
 /// Forget the worktrees of `repo` whose folder lies in `under` and is gone (removed by hand, or half removed: its
@@ -127,11 +156,13 @@ pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
 /// worktree of the repository whose folder cannot be found, a person's own on a disk that is not plugged in
 /// included. A locked worktree is kept, as git keeps it. Says how many were forgotten.
 pub fn prune_under(repo: &Path, under: &Path) -> usize {
-    forget_missing(repo, |folder| folder.starts_with(under) && folder != under)
+    alone(repo, || {
+        forget_missing(repo, |folder| folder.starts_with(under) && folder != under)
+    })
 }
 
 /// Forget the worktrees whose folder (as git has it) `which` says, when their `.git` file is not there: what
-/// `git worktree prune` does for each, through the same files.
+/// `git worktree prune` does for each, through the same files. Called with the repository [`alone`].
 fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
     let Ok(common) = one_line(repo, &["rev-parse", "--git-common-dir"]) else {
         return 0;
@@ -174,7 +205,7 @@ pub fn worktree_set_aside(repo: &Path, worktree: &Path, aside: &Path) -> Result<
             worktree.to_string_lossy()
         )
     })?;
-    forget_missing(repo, |folder| folder == worktree);
+    alone(repo, || forget_missing(repo, |folder| folder == worktree));
     Ok(())
 }
 
@@ -197,15 +228,17 @@ pub fn is_worktree(dir: &Path) -> bool {
 /// of `for-each-ref`'s `worktreepath` (git 2.23), not of `worktree list -z`, which git before 2.36 does not know: Ubuntu
 /// 22.04 has git 2.34.
 pub fn checked_out_at(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
-    let path = one_line(
-        repo,
-        &[
-            "for-each-ref",
-            "--count=1",
-            "--format=%(worktreepath)",
-            &format!("refs/heads/{branch}"),
-        ],
-    )?;
+    let path = alone(repo, || {
+        one_line(
+            repo,
+            &[
+                "for-each-ref",
+                "--count=1",
+                "--format=%(worktreepath)",
+                &format!("refs/heads/{branch}"),
+            ],
+        )
+    })?;
     Ok((!path.is_empty()).then(|| PathBuf::from(path)))
 }
 

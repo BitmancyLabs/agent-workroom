@@ -216,3 +216,39 @@ fn where_a_branch_is_checked_out() {
     assert_eq!(checked_out_at(&dir, "spare").unwrap(), None);
     assert_eq!(checked_out_at(&dir, "not-there").unwrap(), None);
 }
+
+/// Tasks of one project that start in the same moment each get their worktree, while others go: git reads the entry of
+/// every other worktree of the repository as it adds one, and gives up on one that is half written or half gone.
+#[test]
+fn worktrees_added_and_removed_at_the_same_moment_do_not_fail_each_other() {
+    let (temp, dir, _) = repo("same-moment");
+    let failed: Vec<String> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..8)
+            .map(|n| {
+                let (dir, wt) = (&dir, temp.join(format!("w{n}")));
+                let aside = temp.join(format!("w{n}-aside"));
+                s.spawn(move || {
+                    let branch = format!("task/w{n}");
+                    (0..40).try_for_each(|round| {
+                        worktree_add(dir, &wt, &branch, "main")?;
+                        if round % 2 == 0 {
+                            worktree_remove(dir, &wt)?;
+                        } else {
+                            worktree_set_aside(dir, &wt, &aside)?;
+                            std::fs::remove_dir_all(&aside).map_err(|e| e.to_string())?;
+                        }
+                        match remove_branch_if_held(dir, &branch, "main")? {
+                            true => Ok(()),
+                            false => Err(format!("{branch} is still held")),
+                        }
+                    })
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .filter_map(|t| t.join().unwrap().err())
+            .collect()
+    });
+    assert_eq!(failed, Vec::<String>::new());
+}
