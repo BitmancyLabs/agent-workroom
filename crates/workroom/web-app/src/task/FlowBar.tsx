@@ -122,7 +122,8 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
           {status.tone === "bad" ? <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
             : status.tone === "warn" ? <Hand className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />
             : <span className="mt-1.5 size-2 shrink-0 rounded-full bg-primary wb-live" aria-hidden />}
-          <Said className="min-w-0 break-words" text={status.text} />
+          {/* A limit that was reached says in full what went wrong before it: that is what the person decides about. */}
+          <Said className="min-w-0 break-words" text={status.text} max={flow.limit ? 1500 : undefined} />
         </div>
       )}
       {open && (flow.held || offered.length > 0 || flow.can_run_again || (idle && moveTo.length > 0) || finish) && (

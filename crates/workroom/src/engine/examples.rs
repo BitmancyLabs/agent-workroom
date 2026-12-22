@@ -170,8 +170,8 @@ const MAX_CHECK: usize = 2000;
 /// command is. A tab is taken, as the shell takes it (a project's check command may have one, and the dialog starts
 /// from that); refused with a 400 when it is not one line; the example's text is this program's own, so a text
 /// these lines are not found in is a mistake here, not the person's. The step may be entered as often as the build
-/// (`max_visits`), and then the item comes to the person, as from the build: without an `on_cap` a build that came
-/// back a fourth time (a person moved it back by hand) would have nowhere to go.
+/// (`max_visits`), and then the item comes to the person, as from the build: every step of a
+/// loop says where the item goes when its tries are used up.
 fn with_check(text: &str, command: &str) -> R<String> {
     if command.len() > MAX_CHECK || command.chars().any(|c| c.is_control() && c != '\t') {
         return Err(no(

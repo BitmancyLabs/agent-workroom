@@ -87,7 +87,7 @@ steps:
     category: active
     agent: builder                 # a named agent of this organization, never a login or a model
     prompt: prompts/build.md       # a file in the organization's folder
-    max_visits: 3                  # how often one item may come back here
+    max_visits: 3                  # how often one item may come here in a round
     on_cap: needs-me               # where it goes then
     on:
       enter:    [start_agent]
@@ -101,7 +101,7 @@ steps:
     name: Checking
     category: active
     manual: false                  # nobody drags an item in here
-    max_visits: 3                  # as often as build: a build moved back by hand comes here once more
+    max_visits: 3                  # as often as build
     on_cap: needs-me
     on:
       enter:
@@ -148,7 +148,7 @@ the same name it has already)
 ([`prompts/build.md`](examples/workflows/prompts/build.md), [`prompts/review.md`](examples/workflows/prompts/review.md),
 [`agents/builder.md`](examples/workflows/agents/builder.md), [`agents/reviewer.md`](examples/workflows/agents/reviewer.md)):
 an agent builds, a second agent reads the change and ends with `approve` or `changes`, `changes` goes back to the
-builder with the reviewer's findings (three visits at most, then the task waits for you), and `approve` waits for
+builder with the reviewer's findings (three builds at most since you last decided, then the task waits for you), and `approve` waits for
 you to decide.
 
 What the example's review step is, and is not:
@@ -168,7 +168,7 @@ What the example's review step is, and is not:
   it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
   one, the workflow it writes has a step `check` ("Checking") between `build` and `review` that runs it with
   `sh -c`, goes on to the review when it passes and back to the builder, who is then shown its output, when it
-  fails; like the build, it takes an item at most three times, and then the item comes to you. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
+  fails; like the build, it takes an item at most three times since you last decided, and then the item comes to you. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
   command a step ran on the item under "How it was tested", beside the project's own check.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
@@ -258,8 +258,8 @@ A step's keys:
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
 | `show` | | a list of `diff`, `last_message`, `command_output` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
-| `max_visits` | | how often one item may come into this step: 1 to 50, 3 when not said |
-| `on_cap` | | the step an item goes to when it has been here that often |
+| `max_visits` | | how often one item may come into this step, counted from your last decision about it: 1 to 50, 3 when not said. See [Limits](#limits) |
+| `on_cap` | | the step an item goes to when it has been here that often since you last decided |
 | `ask_again` | | how often, in one visit, the step's agent is asked once more for its outcome when its turn reported none this step can follow: 0 to 3, 1 when not said. See [When the agent reports no outcome](#when-the-agent-reports-no-outcome) |
 | `manual` | | `false`: a person may not move an item into this step by hand. `true` when not said |
 | `on` | | actions, by what sets them off |
@@ -529,18 +529,43 @@ with less in it.
   code and how long it ran.
 - A command starts only after "Before you start" is accepted, as an agent does.
 
-**Limits.** What runs by itself ends by itself:
+<a id="limits"></a>**Limits.** What runs by itself ends by itself:
 
-- A step takes one item at most `max_visits` times by a workflow's own move. The next time, the item goes to the
-  step's `on_cap` instead; with no `on_cap`, or when that step is at its own cap, it stays where it is and waits
-  for you. Your own moves and choices are not held by this, and are counted as visits.
+- A step takes one item at most `max_visits` times in a round. The next time, the item goes to the step's `on_cap`
+  instead; with no `on_cap`, or when that step has had its own tries, it stays where it is and waits for you.
+- **A round begins when you decide how the item goes on.** Every step then has its full number of tries again, the
+  steps after the one you chose and the one that asks you too, so what is built again is tested and checked again.
+  Your own move is never held back; it counts as the first try of the step it leads to. These begin a round:
+  - an outcome you choose;
+  - a move by hand, and Run this step again;
+  - a message that reopens a merged or discarded item.
+
+  These do not:
+  - a comment, or any other message to an open item. It is words for an agent, not a choice of where the item goes,
+    and it leaves the item in its step. An outcome or a move beside it says that a new round should begin;
+  - letting in an item from outside, whose first step has not run yet;
+  - every move the workflow makes, a step's time limit, a schedule, and whatever an agent or the project's
+    coordinator does. A loop cannot give itself more tries.
 - At most 20 moves follow one another with no turn of an agent between them: steps whose `move_to` lead in a
   circle stop there.
 - A workflow moves one item at most 100 moves in the item's whole life. After that it goes on by your hand only.
 - `create_items` makes at most 20 items an action and 50 in all for one item, and items are made two deep: an
   item, the items it made, and the items those made, which make none. Past a limit nothing is made.
 
-At each limit the item stops, waits for you, and says why.
+At each limit the item stops, waits for you, and says why. When a step's tries are used up, it says so in plain words
+where you decide and in its conversation: the step it kept coming back to, how many tries that had, and what went
+wrong the last time it was sent back (the end of what the failed command wrote, or what the agent that sent it back
+wrote):
+
+```text
+It kept coming back to the step “Testing”, which has had 2 tries, the most it may have before you decide. The last
+time, Reviewer sent it back from the step “In review” and wrote: “The second page has no date.” Now the step Needs a
+decision waits for you to choose: build, stop
+```
+
+How often a step really ran is kept beside this and never set back: `visits` counts over the item's whole life, and
+the text above gives both counts when they differ. An item that was in a workflow before rounds were kept goes on
+with every visit counted, until you next decide about it.
 
 **On a final step nothing runs.** An item in a `done` or `stopped` step sets nothing off; neither does one you
 merged or discarded. A workflow never merges: finishing a task is still your button. The format has no way to say
@@ -568,7 +593,9 @@ on the way too: the start of the task (`task.start`), the prompt sent (`prompt.s
 (`workflow.prompt`). Each action is there as
 `workflow.action` (the step, the trigger, the action and its result, and `head`, the commit the item's branch was
 at; a followed or refused outcome also has `about`, the commit it was reported of), each move as `task.move`
-(with the word followed, `head`, and `capped` when `on_cap` took it), each stop that needs you as `workflow.flag`, an item it made as
+(with the word followed, `head`, `visits` over the item's whole life, `fresh_round` when it is your decision that begins a
+round (it stands on `task.reopen` instead where a message reopens an item that was merged or discarded in a step that
+is not final: that item does not move, so there is no `task.move` to hold it), and `capped` when `on_cap` took it: the step it `wanted`, its `visits` in the round and its `max_visits`), each stop that needs you as `workflow.flag`, an item it made as
 `task.create` with its `parent`, a kept note as `workflow.note` (its step, turn, commit and hash; the text is in
 the item's conversation), and `workflow.interrupted` after a restart. A `start_agent` entry has `shown`: what
 the step's `show` added, with the commits of a diff. Your own choices are yours:
@@ -786,7 +813,7 @@ is reopened goes back to an open state). It goes:
 
 1. where the final step's `reopen` word leads, when the step has one (`outcomes: {reopen: build}`), as in `simple`;
 2. else to the last step it was in where work is done: an `active` step whose agent may change the work (not
-   `access: read`);
+   `access: read`, and not a step that only runs a command or moves the item on);
 3. else to the first such step in the file.
 
 A workflow with none of these leaves the task where it is, and says so. The move is the person's, in the record as
@@ -797,7 +824,10 @@ check or a wait happens again only when your workflow leads there from the step 
 The commits of a merged task that a follow-up reopened are named after that follow-up's first line, not the task's
 title, with the title in the body (`More work on "TITLE", after it was merged.`).
 
-A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
+A person's move is not held back by `max_visits`, and begins a new round: every step has its full number of tries
+again ([Limits](#limits)). The cap is for loops that run by themselves. So does a follow-up that reopens a task, also
+one that stood in a step that is not final, which goes on from there: its `task.reopen` in the record then says
+`"fresh_round": true`, and the step it stands in has had its first try.
 
 A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000
 characters). It is in the record with the move, said in the item's conversation, and kept with the item until an
@@ -820,7 +850,7 @@ Merging and discarding stay the buttons they are: no step does either.
 
 `POST /api/tasks/N/outcome {"word": "WORD"}` follows one of the words of the step the task is in, as its agent or a
 command would have reported it: the task goes where the step's `outcomes` say the word leads, by your hand, and
-that step's `enter` list runs. Only a word of the task's own step, as its version of the workflow has it, is
+that step's `enter` list runs. It begins a new round ([Limits](#limits)). Only a word of the task's own step, as its version of the workflow has it, is
 taken; any other is refused, and so is every word for a task on `simple`, a task that is merged or discarded, and
 a task in which a turn or the workflow is running. A step's words are offered whenever the task rests in it, not
 only after `wait_for_person`: that is how you go on from an item that needs you.
@@ -828,10 +858,11 @@ only after `wait_for_person`: that is how you go on from an item that needs you.
 ## A task's place in its workflow
 
 `GET /api/tasks/N` has `workflow`: the workflow's `id` and `sha`, the `step` (id, name, category, final),
-`waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`,
+`waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`, `limit` (a
+step's tries were used up, and `why` says so),
 `offered` (the step's words, each with the step it leads to), `busy` and `running` (what the workflow does on it
 now), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
-`visits`, `parent` and `children` (each with its step and whether it has ended), `note` (what the agent of
+`visits` (how often it came into each step in its whole life), `parent` and `children` (each with its step and whether it has ended), `note` (what the agent of
 the last finished turn said), `steps` (each step of its version of the workflow, with `manual` and `final`) and
 `can_run_again` (a move with `"again": true` would be taken now). The board has the first eight of
 these on each card as `status`.

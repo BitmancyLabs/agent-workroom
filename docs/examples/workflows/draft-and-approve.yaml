@@ -25,7 +25,7 @@ steps:
     category: active
     agent: writer
     prompt: prompts/draft.md
-    max_visits: 5                  # each time you send it back counts; then it waits for you
+    max_visits: 5                  # tries counted from your last decision: sending it back starts them again
     on_cap: needs-me
     on:
       enter:    [start_agent]
