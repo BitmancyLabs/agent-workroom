@@ -331,6 +331,7 @@ mod keeping;
 pub use keeping::*;
 mod made;
 pub use made::*;
+pub mod made_again;
 mod merge;
 pub use merge::*;
 mod remote;

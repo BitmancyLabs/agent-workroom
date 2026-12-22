@@ -189,6 +189,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        // Delete one of the big parts of a copy that no sandbox takes any more, as its conversation offered it.
+        ("POST", ["api", "tasks", id, "clear"]) => engine.clear_big(id_of(id)?, &body),
+        // Put a build folder that Workroom moved out of the copy back, while it is kept.
+        ("POST", ["api", "tasks", id, "put-back"]) => engine.put_back(id_of(id)?, &body),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
         ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),
         // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.

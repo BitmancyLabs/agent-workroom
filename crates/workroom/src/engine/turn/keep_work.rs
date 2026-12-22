@@ -134,7 +134,16 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let mut fence = lock(&live.fence);
         let gone = wall::drop_placeholders(fence.work_copy(), &ctx.worktree);
-        let taken = fence.take_back();
+        // Builds of this turn may have made more than comes back in one go: the work copy is made smaller then, and the
+        // work itself comes back. What git tracks is asked of the task's repository, never of a `.git` in the copy.
+        let work = fence.work_copy().to_path_buf();
+        let tree = worktree::made_again::Tree {
+            worktree: &ctx.worktree,
+            copy: Some(&work),
+        };
+        let first = fence.take_back();
+        let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+        let taken = self.copy_or_clear(&task, sid, tree, first, || fence.take_back());
         drop(fence);
         self.say_placeholders(task_id, sid, gone);
         match taken {
@@ -189,18 +198,17 @@ impl Engine {
                 }
             }
             Err(e) => {
-                let work = self
-                    .home
-                    .join("sessions")
-                    .join(format!("s{sid}"))
-                    .join("work");
-                let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
-                self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": format!("Not brought back: {text}."), "error": true}),
-                );
+                let (text, said) = if super::super::big_copy::too_big(&e.to_string()) {
+                    // For someone who may know nothing of sandboxes: what the program said is under Details.
+                    let (text, details) = self.not_taken_back(&ctx.worktree, &work, &e.to_string());
+                    let said = json!({"text": format!("{text}."), "error": true, "warn": true, "output": details});
+                    (text, said)
+                } else {
+                    let text = format!("the work could not be brought out of the sandbox: {e}. It is still in the sandbox's work copy ({}); ask the agent to make it smaller, or copy it out by hand", work.display());
+                    let said = json!({"text": format!("Not brought back: {text}."), "error": true});
+                    (text, said)
+                };
+                self.emit(task_id, sid, "note", said);
                 self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "take-back", "why": clip(&e.to_string(), 1000), "work_copy": work.to_string_lossy()}));
                 let _ = self.db(|c| {
                     db::exec(

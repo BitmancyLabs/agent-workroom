@@ -615,7 +615,7 @@ impl Engine {
         let claude = agent.protocol() == Protocol::ClaudeStream;
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
-        start.limits.link_roots = agent::entry::LINK_ROOTS;
+        start.limits = super::big_copy::limits();
         start.login_dir = Some(login.clone());
         start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
@@ -991,12 +991,7 @@ impl Engine {
         // one the agent is said to start from.
         let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));
         let handed_from = worktree::head(worktree_dir).unwrap_or_default();
-        let handed = fence.hand_in(worktree_dir).map_err(|e| {
-            fail(
-                "the worktree could not be handed to the sandbox",
-                e.to_string(),
-            )
-        })?;
+        let handed = self.hand_in_or_clear(&mut fence, task, sid, worktree_dir)?;
         let egress = if net {
             let sock = fence
                 .sock_dir()

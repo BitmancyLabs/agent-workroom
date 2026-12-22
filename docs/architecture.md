@@ -152,6 +152,26 @@ copy of your files. What it wrote comes back through one checked path, and you r
    what a sandbox is handed (4 GiB, or 200,000 files) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
+   A task's own copy grows the same way, by its agent's builds. When it is past what a sandbox is handed, or a turn
+   leaves more than can be taken back, the program makes it smaller in steps and stops as soon as it fits
+   (`engine/big_copy.rs`), whatever started the turn. First it deletes caches that only make the next build quicker:
+   cargo's `incremental` folders and the Python tools' caches. Then it moves whole build folders out of the copy, the
+   biggest first, looking again after each. They are kept in `set-aside/` of the data folder for one day, or until the
+   task ends if that is sooner, and the conversation has a button that puts each back
+   (`POST /api/tasks/N/put-back`), unless the copy would be too big again or something is at that place. When the disk
+   is short of room (less than 2 GiB would be left after another build of that size) no whole folder goes by itself.
+   What may go is only what git ignores whole and a known tool made and makes again with no network, as the files in
+   it show (`worktree/src/made_again.rs`): cargo's folder for each profile, Maven's `target`, Gradle's `build` and
+   Next.js's `.next`, each only when nothing else lies in it. A `CACHEDIR.TAG` alone proves nothing: model caches and
+   cargo's downloads have one too. Downloads, a build folder with downloads in it, .NET's `bin`, the folders of other
+   tools and what the check carries in never go by themselves. When that is not enough, the conversation says
+   what is too big and what helps, in words for someone who knows nothing of git or builds (the rest is under
+   Details), with a button for each big part git leaves out or this task made, and the person decides. The project's
+   own files are never offered: the person is told to move them out of the project's folder, since every task starts
+   from a copy of it, or to add a smaller folder. A Start pressed again after one that was refused begins from the
+   project as it is by then (`worktree::start_over_at_base`), so that moving them helps. In the middle of a
+   turn nothing is cleared: an agent whose `run_check` is refused for the size of its work copy is told which build
+   folders are big, and deletes them itself.
    The commands you write for a project (the check, its prepare step, the setup, the command that writes its made files and the command after Finish) and an
    agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
    when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure

@@ -376,6 +376,14 @@ pub const ACTIONS: &[Action] = &[
     a("work.takeback", "brought back {written} files"),
     a("work.left_out", "left build output out of the commit"),
     a(
+        "work.cleared",
+        "cleared from the task's copy of the project: {paths}",
+    ),
+    a(
+        "work.put_back",
+        "put back into the task's copy of the project: {paths}",
+    ),
+    a(
         "work.read_only",
         "the turn only read: nothing to bring back",
     ),

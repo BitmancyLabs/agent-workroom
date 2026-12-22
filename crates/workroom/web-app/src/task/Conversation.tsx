@@ -128,6 +128,81 @@ function clashAsk(c: Clash): ConfirmAsk {
   };
 }
 
+// The task's copy of the project is too big for the agent: what happened, what the person can do, and a button for each
+// big part that can be removed from the copy. They are asked first, with what it is and whether it can come back. The
+// words are for someone who may know nothing of git, builds or sandboxes; what is technical is under Details.
+type Big = (Block & { t: "tooBig" })["items"][number];
+
+function TooBig({ b }: { b: Block & { t: "tooBig" } }) {
+  const [busy, setBusy] = useState("");
+  const [dialog, confirm] = useConfirm();
+  const go = async (x: Big) => {
+    if (!await confirm(deleteAsk(x))) return;
+    setBusy(x.path);
+    await act(() => api("POST", `/api/tasks/${b.task}/clear`, { path: x.path }));
+    setBusy("");
+  };
+  const left = b.done ? [] : b.items.filter((x) => !x.gone);
+  return <div className="event warn too-big" data-kind="note">
+    <span className="too-big-lead">{b.text}</span>
+    {!b.done && b.ways.length ? <ul className="too-big-ways">{b.ways.map((way) => <li key={way}>{way}</li>)}</ul> : null}
+    {left.map((x) => <div key={x.path}><button type="button" className="link too-big-delete" disabled={!!busy} onClick={() => void go(x)}>
+      {busy === x.path ? `Removing ${x.shown}…` : `Remove ${x.shown} (${x.size}) from this task's copy`}</button>
+      {WHY_ASKED[x.kind] ? <span className="small dim too-big-why"> {WHY_ASKED[x.kind]}</span> : null}</div>)}
+    <Said more={b.more} />
+    {dialog}
+  </div>;
+}
+
+// What it is, as far as Workroom can tell: why it asks.
+const WHY_ASKED: Record<string, string> = {
+  downloads: "holds downloaded files",
+  mixed: "may hold files worth keeping",
+  made: "made in this task",
+  other: "not known what made it",
+};
+
+// How long a build folder moved out of a task's copy is kept (KEPT_SECS in engine/big_copy.rs).
+const KEPT_SECS = 24 * 3600;
+
+function SetAside({ b }: { b: Block & { t: "setAside" } }) {
+  const [busy, setBusy] = useState("");
+  const go = async (id: string) => {
+    setBusy(id);
+    await act(() => api("POST", `/api/tasks/${b.task}/put-back`, { id }));
+    setBusy("");
+  };
+  const kept = Date.now() / 1000 - b.ts < KEPT_SECS ? b.items.filter((x) => !x.gone) : [];
+  return <div className="event set-aside" data-kind="note">
+    <Said text={b.text} max={NOTE_MAX} />
+    {kept.map((x) => <div key={x.id}><button type="button" className="link put-back" disabled={!!busy} onClick={() => void go(x.id)}
+      title="Moves it back into this task's copy, if it fits there">
+      {busy === x.id ? `Putting ${x.shown} back…` : `Put ${x.shown} back (${x.size})`}</button></div>)}
+  </div>;
+}
+
+const WHAT_IT_IS: Record<string, string> = {
+  built: "A program made these files from the project, and makes them again when it next runs.",
+  downloads: "It holds files that were downloaded or installed. The agent may need them, and may not be able to download them again.",
+  mixed: "A program writes its files here, but there may be others among them, such as results, notes or an app's data.",
+  made: "It was made in this task, and is part of the task's work.",
+  other: "Workroom cannot tell what made it. It may be yours or the agent's.",
+};
+
+function deleteAsk(x: Big): ConfirmAsk {
+  return {
+    name: "delete-big",
+    title: `Remove ${x.shown} from this task's copy?`,
+    body: `${WHAT_IT_IS[x.kind] ?? WHAT_IT_IS.other} ${x.inFolder
+      ? "Files with the same names and sizes are in your own folder too, and those stay."
+      : x.kind === "built" ? "Nothing in your own folder changes."
+      : "Not all of it is in your own folder: what is only in this task's copy cannot be brought back from here."}`,
+    yes: "Remove it",
+    no: "Keep it",
+    danger: true,
+  };
+}
+
 // The longest line of a note in the conversation: the server's notes are a few sentences of its own on purpose (where
 // a step is set, what runs where); what a program printed is longer, or on lines of its own, and goes under Details.
 const NOTE_MAX = 600;
@@ -261,6 +336,8 @@ export function BlockView({ b }: { b: Block }) {
       <span>{b.ts ? ` · ${hm(b.ts)}` : ""}</span>
     </div>;
     case "behind": return <Behind b={b} />;
+    case "tooBig": return <TooBig b={b} />;
+    case "setAside": return <SetAside b={b} />;
     case "afterAgain": return <AfterAgain b={b} />;
     case "afterEnd": return <AfterEnd b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;

@@ -221,6 +221,35 @@ fn a_task_started_from_the_old_base_keeps_its_own_change_and_nothing_else_of_it(
 }
 
 #[test]
+fn a_task_with_no_work_yet_starts_over_at_the_base_and_one_with_work_stays() {
+    let (temp, dir, wt) = repo("start-over");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let was = head(&wt).unwrap();
+    assert_eq!(start_over_at_base(&wt, &was, "main").unwrap(), None);
+    write(&dir, "big.mov", "big\n");
+    let first = save(&dir, "a film");
+    assert_eq!(
+        start_over_at_base(&wt, &was, "main").unwrap(),
+        Some(first.clone())
+    );
+    assert_eq!(read(&wt, "big.mov"), "big\n");
+    git(&dir, &["rm", "-q", "big.mov"]).unwrap();
+    let second = save(&dir, "moved out");
+    assert_eq!(
+        start_over_at_base(&wt, &first, "main").unwrap(),
+        Some(second.clone())
+    );
+    assert_eq!(read(&wt, "big.mov"), "(none)");
+    write(&wt, "task.txt", "the task's\n");
+    let work = save(&wt, "work");
+    write(&dir, "more.txt", "more\n");
+    save(&dir, "more");
+    assert_eq!(start_over_at_base(&wt, &second, "main").unwrap(), None);
+    assert_eq!(head(&wt).unwrap(), work);
+    drop(temp);
+}
+
+#[test]
 fn a_task_that_clashes_with_the_new_base_is_left_to_resolve_only_its_own_change() {
     let (t, _seed, project, up, mine, _theirs) = clash("aside-task-clash");
     let wt = t.join("wt");

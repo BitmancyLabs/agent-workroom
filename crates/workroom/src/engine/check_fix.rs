@@ -662,7 +662,7 @@ impl Engine {
                 "run": n, "command": command}),
         );
         let clock = std::time::Instant::now();
-        let end = self.check_in_sandbox(
+        let mut end = self.check_in_sandbox(
             (&format!("a{task_id}"), None, RUN_CHECK_LIMIT),
             &run.agent,
             &run.work,
@@ -670,6 +670,20 @@ impl Engine {
             (&run.prepare, command, &run.needs),
             &|| self.check_line.copied(task_id, n),
         );
+        // Nothing is cleared under an agent that works: it is told what is big, and deletes that itself. Said in the
+        // run's end, so the agent reads it in the answer to run_check and in that to wait_for alike.
+        if end.state == "error" && super::big_copy::too_big(&end.why) {
+            let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+            let tree = worktree::made_again::Tree {
+                worktree: repo,
+                copy: Some(&run.work),
+            };
+            end.why = format!(
+                "your work copy is too big for the check's sandbox: {} Workroom deleted nothing, as your turn is still \
+                 running. Delete what you do not need there yourself, the caches first, then run it again",
+                self.big_words(&task, tree)
+            );
+        }
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), RUN_CHECK_OUTPUT);
         let f = failures(&output);

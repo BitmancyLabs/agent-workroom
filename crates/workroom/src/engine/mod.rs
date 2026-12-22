@@ -56,6 +56,7 @@ mod archive;
 mod asking;
 mod backups;
 mod base_remote;
+mod big_copy;
 mod budgets;
 mod chats;
 mod check;

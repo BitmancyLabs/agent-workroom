@@ -108,6 +108,15 @@ impl Engine {
         }
     }
 
+    /// Delete a build folder kept outside a task's copy (`big_copy.rs`) as a worktree's files are deleted: moved
+    /// beside the worktrees at once, its files after.
+    pub(super) fn remove_aside(&self, kept: &Path, task: &str) {
+        let aside = aside_of(&self.home.join("worktrees").join(task));
+        if std::fs::rename(kept, &aside).is_ok() {
+            delete_aside(aside);
+        }
+    }
+
     /// The folders moved aside that are still there (Workroom stopped while they were deleted, or one could not
     /// be): deleted now, each on its own thread.
     fn delete_left_aside(&self) {
@@ -227,8 +236,9 @@ impl Engine {
     }
 
     /// The ignored folders that do not keep a merged task's worktree: those its check carries in, and the one
-    /// files attached to messages are saved in (copies of what the person sent).
-    fn kept_out_by_workroom(&self, task: &Value) -> Vec<String> {
+    /// files attached to messages are saved in (copies of what the person sent). While the task goes on they are
+    /// needed: `big_copy.rs` never clears them by itself.
+    pub(super) fn kept_out_by_workroom(&self, task: &Value) -> Vec<String> {
         let mut folders = self.carried_folders(task);
         folders.push(composer::SAVED_DIR.join("/"));
         folders

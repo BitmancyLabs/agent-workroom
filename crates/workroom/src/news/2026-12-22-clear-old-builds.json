@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "05:40",
+  "kind": "fixed",
+  "title": "A task no longer gets stuck when its files grow too big",
+  "body": "When a task's copy of your project grew too big, every message was refused. Workroom now makes room by itself, only with files that a build makes again, and keeps old build folders for a day so you can put them back. Your own files are never cleared: you see what is too big and what you can do.",
+  "open": "",
+  "moved": []
+}
