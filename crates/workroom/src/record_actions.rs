@@ -528,6 +528,7 @@ mod tests {
         ("save_mcp", 2),
         ("save_budgets", 2),
         ("save_accounts", 2),
+        ("save_project_setting", 3),
     ];
 
     /// The list as docs/record.md prints it, between its two markers.

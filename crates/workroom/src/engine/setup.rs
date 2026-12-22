@@ -110,27 +110,13 @@ impl Engine {
         if project.task_setup == command {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET task_setup = ?1 WHERE id = ?2",
-                params![command, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET task_setup = ?1 WHERE id = ?2",
+            params![command, project_id],
             "project.task_setup",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "command": command}),
         )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// Before the agent's program starts in a sandbox that has not been set up yet: run the project's setup on its
