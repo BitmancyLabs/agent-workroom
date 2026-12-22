@@ -45,6 +45,7 @@ mod task_state;
 mod test_script;
 mod tools_bridge;
 mod usage_cli;
+mod web;
 mod words;
 mod workflows;
 mod yaml;

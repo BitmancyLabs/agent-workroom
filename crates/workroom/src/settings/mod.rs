@@ -134,6 +134,12 @@ pub const MESSAGES_REACH: &str = "messages.reach";
 /// this is one of the settings that ask "Before you start" again when widened.
 pub const SESSIONS_REACH: &str = "sessions.reach";
 
+/// Which service an agent's `web_search` goes to (`engine::web`): `exa` (the default), `parallel`, `searxng` (the
+/// person's own server, at [`WEB_SEARXNG`]) or `off`. A search leaves this machine, so a change of it asks "Before you
+/// start" again. It says nothing of `read_web_page`, which reads the address itself and asks no service.
+pub const WEB_SEARCH: &str = "web.search";
+pub const WEB_SEARXNG: &str = "web.searxng";
+
 /// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
 /// `engine::rest`). None by default: an item waits for its own account's reset.
 pub const FALLBACK: &str = "agent.fallback";
@@ -542,6 +548,22 @@ impl Settings {
         self.word(SESSIONS_REACH).unwrap_or("off")
     }
 
+    /// Where an agent's web searches go ([`WEB_SEARCH`]); none when they are off, for a word that is not one of the
+    /// setting's, and for a server of the person's own whose address is not there or cannot be read: never another
+    /// service in its place.
+    pub fn searches(&self) -> Option<crate::web::Service> {
+        use crate::web::{own_address, Service};
+        match self.word(WEB_SEARCH)? {
+            "exa" => Some(Service::Exa),
+            "parallel" => Some(Service::Parallel),
+            "searxng" => {
+                let (at, _) = self.get(WEB_SEARXNG)?;
+                Some(Service::Searxng(own_address(&at).ok()?))
+            }
+            _ => None,
+        }
+    }
+
     /// Does a task look at the remote branch its project's base follows ([`BASE_CHECK_REMOTE`])? A word the file
     /// check would refuse reads as on, the default.
     pub fn base_check_remote(&self) -> bool {
@@ -751,6 +773,18 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         }
         if let Some(v) = pick(s.key).filter(|v| !v.is_empty()) {
             check_value(s, &v)?;
+        }
+    }
+    // The two of the web search, like a word: checked where one of them is being set.
+    if matches!(file_key, Some(WEB_SEARCH | WEB_SEARXNG)) {
+        let at = pick(WEB_SEARXNG).filter(|v| !v.is_empty());
+        if let Some(at) = &at {
+            crate::web::own_address(at).map_err(|why| format!("{WEB_SEARXNG}: {why}"))?;
+        } else if pick(WEB_SEARCH).as_deref() == Some("searxng") {
+            return Err(format!(
+                "searches cannot go to your own SearXNG server without its address: set {WEB_SEARXNG} (Your SearXNG \
+                 server's address) first, and clear it only after {WEB_SEARCH} names another service"
+            ));
         }
     }
     let home = pick("home")

@@ -386,3 +386,35 @@ fn an_accepted_goal_reach_covers_the_same_project_only() {
     // Family is not weighed against the goal: it asks again.
     assert!(!accepts(Some(&goal), &facts().with_sessions("family")));
 }
+
+#[test]
+fn where_searches_go_is_said_and_another_place_asks_again() {
+    use crate::web::{own_address, Service};
+    let own = |at: &str| Service::Searxng(own_address(at).unwrap());
+    let to = |service: &Service| facts().with_searches(Some(service));
+    let accepted = |f: &Facts| Last {
+        action: "consent.accept".into(),
+        ts: 1,
+        hash: hash(f),
+        version: VERSION,
+        facts: f.to_json(),
+    };
+    let exa = accepted(&to(&Service::Exa));
+    assert!(render(&to(&Service::Exa)).contains("leave this computer and go to Exa (mcp.exa.ai)"));
+    assert!(accepts(Some(&exa), &to(&Service::Exa)));
+    // Off sends less: what was accepted covers it, and the text names no service.
+    assert!(accepts(Some(&exa), &facts()));
+    assert!(!render(&facts()).contains("search leave"));
+    let home = own("http://127.0.0.1:8888");
+    for other in [&Service::Parallel, &home] {
+        assert!(!accepts(Some(&exa), &to(other)), "{other:?}");
+        assert_eq!(
+            status_of(Some(&exa), &to(other))["changed"],
+            json!(["where web searches go"])
+        );
+    }
+    let mine = accepted(&to(&home));
+    assert!(!accepts(Some(&mine), &to(&own("http://searx.example/"))));
+    // From off to a service asks too.
+    assert!(!accepts(Some(&accepted(&facts())), &to(&Service::Exa)));
+}

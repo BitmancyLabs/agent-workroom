@@ -46,6 +46,10 @@
 //!   connection of its own (the fence's second port, `fence::bwrap::SANDBOX_WORKROOM_URL`).
 //! - Without a function set, the path is refused like any other plain request.
 //!
+//! One thing here is no way out of a session: [`Web`], the client Workroom itself reads the web with when an agent's
+//! `web_search` or `read_web_page` was allowed. It is beside the proxy because it stands on the proxy's checks of an
+//! address ([`is_inner`], [`is_this_machine`]) and of a certificate; what it adds to them is in `web.rs`.
+//!
 //! - The list is compared as text, name and port together. A listed name is looked up outside the fence, at each request.
 //! - A listed name is never joined to an address of this machine, a link-local one (a cloud's metadata service) or a
 //!   multicast one ([`is_inner`]), whatever DNS says it is: only a listed address, or `localhost`, reaches those. A
@@ -73,6 +77,8 @@ mod local;
 pub use local::*;
 mod server;
 pub use server::*;
+mod web;
+pub use web::*;
 
 const MAX_HEAD: usize = 8192;
 /// The longest line of a chunked body: a chunk's size, or a trailer.

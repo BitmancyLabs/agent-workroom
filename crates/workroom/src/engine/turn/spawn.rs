@@ -171,11 +171,13 @@ impl Engine {
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
         // itself. Workroom hands the text over, with the project's AGENTS.md: the project's instructions are
         // followed, its settings are not.
+        let web = self.web_for(ctx.task_id);
         let mut system = format!(
             "{}{}",
             with_network(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
-                &agent.told_reaches()
+                &agent.told_reaches(),
+                web.as_ref(),
             ),
             self.chat_note(ctx.task_id)
         );
@@ -219,6 +221,11 @@ impl Engine {
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
+        // Of its own web tools, those that do not work here are off: it is given Workroom's (`web.rs`), and not two of
+        // each. The flag takes every word up to the next flag, and one always follows it.
+        if let Some(off) = web.as_ref().and_then(|w| w.switched_off()) {
+            add(&["--disallowedTools", off]);
+        }
         // MCP servers: exactly those of the task's agent (`agent::mcp`), from a list Workroom wrote where the
         // sandbox cannot change it, and no other. `--strict-mcp-config` keeps out every list the program would
         // find itself: a `.mcp.json` in the work copy, its own `.claude.json`, a plugin's. With no tools there is

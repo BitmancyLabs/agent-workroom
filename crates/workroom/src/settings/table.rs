@@ -238,7 +238,7 @@ pub const SECTIONS: [(&str, &str); 5] = [
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
 pub(super) type Labels = &'static [(&'static str, &'static str, &'static str)];
-pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
+pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
     (
         BASE_CHECK_REMOTE,
         &[
@@ -309,6 +309,31 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
         ],
     ),
     (
+        WEB_SEARCH,
+        &[
+            (
+                "exa",
+                "Exa",
+                "A hosted search, free without a key: the words of each search go to mcp.exa.ai",
+            ),
+            (
+                "parallel",
+                "Parallel",
+                "A hosted search, free without a key: the words of each search go to mcp.parallel.ai",
+            ),
+            (
+                "searxng",
+                "My own SearXNG server",
+                "The words of each search go to the address below",
+            ),
+            (
+                "off",
+                "Off",
+                "No agent is given Workroom's web search; it can still ask to read a page",
+            ),
+        ],
+    ),
+    (
         INTAKE_HOOKS_START,
         &[
             (
@@ -324,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 34] = [
+pub const SETTINGS: [Setting; 36] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -809,6 +834,33 @@ pub const SETTINGS: [Setting; 34] = [
     )
     .widening()
     .empty_is_default(),
+    // A search is made by Workroom, not by the sandbox, whose list of places stays as it is.
+    Setting::new(
+        WEB_SEARCH,
+        "WORKROOM_WEB_SEARCH",
+        Shape::Word(&["exa", "parallel", "searxng", "off"]),
+        "where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng) or off; each search asks as rules.other_tools says (default exa)",
+    )
+    .default("exa")
+    .page(
+        "network",
+        "Web searches go to",
+        "For an agent that has no web search of its own that works, such as one on your own model server: Workroom makes the search and gives the agent the results. You are asked before each one, unless your rule on other tools or an \"always allow\" says otherwise. When the service refuses, the agent and you are told why; no other service is tried. Reading one web page an agent names asks you the same way and uses no search service, so it stays when this is off. A change asks for your consent again.",
+    )
+    .widening()
+    .empty_is_default(),
+    Setting::new(
+        WEB_SEARXNG,
+        "WORKROOM_WEB_SEARXNG",
+        Shape::Text,
+        "the address of your own SearXNG server, such as http://127.0.0.1:8888, used when web.search is searxng; it may be on this machine or your network, and must have json among its search formats",
+    )
+    .page(
+        "network",
+        "Your SearXNG server's address",
+        "Such as http://127.0.0.1:8888. Fill it in before you choose SearXNG above. It may be on this computer or another one of yours; only searches go to it. Its settings.yml must list json under search: formats:.",
+    )
+    .widening(),
 ];
 
 /// The setting of a key.
@@ -856,7 +908,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 23] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 24] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

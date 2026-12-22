@@ -413,7 +413,8 @@ impl Engine {
                     &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
                     tools && self.asks_here(ctx.task_id),
                 ),
-                reaches
+                reaches,
+                self.web_for(ctx.task_id).filter(|_| tools).as_ref(),
             ),
             if ctx.read_only { READER_NOTE } else { "" },
             self.chat_note(ctx.task_id),

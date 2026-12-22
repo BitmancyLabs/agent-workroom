@@ -301,7 +301,8 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
     }
     // Workroom's own message tools are not asked about one call at a time: what a message may do is held by
     // Workroom where it answers them (who the agent may reach, how many, how far a chain of them goes), and is
-    // turned off as a whole with `messages.reach = off`, which gives the tools to no agent.
+    // turned off as a whole with `messages.reach = off`, which gives the tools to no agent. Its web tools reach out of
+    // this machine: Workroom brings each call of them here again, as `WebSearch` or `WebFetch` (`engine::web`).
     if tool.starts_with(WORKROOM_TOOLS) {
         return Decision::Allow(WORKROOM_TOOLS_ALLOWED);
     }

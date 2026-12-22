@@ -477,6 +477,8 @@ pub struct Agents {
     pub messages_reach: &'static str,
     /// `sessions.reach`: `goal`, `project`, `family` or `off`.
     pub sessions_reach: &'static str,
+    /// `web.search`: where an agent's web searches go; none when they are off.
+    pub searches: Option<crate::web::Service>,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
     /// `agent.warm_minutes`, in seconds: how long an agent's program is kept ready after its turn; 0 for not at all.
@@ -555,6 +557,7 @@ impl Agents {
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
             sessions_reach: settings.sessions_reach(),
+            searches: settings.searches(),
             quiet_secs: settings.quiet_secs(),
             warm_secs: settings.warm_secs(),
             restart_wait_secs: settings.restart_wait_secs(),

@@ -106,6 +106,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         hooks_run: false,
         messages_reach: "project",
         sessions_reach: "goal",
+        searches: None,
         quiet_secs: 30 * 60,
         warm_secs: 0,
         restart_wait_secs: 15 * 60,

@@ -182,8 +182,7 @@ def flow(h, home, repo):
         h.ok("POST", f"/api/permissions/{pid}/answer", {"decision": "allow"})
         h.wait(s, lambda v: not any(p["id"] == pid for p in v["permissions"]))
     v = h.wait(s, idle)
-    # The sandbox has its bridge for Workroom's own message tools (messages.reach is "project" by default), so the
-    # proxy is there to refuse: with messages off there is no bridge at all (`messages` below).
+    # Every sandbox has its bridge for Workroom's own tools (read_web_page among them), so the proxy is there to refuse.
     check("proxy said: HTTP/1.1 403 Forbidden" in says(v), "with no place listed the agent reaches no place: the proxy refuses it", str(says(v)))
     outs = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
     cat_out, ls_out = outs[-2], outs[-1]

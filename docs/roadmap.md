@@ -61,6 +61,9 @@ There are no dates. The order is what the next piece needs.
 - Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
   tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
   ([agents.md](agents.md#tools-mcp-servers)). In files, over the API, and on the page's Tools view; no keys yet
+- Web search and web page reading for every kind of agent: Workroom makes the request outside the sandbox, once you
+  allow it, through Exa, Parallel or a SearXNG server of your own
+  ([messages.md](messages.md#the-web-web_search-and-read_web_page))
 - Messages between agents: the agent of one item tells or asks the agent of another, through tools Workroom
   serves itself; a question starts an idle agent, every message is in the record, and loops are held for you
   ([messages.md](messages.md)). Over the API, and on the page: each item's Messages tab, and held messages in

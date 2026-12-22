@@ -116,8 +116,8 @@ impl Engine {
         let live = lock(&self.live).get(&sid).cloned().ok_or_else(gone)?;
         let message = body["message"].as_str().unwrap_or("").trim().to_string();
         let answers = body["answers"].as_object().cloned().unwrap_or_default();
-        // What goes to the program's input; nothing for a question asked with Workroom's own tool, whose waiting call
-        // is handed the answer.
+        // What goes to the program's input; nothing for what was asked with a tool of Workroom's own (`ask_user`, the
+        // web tools), whose waiting call is handed the answer.
         let sent = {
             let mut turn = lock(&live.turn);
             let h = turn.as_mut().ok_or_else(gone)?;
@@ -150,8 +150,16 @@ impl Engine {
                 // ACP version 1 has no place for a message with a refusal: the agent learns only that it was refused.
                 Pending::Acp { id, options } => acp::answer(&id, &options, decision != "deny"),
                 Pending::Workroom { to } => {
+                    let question = tool == rules::QUESTION_TOOL;
                     let handed = if decision == "deny" {
-                        json!({"declined": if message.is_empty() { "The person declined to answer." } else { message.as_str() }})
+                        let plain = if question {
+                            "The person declined to answer."
+                        } else {
+                            "The person declined this."
+                        };
+                        json!({"declined": if message.is_empty() { plain } else { message.as_str() }})
+                    } else if !question {
+                        json!({"allowed": true})
                     } else if answers.is_empty() {
                         return Err(no(400, "a question needs an answer"));
                     } else {
@@ -482,6 +490,17 @@ impl Engine {
         }
         if with_ask {
             built_for.push_str(" with questions");
+        }
+        // The program reads its list of tools and its notes as it starts: a change of what it may look up is a new
+        // start.
+        match self.web_for(task_id) {
+            Some(web::WebTools {
+                searches: Some(to), ..
+            }) => {
+                built_for.push_str(&format!(" with web pages and searches with {}", to.said()));
+            }
+            Some(_) => built_for.push_str(" with web pages"),
+            None => {}
         }
         // A sandbox made before the project had a check has no way to Workroom's run_check: it is made again.
         if self.check_tool_for(task_id) {

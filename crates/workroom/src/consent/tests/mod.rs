@@ -5,7 +5,7 @@ mod text;
 
 /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
 const TEXT_OF_THIS_VERSION: &str =
-    "736793fe52b1d998a54882bb898b22207769886e4916a8c7b294f0f71bf023c7";
+    "6fddc62f31c791c391d3aaae42efe2f11a0061487296f11ebfa5e319fcbfeca3";
 
 fn facts() -> Facts {
     Facts {
@@ -25,6 +25,7 @@ fn facts() -> Facts {
         mcp: vec![],
         each_project: BTreeMap::new(),
         intake: vec![],
+        searches: None,
         names: BTreeMap::new(),
     }
 }

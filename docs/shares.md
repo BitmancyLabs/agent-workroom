@@ -6,10 +6,8 @@ card. Nobody types a command or edits a setting.
 
 ## How an agent asks
 
-Every agent given Workroom's own server ([messages.md](messages.md): messages between agents on, the default, or an
-agent with no question tool of its own) has the tool `ask_for_folder`. With messages off (`messages.reach = "off"`) a
-Claude Code agent has no server, and so no network at all when no place is listed: share folders from the task's
-Details or the project's settings then.
+Every agent has Workroom's own server ([messages.md](messages.md)), with messages between agents on or off, and on it
+the tool `ask_for_folder`.
 
 | Tool | What it does |
 |---|---|

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "04:44",
+  "kind": "new",
+  "title": "Every agent can look things up on the web",
+  "body": "Every agent can now ask Workroom to read a web page, and one with no working search of its own, such as one on your own model, to search. You are asked first. Settings, Network says where searches go: Exa, Parallel, your own SearXNG server, or off.",
+  "open": "settings",
+  "moved": []
+}

@@ -14,7 +14,8 @@
 //! What is written down: a decided request is answered at once, with an `answer` event and a `permission.rule` entry
 //! in the record (by `workroom`); a request for the person is stored in `permissions`, kept as pending for its answer,
 //! shown with an `ask` event, written as `permission.ask` (by the agent), and noticed. Both protocols go through
-//! [`Engine::gate_permission`], so neither can be decided or recorded differently.
+//! [`Engine::gate_permission`], so neither can be decided or recorded differently; so do the web tools Workroom
+//! gives an agent on its own server (`web.rs`), under the names Claude Code's have.
 //!
 //! One difference is the protocols' own and is kept apart: a task in accept-edits mode lets Claude Code's own
 //! `acceptEdits` mode decide its edits in the program (which still asks for a file outside its folder), while an ACP
@@ -258,14 +259,15 @@ pub(super) fn decide(asked: &Asked, now: &Standing) -> Gate {
 
 impl Engine {
     /// Decide an agent's request to use a tool, and write down what was decided ([`decide`], and the top of this
-    /// file). `answer(allowed, why)` sends the protocol's own answer to the agent at once.
+    /// file). `answer(allowed, why)` sends the protocol's own answer to the agent at once. The id of the request when
+    /// it waits for the person, whose answer then goes the way [`Asked::pending`] says.
     pub(super) fn gate_permission(
         &self,
         live: &Arc<Live>,
         ctx: &GateTurn,
         asked: Asked,
         answer: &dyn Fn(bool, &str),
-    ) {
+    ) -> Option<i64> {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let tool = asked.tool.clone();
         let auto = |allowed: bool, why: &str| {
@@ -311,14 +313,17 @@ impl Engine {
             Gate::Allow(why) => auto(true, &why),
             Gate::Deny(why) => auto(false, &why),
             Gate::Ask => {
-                if self.ask_person(live, ctx, &asked).is_none() {
+                let asks = self.ask_person(live, ctx, &asked);
+                if asks.is_none() {
                     auto(
                         false,
                         "Workroom could not store the request, so it was refused.",
                     );
                 }
+                return asks;
             }
         }
+        None
     }
 
     /// A request for the person: stored in `permissions`, kept as pending for its answer, shown with an `ask` event,

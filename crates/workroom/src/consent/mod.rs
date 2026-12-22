@@ -26,7 +26,7 @@ mod text;
 pub use text::*;
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 10;
+pub const VERSION: u64 = 11;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.
@@ -67,6 +67,9 @@ pub struct Facts {
     /// What starts with nobody at the page (`intake.schedules`, `intake.hooks_start`), in words. Empty: nothing
     /// does, and the text says nothing of it.
     pub intake: Vec<String>,
+    /// Where the web searches go that Workroom makes for an agent (`web.search`): the service and its place, in words.
+    /// None when they are off. Another service is another place that gets their words, so it asks again.
+    pub searches: Option<String>,
     /// What the person calls each account, by its id, for the sentences that name one ("Run Qwen 4 on this machine
     /// instead"). Not a fact of what agents can do: a new name asks nothing again, and it is not kept with an
     /// acceptance.
@@ -136,6 +139,7 @@ impl Facts {
             .with_intake(agents.schedules_on, agents.hooks_run)
             .with_messages(agents.messages_reach)
             .with_sessions(agents.sessions_reach)
+            .with_searches(agents.searches.as_ref())
             .with_mcp(&agents.mcp)
             .with_names(&agents.accounts)
     }
@@ -177,6 +181,7 @@ impl Facts {
             mcp: vec![],
             each_project: BTreeMap::new(),
             intake: vec![],
+            searches: None,
             names: BTreeMap::new(),
         }
     }
@@ -231,6 +236,12 @@ impl Facts {
         self
     }
 
+    /// With where an agent's web searches go, as `web.search` says.
+    pub fn with_searches(mut self, service: Option<&crate::web::Service>) -> Facts {
+        self.searches = service.map(crate::web::Service::said);
+        self
+    }
+
     /// With the tools (MCP servers) of the settings file: one line each.
     pub fn with_mcp(mut self, tools: &[agent::mcp::McpServer]) -> Facts {
         self.mcp = tools.iter().map(agent::mcp::McpServer::line).collect();
@@ -258,6 +269,7 @@ impl Facts {
                 "choices",
                 "new_work",
                 "intake",
+                "searches",
                 "mcp",
             ] {
                 o.remove(key);
@@ -300,6 +312,7 @@ impl Facts {
             "projects": self.projects, "choices": self.choices, "new_work": self.new_work,
             "each_project": self.each_project,
             "intake": self.intake,
+            "searches": self.searches,
             "mcp": self.mcp,
         })
     }
@@ -400,6 +413,10 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     if !intake_within(&started_then, &now_json["intake"]) {
         return false;
     }
+    // Searches go nowhere now, or to the very place that was accepted.
+    if now.searches.is_some() && then.get("searches") != Some(&now_json["searches"]) {
+        return false;
+    }
     // Each tool (MCP server) an agent may be given now was there, as it is, when accepted: a new one, or one whose
     // program, words or address changed, asks again. One taken away needs nothing. An acceptance from before there
     // were tools was of none.
@@ -432,6 +449,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
                 "choices",
                 "new_work",
                 "intake",
+                "searches",
                 "mcp",
             ] {
                 o.remove(key);

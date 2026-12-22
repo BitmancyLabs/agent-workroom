@@ -16,6 +16,7 @@
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
 //! - `update_waits`: `bring_in_newest` (the project's newest version, into the task when the turn ends)
 //! - `check_fix`: `run_check` (the project's check, or a command of the agent's, in the check's sandbox)
+//! - `web`: `read_web_page` (every agent), `web_search` (agents with no working search of their own)
 //! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
 //!   that they change nothing
 //!
@@ -92,16 +93,17 @@ fn instructions_for(
 
 impl Engine {
     /// Is the agent at work on this task given Workroom's own server: its message tools, session reading,
-    /// `ask_user` (an agent with no question tool of its own, `asking.rs`), or a project coordinator's tools?
-    /// With it come `propose_task` and `ask_for_folder` (`shares.rs`). When none apply, there is no server, and a
-    /// sandbox with no place listed has no network at all: the person shares folders from the task's details or the
-    /// project's settings then.
+    /// `ask_user` (an agent with no question tool of its own, `asking.rs`), the web tools (`web.rs`),
+    /// or a project coordinator's tools?
+    /// With it come `propose_task` and `ask_for_folder` (`shares.rs`). Every agent reads web pages through it, so
+    /// every one has it; only a task whose agent cannot be read from the settings may have none.
     pub(super) fn workroom_server_for(&self, task_id: i64) -> bool {
         self.messaging_for(task_id)
             || self.asks_here(task_id)
             || self.reading_for(task_id)
             || self.is_lead(task_id)
             || self.check_tool_for(task_id)
+            || self.web_for(task_id).is_some()
     }
 
     /// What answers the proxy's own path for one session: Workroom's own MCP tools, as that session's agent.
@@ -206,6 +208,9 @@ impl Engine {
             if self.check_tool_for(task_id) {
                 l.push(check_fix::check_tool());
             }
+            if let Some(web) = self.web_for(task_id) {
+                l.extend(web.list());
+            }
             let runs = self.check_tool_for(task_id);
             let asks = l.iter().any(|t| t["name"] == "send_message");
             if runs || asks {
@@ -291,6 +296,15 @@ impl Engine {
                         v["_meta"] = json!({ "workroom/state": state, "workroom/run": run });
                         (v, proxy::Sent::default())
                     }
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "web_search" | "read_web_page" => {
+                let found = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.web_call(sid, task_id, turn_id, &caller, name, args));
+                match found {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
@@ -383,6 +397,10 @@ impl Engine {
         if self.check_tool_for(task_id) {
             said.push(' ');
             said.push_str(check_fix::CHECK_TOOL_INSTRUCTIONS);
+        }
+        if let Some(web) = self.web_for(task_id) {
+            said.push(' ');
+            said.push_str(&web.note());
         }
         said
     }

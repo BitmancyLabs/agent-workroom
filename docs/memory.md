@@ -19,8 +19,7 @@ has none.
 
 ## The tools
 
-An agent given Workroom's own server (messages on, the default, or an agent that has `ask_user`) has four tools for
-its project's memory:
+Every agent has four tools for its project's memory, on Workroom's own server:
 
 | Tool | What it does |
 |---|---|

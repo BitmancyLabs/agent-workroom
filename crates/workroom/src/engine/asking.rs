@@ -173,10 +173,32 @@ impl Engine {
             .ask_person(&live, &turn, &asked)
             .ok_or_else(|| no(500, "Workroom could not store the question"))?;
         drop(asked);
+        let place = (task_id, sid);
+        match self.wait_for_person(&live, call, place, perm_id, rules::QUESTION_TOOL, &answer) {
+            Ok(handed) => Ok((told(&handed), true)),
+            Err(why) => Ok((
+                format!("The person did not answer: {why}. If you still need the answer, end your turn with the question in your reply."),
+                false,
+            )),
+        }
+    }
+
+    /// Wait for the person's answer to what a tool of Workroom's own asked (request `perm_id`, about `tool`, of the
+    /// session `sid` of `task_id`): what [`Engine::answer_as`] handed over. Err says why the call waits no more; the
+    /// card is then taken away.
+    pub(super) fn wait_for_person(
+        &self,
+        live: &Live,
+        call: &proxy::Caller,
+        (task_id, sid): (i64, i64),
+        perm_id: i64,
+        tool: &str,
+        answer: &Receiver<Value>,
+    ) -> Result<Value, String> {
         let started = std::time::Instant::now();
         let why = loop {
             match answer.recv_timeout(Duration::from_millis(250)) {
-                Ok(handed) => return Ok((told(&handed), true)),
+                Ok(handed) => return Ok(handed),
                 // The turn ended, and with it what waits for the person. A program that let go of the call and
                 // then ended its turn gave the call up; the turn's end can come before the next look below.
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
@@ -198,11 +220,14 @@ impl Engine {
         // Taken away, unless the answer came in the meantime: then it is this call's after all.
         let still = lock(&live.turn)
             .as_mut()
-            .and_then(|h| h.pending.remove(&perm_id))
+            .and_then(|h| {
+                h.held.remove(&perm_id);
+                h.pending.remove(&perm_id)
+            })
             .is_some();
         if !still {
             if let Ok(handed) = answer.try_recv() {
-                return Ok((told(&handed), true));
+                return Ok(handed);
             }
         }
         // Cancelled here, or already by the turn's end, which takes away what its turn waited for without a word:
@@ -222,14 +247,11 @@ impl Engine {
                 task_id,
                 sid,
                 "answer",
-                json!({"permission_id": perm_id, "tool": rules::QUESTION_TOOL, "decision": "deny", "by": "workroom",
+                json!({"permission_id": perm_id, "tool": tool, "decision": "deny", "by": "workroom",
                     "message": format!("The agent stopped waiting for your answer: {why}.")}),
             );
         }
-        Ok((
-            format!("The person did not answer: {why}. If you still need the answer, end your turn with the question in your reply."),
-            false,
-        ))
+        Err(why)
     }
 
     /// The person's answer to `ask_user` was handed to the program, or not (it had given up on the call as the answer

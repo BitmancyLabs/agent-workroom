@@ -16,7 +16,7 @@ import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
+import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
 import { Markdown } from "../lib/Markdown";
 import { Page } from "../pages/Page";
@@ -31,7 +31,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { cn } from "@/lib/utils";
-import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, FolderGit2, Hand, Inbox, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareText, Terminal, Wrench } from "lucide-react";
+import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, FolderGit2, Globe, Hand, Inbox, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareText, Terminal, Wrench } from "lucide-react";
 import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
 import { ShareAskCards, shareAsksOf } from "../task/Shares";
@@ -93,6 +93,8 @@ function askWhat(p: any): [Icon, string, ReactNode] {
   const command = COMMAND_TOOLS.includes(p.tool) ? commandOf(p) : "";
   if (command) return [Terminal, kind, <Exactly text={`$ ${local(command)}`} />];
   if (i.file_path) return [p.tool === "Read" ? FileText : FilePen, kind, <Exactly text={local(i.file_path)} />];
+  const web = webAsk(p);
+  if (web) return [Globe, kind, <><Exactly text={web.text} />{web.note ? <What>{web.note}</What> : null}</>];
   return [Wrench, kind, <Exactly text={local(JSON.stringify(i, null, 2))} />];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
