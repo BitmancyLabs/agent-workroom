@@ -23,6 +23,7 @@
   "workflow_edges": 17,
   "tidy": 16,
   "kept": 12,
+  "made_files": 40,
   "backups": 14,
   "intake": 13,
   "workflow_actions": 13,
@@ -50,6 +51,7 @@
  "page": {
   "pages-layout-narrow.mjs": 62,
   "pages-layout-wide.mjs": 54,
+  "pages-made-files.mjs": 25,
   "page.mjs": 106,
   "pages-accounts.mjs": 56,
   "pages-board.mjs": 56,

@@ -38,7 +38,20 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `bring_in_newest` tool, when the person asks it to finish and the base has moved on; it brings the base into the
    task and nothing into the project. Finish on a task whose base has newer work on the same files changes nothing
    and says so with the files (`api.combine`): the page asks there, and one press updates the task, where the agent
-   combines the two. Update asked for again while the two are not combined asks the agent again. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
+   combines the two. Update asked for again while the two are not combined asks the agent again.
+   A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
+   `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
+   (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,
+   clash or not, Update and Finish combine the two in a worktree of their own under Workroom's data folder (`made/`),
+   the named files as the base has them, and run the command there: on a copy of those files, in a sandbox like the
+   check's (no network, no sign-in), after the project's setup if it has one. Of what it changed only the named files
+   are taken; the rest is left out and the conversation says which. The task's branch, or the base, then moves in one
+   step (`task.made_files`), so a command that fails, a Stop or a restart in the middle leaves both as they were.
+   Finish still needs the commit the person read, and what goes in beside it is only what the command wrote. When
+   other files clash too, the agent is asked about those alone, and the command runs on what it combined when its turn
+   is done (`tasks.made_due`, kept over a restart). When the command fails, it goes on as in a project that names no
+   such files, and the conversation says why. `crates/workroom/tests/flow_made_files.py` holds all of this.
+   `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
    from the base merges, and says why where it cannot. A fetch that fails is a quiet record entry
    (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does nothing;
    `base.check_remote = "off"` turns the look off.
@@ -136,7 +149,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    what a sandbox is handed (4 GiB, or 200,000 files) is removed, with the project's, and the check runs once more on
    the commit alone, saying so in its first line. What the check carries in from a worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
    not run: that is not a failure.
-   The commands you write for a project (the check, its prepare step, the setup and the command after Finish) and an
+   The commands you write for a project (the check, its prepare step, the setup, the command that writes its made files and the command after Finish) and an
    agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
    when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure
    inside `$(...)` still stops a command under `set -e`, as with sh (bash before 4.4 cannot do that, and goes on).

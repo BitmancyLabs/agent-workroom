@@ -190,11 +190,36 @@ pub fn set_aside(
 /// Whether a task whose change is counted from `was` started from a base that no longer holds that commit: the base was
 /// moved to its remote branch with its own commits set aside, or rewritten by hand. Git would then count the commits
 /// the base let go of as the task's own, and bring them back with it.
-fn base_let_go_of(repo: &Path, was: &str, tip: &str, work: &str) -> Result<bool, String> {
+pub(crate) fn base_let_go_of(
+    repo: &Path,
+    was: &str,
+    tip: &str,
+    work: &str,
+) -> Result<bool, String> {
     Ok(!was.is_empty()
         && is_ancestor(repo, was, work)?
         && !is_ancestor(repo, was, tip)?
         && !is_ancestor(repo, tip, work)?)
+}
+
+/// The commit to merge into the task's branch at `work` to bring `base`, at `tip`, in: the tip itself, or, where the
+/// base let go of what the task started from, a commit with the base's files that follows both.
+pub(crate) fn coming_in(
+    repo: &Path,
+    was: &str,
+    base: &str,
+    tip: &str,
+    work: &str,
+) -> Result<String, String> {
+    if !base_let_go_of(repo, was, tip, work)? {
+        return Ok(tip.to_string());
+    }
+    loose_commit(
+        repo,
+        tip,
+        &[was, tip],
+        &format!("{base} as it is now, after the {base} this work started from"),
+    )
 }
 
 /// Bring the base branch into the task's branch ([`merge_commit_in`]). `was` is the commit the task's change is counted
@@ -214,12 +239,7 @@ pub fn merge_base_in(
             git(worktree, &["reset", "--keep", "--quiet", &tip])?;
             return Ok(Updated::Merged(tip));
         }
-        let both = loose_commit(
-            worktree,
-            &tip,
-            &[was, &tip],
-            &format!("{base} as it is now, after the {base} this work started from"),
-        )?;
+        let both = coming_in(worktree, was, base, &tip, "HEAD")?;
         return merge_commit_in(worktree, &both, message);
     }
     merge_commit_in(worktree, &format!("refs/heads/{base}"), message)

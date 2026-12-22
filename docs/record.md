@@ -44,6 +44,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
+| `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
@@ -99,6 +100,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |
 | `task.setup` | ran the project's setup before the agent started: {command} | Workroom |
+| `task.made_files` | ran the command that writes {files} again: {command} | Workroom |
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |

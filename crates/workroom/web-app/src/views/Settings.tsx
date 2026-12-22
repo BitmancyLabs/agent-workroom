@@ -39,6 +39,7 @@ import { PROJECT_PARTS } from "../lib/projectParts";
 import { finds, rowsFound, wordsOf } from "../lib/settingsFind";
 import { NothingFound, SettingsSearch } from "@/components/app/settings-search";
 import { SettingsChanges } from "./SettingsChanges";
+import { ProjectMadeFiles } from "./MadeFiles";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -462,6 +463,7 @@ export function ProjectSettingsDialog() {
     instructions: !!project && partFound("instructions"), "new-tasks": !!project && partFound("new-tasks"), coordinator: !!project && partFound("coordinator"),
     setup: !!project && partFound("setup"), packages: !!project && !!pk.data?.lists?.length && partFound("packages"), check: !!project && partFound("check"),
     shares: partFound("shares"), after: !!project && partFound("after"), intake: partFound("intake", "Schedules timers items hooks intake"),
+    made: !!project && partFound("made"),
     pause: !!project && partFound("pause"), allowed: partFound("allowed", "Always allowed in this project permissions take back"),
   };
   const found = (k: string): any[] => rowsFound(look, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key],
@@ -514,6 +516,7 @@ export function ProjectSettingsDialog() {
         {project ? <div hidden={!parts.setup}><ProjectSetup key={`setup:${project.id}\n${project.task_setup ?? ""}`} p={project} /></div> : null}
         {project ? <div hidden={!parts.packages}><ProjectPackages key={`packages:${project.id}`} p={project} tools={v.settings.find((r: any) => r.key === "agent.tools")} onSettings={(nv) => { setV(nv); afterSave(); }} /></div> : null}
         {project ? <div hidden={!parts.check}><ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}\n${project.check_fix}\n${project.check_needs}\n${project.check_ci}`} p={project} /></div> : null}
+        {project ? <div hidden={!parts.made}><ProjectMadeFiles key={`made:${project.id}\n${project.made_files ?? ""}\n${project.made_command ?? ""}`} p={project} found={finding && parts.made} /></div> : null}
         <section className="settings-sec" data-section="shares" id="ps-shares" hidden={!parts.shares}><h3 className="text-balance">Shared folders</h3>
           <p className="dim small">Folders every task of this project may read, such as another project's code or a folder of notes. Each is shown read-only at /opt/ref/NAME from the agent's next turn; it can never change them. An agent can also ask for a folder, and you allow it on a card. These are your answers, not settings: they do not change "Before you start".</p>
           <SharedFolders id="ps-share-list" projectId={v.project} st={st} />

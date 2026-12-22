@@ -263,7 +263,7 @@ try {
   await b.wait("#pp-settings-parts [data-part=rules]", 10000);
   await b.wait("#pp-levels [data-level-key='new_work']", 10000);
   const parts = await b.evaluate("[...document.querySelectorAll('#pp-settings-parts [data-part]')].map((e) => e.dataset.part)");
-  ok(["instructions", "new-tasks", "rules", "network", "setup", "check", "after", "pause"].every((k) => parts.includes(k)),
+  ok(["instructions", "new-tasks", "rules", "network", "setup", "check", "made", "after", "pause"].every((k) => parts.includes(k)),
     "the project's Settings tab lists every part of its settings", JSON.stringify(parts));
   // Where its values come from is the tab's first card: which agent new work runs as, then only what is changed from
   // Workroom's defaults, each with where it comes from; the default login's program, which the first line answers, is

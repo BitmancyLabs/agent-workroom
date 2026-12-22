@@ -42,8 +42,10 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean };
-export function combineAsk({ base, files, under_way }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; files: string[]; under_way: boolean; why?: string };
+export function combineAsk({ base, files, under_way, why }: Combine): { title: string; body: string; yes: string } {
+  // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
+  if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. The agent can see to it; you finish when it is done.`, yes: "Let the agent see to it" };
   const some = files.slice(0, 4).map((f) => f.split("/").pop()).join(", ") + (files.length > 4 ? ` and ${files.length - 4} more` : "");
   const which = files.length ? ` (${some})` : "";
   return under_way ? {

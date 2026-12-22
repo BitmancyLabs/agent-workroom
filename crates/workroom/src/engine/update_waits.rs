@@ -122,6 +122,10 @@ impl Engine {
         if state != TaskState::Idle || !matches!(self.running_session(task_id), Ok(None)) {
             return;
         }
+        // It is being made now, and kept only for a restart in the middle (`made.rs`).
+        if self.is_making(task_id) {
+            return;
+        }
         if self.not_while_flowing(task_id).is_err() {
             // Its workflow acts first, and may take long over it: the turn's work is checked meanwhile.
             self.check_after_turn(task_id);

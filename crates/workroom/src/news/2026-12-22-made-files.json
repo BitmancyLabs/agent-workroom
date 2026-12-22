@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "06:03",
+  "kind": "new",
+  "title": "Built files no longer hold up a Finish",
+  "body": "For projects where a program writes some of the files, such as a built page: name those files and the command in the project's settings. When two tasks both changed one, Workroom runs the command and writes it again itself, without asking the agent.",
+  "open": "tasks",
+  "moved": []
+}

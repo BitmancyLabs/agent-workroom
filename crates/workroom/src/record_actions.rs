@@ -125,6 +125,10 @@ pub const ACTIONS: &[Action] = &[
         "set the setup run before an agent starts to {command}",
     ),
     a(
+        "project.made_files",
+        "set the files a command writes to {files}, and the command to {command}",
+    ),
+    a(
         "project.packages",
         "downloaded the project's Python packages ({count} files)",
     ),
@@ -240,6 +244,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "task.setup",
         "ran the project's setup before the agent started: {command}",
+    ),
+    a(
+        "task.made_files",
+        "ran the command that writes {files} again: {command}",
     ),
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),

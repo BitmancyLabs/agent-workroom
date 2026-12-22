@@ -135,6 +135,17 @@ impl Engine {
             if cut {
                 return;
             }
+            // An update may run a command of the project's for minutes (`made.rs`): the page opens meanwhile.
+            if self.update_comes(id) && self.may_make(id) {
+                let me = me.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("update-{id}"))
+                    .spawn(move || {
+                        me.send_queued(id);
+                        me.messages_after_turn(id);
+                    });
+                return;
+            }
             me.send_queued(id);
             me.messages_after_turn(id);
         });

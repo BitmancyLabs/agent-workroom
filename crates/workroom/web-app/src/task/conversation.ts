@@ -357,8 +357,9 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         } else {
           alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
         }
-      } else if (k === "note" && (d.after_no || d.combine)) {
-        // Workroom started the agent, and why (after the person's no; to combine two versions): never folded away.
+      } else if (k === "note" && (d.after_no || d.combine || d.made === "wrote")) {
+        // Workroom started the agent, and why (after the person's no; to combine two versions), or combined two
+        // versions itself and wrote the project's made files again: never folded away.
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.warn) {
         // A note the person should read (the base is behind its remote, say): a line of its own, never folded into

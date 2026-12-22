@@ -258,6 +258,12 @@ pub(super) struct Claim {
     task_id: i64,
 }
 
+impl Claim {
+    pub(super) fn engine(&self) -> Arc<Engine> {
+        self.engine.clone()
+    }
+}
+
 impl Drop for Claim {
     fn drop(&mut self) {
         lock(&self.engine.flowing).remove(&self.task_id);
@@ -424,6 +430,9 @@ pub(super) fn head_of_task(task: &Value) -> String {
 }
 
 const BUSY: &str = "the task's workflow is acting on it now; wait for it, or stop it";
+/// The same while the project's made files are written again (`made.rs`).
+const MAKING: &str =
+    "Workroom is running the command that writes this project's made files again; wait for it, or stop it";
 
 impl Engine {
     fn me(&self) -> Option<Arc<Engine>> {
@@ -511,7 +520,16 @@ impl Engine {
 
     /// Take the task for one run of actions. Refused while another runs on it.
     pub(super) fn flow_claim(&self, task_id: i64) -> R<Claim> {
-        self.flow_try_claim(task_id).ok_or_else(|| no(409, BUSY))
+        self.flow_try_claim(task_id)
+            .ok_or_else(|| no(409, self.busy_words(task_id)))
+    }
+
+    fn busy_words(&self, task_id: i64) -> &'static str {
+        if self.is_making(task_id) {
+            MAKING
+        } else {
+            BUSY
+        }
     }
 
     fn flow_claim_wait(&self, task_id: i64) -> Option<Claim> {
@@ -530,7 +548,7 @@ impl Engine {
     /// Refuse what a person asks of a task while its workflow is acting on it.
     pub(super) fn not_while_flowing(&self, task_id: i64) -> R<()> {
         if lock(&self.flowing).contains(&task_id) {
-            return Err(no(409, BUSY));
+            return Err(no(409, self.busy_words(task_id)));
         }
         Ok(())
     }
@@ -619,10 +637,23 @@ impl Engine {
     fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
+        self.let_go(task_id);
+    }
+
+    /// What waited while the task was held ([`Claim`]) goes on now.
+    fn let_go(self: &Arc<Self>, task_id: i64) {
         self.children_check(task_id);
         self.unblocked_check(task_id);
         self.send_queued(task_id);
         self.messages_after_turn(task_id);
+    }
+
+    /// The same after the project's made files were written again (`made.rs`).
+    pub(super) fn after_making(&self, task_id: i64) {
+        self.emit(task_id, 0, "state", json!({"making": false}));
+        if let Some(me) = self.me() {
+            me.let_go(task_id);
+        }
     }
 
     // ------------------------------------------------------------------ the task's row
