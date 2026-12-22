@@ -92,6 +92,75 @@ fn instructions_for(
     out.join(" ")
 }
 
+/// Which of Workroom's tools the agent of a task is given. A tool is handed out here and nowhere else, so what the
+/// Tools page says of them (`abilities.rs`) is tested against [`Given::tools`]. A new kind of tool is a new field.
+pub(super) struct Given {
+    /// The message tools, and whether it may send.
+    pub messages: Option<bool>,
+    pub reads: bool,
+    pub asks: bool,
+    /// What every agent with the server has: `propose_task`, `ask_for_folder`.
+    pub server: bool,
+    /// The project's base, and whether it is a plain folder.
+    pub newest: Option<(String, bool)>,
+    /// It coordinates a project, and whether it may start tasks itself.
+    pub leads: Option<bool>,
+    pub memory: bool,
+    pub files: bool,
+    /// Its project, when that has a check, a quick check or both.
+    pub check: Option<Value>,
+    pub web: Option<web::WebTools>,
+    /// The longest it may wait in one call, in seconds.
+    pub wait_most: i64,
+}
+
+impl Given {
+    /// The tools, as `tools/list` gives them.
+    pub fn tools(&self) -> Vec<Value> {
+        let mut l = Vec::new();
+        if let Some(send) = self.messages {
+            if let Value::Array(tools) = messages::message_tools(send, self.wait_most) {
+                l.extend(tools);
+            }
+        }
+        if self.reads {
+            l.extend(session_reading::tools());
+        }
+        if self.asks {
+            l.push(asking::ask_tool());
+        }
+        if self.server {
+            l.push(proposals::propose_tool());
+            l.push(shares::share_tool());
+        }
+        if let Some((base, kept)) = &self.newest {
+            l.push(update_waits::newest_tool(base, *kept));
+        }
+        if let Some(may_make) = self.leads {
+            l.extend(leads::lead_tools(may_make));
+        }
+        if self.memory {
+            l.extend(memory::memory_tools());
+        }
+        if self.files {
+            l.extend(project_files::file_tools());
+        }
+        if let Some(project) = &self.check {
+            l.push(check_fix::check_tool(project));
+        }
+        if let Some(web) = &self.web {
+            l.extend(web.list());
+        }
+        let sends = self.messages == Some(true);
+        let runs = self.check.is_some();
+        if runs || sends {
+            l.push(wait_for::wait_tool(runs, sends, self.wait_most));
+        }
+        l.iter_mut().for_each(wait_for::mark);
+        l
+    }
+}
+
 impl Engine {
     /// Is the agent at work on this task given Workroom's own server: its message tools, session reading,
     /// `ask_user` (an agent with no question tool of its own, `asking.rs`), the web tools (`web.rs`),
@@ -178,48 +247,21 @@ impl Engine {
 
     /// The tools exposed to `task_id` on `tools/list`.
     fn mcp_tools(&self, task_id: i64) -> Value {
-        let mut list = if self.messaging_for(task_id) {
-            messages::message_tools(self.may(task_id).0, self.wait_most(task_id))
-        } else {
-            json!([])
+        let server = self.workroom_server_for(task_id);
+        let given = Given {
+            messages: self.messaging_for(task_id).then(|| self.may(task_id).0),
+            reads: self.reading_for(task_id),
+            asks: self.asks_here(task_id),
+            server,
+            newest: server.then(|| self.newest_for(task_id)).flatten(),
+            leads: self.lead_project(task_id).map(|p| leads::may_make(&p)),
+            memory: self.memory_for(task_id),
+            files: self.files_for(task_id),
+            check: self.checked_project(task_id),
+            web: self.web_for(task_id),
+            wait_most: self.wait_most(task_id),
         };
-        if let Some(l) = list.as_array_mut() {
-            if self.reading_for(task_id) {
-                l.extend(session_reading::tools());
-            }
-            if self.asks_here(task_id) {
-                l.push(asking::ask_tool());
-            }
-            if self.workroom_server_for(task_id) {
-                l.push(proposals::propose_tool());
-                l.push(shares::share_tool());
-                if let Some((base, kept)) = self.newest_for(task_id) {
-                    l.push(update_waits::newest_tool(&base, kept));
-                }
-            }
-            if let Some(p) = self.lead_project(task_id) {
-                l.extend(leads::lead_tools(leads::may_make(&p)));
-            }
-            if self.memory_for(task_id) {
-                l.extend(memory::memory_tools());
-            }
-            if self.files_for(task_id) {
-                l.extend(project_files::file_tools());
-            }
-            if let Some(p) = self.checked_project(task_id) {
-                l.push(check_fix::check_tool(&p));
-            }
-            if let Some(web) = self.web_for(task_id) {
-                l.extend(web.list());
-            }
-            let runs = self.check_tool_for(task_id);
-            let asks = l.iter().any(|t| t["name"] == "send_message");
-            if runs || asks {
-                l.push(wait_for::wait_tool(runs, asks, self.wait_most(task_id)));
-            }
-            l.iter_mut().for_each(wait_for::mark);
-        }
-        json!({"tools": list})
+        json!({"tools": given.tools()})
     }
 
     /// Dispatch a single `tools/call` to the owning feature module.

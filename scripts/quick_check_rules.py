@@ -74,6 +74,7 @@ RULES = [
     (ENGINE + "serving.rs", "flow:local_models flow:model_chat"),
     (ENGINE + "chats.rs", "flow:model_chat page:local-models"),
     (ENGINE + "budgets.rs", "page:accounts"),
+    (ENGINE + "abilities.rs", "page:tools"),
     (ENGINE + "mcp.rs", "flow:mcp_tools"),
     (ENGINE + "mcp_server.rs", "flow:same_tools flow:messages flow:quick_check flow:memory"),
     # Organizations, workflows and what agents do together.
@@ -196,7 +197,7 @@ RULES = [
         "no-markdown-writer.ts", "openTask.ts", "overlay.ts", "queries.ts", "query.ts", "record.ts", "recordWords.ts", "route.ts",
         "sonner-shim.ts", "soon.ts", "theme.ts", "time.ts", "toast.ts", "utils.ts")],
     (APP + "lib/acc*", "page:accounts page:local-models"),
-    (APP + "lib/openSettings.ts", "page:settings-search"),
+    (APP + "lib/openSettings.ts", "page:settings-search page:tools"),
     (APP + "lib/setting*", "page:settings-search"),
     (APP + "lib/projectParts.ts", "page:settings-search page:project"),
     (APP + "lib/levels.ts", "page:project"),

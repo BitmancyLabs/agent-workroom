@@ -1009,9 +1009,16 @@ server and offered its tools as `mcp__echo__...`; no real model has called one t
 did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
 loads one without asking, and the flag is what Workroom rests on.
 
-The page's Tools view lists every tool with the named agents that may use it and what is wrong, and adds, changes and
-removes tools through the same requests; saving one says that "Before you start" asks again. The Agents view gives a
-named agent its tools (a switch for each tool of this machine), written to its file's `tools`.
+The page's Tools view has two parts. **Every agent can already** says what agents can do with Workroom's own tools: a row
+for each ability ("Search the web", "Ask you a question"), not for each call, with how it stands as this computer is set
+(on, asks you first, off, or where it applies), where agents differ, and a way to the setting that decides it, when there
+is one. A row opens to the calls it is made of. The rows are the server's (`GET /api/abilities`, which only reads:
+`engine/abilities.rs`), and a test holds them to the tools agents are handed (`engine/mcp_server.rs`): one with no row
+fails it, and so does a row with a tool that is gone. A project, an organization or an agent can be set apart from what
+is said there. **Added by you** lists every tool of the settings with the named agents that may use it and what is
+wrong, and adds, changes and removes tools through the requests above; saving one says that "Before you start" asks
+again. The Agents view gives a named agent its tools (a switch for each tool of this machine), written to its file's
+`tools`.
 
 Not there yet: a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
 with several files outside a tool folder.

@@ -126,6 +126,16 @@ export type Tool = {
 export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
 export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
 
+/** What every agent can already do with Workroom's own tools, as the settings are now: the words are the server's. */
+export type LedTo = { key: string; label: string; section: string };
+export type Ability = {
+  id: string; name: string; about: string; state: "on" | "ask" | "off" | "some"; said: string; differs: string;
+  settings: LedTo[]; calls: { name: string; words: string }[];
+};
+export type Abilities = { abilities: Ability[]; note: { text: string; settings: LedTo[] } | null };
+export const useAbilities = (eager: Eager = {}) =>
+  useQuery<Abilities>({ queryKey: ["abilities"], queryFn: () => api("GET", "/api/abilities"), ...eager });
+
 type Unmeasured = { account: string; turns: number; why: string };
 export type BudgetStatus = {
   spent: number | null; percent: number | null; state: "ok" | "warn" | "stopped" | "allowed"; turns: number;

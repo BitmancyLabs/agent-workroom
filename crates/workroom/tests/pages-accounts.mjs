@@ -694,6 +694,7 @@ esac
   const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
   ok(tool?.command === "/bin/cat" && tool.args.join(" ") === "--root /srv/docs" && tool.env.DOCS_LANG === "en", "a tool added through the page is in GET /api/mcp", JSON.stringify(tool));
   await b.wait("#tool-list li[data-tool=docs]");
+  await b.evaluate("document.querySelector('#tool-list li[data-tool=docs]').scrollIntoView({ block: 'center' })"); await b.settle();
   await b.tap("#tool-list li[data-tool=docs] button[aria-label^='More for']");
   await b.click("#tool-remove-docs");
   await b.wait("[data-slot=alert-dialog-content]");

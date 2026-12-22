@@ -43,6 +43,7 @@ use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;
 
+mod abilities;
 mod account_keys;
 mod account_runs;
 mod account_users;
