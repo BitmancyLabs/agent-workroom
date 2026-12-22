@@ -18,7 +18,8 @@ import { carry, toast } from "../lib/toast";
 import { addChecked, checkFolder, ChecksTable, Picker } from "./AddProject";
 import { ConsentBody } from "./Consent";
 import { AgentModel, editsOptions, editsRuleOf, modeOf, projectOptions, taskBody } from "./NewTask";
-import { defaultOf, reachLines } from "./Settings";
+import { defaultOf } from "./settings/controls";
+import { reachLines } from "./settings/Reach";
 import { AccountsStep } from "./SetupAccounts";
 import { ListControl, withPort } from "../components/app/list-control";
 

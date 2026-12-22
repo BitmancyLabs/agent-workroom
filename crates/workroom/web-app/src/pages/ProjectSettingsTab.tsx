@@ -8,7 +8,7 @@ import { api } from "../lib/api";
 import { PROJECT_PARTS } from "../lib/projectParts";
 import { go, place } from "../lib/route";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
-import { ProjectPackages } from "../views/Settings";
+import { ProjectPackages } from "../views/settings/ProjectPackages";
 import { WhereFrom } from "../views/Levels";
 
 export function ProjectSettingsTab({ p }: { p: any }) {

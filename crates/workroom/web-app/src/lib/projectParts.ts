@@ -1,6 +1,6 @@
 // The parts of a project's settings, in the order its window shows them: each part's id, its name, a line on what it
 // is for, and other words a person may look for it by. The project's Settings tab lists them (pages/ProjectSettingsTab),
-// and the search in the settings window finds a part by them (views/Settings).
+// and the search in the settings window finds a part by them (views/settings/ProjectSettingsDialog).
 export const PROJECT_PARTS: [id: string, name: string, what: string, more: string][] = [
   ["instructions", "Instructions", "Told to every agent of this project each turn, after its organization's notes: they add to them", "prompt rules memory guidance"],
   ["new-tasks", "New tasks", "Which agent and model new tasks start with", "account login default runs as"],

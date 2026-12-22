@@ -1,5 +1,5 @@
 // Opening Settings, or a project's own settings, from any part of the page: what the dialog shows is read first, handed
-// to it here, and the dialog is shown. The dialogs themselves are in views/Settings.tsx.
+// to it here, and the dialog is shown. The dialogs themselves are in views/settings/.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { api } from "./api";
 import { byId, show } from "./overlay";

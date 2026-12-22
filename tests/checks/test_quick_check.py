@@ -50,7 +50,7 @@ class Picks(unittest.TestCase):
             "crates/worktree/src/merge.rs": "unit:worktree unit:workroom flow:combine",
             "crates/proxy/src/server.rs": "unit:proxy unit:agent unit:workroom flow:local_models",
             APP + "pages/Goals.tsx": "types web-lib.mjs page:goals",
-            APP + "views/Settings.tsx": "types page:settings-search page:quick-check",
+            APP + "views/settings/ProjectSettingsDialog.tsx": "types page:settings-search page:quick-check",
             "crates/workroom/web/signin.html": "page:sign-in",
             "crates/workroom/tests/flow_workflows.py": "flow:workflows flow:blank_endings",
             "crates/workroom/tests/pages-bell.mjs": "page:bell",
