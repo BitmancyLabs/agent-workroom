@@ -124,20 +124,20 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        for m in items {
+        starting::side_by_side(items, |m| {
             let id = m["id"].as_i64().unwrap_or(0);
             if not_now(id) {
-                continue;
+                return;
             }
             let cut = self
                 .author_session(id)
                 .is_ok_and(|s| self.waits_for_reset(s["id"].as_i64().unwrap_or(0)));
             if cut {
-                continue;
+                return;
             }
             me.send_queued(id);
             me.messages_after_turn(id);
-        }
+        });
     }
 
     /// Where a task stands in its workflow, for a card: whether it waits for the person and why, the words its

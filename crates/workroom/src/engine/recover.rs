@@ -34,8 +34,9 @@ pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String
     format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
 }
 
-/// How many tasks' work is brought back at once: a copy keeps the disk busy, and more side by side end no sooner.
-const AT_ONCE: usize = 4;
+/// How many tasks' work is brought back at once, and how many turns Workroom starts at once by itself
+/// (`starting::side_by_side`): a copy keeps the disk busy, and more side by side end no sooner.
+pub(super) const AT_ONCE: usize = 4;
 
 /// A turn the end of the last Workroom cut.
 pub(super) struct CutTurn {

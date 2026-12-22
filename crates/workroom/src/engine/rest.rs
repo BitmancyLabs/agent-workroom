@@ -473,12 +473,14 @@ impl Engine {
         }) else {
             return;
         };
-        for r in due {
+        // Side by side, so that a small one does not wait for a large one's files to be copied; the last is waited for,
+        // since the messages below go after the cut turns.
+        starting::side_by_side(due, |r| {
             let sid = r["session_id"].as_i64().unwrap_or(0);
             let task_id = r["task_id"].as_i64().unwrap_or(0);
             // Its row is written while the last of the cut turn is settled (`recover.rs`): the next look takes it.
             if self.bringing_back(task_id) {
-                continue;
+                return;
             }
             let drop_row = || {
                 let _ = self.db(|c| {
@@ -498,7 +500,7 @@ impl Engine {
                     .is_some_and(|l| lock(&l.turn).is_some())
             {
                 drop_row();
-                continue;
+                return;
             }
             // The account rests again, until later: the turn waits for that reset, unless `agent.fallback` moves it.
             if let Some((until, _)) = self.resting(&self.agent_id(task_id)) {
@@ -510,7 +512,7 @@ impl Engine {
                             params![until + AFTER_RESET_SECS, sid],
                         )
                     });
-                    continue;
+                    return;
                 }
             }
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
@@ -573,19 +575,18 @@ impl Engine {
                     }
                 }
             }
-        }
+        });
         // Messages that waited for a reset: each item's first goes now, as after a turn, once the margin after the
         // reset has passed, as the cut turn does (an account whose rest has ended is free again for anything else).
         let waiting = self
             .db(|c| db::rows(c, "SELECT DISTINCT task_id FROM queued", params![]))
             .unwrap_or_default();
-        for w in waiting {
+        starting::side_by_side(waiting, |w| {
             let task_id = w["task_id"].as_i64().unwrap_or(0);
-            if self.just_reset(&self.agent_id(task_id), now) {
-                continue;
+            if !self.just_reset(&self.agent_id(task_id), now) {
+                self.send_queued(task_id);
             }
-            self.send_queued(task_id);
-        }
+        });
     }
 }
 

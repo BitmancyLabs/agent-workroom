@@ -1140,7 +1140,7 @@ impl Engine {
     /// as its `max_visits` allows sends it to its `on_cap` step instead. The move is in the record before it is made.
     fn flow_enter(&self, at: &At, to: &str, word: &str, chain: &mut Chain) -> Result<(), String> {
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(at.task_id);
         let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
         let flow = Flow::of(&task);
         if flow.moves() >= MAX_AUTO_MOVES {

@@ -781,7 +781,7 @@ impl Engine {
             }
             _ => 0,
         };
-        let _one = lock(&self.starting);
+        let _one = self.starting.any();
         let s = self.db(|c| budgets::status(c, b, (item > 0).then_some(item), now()))?;
         let detail = json!({"budget": b.id, "scope": b.scope.text(), "measure": b.measure.word(), "limit": b.limit,
             "period": b.period.word(), "period_start": s.start, "period_end": s.end, "spent": s.spent,

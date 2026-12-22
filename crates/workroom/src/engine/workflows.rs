@@ -766,7 +766,7 @@ impl Engine {
             .to_string();
         self.not_for_a_chat(task_id, "move on a board")?;
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let (workflow, sha, from, state) = (

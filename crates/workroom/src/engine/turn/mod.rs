@@ -246,9 +246,10 @@ impl Engine {
     ) -> R<i64> {
         // Every run of an agent comes through here: a follow-up, a workflow's step, an update and a retry as well as a start.
         self.require_consent()?;
-        let _one_at_a_time = lock(&self.starting);
+        // A session is one task's for good. The rest of its row is read under the lock.
+        let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
+        let one_at_a_time = self.starting.of(task_id);
         let s = self.row("sessions", sid)?;
-        let task_id = s["task_id"].as_i64().unwrap_or(0);
         let task = self.row("tasks", task_id)?;
         self.has_a_program(task_id)?;
         // Decided here, under the lock: two requests that arrive together cannot both start a turn in one task,
@@ -270,10 +271,7 @@ impl Engine {
         }
         // A paused or archived project starts no turn: not the person's, its workflow's, its coordinator's, nor one
         // Workroom starts again by itself.
-        if let Some(why) = self.project_held(
-            task["project_id"].as_i64().unwrap_or(0),
-            task["lead_of"].as_i64().unwrap_or(0),
-        ) {
+        if let Some(why) = self.task_held(task_id) {
             return Err(no(409, why));
         }
         // Every session is its task's own. One an earlier version made for its built-in review (role `reviewer`)
@@ -362,32 +360,44 @@ impl Engine {
             .check_tools(&self.home)
             .map_err(|e| no(409, e))
             .map_err(give_back)?;
-        // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
-        // lets it through is used and said only once the turn is there, below.
-        let budget = self.budget_gate(&task, &agent, by).map_err(give_back)?;
+        // The person's budgets, before anything is made for the turn: one that is used up refuses it here.
+        self.budget_gate(&task, &agent, by).map_err(give_back)?;
         // An account resting after its usage limit refuses the turn too, saying until when.
         self.rest_gate(task_id, &agent.id).map_err(give_back)?;
-        let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
-        live.stop_asked.store(false, Ordering::SeqCst);
-        live.lingered.store(false, Ordering::SeqCst);
-        live.plan_approved.store(false, Ordering::SeqCst);
-        lock(&live.refused).clear();
-        let login = self.home.join("login").join(format!("s{sid}"));
-        self.keep_login_link(&login, &agent);
-        let replaced = self
-            .write_pi_files(&login, &agent, task_id, sid)
-            .map_err(|e| no(500, format!("Pi's settings could not be written: {e}")))
-            .map_err(give_back)?;
-        if self.drop_agent_settings(&login, &agent, task_id, sid) | replaced {
-            // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
-            // and this turn starts the program afresh without it.
-            super::warm::end_kept(&live);
+        // The sandbox, with the work copied in, which can take a minute: the lock is let go meanwhile, so that other
+        // tasks go on. Whatever is about this task (another start, Finish, Discard, a move) and a restart wait for it
+        // still (`starting.rs`).
+        let (_one_at_a_time, made) = self.starting.apart(task_id, one_at_a_time, || {
+            let live = self.live_for(sid, &task, read_only)?;
+            live.stop_asked.store(false, Ordering::SeqCst);
+            live.lingered.store(false, Ordering::SeqCst);
+            live.plan_approved.store(false, Ordering::SeqCst);
+            lock(&live.refused).clear();
+            let login = self.home.join("login").join(format!("s{sid}"));
+            self.keep_login_link(&login, &agent);
+            let replaced = self
+                .write_pi_files(&login, &agent, task_id, sid)
+                .map_err(|e| no(500, format!("Pi's settings could not be written: {e}")))?;
+            if self.drop_agent_settings(&login, &agent, task_id, sid) | replaced {
+                // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
+                // and this turn starts the program afresh without it.
+                super::warm::end_kept(&live);
+            }
+            // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
+            // says at its end is about the work from here on.
+            let head = lock(&live.handed_from).clone();
+            // The repository's view, at that commit, for git in the sandbox.
+            self.git_view_to(sid, &task, &live, &head);
+            Ok((live, head))
+        });
+        let (live, head) = made.map_err(give_back)?;
+        // Asked again, now that the lock is held until the turn is there: its project may have been paused while the
+        // files were copied, and another task's turn may have used up a budget. What lets the turn through is used and
+        // said only once the turn is there, below.
+        if let Some(why) = self.task_held(task_id) {
+            return Err(give_back(no(409, why)));
         }
-        // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
-        // says at its end is about the work from here on.
-        let head = lock(&live.handed_from).clone();
-        // The repository's view, at that commit, for git in the sandbox.
-        self.git_view_to(sid, &task, &live, &head);
+        let budget = self.budget_gate(&task, &agent, by).map_err(give_back)?;
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
         let principal = actions::acting_for().unwrap_or_default();

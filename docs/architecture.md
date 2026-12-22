@@ -45,6 +45,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
 2. The worktree's files are copied into an empty work copy, without git metadata. Where the file system can
    (Btrfs, XFS), a file's blocks are cloned copy-on-write instead of read and written: still a file of its own, which
    an edit on either side does not reach; elsewhere the bytes are copied.
+   Tasks are copied side by side; what is about the same task (another start, Finish, Discard, a move) and a restart
+   from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at

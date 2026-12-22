@@ -115,6 +115,7 @@ mod setup;
 mod shares;
 mod shell;
 mod standing;
+mod starting;
 mod task_agent;
 use task_agent::*;
 mod tasks;
@@ -774,7 +775,9 @@ struct TurnEnd {
 ///
 /// Lock ordering (audited: no cycles; never acquire an outer lock while holding an inner one):
 /// - `starting` is the outermost lifecycle gate (turn start, merge, update, reopen, discard,
-///   restart). It may acquire any lock below; none below may acquire `starting`.
+///   restart). It may acquire any lock below; none below may acquire `starting`. A turn's start lets it go while its
+///   task's files are copied, with the task marked (`starting.rs`): then only what is about that task, and a restart,
+///   waits for it.
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
@@ -791,7 +794,7 @@ pub struct Engine {
     live: Mutex<HashMap<i64, Arc<Live>>>,
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
-    starting: Mutex<()>,
+    starting: starting::Gate,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
     /// Sessions whose agent Workroom has told, in a turn it started by itself, why a rule refused a request the
@@ -958,7 +961,7 @@ impl Engine {
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
-            starting: Mutex::new(()),
+            starting: starting::Gate::default(),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
             cut_off_told: Mutex::new(HashMap::new()),
