@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "18:04",
+  "kind": "fixed",
+  "title": "On newer Linux systems Claude Code can run commands again",
+  "body": "On newer Linux systems, such as Ubuntu 24.04, every command Claude Code tried in a task failed. They run again. Setup and workroom doctor now try it, and say what to do when it can't work on your computer.",
+  "open": "",
+  "moved": []
+}

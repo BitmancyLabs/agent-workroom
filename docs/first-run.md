@@ -23,8 +23,8 @@ again afterwards. It never offers to sign anyone in to Claude and never reads th
 
 ## 1. Checks (`workroom doctor`)
 
-Each line is a result and, when it fails, the fix. A blocking failure stops `workroom start` with a pointer to this
-command. A warning does not.
+Each line is a result and, when it fails, the fix. A blocking failure of the machine stops `workroom start` with a pointer
+to this command. A warning does not.
 
 ```
 workroom doctor
@@ -69,8 +69,9 @@ What is checked, in this order, and why each is blocking or not:
 | Linux | `uname` | Yes. The sandbox is built on Linux namespaces |
 | `git` present and new enough for worktrees | `git --version` | Yes |
 | `bwrap` present, its version, and its features | `workroom-fence describe` | Yes if missing. A version before 0.8.0 is a warning that names the gap ([architecture.md](architecture.md)) |
-| A sandbox actually starts | Start a fenced `true` with no network and read its exit status | Yes. This is the real test; the AppArmor check below only explains a failure |
+| A sandbox actually starts | Start a fenced `true` with no network and read its exit status, for at most 30 seconds | Yes, also when it takes longer. This is the real test; the AppArmor check below only explains a failure |
 | Ubuntu's user-namespace restriction | Read `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` and check for a profile for the `bwrap` on PATH | Explains the failure above; prints the narrow fix first, with the [Ubuntu explanation](https://ubuntu.com/blog/ubuntu-23-10-restricted-unprivileged-user-namespaces) linked |
+| Claude Code's commands (`commands`), when Claude Code is an agent on offer | Start a small sandbox inside a sandbox made as Claude Code's is, since it puts each command in one ([architecture.md](architecture.md#claude-codes-sandbox-inside-workrooms)) | Only where Claude Code is the only agent on offer. Where another agent on offer can work (its program is found, or it is a model server or API key that needs none) it is a warning, setup goes on, and the last line says that Claude Code can't run commands here in place of "Nothing blocks Workroom". Either way the fix is for what stopped the trial: too few namespaces allowed, Ubuntu's own profile for bubblewrap (`bwrap-userns-restrict`), Ubuntu's restriction, or a container. That the restriction is on is not enough: it stays on after the fix above. A trial that takes longer than 10 seconds is ended, and is a warning always, which says that it could not be found out. `workroom start` and the service say it and start all the same |
 | `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
 | systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |

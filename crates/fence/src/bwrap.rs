@@ -18,9 +18,13 @@
 //!   `PATH`; another bubblewrap is named in the request, never by the environment
 //! - where the bubblewrap in use has `--bind-fd`, the work copy and the login folder are opened once, checked
 //!   through the open handle, and bound by that handle, so a folder swapped after the check cannot be mounted
-//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own, unless the request
-//!   asks for `nested` (a project's check that the person let make sandboxes of its own, such as tests that start
-//!   bubblewrap or a browser's own sandbox); everything else stays as it is
+//! - where it has `--disable-userns`, the fenced program cannot make a user namespace of its own, with two
+//!   exceptions, each named in the request; everything else stays as it is:
+//!   - `nested`: a project's check that the person let make sandboxes of its own, such as tests that start bubblewrap
+//!     or a browser's own sandbox. Such a fence has no way to the network
+//!   - `claude_commands`: Claude Code, which puts each command it runs in a sandbox of its own. It has a way to the
+//!     network (its model's), so it is refused unless the managed settings that hold Claude Code to that sandbox are
+//!     shown in the fence ([`CLAUDE_SETTINGS_DIR`])
 //! - when a status file is given, bubblewrap records the start and the end of the fenced program in it
 //!
 //! It refuses a work copy and a login folder inside one another, a
@@ -50,6 +54,10 @@ pub const SANDBOX_PROXY_URL: &str = "http://127.0.0.1:8080";
 /// a program of its own cannot listen there.
 pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
+/// Where Claude Code reads managed settings from, which no settings file an agent can write outranks. Workroom's say
+/// that every command runs in Claude Code's own sandbox and can make none itself (`agent::wall`). A fence that asks
+/// for [`Spec::claude_commands`] must show a folder there.
+pub const CLAUDE_SETTINGS_DIR: &str = "/etc/claude-code";
 pub const DEFAULT_MEMORY_MAX: &str = "512M";
 pub const DEFAULT_TASKS_MAX: u32 = 128;
 
@@ -315,11 +323,40 @@ fn version(bwrap: &Path) -> String {
         .unwrap_or_else(|| "version not known".to_string())
 }
 
+/// Whether the fenced program is kept from making user namespaces, and why not where it is not.
+fn namespaces_line(caps: &Caps, spec: Option<&Spec>) -> String {
+    let (kept, why) = if !caps.disable_userns {
+        (
+            "no",
+            " (this bubblewrap has no --disable-userns; a known gap)",
+        )
+    } else if spec.is_some_and(|s| s.claude_commands) {
+        (
+            "no",
+            " (left out for Claude Code alone, which puts each command it runs in a sandbox of its own; whether those \
+             commands can make any is up to the settings shown at /etc/claude-code)",
+        )
+    } else if spec.is_some_and(|s| s.nested) {
+        (
+            "no",
+            " (this project's check may start sandboxes of its own; it has no network)",
+        )
+    } else {
+        ("yes", "")
+    };
+    format!("the fenced program is kept from making user namespaces of its own: {kept}{why}")
+}
+
 /// What this fence is on this machine, for a person: the label the page shows, and under it what holds and what
 /// does not, each in plain words. The report runs the named bubblewrap twice (to ask what it offers, and for
 /// its version), so `writable` is as for [`Caps::read`]: the folders a fenced program can write, or none for a
-/// caller that has no session. The version is asked only of a program `read` has just passed.
-pub fn describe(bwrap: &Path, writable: &[&Path]) -> Result<Vec<String>, Error> {
+/// caller that has no session. The version is asked only of a program `read` has just passed. `spec` is the request
+/// the report is about, for what it leaves out of a fence; `None` reports a fence with nothing left out.
+pub fn describe(
+    bwrap: &Path,
+    writable: &[&Path],
+    spec: Option<&Spec>,
+) -> Result<Vec<String>, Error> {
     let caps = Caps::read(bwrap, writable)?;
     let yes_no = |b: bool| if b { "yes" } else { "no" };
     Ok(vec![
@@ -339,15 +376,7 @@ pub fn describe(bwrap: &Path, writable: &[&Path]) -> Result<Vec<String>, Error> 
                 " (this bubblewrap has no --bind-fd; folders are checked, then bound by path)"
             }
         ),
-        format!(
-            "the fenced program is kept from making user namespaces of its own: {}{}",
-            yes_no(caps.disable_userns),
-            if caps.disable_userns {
-                ""
-            } else {
-                " (this bubblewrap has no --disable-userns; a known gap)"
-            }
-        ),
+        namespaces_line(&caps, spec),
         format!(
             "the start and the exit code of the fenced program are recorded when a status file is given: {}",
             yes_no(caps.json_status_fd)
@@ -598,8 +627,13 @@ pub struct Spec {
     /// session that has them asks: the port is then taken inside the fence. Needs the bridge.
     pub workroom_port: bool,
     /// Leave `--disable-userns` out: the fenced program may make user namespaces, and so sandboxes, of its own. Only
-    /// for a project's check whose person asked for it; an agent's own fence never has it.
+    /// for a project's check whose person asked for it, and refused together with a relay; an agent's own fence never
+    /// has it.
     pub nested: bool,
+    /// Leave `--disable-userns` out for Claude Code, and for no other agent: it starts bubblewrap for every command it
+    /// runs, and without namespaces none of its commands runs. Refused unless [`CLAUDE_SETTINGS_DIR`] is one of the
+    /// read-only binds, and refused together with `nested`.
+    pub claude_commands: bool,
     /// Wrap the whole thing in a systemd scope with limits.
     pub scope: Option<Scope>,
     /// A `node` program to show inside the fence at `/usr/local/bin/node`: the real, absolute path of a file
@@ -685,6 +719,9 @@ impl Spec {
         }
         if self.nested {
             add(&["--nested".as_ref()]);
+        }
+        if self.claude_commands {
+            add(&["--claude-commands".as_ref()]);
         }
         if let Some(node) = &self.node_bin {
             add(&["--node-bin".as_ref(), node.as_os_str()]);
@@ -937,6 +974,26 @@ pub fn build_argv(
             "a fence that may make sandboxes of its own has no relay to the network".to_string(),
         );
     }
+    // The one exception to that rule, for the one agent whose program needs it. What holds its commands then is Claude
+    // Code's own sandbox, so the settings that switch it on must be there.
+    if spec.claude_commands {
+        if spec.nested {
+            return refused(
+                "a fence is for a project's check (nested) or for Claude Code (claude_commands), not both"
+                    .to_string(),
+            );
+        }
+        if !spec
+            .extra_ro_binds
+            .iter()
+            .any(|(_, dst)| dst == CLAUDE_SETTINGS_DIR)
+        {
+            return refused(format!(
+                "a fence in which Claude Code makes sandboxes for its commands must show its managed settings at \
+                 {CLAUDE_SETTINGS_DIR}"
+            ));
+        }
+    }
     let bwrap = spec.bwrap_path();
     if !bwrap.is_absolute() {
         return refused(format!(
@@ -972,8 +1029,12 @@ pub fn build_argv(
     argv.push(bwrap.into_os_string());
     argv.push("--unshare-all".into());
     if caps.disable_userns && !spec.nested {
-        // bubblewrap's manual: "This option requires --unshare-user" (--unshare-all only tries to unshare it).
-        push(&mut argv, &["--unshare-user", "--disable-userns"]);
+        // A user namespace of the sandbox's own is required: --unshare-all only tries to make one. bubblewrap's manual
+        // of --disable-userns: "This option requires --unshare-user".
+        push(&mut argv, &["--unshare-user"]);
+        if !spec.claude_commands {
+            push(&mut argv, &["--disable-userns"]);
+        }
     }
     push(
         &mut argv,
@@ -1722,7 +1783,7 @@ mod tests {
                 said.contains("must be named by an absolute path"),
                 "{bare}: {said}"
             );
-            assert!(describe(Path::new(bare), &[]).is_err());
+            assert!(describe(Path::new(bare), &[], None).is_err());
         }
     }
 
@@ -1875,6 +1936,75 @@ mod tests {
         assert!(why(list(&with_relay, &["/bin/true"], &fds(), &all)).contains("no relay"));
         assert!(nested.to_options().iter().any(|o| o == "--nested"));
         assert!(!spec(&work).to_options().iter().any(|o| o == "--nested"));
+    }
+
+    /// The exception for Claude Code: named, with the network, and only where the settings that hold its commands in
+    /// its own sandbox are shown. It takes nothing else out of the fence.
+    #[test]
+    fn claude_code_alone_may_make_sandboxes_beside_a_relay_and_only_behind_its_settings() {
+        let work = scratch("claude-commands");
+        let base = scratch("claude-commands-sock");
+        let _sock = UnixListener::bind(base.join("relay.sock")).expect("a socket");
+        let all = Caps {
+            bind_fd: true,
+            disable_userns: true,
+            json_status_fd: true,
+        };
+        let agent = Spec {
+            relay: Some(Relay {
+                dir: base.to_path_buf(),
+                name: "relay.sock".into(),
+            }),
+            extra_ro_binds: vec![("/usr/share".into(), CLAUDE_SETTINGS_DIR.into())],
+            ..spec(&work)
+        };
+        let claude = Spec {
+            claude_commands: true,
+            ..agent.clone()
+        };
+        let plain = list(&agent, &["/bin/true"], &fds(), &all).expect("a list");
+        let argv = list(&claude, &["/bin/true"], &fds(), &all).expect("a list");
+        let without: Vec<_> = plain
+            .iter()
+            .filter(|a| *a != "--disable-userns")
+            .cloned()
+            .collect();
+        assert_eq!(plain.len(), argv.len() + 1, "any other agent keeps it");
+        assert_eq!(argv, without, "and nothing else differs");
+        assert!(argv.iter().any(|a| a == "--unshare-user"));
+        // On a bubblewrap without the switch nothing differs at all.
+        assert_eq!(
+            list(&claude, &["/bin/true"], &fds(), &Caps::default()).expect("a list"),
+            list(&agent, &["/bin/true"], &fds(), &Caps::default()).expect("a list")
+        );
+        for elsewhere in ["/etc", "/etc/claude-code/more", "/opt/claude-code"] {
+            let no_wall = Spec {
+                extra_ro_binds: vec![("/usr/share".into(), elsewhere.into())],
+                ..claude.clone()
+            };
+            assert!(
+                why(list(&no_wall, &["/bin/true"], &fds(), &all)).contains("managed settings"),
+                "{elsewhere}"
+            );
+        }
+        let both = Spec {
+            nested: true,
+            relay: None,
+            ..claude.clone()
+        };
+        assert!(why(list(&both, &["/bin/true"], &fds(), &all)).contains("not both"));
+        assert!(claude.to_options().iter().any(|o| o == "--claude-commands"));
+        // What the session's report says of each.
+        assert!(namespaces_line(&all, Some(&agent)).ends_with(": yes"));
+        assert!(namespaces_line(&all, None).ends_with(": yes"));
+        // Whose settings are shown is not the fence's to know, so it promises nothing of what they hold.
+        let line = namespaces_line(&all, Some(&claude));
+        assert!(
+            line.contains(": no (left out for Claude Code alone")
+                && line.contains("is up to the settings shown at /etc/claude-code"),
+            "{line}"
+        );
+        assert!(namespaces_line(&Caps::default(), Some(&claude)).contains("a known gap"));
     }
 
     #[test]

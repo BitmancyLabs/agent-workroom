@@ -27,7 +27,7 @@ def git_view(base, others):
             "bash git config --get remote.origin.url; echo REMOTE=$?",
             "bash git add new.txt; echo ADD=$?; git -c user.name=a -c user.email=a@example.invalid commit -qm sneaky; echo COMMIT=$?",
             "bash git config core.fsmonitor 'touch /tmp/x'; echo CONFIG=$?; printf 'x' > \"$(git rev-parse --absolute-git-dir)/HEAD\"; echo HEADWRITE=$?",
-            "bash echo GITDIR=${GIT_DIR-unset}; cd /tmp && git init -q own && cd own && git -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m mine && git log --format=OWN:%s",
+            "bash echo GITDIR=${GIT_DIR-unset}; cd $TMPDIR && git init -q own && cd own && git -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m mine && git log --format=OWN:%s",
             "bash rm -f .git && git init -q && echo AGENTREPO=$?",
         ]), title="Git view", start=True)
         v = answer_all(h, t)
@@ -41,7 +41,7 @@ def git_view(base, others):
         check("ADD=128" in said and "COMMIT=128" in said and "CONFIG=255" in said and "HEADWRITE=0" not in said,
               "nothing in the view can be written: no add, no commit, no setting, no file", said[-800:])
         check("GITDIR=unset" in said and "OWN:mine" in said,
-              "nothing names the view in the environment: a repository a test makes in /tmp is its own", said[-800:])
+              "nothing names the view in the environment: a repository a test makes in the temporary folder is its own", said[-800:])
         check("AGENTREPO=0" in said, "an agent may make a repository of its own in the work copy", said[-400:])
         wt = pathlib.Path(v["task"]["worktree"])
         log = git(wt, "log", "--format=%s")
@@ -75,12 +75,12 @@ def git_view(base, others):
         # A quick chat has no view: its repository holds the other chats.
         c = h.ok("POST", "/api/chats", {"prompt": "\n".join([
             "bash git log --format=%s; echo CHATGIT=$?",
-            "bash cd /tmp && git init -q mine && git -C mine -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m chatown && git -C mine log --format=CHATOWN:%s",
+            "bash cd $TMPDIR && git init -q mine && git -C mine -c user.name=a -c user.email=a@example.invalid commit -q --allow-empty -m chatown && git -C mine log --format=CHATOWN:%s",
         ])})["id"]
         v = answer_all(h, c)
         said = "\n".join(says(v)) + "\n" + "\n".join(str(e["data"]) for e in v["events"] if e["kind"] in ("tool_result", "tool"))
         check("CHATGIT=128" in said, "a quick chat's sandbox has no repository to read", said[-400:])
-        check("CHATOWN:chatown" in said, "and a repository a command makes in /tmp works there too", said[-400:])
+        check("CHATOWN:chatown" in said, "and a repository a command makes in the temporary folder works there too", said[-400:])
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the git view checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

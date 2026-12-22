@@ -679,6 +679,9 @@ impl Engine {
                 self.cfg.program_bin.to_string_lossy().into_owned(),
                 wall::FENCED_WORKROOM.to_string(),
             ));
+            // Behind the wall Claude Code starts a sandbox of its own for every command, inside this one. No other
+            // agent's sandbox may make one.
+            start.claude_commands = true;
         }
         // A real folder only: a link there would show whatever it leads to.
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {

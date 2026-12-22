@@ -86,6 +86,9 @@ pub struct Start {
     /// The fenced program may make sandboxes of its own (`bwrap::Spec::nested`): only for a project's check that
     /// the person allowed it.
     pub nested: bool,
+    /// The fenced program is Claude Code, which puts each command it runs in a sandbox of its own
+    /// (`bwrap::Spec::claude_commands`). Its managed settings must be among `ro_binds`.
+    pub claude_commands: bool,
     /// More read-only binds, each (source, destination).
     pub ro_binds: Vec<(String, String)>,
     /// Variables set for the program, after the fixed ones. Never a secret: behind bubblewrap these values are
@@ -118,6 +121,7 @@ impl Start {
             socat_bridge: false,
             workroom_port: false,
             nested: false,
+            claude_commands: false,
             ro_binds: Vec::new(),
             env: BTreeMap::new(),
             scope: None,
@@ -348,6 +352,7 @@ impl Session {
             socat_bridge: start.socat_bridge,
             workroom_port: start.workroom_port,
             nested: start.nested,
+            claude_commands: start.claude_commands,
             scope: start.scope,
             node_bin: start.node_bin,
             bwrap: start.bwrap,
@@ -583,8 +588,9 @@ impl Session {
                 // The report runs the bubblewrap again: under the same rule, with the same folders, as the start.
                 let mut writable = vec![self.dir.as_path()];
                 writable.extend(self.spec.login_dir.as_deref());
-                let mut lines = bwrap::describe(&self.spec.bwrap_path(), &writable)
-                    .map_err(|e| Error::Refused(e.to_string()))?;
+                let mut lines =
+                    bwrap::describe(&self.spec.bwrap_path(), &writable, Some(&self.spec))
+                        .map_err(|e| Error::Refused(e.to_string()))?;
                 lines.remove(0);
                 lines.push(match &self.spec.relay {
                     Some(_) => "network: only through the relay socket of this session".to_string(),

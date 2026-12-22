@@ -140,6 +140,16 @@ fn run(args: &[String]) -> Result<bool, String> {
         );
         return Ok(false);
     }
+    match doctor::commands_problem(&checks) {
+        Some(problem) if doctor::commands_unknown(problem) => println!(
+            "\nWhether Claude Code can run commands on this computer is not known: see `commands` above. Setup goes on."
+        ),
+        Some(_) => println!(
+            "\nClaude Code can't run commands on this computer: `commands` above says what to do. Setup goes on, \
+             because another agent here can work."
+        ),
+        None => {}
+    }
 
     println!(
         "\n2. Settings ({})\n",

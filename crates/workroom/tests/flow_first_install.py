@@ -3,8 +3,8 @@ alone. What the parts share is in flowlib.py.
 
 A first install on a machine that has no Claude Code: with no agent program at all, and with only Copilot CLI. Each is
 a person who follows the quick start and sets nothing by hand."""
-import json, os, pathlib, subprocess
-from flowlib import answer_all, check, says, Workroom, WORKROOM
+import json, os, pathlib, subprocess, sys, time
+from flowlib import answer_all, check, CONSENT, says, Workroom, WORKROOM
 from flow_model_chat import ChatServer
 
 PROGRAMS = ("claude", "copilot", "agy")
@@ -15,6 +15,76 @@ def bare_path():
     who has installed none."""
     dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
     return os.pathsep.join(d for d in dirs if not any(os.path.isfile(os.path.join(d, p)) for p in PROGRAMS))
+
+
+def commands_cannot_run(base, bin_dir):
+    """A computer where Claude Code cannot run commands (few_namespaces.py). With another agent on offer that is told, with
+    what to do, and setup goes on; where Claude Code is the only one, it stops setup."""
+    few = str(pathlib.Path(__file__).resolve().parent / "few_namespaces.py")
+    cannot = "Claude Code can't run commands on this computer"
+
+    def run(kinds, *words):
+        home = base / f"h-few-{kinds or 'claude'}"
+        env = Workroom(home, {"FEW_NAMESPACES_OF": WORKROOM, "HOME": str(base / "first-home"), "WORKROOM_AGENT_KINDS": kinds,
+                              "PATH": f"{bin_dir}{os.pathsep}{bare_path()}"}).env
+        r = subprocess.run([sys.executable, few, *words, "--home", str(home)], env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout, r.stdout[-1500:] + r.stderr[-300:]
+
+    code, out, detail = run("copilot", "doctor")
+    check(code == 0 and f"warn  commands       {cannot}" in out and "user.max_user_namespaces" in out and "FAIL" not in out
+          and "Nothing blocks Workroom" not in out and "Nothing blocks the other agents" in out,
+          "where only Claude Code's commands cannot run, doctor says so with what to do, and that other agents can work", detail)
+    code, out, detail = run("copilot", "setup", "--accept", CONSENT)
+    check(code == 0 and cannot in out and "Setup goes on" in out and "Accepted. It is in the record." in out
+          and "Nothing was changed" not in out, "setup says it too, and goes on to its end", detail)
+    code, out, detail = run("", "doctor")
+    check(code == 1 and f"FAIL  commands       {cannot}" in out and "1 problem blocks Workroom" in out,
+          "with Claude Code alone on offer, it blocks", detail)
+    code, out, detail = run("", "setup", "--accept", CONSENT)
+    check(code == 1 and cannot in out and "Nothing was changed" in out and "Before you start" not in out,
+          "and stops setup before anything is changed", detail)
+
+
+def commands_trial_hangs(base):
+    """A computer where a sandbox inside a sandbox hangs (hanging_sandbox.py), with Claude Code alone on offer: whether it
+    can run commands is not known, so nothing is called blocking and setup goes on. Both wait their 10 s side by side."""
+    hangs = str(pathlib.Path(__file__).resolve().parent / "hanging_sandbox.py")
+    trials, bwrap, mark = base / "hang-trials", base / "hang-bwrap", f"3000.{os.getpid()}2"
+    trials.mkdir(); bwrap.mkdir()
+
+    def hanging():
+        found = []
+        for p in pathlib.Path("/proc").glob("[0-9]*/cmdline"):
+            try:
+                found += [p.parent.name] if mark.encode() in p.read_bytes() else []
+            except OSError:
+                pass
+        return found
+
+    def begin(name, *words):
+        home = base / f"h-hang-{name}"
+        env = Workroom(home, {"FEW_NAMESPACES_OF": WORKROOM, "HANGING_SANDBOX_DIR": str(bwrap), "HANGING_SANDBOX_MARK": mark,
+                              "TMPDIR": str(trials), "HOME": str(base / "first-home"), "PATH": bare_path()}).env
+        return subprocess.Popen([sys.executable, hangs, *words, "--home", str(home)], env=env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    doctor, setup = begin("doctor", "doctor"), begin("setup", "setup", "--accept", CONSENT)
+    until = time.time() + 9
+    while len(hanging()) < 2 and time.time() < until:
+        time.sleep(0.05)
+    hung = len(hanging())
+    unknown = "Workroom could not find out whether Claude Code can run commands on this computer"
+    out = doctor.communicate(timeout=60)[0]
+    check(doctor.returncode == 0 and f"warn  commands       {unknown}" in out and "longer than 10 seconds" in out
+          and "FAIL" not in out and "can't run commands" not in out and "Nothing blocks Workroom" not in out
+          and "whether Claude Code can run commands here is not known" in out,
+          "where the trial hangs, doctor says that it could not find out, and calls nothing blocking", out[-1500:])
+    out = setup.communicate(timeout=60)[0]
+    check(setup.returncode == 0 and unknown in out and "Setup goes on." in out and "Accepted. It is in the record." in out,
+          "setup says it too, and goes on to its end", out[-1500:])
+    check(hung == 2 and hanging() == [] and list(trials.iterdir()) == [], "no process and no folder of the trials is left",
+          f"{hung} hung; left: {hanging()} {list(trials.iterdir())}")
 
 
 def first_install(base, others):
@@ -85,5 +155,7 @@ def first_install(base, others):
         check(r.returncode == 0 and "ok    agent program" in out and "GitHub Copilot CLI 1.0.129" in out
               and "run `copilot login` once" in out and "claude" not in out.lower().replace("claude code:", ""),
               "with only Copilot CLI, it is the agent program with no setting, and its sign-in fix is its own", out[-900:])
+        commands_cannot_run(base, bin_dir)
+        commands_trial_hangs(base)
     finally:
         chat.close()

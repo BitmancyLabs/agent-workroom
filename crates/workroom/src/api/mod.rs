@@ -580,6 +580,18 @@ fn start(words: &[String]) -> Result<(), String> {
     for why in &agents.left_out {
         eprintln!("workroom: warning: {why}");
     }
+    // A warning, not a stop: other agents work without it, and the page says it too.
+    let commands = doctor::commands_check(
+        &fence_bin,
+        &doctor::Places::system(),
+        &settings,
+        user_home.as_deref(),
+        &home,
+    );
+    if let Some(problem) = doctor::commands_problem(commands.as_slice()) {
+        let shown = doctor::render(std::slice::from_ref(problem));
+        eprint!("workroom: warning:\n{shown}");
+    }
     let https = crate::https::load(&settings, host)
         .map_err(|e| format!("https: {e}"))?
         .map(Arc::new);

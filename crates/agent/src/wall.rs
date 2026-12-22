@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Where the program looks for managed settings on Linux. The whole folder is bound, not the file alone: the
 /// program merges other files it finds in that folder.
-pub const FENCED_SETTINGS_DIR: &str = "/etc/claude-code";
+pub const FENCED_SETTINGS_DIR: &str = fence::bwrap::CLAUDE_SETTINGS_DIR;
 /// Where this program is shown inside the fence for the hook. `/usr/local/bin` is read-only there before the binds.
 pub const FENCED_WORKROOM: &str = "/opt/workroom/wall/workroom";
 /// The folder the host's sign-in file is shown in (`entry::FENCED_LOGIN_FILE` lies in it).
@@ -152,7 +152,7 @@ pub fn lines(replaced: bool) -> Vec<String> {
         )];
     }
     vec![
-        "wall: the agent's commands run in a second sandbox, with no network and without the sign-in".into(),
+        "wall: the agent's commands run in a second sandbox, with no network and without the sign-in, and can make no sandbox of their own".into(),
         "wall: the agent's file tools are refused outside the work folder and at the sign-in".into(),
         match PROVEN_WITH {
             Some(v) => format!("wall: proven with claude {v}"),

@@ -241,13 +241,14 @@ impl Engine {
     /// program is the one listening on it. Reads only; changes nothing.
     pub fn doctor_view(&self) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
-        let mut checks =
-            crate::doctor::machine(&self.cfg.fence_bin, &crate::doctor::Places::system());
-        checks.extend(
-            crate::doctor::configured(&s, Some(&self.home), None)
-                .into_iter()
-                .filter(|c| c.name != "port"),
+        let mut checks = crate::doctor::every(
+            &self.cfg.fence_bin,
+            &crate::doctor::Places::system(),
+            &s,
+            Some(&self.home),
+            None,
         );
+        checks.retain(|c| c.name != "port");
         Ok(crate::checks::list_json(&checks))
     }
 
