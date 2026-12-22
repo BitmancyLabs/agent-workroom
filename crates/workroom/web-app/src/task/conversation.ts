@@ -62,9 +62,6 @@ export type Block =
       // A failed check in CI of the same work that ended soon after: shown in this block, not as one of its own.
       check?: Block & { t: "check" }; asked?: boolean };
 
-// `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
-// decisions: a task that has them still shows them, each as one line. Nothing makes them now.
-export const STREAM_KINDS = new Set(["prompt", "say", "think", "tool", "tool_result", "ask", "answer", "note", "result", "review", "raw", "check", "decision_reversed", "status"]);
 const SCOPE_WORDS: Record<string, string> = { project: "in every task of this project", task: "for the rest of this task" };
 
 // What an agent did, in the words a person uses: "Read AGENTS.md", "Searched for “provider” in crates", "Ran cargo
@@ -187,292 +184,482 @@ function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: str
 // before the note carried what its button needs (`base_behind`) is known by them.
 const BEHIND = /^This project's \S+ is \d+ changes? behind /;
 
-// `speaker` names the agent's words where no turn of them said who answered (a task from before turns did). `where` is
-// the task's project and the task itself: an older note that the base is behind gets its button from them.
-export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string,
-  where?: { project: number; task: number }): Block[] {
-  const blocks: Block[] = [];
-  // Who answers the turn under way: each prompt names its agent (a step of a workflow can put another one on).
-  let answering: string | undefined;
-  let last: { kind: string; session?: string | null; block: Block & { t: "msg" | "setup" } } | null = null;
-  const steps = new Map<string, Step>();
-  // The person said no to a request in the turn that runs: calls that then fail with nothing to say were not tried.
-  let saidNo = false;
-  // Calls that failed with nothing to say while a request still waited on the person: the agent may have dropped them
-  // on the no before Workroom wrote the no down, so a no that follows still makes them "not run".
-  let blankWhileAsked: Step[] = [];
-  // The steps whose request to the person has no answer written down yet.
-  const unanswered = new Set<Step>();
-  const waitingAsk = (but?: Step) => [...unanswered].some((x) => x !== but);
-  const permCall = new Map<string, Step | "question">();
+// ------------------------------------------------------------------ the conversation while it is built
 
-  const block = (kind: "you" | "agent" | "setup", e: Ev) => {
-    if (last && last.kind === kind && (kind !== "agent" || last.session === e.session_id)) return last.block;
-    const role = (e.session_id && roles[e.session_id]) || "author";
-    const b: Block & { t: "msg" | "setup" } = kind === "setup"
-      ? { t: "setup", key: `b${e.id}`, ts: e.ts, sum: "Workroom set up the sandbox", bad: false, rows: [] }
-      : { t: "msg", key: `b${e.id}`, who: kind === "you" ? "you" : role === "reviewer" ? "reviewer" : "agent", role, name: kind === "agent" ? answering ?? speaker : undefined, session: e.session_id, ts: e.ts, items: [] };
-    blocks.push(b);
-    last = { kind, session: e.session_id, block: b };
-    return b;
-  };
-  const msg = (kind: "you" | "agent", e: Ev) => block(kind, e) as Block & { t: "msg" };
-  const alone = (b: Block) => { blocks.push(b); last = null; };
-  // The newest check, in a block of its own or in the block of a failed step after Finish.
-  const lastCheck = (): (Block & { t: "check" }) | undefined => {
-    for (let i = blocks.length - 1; i >= 0; i--) {
-      const b = blocks[i];
-      if (b.t === "check") return b;
-      if (b.t === "afterEnd" && b.check) return b.check;
-    }
+type BlockOf<T extends Block["t"]> = Extract<Block, { t: T }>;
+type StepGroup = Extract<Item, { t: "steps" }>;
+type Where = { project: number; task: number };
+
+// All that is kept from one event to the next, and the few ways to change it. The functions further down, one for each
+// kind of event and each kind of note, are given it with their event.
+class Building {
+  readonly blocks: Block[] = [];
+  /** Who answers the turn under way: each prompt names its agent (a step of a workflow can put another one on). */
+  answering: string | undefined;
+  /** The block that goes on when the next event is of its kind too; none after a block that stands alone. */
+  private open: { kind: "you" | "agent" | "setup"; session?: string | null; block: BlockOf<"msg" | "setup"> } | null = null;
+
+  /** The steps by the id of their tool call. */
+  readonly stepOfCall = new Map<string, Step>();
+  /** What each request to the person was for: a step, or a question of the agent's. */
+  readonly stepOfRequest = new Map<string, Step | "question">();
+  /** The steps whose request to the person has no answer written down yet. */
+  private readonly unanswered = new Set<Step>();
+  /** The person said no to a request in the turn that runs: calls that then fail with nothing to say were not tried. */
+  saidNo = false;
+  /** Calls that failed with nothing to say while a request still waited on the person: the agent may have dropped them
+   *  on the no before Workroom wrote the no down, so a no that follows still makes them "not run". */
+  private failedWhileAsked: Step[] = [];
+
+  constructor(private readonly roles: Record<string, string>, private readonly speaker: string | undefined, readonly where: Where | undefined) {}
+
+  // ---- where a thing goes
+
+  /** A block that stands alone: nothing later goes into it by itself, and what comes next begins a new one. */
+  alone(b: Block) { this.blocks.push(b); this.open = null; }
+  /** A line of its own, never folded into a group. */
+  line(e: Ev, text: string, more: { cls?: string; more?: string } = {}) { this.alone({ t: "event", key: `e${e.id}`, kind: e.kind, text, ...more }); }
+  /** What the person or the agent says and does: the open message, when it is theirs, else a new one. */
+  message(who: "you" | "agent", e: Ev): BlockOf<"msg"> {
+    if (this.open?.kind === who && (who === "you" || this.open.session === e.session_id)) return this.open.block as BlockOf<"msg">;
+    const role = (e.session_id && this.roles[e.session_id]) || "author";
+    return this.begin(who, e, { t: "msg", key: `b${e.id}`, who: who === "you" ? "you" : role === "reviewer" ? "reviewer" : "agent", role,
+      name: who === "agent" ? this.answering ?? this.speaker : undefined, session: e.session_id, ts: e.ts, items: [] });
+  }
+  /** The group of what Workroom did to set the session up: the open one, else a new one. */
+  setup(e: Ev): BlockOf<"setup"> {
+    if (this.open?.kind === "setup") return this.open.block as BlockOf<"setup">;
+    return this.begin("setup", e, { t: "setup", key: `b${e.id}`, ts: e.ts, sum: "Workroom set up the sandbox", bad: false, rows: [] });
+  }
+  private begin<B extends BlockOf<"msg" | "setup">>(kind: "you" | "agent" | "setup", e: Ev, block: B): B {
+    this.blocks.push(block);
+    this.open = { kind, session: e.session_id, block };
+    return block;
+  }
+
+  // ---- blocks that are there already
+
+  /** The newest block that `is` holds for. */
+  newest<B extends Block>(is: (b: Block) => b is B): B | undefined {
+    for (let i = this.blocks.length - 1; i >= 0; i--) { const b = this.blocks[i]; if (is(b)) return b; }
     return undefined;
-  };
-  const into = (kind: "you" | "agent", e: Ev, item: Item) => { msg(kind, e).items.push(item); };
-  const stepsOf = (b: Block & { t: "msg" }) => {
+  }
+  /** The newest check, in a block of its own or in the block of a failed step after Finish. */
+  newestCheck(): BlockOf<"check"> | undefined {
+    const b = this.newest((x): x is BlockOf<"check" | "afterEnd"> => x.t === "check" || (x.t === "afterEnd" && !!x.check));
+    return b?.t === "afterEnd" ? b.check : b;
+  }
+  /** What these blocks offer or ask is over: their buttons go. */
+  over(...kinds: ("behind" | "askVersions" | "tooBig" | "afterAgain" | "afterEnd")[]) {
+    for (const b of this.blocks) if ("done" in b && kinds.includes(b.t)) b.done = true;
+  }
+
+  // ---- the agent's steps
+
+  /** Adds a step to the agent's open group of steps, or to a new one when it said something since. */
+  addStep(e: Ev, s: { id?: string; name?: string; kind?: string | null; input?: any; think?: boolean }): Step {
+    const group = this.stepGroup(e);
+    const w = s.think ? { done: "Thought it over", doing: "thinking", cat: "think" } : stepWords(s.name, s.input, s.kind);
+    const step: Step = { key: `s${e.id}-${group.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, ...w,
+      detail: s.think ? "" : stepDetail(s.name, s.input, s.kind), out: "", open: false, state: "", tag: "", title: "", answered: false };
+    group.steps.push(step);
+    if (s.id) this.stepOfCall.set(s.id, step);
+    return step;
+  }
+  private stepGroup(e: Ev): StepGroup {
+    const b = this.message("agent", e);
     const tail = b.items[b.items.length - 1];
     if (tail?.t === "steps") return tail;
-    const g: Item & { t: "steps" } = { t: "steps", key: `g${b.key}-${b.items.length}`, steps: [] };
-    b.items.push(g);
-    return g;
-  };
-  const addStep = (g: Item & { t: "steps" }, e: Ev, s: { id?: string; name?: string; kind?: string | null; input?: any; think?: boolean }) => {
-    const w = s.think ? { done: "Thought it over", doing: "thinking", cat: "think" } : stepWords(s.name, s.input, s.kind);
-    const step: Step = { key: `s${e.id}-${g.steps.length}`, id: s.id, tool: s.kind ?? s.name, think: !!s.think, ...w,
-      detail: s.think ? "" : stepDetail(s.name, s.input, s.kind), out: "", open: false, state: "", tag: "", title: "", answered: false };
-    g.steps.push(step);
-    if (s.id) steps.set(s.id, step);
-    return step;
-  };
-  const setOut = (s: Step, text: unknown, open = false) => {
-    s.out = local(String(text ?? "")).split("\n").slice(0, 40).join("\n");
-    if (open) s.open = true;
-  };
-  const setState = (s: Step, state: StepState, tag = "", title = "") => { s.state = state; s.tag = tag; if (title) s.title = title; };
-  // The step a request or its answer is for: the tool call it names, else the last step of that tool with no answer.
-  const stepFor = (e: Ev, d: any) => {
-    const byId = d.call && steps.get(d.call);
-    if (byId) return byId;
-    const g = stepsOf(msg("agent", e));
-    const open = [...g.steps].reverse().find((s) => s.tool === d.tool && !s.answered && s.state !== "waiting");
-    return open ?? addStep(g, e, { id: d.call, name: d.tool, kind: d.tool?.startsWith("acp:") ? d.tool : null, input: d.input });
-  };
+    const group: StepGroup = { t: "steps", key: `g${b.key}-${b.items.length}`, steps: [] };
+    b.items.push(group);
+    return group;
+  }
+  /** The step a request or its answer is for: the tool call it names, else the last step of that tool with no answer. */
+  stepFor(e: Ev, d: any): Step {
+    const named = d.call && this.stepOfCall.get(d.call);
+    if (named) return named;
+    const open = [...this.stepGroup(e).steps].reverse().find((s) => s.tool === d.tool && !s.answered && s.state !== "waiting");
+    return open ?? this.addStep(e, { id: d.call, name: d.tool, kind: d.tool?.startsWith("acp:") ? d.tool : null, input: d.input });
+  }
 
+  // ---- requests to the person, and what a no stops
+
+  asks(s: Step) { setState(s, "waiting", "waiting for you"); this.unanswered.add(s); }
+  answered(s: Step) { s.answered = true; this.unanswered.delete(s); }
+  /** A call failed with nothing to say: kept for a no still to come, when a request other than its own waits. */
+  failedBlank(s: Step) { if (this.waitsForAnswer(s)) this.failedWhileAsked.push(s); }
+  /** The person's no: what failed blank while they were asked was not run. */
+  personSaidNo() {
+    this.saidNo = true;
+    for (const s of this.failedWhileAsked) if (s.state === "failed") { notRun(s); setOut(s, ""); s.open = false; }
+  }
+  /** A request got its answer, whichever: calls that failed before it wait for no other. */
+  forgetFailed() { this.failedWhileAsked = []; }
+  turnEnded() {
+    this.saidNo = false;
+    // The turn can end before the no is written down: the calls it dropped wait for that no.
+    if (!this.waitsForAnswer()) this.forgetFailed();
+  }
+  private waitsForAnswer(but?: Step) { return this.unanswered.size > (but && this.unanswered.has(but) ? 1 : 0); }
+}
+
+function setOut(s: Step, text: unknown, open = false) {
+  s.out = local(String(text ?? "")).split("\n").slice(0, 40).join("\n");
+  if (open) s.open = true;
+}
+function setState(s: Step, state: StepState, tag = "", title = "") { s.state = state; s.tag = tag; if (title) s.title = title; }
+const notRun = (s: Step) => setState(s, "stopped", "not run after your no");
+
+// ------------------------------------------------------------------ each kind of event
+
+// `d` is the event's data, of any shape. When a function throws on it, buildConversation goes on with the next event, and
+// what the function had changed by then stays: work out a new block or item whole before it is added.
+type Show = (c: Building, e: Ev, d: any) => void;
+
+function showPrompt(c: Building, e: Ev, d: any) {
+  if (typeof d.agent === "string" && d.agent.trim()) c.answering = d.agent;
+  if (d.role === "reviewer") return c.line(e, "An earlier version of Workroom asked a second agent to review this change (the full request is in the record).");
+  if (d.by === "person") {
+    const said: Item = { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered };
+    c.message("you", e).items.push(said);
+    return;
+  }
+  const wake = d.by === "workroom" && wakeOf(d.text);
+  if (wake) c.alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wake });
+  else c.line(e, `Workroom to the agent: ${d.text ?? ""}`);
+}
+
+function showSay(c: Building, e: Ev, d: any) {
+  const text = String(d.text ?? "");
+  if (text.trim()) c.message("agent", e).items.push({ t: "say", key: `e${e.id}`, text, kind: e.kind });
+}
+
+function showThink(c: Building, e: Ev, d: any) {
+  setOut(c.addStep(e, { think: true }), d.text);
+}
+
+function showTool(c: Building, e: Ev, d: any) {
+  // A question to the person is a part of the conversation, not a step: its request shows it.
+  if (d.name === "AskUserQuestion") return;
+  c.addStep(e, { id: d.id, name: d.name, kind: d.kind, input: d.input });
+}
+
+function showToolResult(c: Building, _e: Ev, d: any) {
+  const s = c.stepOfCall.get(d.id);
+  if (!s) return;
+  s.answered = true;
+  if (s.state === "refused") return;
+  const failedBlank = d.is_error && !String(d.text ?? "").trim();
+  // After the person said no in this turn, the agent dropped the calls it had lined up (Antigravity CLI does): it did
+  // not try them.
+  if (failedBlank && c.saidNo) return notRun(s);
+  if (failedBlank) c.failedBlank(s);
+  setOut(s, d.text, !!d.is_error);
+  if (d.is_error) setState(s, "failed", "failed");
+}
+
+function showAsk(c: Building, e: Ev, d: any) {
+  if (d.question) {
+    c.stepOfRequest.set(d.permission_id, "question");
+    const asked: Item = { t: "asked", key: `e${e.id}`, question: d.input?.questions?.[0]?.question ?? "" };
+    c.message("agent", e).items.push(asked);
+    return;
+  }
+  const s = c.stepFor(e, d);
+  c.stepOfRequest.set(d.permission_id, s);
+  if (d.tool === "ExitPlanMode") s.detail = stepDetail(d.tool, d.input) || "No plan text was sent with this request.";
+  c.asks(s);
+}
+
+function showAnswer(c: Building, e: Ev, d: any) {
+  const asked = c.stepOfRequest.get(d.permission_id);
+  if (d.tool === "AskUserQuestion" || asked === "question") return showAnswerToQuestion(c, e, d);
+  const s = (d.permission_id && asked) || c.stepFor(e, d);
+  c.answered(s);
+  if (d.decision === "deny") refuse(c, s, d);
+  else allow(c, s, d);
+}
+
+function showAnswerToQuestion(c: Building, e: Ev, d: any) {
+  const said: Item = d.decision === "deny" ? { t: "event", key: `e${e.id}`, kind: e.kind, text: "You did not answer the question." }
+    : { t: "say", key: `e${e.id}`, text: Object.values(d.answers ?? {}).join(", "), kind: e.kind };
+  c.message("you", e).items.push(said);
+}
+
+function refuse(c: Building, s: Step, d: any) {
+  const you = d.by === "person";
+  if (you) c.personSaidNo();
+  c.forgetFailed();
+  setState(s, "refused", you ? "you said no" : "refused by your rules");
+  const later = d.goes_next ? "\n(This agent hears only the no while it works: your words go to it as your next message.)" : "";
+  setOut(s, d.message ? (you ? `You said: ${d.message}${later}` : d.message) : "", !!d.message);
+}
+
+function allow(c: Building, s: Step, d: any) {
+  const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
+  if (d.by === "person") setState(s, "allowed", `you allowed it${always}`);
+  else setState(s, "", "", `Went ahead: ${d.message ?? "a rule allowed it"}`);
+  c.forgetFailed();
+}
+
+function showResult(c: Building, e: Ev, d: any) {
+  c.turnEnded();
+  c.alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
+}
+
+function showRaw(c: Building, e: Ev, d: any) {
+  const s = c.addStep(e, { name: "Other output" });
+  s.done = "Wrote something Workroom could not read";
+  setOut(s, d.text);
+}
+
+function showReview(c: Building, e: Ev, d: any) {
+  c.line(e, `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}`, { cls: d.verdict === "approve" ? "ok" : "bad" });
+}
+
+function showDecisionReversed(c: Building, e: Ev, d: any) {
+  c.line(e, `You reversed "${d.was ?? ""}" (${d.area ?? ""}): now ${d.choice ?? ""}${d.reason ? ` · ${d.reason}` : ""}`);
+}
+
+// The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
+function showCheck(c: Building, e: Ev, d: any) {
+  if (d.state === "running") return c.alone({ t: "event", key: `e${e.id}`, kind: "check-running", text: "Workroom is running the project's check…" });
+  // Its "running" line is said by the end, which takes its place.
+  const running = c.newest((b): b is BlockOf<"event"> => b.t === "event" && b.kind === "check-running");
+  if (running) c.blocks.splice(c.blocks.lastIndexOf(running), 1);
+  // Only the newest check offers to send itself: an older one's button would send the newest.
+  for (const b of c.blocks) { if (b.t === "check") b.sent = true; if (b.t === "afterEnd" && b.check) b.check.sent = true; }
+  const check = checkBlock(e, d, c.where);
+  const step = check.ci && !check.passed ? failedStepBefore(c, e) : undefined;
+  if (step) step.check = check;
+  else c.alone(check);
+}
+
+function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
+  const passed = d.state === "passed", failed = d.state === "failed";
+  // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
+  // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
+  const reason = plainWhy(d.why);
+  const ended = passed ? "✓ The check passed" : failed ? "✕ The project's check failed" : "✕ The check could not run";
+  return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, ci: /^in the project's CI/.test(String(d.why ?? "")),
+    words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
+    // A check the person asked for is theirs to send; Workroom sends only its own.
+    who: failed && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "",
+    command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : failed ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
+    failing: failed ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed };
+}
+
+// A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice: it is said in
+// that step's block, not in one of its own. Not when another check came between them.
+function failedStepBefore(c: Building, e: Ev): BlockOf<"afterEnd"> | undefined {
+  const b = c.newest((x): x is BlockOf<"check" | "afterEnd"> => x.t === "check" || x.t === "afterEnd");
+  return b?.t === "afterEnd" && !b.ok && !b.check && (e.ts ?? 0) - (b.ts ?? 0) <= 20 * 60 ? b : undefined;
+}
+
+// ------------------------------------------------------------------ each kind of note
+
+const outputOf = (d: any) => (d.output ? String(d.output) : undefined);
+const wordsIn = (list: unknown): string[] => (Array.isArray(list) ? list.map(String) : []);
+const secondsIn = (d: any) => (d.duration_ms != null ? Number(d.duration_ms) / 1000 : null);
+
+function showBaseBehind(c: Building, e: Ev, d: any) {
+  const { project, task } = d.base_behind;
+  c.alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", more: outputOf(d), project: Number(project), task: Number(task ?? 0), done: false });
+}
+
+function showOldBaseBehind(c: Building, e: Ev, d: any) {
+  c.alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: c.where!.project, task: c.where!.task, done: false });
+}
+
+// The base was brought up to date: the notes before it say so, and offer it no more.
+function showBaseUpdated(c: Building, e: Ev, d: any) {
+  c.over("behind");
+  c.line(e, d.text ?? "", { more: outputOf(d) });
+}
+
+// Who has the failed check now: Workroom sent it to the agent, or did not, and why. Said in the check's own block (the
+// newest), not on a line of its own; one sent offers its button no more.
+function showWhoHasCheck(c: Building, e: Ev, d: any) {
+  const check = c.newestCheck();
+  if (!check) return c.line(e, d.text ?? "");
+  check.who = d.check_fix && !d.waits ? `The agent has it: Workroom sent it to fix (${d.check_fix} of ${d.of ?? d.check_fix} in a row).` : String(d.text ?? "");
+  if (d.check_fix || d.send === false) check.sent = true;
+}
+
+// Workroom sends the failed check no more: said in the check's own block too.
+function showCheckFixDone(c: Building, e: Ev, d: any) {
+  const check = c.newestCheck();
+  if (check) check.who = String(d.text ?? "");
+  else c.line(e, d.text ?? "", { cls: "warn" });
+}
+
+// A run of the agent's own makes one block of its wait, its start and its end, joined by the run's number. A run from
+// before runs had one goes alone, so its end is the one's that runs.
+function openRun<T extends "quick" | "tried">(c: Building, t: T, d: any, state: unknown) {
+  return c.newest((b): b is BlockOf<T> => b.t === t && (d.run != null
+    ? b.run === Number(d.run) && ["waiting", "room", "running"].includes(b.state)
+    : b.state === "running" && state !== "running"));
+}
+
+function showQuickCheck(c: Building, e: Ev, d: any) {
+  const open = openRun(c, "quick", d, d.check_quick);
+  const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), why: String(d.why ?? ""), output: String(d.output ?? ""), secs: secondsIn(d) };
+  if (open) Object.assign(open, now);
+  else c.alone({ t: "quick", key: `e${e.id}`, ...now });
+}
+
+function showTriedCheck(c: Building, e: Ev, d: any) {
+  const open = openRun(c, "tried", d, d.check_try);
+  if (open) {
+    open.state = String(d.check_try); open.secs = secondsIn(d);
+    open.failing = wordsIn(d.failing); open.output = String(d.output ?? "");
+    return;
+  }
+  // A note from before it carried the command has it in its words only.
+  const command = d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1");
+  c.alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(command), state: String(d.check_try),
+    secs: secondsIn(d), failing: wordsIn(d.failing), output: String(d.output ?? "") });
+}
+
+// The project's command after Finish: its start and how it ended are each a line of their own, never folded. One that
+// failed offers to run it again; a later start offers it no more.
+function showAfterFinish(c: Building, e: Ev, d: any) {
+  const state = d.after_finish, task = c.where?.task;
+  if (state === "started") c.over("afterAgain", "afterEnd");
+  if (task && state !== "started" && typeof d.summary === "string") {
+    c.alone({ t: "afterEnd", key: `e${e.id}`, ts: e.ts, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
+      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, ok: state === "done", done: false });
+  } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, done: false });
+  else c.line(e, d.text ?? "", d.warn ? { cls: "warn" } : {});
+}
+
+function showAskVersions(c: Building, e: Ev, d: any) {
+  c.over("askVersions");
+  c.alone({ t: "askVersions", key: `e${e.id}`, text: d.text ?? "", task: c.where!.task, done: false });
+}
+
+function showVersions(c: Building, e: Ev, d: any) {
+  // Chosen: the question above is answered.
+  if (d.kept_version) c.over("askVersions");
+  c.alone({ t: "versions", key: `e${e.id}`, text: d.text ?? "", task: c.where!.task, note: e.id, get: d.get.map((g: any) => ({ says: String(g.says ?? ""), name: String(g.name ?? "") })) });
+}
+
+function showTooBig(c: Building, e: Ev, d: any) {
+  // Only the newest one offers its buttons: it says what is big now.
+  c.over("tooBig");
+  c.alone({ t: "tooBig", key: `e${e.id}`, text: d.lead ?? d.text ?? "", ways: wordsIn(d.ways), more: outputOf(d), task: c.where?.task ?? 0, done: false,
+    items: d.too_big.map((x: any) => ({ path: String(x.path), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), kind: String(x.kind ?? ""), inFolder: !!x.in_folder, gone: false })) });
+}
+
+// What was cleared from the task's copy, by Workroom or by the person: a line of its own, never folded.
+function showCleared(c: Building, e: Ev, d: any) {
+  for (const b of c.blocks) if (b.t === "tooBig") for (const x of b.items) if (d.cleared.includes(x.path)) x.gone = true;
+  if (d.fits) c.over("tooBig");
+  if (!Array.isArray(d.set_aside) || !d.set_aside.length) return c.line(e, d.text ?? "");
+  c.alone({ t: "setAside", key: `e${e.id}`, text: d.text ?? "", task: c.where?.task ?? 0, ts: e.ts ?? 0,
+    items: d.set_aside.map((x: any) => ({ id: String(x.id), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), gone: false })) });
+}
+
+function showPutBack(c: Building, e: Ev, d: any) {
+  for (const b of c.blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
+  c.line(e, d.text ?? "");
+}
+
+// Workroom started the agent, and why (after the person's no; to combine two versions), or combined two versions itself
+// and wrote the project's made files again: never folded away.
+function showStartedOrCombined(c: Building, e: Ev, d: any) {
+  // Asked again, the agent has the two versions now; not while its turn waits, or when it could not start.
+  if (d.combine && d.begun !== false) c.over("askVersions");
+  c.line(e, d.text ?? "");
+}
+
+// A note the person should read (made files that could not be written, say): a line of its own, never folded into the
+// setup group, whose line shows only the latest note.
+function showWarning(c: Building, e: Ev, d: any) {
+  c.line(e, d.text ?? "", { cls: "warn", more: outputOf(d) });
+}
+
+function showSetupNote(c: Building, e: Ev, d: any) {
+  const ready = /^Sandbox ready/.test(d.text ?? "");
+  // A sandbox was made: the copy fits, however it came to.
+  if (ready) c.over("tooBig");
+  const b = c.setup(e);
+  b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
+  // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
+  // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
+  if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
+  else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
+  // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
+  b.sum = d.error ? d.text : b.stop ?? (ready ? "Workroom set up the sandbox" : d.text);
+  b.bad = !!d.error || b.stop !== undefined;
+}
+
+// Which note goes where. Each kind is known by a field of its own, and the FIRST line here that takes a note shows it:
+// a note with the fields of two kinds goes to the upper one. A new kind of note is a function above and a line at the
+// end of this list, where it takes nothing from the kinds before it.
+//
+// A note no line takes is an ordinary one: a warning when it says `warn` (as notes of the kinds here may too, which is
+// why the kinds are asked first), else a row of the setup group.
+const NOTES: { is: (d: any, where?: Where) => unknown; show: Show }[] = [
+  { is: (d) => d.warn && d.base_behind?.project, show: showBaseBehind },
+  { is: (d, where) => where?.project && !d.base_behind && BEHIND.test(d.text ?? ""), show: showOldBaseBehind },
+  { is: (d) => d.base_updated, show: showBaseUpdated },
+  { is: (d) => d.check_fix || d.check_held, show: showWhoHasCheck },
+  { is: (d) => d.check_fix_done, show: showCheckFixDone },
+  { is: (d) => d.check_quick, show: showQuickCheck },
+  { is: (d) => d.check_try, show: showTriedCheck },
+  { is: (d) => d.after_finish, show: showAfterFinish },
+  { is: (d, where) => where?.task && Array.isArray(d.ask_versions), show: showAskVersions },
+  { is: (d, where) => where?.task && Array.isArray(d.get), show: showVersions },
+  { is: (d) => Array.isArray(d.too_big), show: showTooBig },
+  { is: (d) => Array.isArray(d.cleared), show: showCleared },
+  { is: (d) => d.put_back, show: showPutBack },
+  { is: (d) => d.after_no || d.combine || d.made === "wrote", show: showStartedOrCombined },
+];
+
+function showNote(c: Building, e: Ev, d: any) {
+  const kind = NOTES.find((n) => n.is(d, c.where));
+  const show = kind?.show ?? (d.warn ? showWarning : showSetupNote);
+  show(c, e, d);
+}
+
+// ------------------------------------------------------------------ the conversation
+
+// The function that shows each kind of event. A kind that is not here is no part of the conversation.
+const EVENTS: Record<string, Show> = {
+  prompt: showPrompt,
+  say: showSay,
+  think: showThink,
+  tool: showTool,
+  tool_result: showToolResult,
+  ask: showAsk,
+  answer: showAnswer,
+  note: showNote,
+  result: showResult,
+  raw: showRaw,
+  check: showCheck,
+  // What the agent is doing now (thinking, with no words of it shown): for the line under the conversation only.
+  status: () => {},
+  // Events of earlier versions, which ran a review of their own and kept agents' decisions: a task that has them still
+  // shows them, each as one line. Nothing makes them now.
+  review: showReview,
+  decision_reversed: showDecisionReversed,
+};
+export const STREAM_KINDS = new Set(Object.keys(EVENTS));
+
+// `speaker` names the agent's words where no turn of them said who answered (a task from before turns did). `where` is
+// the task's project and the task itself: an older note that the base is behind gets its button from them.
+export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string, where?: Where): Block[] {
+  const c = new Building(roles, speaker, where);
   for (const e of events) {
     if (!STREAM_KINDS.has(e.kind)) continue;
     // One event of a shape this code does not expect leaves the rest of the conversation as it is.
-    try {
-      const d = e.data ?? {};
-      const k = e.kind;
-      // What the agent is doing now (thinking, with no words of it shown): for the line under the conversation only.
-      if (k === "status") continue;
-      if (k === "prompt") {
-        if (typeof d.agent === "string" && d.agent.trim()) answering = d.agent;
-        if (d.role === "reviewer") alone({ t: "event", key: `e${e.id}`, kind: k, text: "An earlier version of Workroom asked a second agent to review this change (the full request is in the record)." });
-        else if (d.by === "person") into("you", e, { t: "you", key: `e${e.id}`, text: d.text ?? "", attachments: d.attachments ?? [], mentions: d.mentions ?? [], steered: !!d.steered });
-        else if (d.by === "workroom" && wakeOf(d.text)) alone({ t: "wake", key: `e${e.id}`, ts: e.ts, ...wakeOf(d.text)! });
-        else alone({ t: "event", key: `e${e.id}`, kind: k, text: `Workroom to the agent: ${d.text ?? ""}` });
-      } else if (k === "say") {
-        const text = String(d.text ?? "");
-        if (text.trim()) into("agent", e, { t: "say", key: `e${e.id}`, text, kind: k });
-      } else if (k === "decision_reversed") alone({ t: "event", key: `e${e.id}`, kind: k, text: `You reversed "${d.was ?? ""}" (${d.area ?? ""}): now ${d.choice ?? ""}${d.reason ? ` · ${d.reason}` : ""}` });
-      else if (k === "think") setOut(addStep(stepsOf(msg("agent", e)), e, { think: true }), d.text);
-      // A question to the person is a part of the conversation, not a step.
-      else if (k === "tool" && d.name === "AskUserQuestion") continue;
-      else if (k === "tool") addStep(stepsOf(msg("agent", e)), e, { id: d.id, name: d.name, kind: d.kind, input: d.input });
-      else if (k === "tool_result") {
-        const s = steps.get(d.id);
-        if (!s) continue;
-        s.answered = true;
-        if (s.state === "refused") continue;
-        // A call that failed with nothing to say, after the person said no in this turn: the agent dropped the calls
-        // it had lined up (Antigravity CLI does), it did not try them.
-        if (d.is_error && !String(d.text ?? "").trim() && saidNo) { setState(s, "stopped", "not run after your no"); continue; }
-        if (d.is_error && !String(d.text ?? "").trim() && waitingAsk(s)) blankWhileAsked.push(s);
-        setOut(s, d.text, !!d.is_error);
-        if (d.is_error) setState(s, "failed", "failed");
-      } else if (k === "ask") {
-        if (d.question) {
-          permCall.set(d.permission_id, "question");
-          into("agent", e, { t: "asked", key: `e${e.id}`, question: d.input?.questions?.[0]?.question ?? "" });
-        } else {
-          const s = stepFor(e, d);
-          permCall.set(d.permission_id, s);
-          if (d.tool === "ExitPlanMode") s.detail = stepDetail(d.tool, d.input) || "No plan text was sent with this request.";
-          setState(s, "waiting", "waiting for you");
-          unanswered.add(s);
-        }
-      } else if (k === "answer") {
-        if (d.tool === "AskUserQuestion" || permCall.get(d.permission_id) === "question") {
-          if (d.decision === "deny") into("you", e, { t: "event", key: `e${e.id}`, kind: k, text: "You did not answer the question." });
-          else into("you", e, { t: "say", key: `e${e.id}`, text: Object.values(d.answers ?? {}).join(", "), kind: k });
-          continue;
-        }
-        const known = d.permission_id ? permCall.get(d.permission_id) : undefined;
-        const s = (known && known !== "question" ? known : null) ?? stepFor(e, d);
-        s.answered = true;
-        unanswered.delete(s);
-        const you = d.by === "person";
-        if (d.decision === "deny") {
-          if (you) {
-            saidNo = true;
-            for (const b of blankWhileAsked) if (b.state === "failed") { setState(b, "stopped", "not run after your no"); setOut(b, ""); b.open = false; }
-          }
-          blankWhileAsked = [];
-          setState(s, "refused", you ? "you said no" : "refused by your rules");
-          const later = d.goes_next ? "\n(This agent hears only the no while it works: your words go to it as your next message.)" : "";
-          setOut(s, d.message ? (you ? `You said: ${d.message}${later}` : d.message) : "", !!d.message);
-        } else {
-          const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
-          setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
-          blankWhileAsked = [];
-        }
-      } else if (k === "note" && d.warn && d.base_behind?.project) {
-        const bb = d.base_behind;
-        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", more: d.output ? String(d.output) : undefined, project: Number(bb.project), task: Number(bb.task ?? 0), done: false });
-      } else if (k === "note" && where?.project && !d.base_behind && BEHIND.test(d.text ?? "")) {
-        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: where.project, task: where.task, done: false });
-      } else if (k === "note" && d.base_updated) {
-        // The base was brought up to date: the notes before it say so, and offer it no more.
-        for (const b of blocks) if (b.t === "behind") b.done = true;
-        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "", more: d.output ? String(d.output) : undefined });
-      } else if (k === "note" && (d.check_fix || d.check_held)) {
-        // Who has the failed check now: Workroom sent it to the agent, or did not, and why. Said in the check's own
-        // block (the newest), not on a line of its own; one sent offers its button no more.
-        const c = lastCheck();
-        if (c) {
-          c.who = d.check_fix && !d.waits ? `The agent has it: Workroom sent it to fix (${d.check_fix} of ${d.of ?? d.check_fix} in a row).` : String(d.text ?? "");
-          if (d.check_fix || d.send === false) c.sent = true;
-        } else alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
-      } else if (k === "note" && d.check_fix_done) {
-        const c = lastCheck();
-        if (c) c.who = String(d.text ?? "");
-        else alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "" });
-      } else if (k === "note" && d.check_quick) {
-        // Its wait, its start and its end make one block, joined by the run's number, as below.
-        const open = [...blocks].reverse().find((b): b is Block & { t: "quick" } => b.t === "quick"
-          && (d.run != null ? b.run === Number(d.run) && ["waiting", "room", "running"].includes(b.state) : b.state === "running" && d.check_quick !== "running"));
-        const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), why: String(d.why ?? ""), output: String(d.output ?? ""),
-          secs: d.duration_ms != null ? Number(d.duration_ms) / 1000 : null };
-        if (open) Object.assign(open, now);
-        else alone({ t: "quick", key: `e${e.id}`, ...now });
-      } else if (k === "note" && d.check_try) {
-        // The agent's own run of a check: its wait for the one before it, its start and its end make one line. They
-        // are joined by the run's number; a run from before runs had one goes alone, so its end is the open one's.
-        const same = (b: Block): b is Block & { t: "tried" } => b.t === "tried"
-          && (d.run != null ? b.run === Number(d.run) && ["waiting", "room", "running"].includes(b.state) : b.state === "running" && d.check_try !== "running");
-        const open = [...blocks].reverse().find(same);
-        if (open) {
-          open.state = String(d.check_try); open.secs = d.duration_ms != null ? Number(d.duration_ms) / 1000 : null;
-          open.failing = Array.isArray(d.failing) ? d.failing.map(String) : []; open.output = String(d.output ?? "");
-        } else {
-          alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1")),
-            state: String(d.check_try), secs: d.duration_ms != null ? Number(d.duration_ms) / 1000 : null,
-            failing: Array.isArray(d.failing) ? d.failing.map(String) : [], output: String(d.output ?? "") });
-        }
-      } else if (k === "note" && d.after_finish) {
-        // The project's command after Finish: its start and how it ended are each a line of their own, never folded.
-        // One that failed offers to run it again; a later start offers it no more.
-        if (d.after_finish === "started") for (const b of blocks) if (b.t === "afterAgain" || b.t === "afterEnd") b.done = true;
-        if (d.after_finish !== "started" && typeof d.summary === "string" && where?.task) {
-          alone({ t: "afterEnd", key: `e${e.id}`, ts: e.ts, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
-            pulls: Array.isArray(d.pulls) ? d.pulls.map(String) : [], project: Number(d.project ?? where.project ?? 0), task: where.task,
-            ok: d.after_finish === "done", done: false });
-        } else if ((d.after_finish === "failed" || d.after_finish === "unknown") && where?.task) {
-          alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task: where.task, done: false });
-        } else {
-          alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
-        }
-      } else if (k === "note" && where?.task && Array.isArray(d.ask_versions)) {
-        for (const b of blocks) if (b.t === "askVersions") b.done = true;
-        alone({ t: "askVersions", key: `e${e.id}`, text: d.text ?? "", task: where.task, done: false });
-      } else if (k === "note" && where?.task && Array.isArray(d.get)) {
-        // Chosen: the question above is answered.
-        if (d.kept_version) for (const b of blocks) if (b.t === "askVersions") b.done = true;
-        alone({ t: "versions", key: `e${e.id}`, text: d.text ?? "", task: where.task, note: e.id, get: d.get.map((g: any) => ({ says: String(g.says ?? ""), name: String(g.name ?? "") })) });
-      } else if (k === "note" && Array.isArray(d.too_big)) {
-        // Only the newest one offers its buttons: it says what is big now.
-        for (const b of blocks) if (b.t === "tooBig") b.done = true;
-        alone({ t: "tooBig", key: `e${e.id}`, text: d.lead ?? d.text ?? "", ways: Array.isArray(d.ways) ? d.ways.map(String) : [],
-          more: d.output ? String(d.output) : undefined, task: where?.task ?? 0, done: false,
-          items: d.too_big.map((x: any) => ({ path: String(x.path), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), kind: String(x.kind ?? ""), inFolder: !!x.in_folder, gone: false })) });
-      } else if (k === "note" && Array.isArray(d.cleared)) {
-        // What was cleared from the task's copy, by Workroom or by the person: a line of its own, never folded.
-        for (const b of blocks) if (b.t === "tooBig") {
-          for (const x of b.items) if (d.cleared.includes(x.path)) x.gone = true;
-          if (d.fits) b.done = true;
-        }
-        if (Array.isArray(d.set_aside) && d.set_aside.length) {
-          alone({ t: "setAside", key: `e${e.id}`, text: d.text ?? "", task: where?.task ?? 0, ts: e.ts ?? 0,
-            items: d.set_aside.map((x: any) => ({ id: String(x.id), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), gone: false })) });
-        } else alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
-      } else if (k === "note" && d.put_back) {
-        for (const b of blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
-        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
-      } else if (k === "note" && (d.after_no || d.combine || d.made === "wrote")) {
-        // Asked again, the agent has them now; not while its turn waits, or when it could not start.
-        if (d.combine && d.begun !== false) for (const b of blocks) if (b.t === "askVersions") b.done = true;
-        // Workroom started the agent, and why (after the person's no; to combine two versions), or combined two
-        // versions itself and wrote the project's made files again: never folded away.
-        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
-      } else if (k === "note" && d.warn) {
-        // A note the person should read (the base is behind its remote, say): a line of its own, never folded into
-        // the setup group, whose line shows only the latest note.
-        alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "", more: d.output ? String(d.output) : undefined });
-      } else if (k === "note") {
-        // A sandbox was made: the copy fits, however it came to.
-        if (/^Sandbox ready/.test(d.text ?? "")) for (const b of blocks) if (b.t === "tooBig") b.done = true;
-        const b = block("setup", e) as Block & { t: "setup" };
-        b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
-        // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the
-        // item was moved, or let in). A later ordinary note, such as the person's own message, does not undo it.
-        if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
-        else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
-        // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
-        b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
-        b.bad = !!d.error || b.stop !== undefined;
-      } else if (k === "result") {
-        saidNo = false;
-        // The turn can end before the no is written down: the calls it dropped wait for that no.
-        if (!waitingAsk()) blankWhileAsked = [];
-        alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
-      } else if (k === "review") {
-        alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });
-      } else if (k === "raw") {
-        const s = addStep(stepsOf(msg("agent", e)), e, { name: "Other output" });
-        s.done = "Wrote something Workroom could not read";
-        setOut(s, d.text);
-      } else if (k === "check") {
-        // The project's check, run by Workroom itself after the turn: its result always shows, its output when it failed.
-        if (d.state === "running") alone({ t: "event", key: `e${e.id}`, kind: "check-running", text: "Workroom is running the project's check…" });
-        else {
-          // Its "running" line is said by the end, which takes its place.
-          for (let i = blocks.length - 1; i >= 0; i--) {
-            const b = blocks[i];
-            if (b.t === "event" && b.kind === "check-running") { blocks.splice(i, 1); break; }
-          }
-          const passed = d.state === "passed";
-          // Only the newest check offers to send itself: an older one's button would send the newest.
-          for (const b of blocks) { if (b.t === "check") b.sent = true; if (b.t === "afterEnd" && b.check) b.check.sent = true; }
-          // The server's why says how it ended ("it ended with 101; 1 test failed: ..."), and the tests it named.
-          // Its line is the reason's first plain words; the whole reason, with what a program printed, is under Details.
-          const reason = plainWhy(d.why);
-          const words = `${passed ? "✓ The check passed" : d.state === "failed" ? "✕ The project's check failed" : "✕ The check could not run"}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`;
-          const ci = /^in the project's CI/.test(String(d.why ?? ""));
-          // A check the person asked for is theirs to send; Workroom sends only its own.
-          const who = !passed && d.state === "failed" && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "";
-          const check: Block & { t: "check" } = { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed: d.state === "failed", ci, words, why: reason.more ? String(d.why).trim() : "", who, command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : d.state === "failed" ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
-            failing: d.state === "failed" && Array.isArray(d.failing) ? d.failing.map(String) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: d.state !== "failed" };
-          // A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice:
-          // it is said in that step's block, not in one of its own.
-          const after = ci && !passed ? [...blocks].reverse().find((b): b is Block & { t: "afterEnd" } => b.t === "afterEnd") : undefined;
-          if (after && !after.ok && !after.check && (e.ts ?? 0) - (after.ts ?? 0) <= 20 * 60 && !blocks.slice(blocks.indexOf(after)).some((b) => b.t === "check")) after.check = check;
-          else alone(check);
-        }
-      }
-    } catch (err) { console.error("an event the conversation could not show", e, err); }
+    try { EVENTS[e.kind](c, e, e.data ?? {}); } catch (err) { console.error("an event the conversation could not show", e, err); }
   }
-  return blocks;
+  return c.blocks;
 }
+
+// ------------------------------------------------------------------ what the agent is doing now
 
 const LONG = 32_000;
 /** A wait for the model's first word this long, on a long conversation, is said to be one: before it, the wait is
