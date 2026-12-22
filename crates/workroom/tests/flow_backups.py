@@ -11,7 +11,14 @@ def backups(base, others):
         cfg_dir = base / "backup-settings"
         cfg_dir.mkdir()
         cfg = cfg_dir / "config.toml"
-        cfg.write_text('# mine\n')
+        # What is secret in the settings folder, one of them known only by the setting that names it.
+        mine = f'# mine\n[https]\ncert = "{cfg_dir}/own/cert.crt"\nkey = "{cfg_dir}/own/plain"\n'
+        cfg.write_text(mine)
+        secret = "never-in-a-backup-7c1e"
+        for name in ("https/authority.key", "https/server.key", "page-password", "page-sessions", "own/plain"):
+            (cfg_dir / name).parent.mkdir(exist_ok=True)
+            (cfg_dir / name).write_text(secret)
+        (cfg_dir / "own" / "cert.crt").write_text("public")
         (cfg_dir / "big.bin").write_bytes(b"x" * (17 << 20))
         clock_file = base / "backup-clock"
         clock_file.write_text("0")
@@ -33,11 +40,20 @@ def backups(base, others):
         check(first.get("bytes", 0) > 0 and r.returncode == 0 and "RESULT: INTACT" in r.stdout and ok_db == "ok" and {"tasks", "projects", "ledger_index"} <= tables,
               "soon after the start Workroom backs up its data: a data folder of its own whose record checks out against its database",
               str(first) + r.stdout[-300:])
-        check(not (folder / "keys").exists() and not (folder / "hooks").exists() and (folder / "settings" / "config.toml").read_text() == "# mine\n" and not (folder / "settings" / "big.bin").exists()
+        check(not (folder / "keys").exists() and not (folder / "hooks").exists() and (folder / "settings" / "config.toml").read_text() == mine and not (folder / "settings" / "big.bin").exists()
               and (folder / "README.txt").exists() and not list((home / "backups").glob(".partial-*")),
               "it holds the settings folder (without a file far too large for one) and no key, and says how to go back to it")
         check(first.get("left_out") == ["settings/big.bin: larger than 16 MiB"],
               "the record says what was left out of the backup, and why", str(first.get("left_out")))
+        copied = sorted(str(p.relative_to(folder / "settings")) for p in (folder / "settings").rglob("*") if p.is_file())
+        holding = [str(p) for p in folder.rglob("*") if p.is_file() and secret.encode() in p.read_bytes()]
+        check(copied == ["config.toml", "own/cert.crt"] and holding == [],
+              "the page's password and sign-ins, the https keys and the key a setting names are not in the backup", f"{copied} {holding}")
+        check(first.get("never_in_a_backup") == [f"settings/{n}" for n in ("https", "own/plain", "page-password", "page-sessions")],
+              "the record names them apart from what was left out for a fault", str(first.get("never_in_a_backup")))
+        readme = (folder / "README.txt").read_text()
+        check(all(w in readme for w in ("workroom password set", "https certificates", "must trust the new", "https.key")),
+              "the backup's README.txt says what to do about them", readme)
         modes = {stat.S_IMODE(os.stat(p).st_mode) for p in [folder, folder / "workroom.db", folder / "record", folder / "settings" / "config.toml"]}
         check(modes <= {0o700, 0o600}, "a backup is readable by its owner only", str(sorted(oct(m) for m in modes)))
 

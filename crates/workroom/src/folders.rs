@@ -220,7 +220,7 @@ pub struct Contents {
 pub const BIG_FILE: u64 = 50 << 20;
 
 /// Names that usually hold a password, a key or a token. Their examples (`.env.example`) do not count.
-fn secret_name(name: &str) -> bool {
+pub fn secret_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     let example = [".example", ".sample", ".template", ".dist"]
         .iter()

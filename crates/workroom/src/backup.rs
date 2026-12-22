@@ -2,7 +2,10 @@
 //! settings file, organizations, workflows, named agents and prompts). Not the projects, which are the person's own
 //! repositories and hold every task's branch, nor what a task works in (worktrees, sandbox copies, check copies),
 //! which Workroom makes again. Nor the keys (`keys/`, and the hooks' in `hooks/`): each is promised to be in one file
-//! and no other place (`keys.rs`, `hooks.rs`), so after going back to a backup they are set again.
+//! and no other place (`keys.rs`, `hooks.rs`), so after going back to a backup they are set again. Nor what is secret
+//! in the settings folder (`secrets.rs`): the local authority's folder `https/`, the page's password and sign-ins, a
+//! certificate's key of the person's own, sign-in files. The backup's `README.txt` says what to do without them, and
+//! `never_in_a_backup` of the record's entry names those that were there: nothing went wrong with these.
 //!
 //! A backup is a folder `backups/YYYYMMDD-HHMMSS` (UTC) in the data folder, readable by its owner only. The record is
 //! copied while the record's lock keeps every append out, and where its anchor copy stood is read then; the database
@@ -21,6 +24,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::fsutil::private_dir;
+
+mod secrets;
+use secrets::Secrets;
 
 /// The folder of the data folder the backups are in.
 pub const FOLDER: &str = "backups";
@@ -42,6 +48,8 @@ pub struct Made {
     /// What was left out of it, and why (a link, a file too large, an entry of the settings folder that could not be
     /// copied).
     pub left_out: Vec<String>,
+    /// The secrets of the settings folder that are there and, as always, not in the backup (`secrets.rs`).
+    pub never: Vec<String>,
 }
 
 /// The name of a backup made at `ts`.
@@ -93,18 +101,29 @@ pub fn newest_by(home: &Path, now: i64) -> Option<i64> {
 /// followed or copied, nothing under any of `skip` is copied, and a file larger than `most` is left out. What is left
 /// out is said in `left_out`, by its path from `base` after `label`. With `go_on`, an entry that cannot be read or
 /// copied is left out and said too (the settings folder: one bad entry does not cost the whole backup); without it,
-/// it fails the copy (the record).
+/// it fails the copy (the record). What `secrets` knows is not copied and is named in `never`.
 struct Copier {
     label: &'static str,
     base: PathBuf,
     skip: Vec<PathBuf>,
+    secrets: Option<Secrets>,
     most: u64,
     go_on: bool,
     left_out: Vec<String>,
+    never: Vec<String>,
 }
 
 /// At most this many entries left out are named, so that one folder of many does not make the entry large.
 const MOST_NAMED: usize = 20;
+
+/// Add to a list of what was left out, up to [`MOST_NAMED`].
+fn add_named(list: &mut Vec<String>, named: &str) {
+    match list.len() {
+        n if n < MOST_NAMED => list.push(crate::words::clip(named, 300)),
+        MOST_NAMED => list.push("and more".into()),
+        _ => {}
+    }
+}
 
 impl Copier {
     fn new(label: &'static str, base: &Path, skip: Vec<PathBuf>, most: u64, go_on: bool) -> Copier {
@@ -112,20 +131,23 @@ impl Copier {
             label,
             base: base.to_path_buf(),
             skip,
+            secrets: None,
             most,
             go_on,
             left_out: Vec::new(),
+            never: Vec::new(),
         }
     }
 
+    /// The path as it is named in what was left out: from `base`, after `label`.
+    fn named(&self, path: &Path) -> String {
+        let rel = path.strip_prefix(&self.base).unwrap_or(path);
+        format!("{}/{}", self.label, rel.display())
+    }
+
     fn leave_out(&mut self, path: &Path, why: &str) {
-        if self.left_out.len() < MOST_NAMED {
-            let rel = path.strip_prefix(&self.base).unwrap_or(path);
-            let named = format!("{}/{}: {why}", self.label, rel.display());
-            self.left_out.push(crate::words::clip(&named, 300));
-        } else if self.left_out.len() == MOST_NAMED {
-            self.left_out.push("and more".into());
-        }
+        let named = format!("{}: {why}", self.named(path));
+        add_named(&mut self.left_out, &named);
     }
 
     /// An error of one entry: left out and said with `go_on`, else the copy's error.
@@ -165,13 +187,23 @@ impl Copier {
         Ok(bytes)
     }
 
-    /// Copy one folder or plain file to `target`; anything else, or a file larger than `most`, is left out and said.
+    /// Copy one folder or plain file to `target`; a secret is not copied, and anything else, or a file larger than
+    /// `most`, is left out and said.
     fn entry(&mut self, path: &Path, target: &Path) -> Result<u64, String> {
         let meta = match fs::symlink_metadata(path) {
             Ok(meta) => meta,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
             Err(e) => return self.failed(path, format!("could not be read: {e}")),
         };
+        let secret = self.secrets.as_ref().is_some_and(|s| {
+            s.is_at(path, meta.is_dir())
+                || meta.is_file() && meta.len() <= self.most && s.is_in(path)
+        });
+        if secret {
+            let named = self.named(path);
+            add_named(&mut self.never, &named);
+            return Ok(0);
+        }
         if meta.is_dir() {
             return self.tree(path, target);
         }
@@ -258,19 +290,20 @@ fn anchored_now(conn: &rusqlite::Connection) -> Result<Option<Anchored>, String>
 }
 
 /// What the settings folder holds beside its settings file: the default organization's `org.md`, the other
-/// organizations, named agents, workflows and prompts. When the settings folder is the data folder itself, only these
-/// and the settings file are copied.
+/// organizations, named agents, workflows and prompts. When the settings folder is the data folder itself, or the
+/// settings file cannot be read (so what it points to is not known), only these and the settings file are copied.
 const SETTINGS_ENTRIES: &[&str] = &["org.md", "orgs", "agents", "workflows", "prompts"];
 
 /// Copy the settings folder of the settings file `file` into `to`, without the data folder `home` (a real path). Both
 /// are compared by their real paths, so a settings folder named another way (a relative `WORKROOM_CONFIG`, a link,
 /// `..`) is still known as holding the data folder or being in it. An entry that cannot be copied is left out and
-/// said in `left_out`, with what else was left out.
+/// said in `left_out`, with what else was left out; the secrets there (`secrets.rs`) are named in `never`.
 fn copy_settings(
     file: &Path,
     home: &Path,
     to: &Path,
     left_out: &mut Vec<String>,
+    never: &mut Vec<String>,
 ) -> Result<u64, String> {
     let dir = match file.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
@@ -282,32 +315,53 @@ fn copy_settings(
     if !dir.is_dir() {
         return Ok(0);
     }
-    let bytes = if dir == home {
-        let mut c = Copier::new("settings", &dir, Vec::new(), MOST_FILE, true);
+    let Some(name) = file.file_name() else {
+        return Ok(0);
+    };
+    let real_file = dir.join(name);
+    let settings = crate::settings::Settings::load_from(Some(real_file.clone())).ok();
+    // A folder in the data folder holds none of the data folder's own, unless it is one of them; one that holds the
+    // data folder leaves it out.
+    let skip = if dir == home {
+        Vec::new()
+    } else if dir.starts_with(home) {
+        vec![home.join(FOLDER), home.join("keys"), home.join("hooks")]
+    } else {
+        vec![home.to_path_buf()]
+    };
+    let mut c = Copier::new("settings", &dir, skip, MOST_FILE, true);
+    c.secrets = Some(Secrets::of(
+        &real_file,
+        settings.as_ref(),
+        crate::paths::user_home().as_deref(),
+    ));
+    let bytes = if dir == home || settings.is_none() {
         private_dir(to)?;
         let mut bytes = 0;
-        let names = file
-            .file_name()
-            .into_iter()
-            .chain(SETTINGS_ENTRIES.iter().map(std::ffi::OsStr::new));
-        for name in names {
-            bytes += c.entry(&dir.join(name), &to.join(name))?;
+        // The secrets beside the file are gone through as well, so that they are named as they are elsewhere.
+        let entries = std::iter::once(real_file.clone())
+            .chain(SETTINGS_ENTRIES.iter().map(|n| dir.join(n)))
+            .chain(secrets::beside(&real_file));
+        for path in entries {
+            if let Some(name) = path.file_name() {
+                bytes += c.entry(&path, &to.join(name))?;
+            }
         }
-        left_out.append(&mut c.left_out);
+        if settings.is_none() {
+            // Not the error's own words: they can quote the file.
+            add_named(
+                &mut c.left_out,
+                "settings: the settings file could not be read, so only it and the organizations, named agents, \
+                 workflows and prompts beside it were copied",
+            );
+        }
         bytes
     } else {
-        // A folder in the data folder holds none of the data folder's own, unless it is one of them; one that holds
-        // the data folder leaves it out.
-        let skip = if dir.starts_with(home) {
-            vec![home.join(FOLDER), home.join("keys"), home.join("hooks")]
-        } else {
-            vec![home.to_path_buf()]
-        };
-        let mut c = Copier::new("settings", &dir, skip, MOST_FILE, true);
-        let bytes = c.tree(&dir, to)?;
-        left_out.append(&mut c.left_out);
-        bytes
+        c.tree(&dir, to)?
     };
+    left_out.append(&mut c.left_out);
+    c.never.sort();
+    never.append(&mut c.never);
     Ok(bytes)
 }
 
@@ -315,8 +369,24 @@ const README: &str = "A backup of Workroom's own data, made by Workroom.\n\n\
 This folder is a data folder of its own: `workroom record verify --home THIS-FOLDER` checks its record against its\n\
 database. To go back to it, stop Workroom, move the data folder's workroom.db (and any workroom.db-wal and\n\
 workroom.db-shm beside it) and record aside, copy those of this folder in their place, copy settings/ over the\n\
-settings folder (~/.config/workroom), and start Workroom again. Keys are not in a backup (each is kept in one file\n\
-only): if they were lost too, set the accounts' keys and the webhooks' keys again.\n";
+settings folder (~/.config/workroom), and start Workroom again.\n\n\
+Keys, passwords and sign-ins are left out of every backup on purpose, so that a copy of it gives nobody access.\n\
+Copying settings/ over the settings folder does not remove those still there: they go on working. If they were\n\
+lost too:\n\n\
+- The page's password (page-password) and who was signed in (page-sessions): choose a password again with\n\
+\x20 `workroom password set`, then sign in again in each browser.\n\
+- Workroom's own https certificates (the https folder): nothing to do on this machine. Workroom makes new ones by\n\
+\x20 itself at the next start that serves https. Each phone or computer that trusted the old one must trust the new\n\
+\x20 one: open /https on it and follow the steps there.\n\
+- A certificate of your own (the settings https.cert and https.key): put its key, and the certificate if it is\n\
+\x20 missing, back where these settings say before you start Workroom: when it is to serve https, it does not start\n\
+\x20 without them. Or take both settings out (`workroom config unset https.cert`, and the same for https.key), and\n\
+\x20 Workroom makes its own.\n\
+- The accounts' keys and the webhooks' keys: set them again.\n\
+- An agent program's sign-in kept in the settings folder: sign in with that program again.\n\
+- Any other file in the settings folder that is a private key or a sign-in by its name (such as .pem, .key or .env)\n\
+\x20 or by what it holds: put it back from where you keep it.\n\n\
+The record's workroom.backup entry for this backup names the ones that were in the settings folder.\n";
 
 /// Make a backup of the data folder `home`, with the folder of the settings file `settings` when there is one, and
 /// keep the newest `keep`.
@@ -347,7 +417,7 @@ fn make_with(
     }
     let partial = root.join(format!(".partial-{name}"));
     private_dir(&partial)?;
-    let mut left_out = Vec::new();
+    let (mut left_out, mut never) = (Vec::new(), Vec::new());
     let made = (|| -> Result<u64, String> {
         let record = home.join("record");
         let db = crate::paths::db_file(home);
@@ -401,7 +471,8 @@ fn make_with(
         fs::set_permissions(&into, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
         bytes += fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
         if let Some(s) = settings {
-            bytes += copy_settings(s, home, &partial.join("settings"), &mut left_out)?;
+            let to = partial.join("settings");
+            bytes += copy_settings(s, home, &to, &mut left_out, &mut never)?;
         }
         fs::write(partial.join("README.txt"), README).map_err(|e| e.to_string())?;
         Ok(bytes)
@@ -433,6 +504,7 @@ fn make_with(
         bytes,
         removed,
         left_out,
+        never,
     })
 }
 
@@ -663,6 +735,132 @@ mod tests {
         let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
         let got = files_in(&home.join(FOLDER).join(&made.name).join("settings"));
         assert_eq!(got, ["config.toml", "prompts/build.md"]);
+    }
+
+    /// Fill a settings folder with what must never be in a backup beside what must, and give the backup's copy of it
+    /// and what was made.
+    fn backed_up_with_secrets(home: &Path, dir: &Path) -> (Vec<String>, Made) {
+        // The file https.key names has a name and words that say nothing of a key: only the setting does.
+        let config = format!(
+            "[https]\ncert = \"{0}/own/cert.crt\"\nkey = \"{0}/own/plain\"\n\n[agent]\nlogin_file = \"{0}/login\"\n",
+            dir.display()
+        );
+        // Joined here, so that no line of this file looks like a key to a check that reads it.
+        let old_key = format!("{0}BEGIN {1}{0}\nsecret", "-----", "PRIVATE KEY");
+        for (f, text) in [
+            ("config.toml", config.as_str()),
+            ("org.md", "notes"),
+            ("prompts/page-password.md", "about a PRIVATE KEY"),
+            ("https/authority.key", "secret"),
+            ("https/authority.crt", "public"),
+            ("https/server.key", "secret"),
+            ("page-password", "secret"),
+            ("page-sessions", "secret"),
+            (".page-password.12.new", "secret"),
+            ("own/cert.crt", "public"),
+            ("own/plain", "secret"),
+            ("own/plain.old", old_key.as_str()),
+            ("login", "secret"),
+            ("prompts/.credentials.json", "secret"),
+        ] {
+            fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
+            fs::write(dir.join(f), text).unwrap();
+        }
+        let now = crate::cron::utc(2026, 12, 17, 9, 5);
+        let made = make(home, Some(&dir.join("config.toml")), 7, now).unwrap();
+        let folder = home.join(FOLDER).join(&made.name);
+        for f in files_in(&folder) {
+            let bytes = fs::read(folder.join(&f)).unwrap();
+            assert!(!bytes.starts_with(b"secret"), "{f} is in the backup");
+        }
+        assert!(made.left_out.is_empty(), "{:?}", made.left_out);
+        (files_in(&folder.join("settings")), made)
+    }
+
+    #[test]
+    fn the_secrets_of_the_settings_folder_are_never_in_a_backup_wherever_it_is() {
+        let t = testdir::TestDir::new("wr-backup", "secrets");
+        // Beside the data folder, in it, and holding it.
+        for (n, place) in ["settings", "home/mine", "."].into_iter().enumerate() {
+            let base = t.path().join(format!("case-{n}"));
+            let home = data_folder(&base);
+            let dir = base.join(place);
+            fs::create_dir_all(&dir).unwrap();
+            let (got, made) = backed_up_with_secrets(&home, &dir);
+            let kept = [
+                "config.toml",
+                "org.md",
+                "own/cert.crt",
+                "prompts/page-password.md",
+            ];
+            assert_eq!(got, kept, "{place}");
+            let never = [
+                "settings/.page-password.12.new",
+                "settings/https",
+                "settings/login",
+                "settings/own/plain",
+                "settings/own/plain.old",
+                "settings/page-password",
+                "settings/page-sessions",
+                "settings/prompts/.credentials.json",
+            ];
+            assert_eq!(made.never, never, "{place}");
+        }
+        // The data folder itself.
+        let home = data_folder(&t.path().join("same"));
+        let (got, made) = backed_up_with_secrets(&home, &home);
+        assert_eq!(got, ["config.toml", "org.md", "prompts/page-password.md"]);
+        let never = [
+            "settings/https",
+            "settings/page-password",
+            "settings/page-sessions",
+            "settings/prompts/.credentials.json",
+        ];
+        assert_eq!(made.never, never);
+    }
+
+    #[test]
+    fn secrets_are_known_through_links_and_an_unreadable_settings_file() {
+        use std::os::unix::fs::symlink;
+        let t = testdir::TestDir::new("wr-backup", "secrets-links");
+        let home = data_folder(t.path());
+        let dir = t.path().join("settings");
+        fs::create_dir_all(dir.join("certs")).unwrap();
+        fs::write(dir.join("certs/one"), "secret").unwrap();
+        fs::write(dir.join("pw"), "secret").unwrap();
+        fs::write(dir.join("config.toml"), "# mine\n").unwrap();
+        // The folder and the password are links to other names in the settings folder, itself named through a link.
+        symlink(dir.join("certs"), dir.join("https")).unwrap();
+        symlink("pw", dir.join("page-password")).unwrap();
+        symlink(&dir, t.path().join("other")).unwrap();
+        let file = t.path().join("other/config.toml");
+        let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        let settings = |made: &Made| files_in(&home.join(FOLDER).join(&made.name).join("settings"));
+        assert_eq!(settings(&made), ["config.toml"]);
+        assert!(made.left_out.is_empty(), "{:?}", made.left_out);
+
+        // What the settings point to is not known: only the entries Workroom has itself are copied, and it is said.
+        fs::write(dir.join("config.toml"), "https.key = \n").unwrap();
+        fs::write(dir.join("mykey"), "secret").unwrap();
+        let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 18, 9, 5)).unwrap();
+        assert_eq!(settings(&made), ["config.toml"]);
+        assert!(
+            made.left_out.len() == 1 && made.left_out[0].contains("could not be read"),
+            "{:?}",
+            made.left_out
+        );
+    }
+
+    #[test]
+    fn the_readme_says_what_is_never_in_a_backup_and_what_to_do() {
+        for words in [
+            "`workroom password set`",
+            "makes new ones by\n  itself",
+            "must trust the new\n  one",
+            "https.key",
+        ] {
+            assert!(README.contains(words), "{words}");
+        }
     }
 
     #[test]

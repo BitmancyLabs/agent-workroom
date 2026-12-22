@@ -384,7 +384,16 @@ Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could 
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
 moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
-is promised to be in one file only. The settings folder and the data folder are compared by their real paths, so a
+is promised to be in one file only, and so does what is secret in the settings folder (`backup/secrets.rs`): the local
+authority's folder `https/`, `page-password` and `page-sessions`, the file `https.key` names, agents' sign-in files and
+accounts' login folders, all known by their real paths wherever in the folder they are; and any other file that is a
+private key or a sign-in by its name (`.pem`, `.key`, `.env`, `credentials.json` and the like) or by what it holds (a
+PEM or PGP private key, a password's hash). When the settings file cannot be read, so that what it names is not known,
+only it and the organizations, named agents, workflows and prompts beside it are copied. The entry names these secrets
+under `never_in_a_backup`, apart from `left_out`, and the backup's `README.txt` says what to do without them. What this
+does not hold: a secret under an ordinary name that no setting points to and that does not look like a key, or one
+written into a prompt or another text, is copied as any file is; and backups made before this rule are left as they
+are. The settings folder and the data folder are compared by their real paths, so a
 settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
 when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
 beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is

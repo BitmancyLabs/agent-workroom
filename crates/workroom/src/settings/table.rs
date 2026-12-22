@@ -585,13 +585,13 @@ pub const SETTINGS: [Setting; 30] = [
             unit: "backups",
             zero: "none",
         },
-        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made)",
+        "how many daily backups of Workroom's own data (its database, the record, the settings folder; not keys, passwords or sign-ins) to keep in the backups folder of the data folder (default 7; 0: none are made)",
     )
     .default("7")
     .page(
         "advanced",
         "Daily backups kept",
-        "How many daily backups of Workroom's own data (its database, the record and settings; not keys) stay in the backups folder of the data folder. 0: none are made.",
+        "How many daily backups of Workroom's own data (its database, the record and settings; not keys, passwords or sign-ins) stay in the backups folder of the data folder. 0: none are made.",
     )
     .empty_is_default(),
     Setting::new(
