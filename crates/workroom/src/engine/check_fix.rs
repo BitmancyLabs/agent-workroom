@@ -670,13 +670,7 @@ impl Engine {
             .and_then(|sid| lock(&self.live).get(&sid).cloned())
             .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
         let work = lock(&live.fence).work_copy().to_path_buf();
-        let joined = self.check_line.join_as(task_id, &command, is_quick);
-        let n = joined.ok_or_else(|| {
-            no(
-                429,
-                format!("{MOST_WAITING} of your runs wait in line already: wait for one with wait_for first"),
-            )
-        })?;
+        let n = self.join_run(task_id, &command, is_quick)?;
         if matches!(self.check_line.seen(task_id, n), Seen::Waiting { .. }) {
             let note = if is_quick {
                 json!({"text": format!("The agent asked for the project's quick check, `{command}`. It waits until the run before it is done."),
@@ -686,6 +680,10 @@ impl Engine {
                     "check_try": "waiting", "run": n, "command": command})
             };
             self.emit(task_id, 0, "note", note);
+        }
+        // Asked for while the turn was being stopped: what a stop drops was dropped before this run was in the line.
+        if live.stop_asked.load(Ordering::SeqCst) {
+            self.end_runs(task_id);
         }
         let run = Try {
             task_id,
@@ -774,14 +772,50 @@ impl Engine {
         }
     }
 
-    /// The agent's turn ended: its runs that still wait are not made, and the conversation says so.
-    pub(super) fn drop_waiting_runs(&self, task_id: i64) {
+    /// A run of the agent's joins the task's line; its number there. The numbers go on after the highest one the
+    /// task's conversation has, since the line itself is empty after a restart: a number used twice would put the new
+    /// run's end on the line of an old one that a restart cut, and give `wait_for` another run's result.
+    pub(super) fn join_run(&self, task_id: i64, command: &str, quick: bool) -> R<i64> {
+        if !self.check_line.known(task_id) {
+            let last = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT MAX(CAST(json_extract(data, '$.run') AS INTEGER)) AS n FROM events \
+                     WHERE task_id = ?1 AND kind = 'note' AND json_valid(data) \
+                     AND (json_extract(data, '$.check_try') IS NOT NULL \
+                       OR json_extract(data, '$.check_quick') IS NOT NULL)",
+                    params![task_id],
+                )
+            })?;
+            let last = last.and_then(|r| r["n"].as_i64()).unwrap_or(0);
+            self.check_line.go_on_after(task_id, last);
+        }
+        self.check_line
+            .join_as(task_id, command, quick)
+            .ok_or_else(|| {
+                no(
+                    429,
+                    format!("{MOST_WAITING} of your runs wait in line already: wait for one with wait_for first"),
+                )
+            })
+    }
+
+    /// The agent's turn was stopped, or is over: its runs that wait are not made, and its quick check that goes is
+    /// ended. What waits goes first: it would begin once the quick check before it is ended.
+    pub(super) fn end_runs(&self, task_id: i64) {
+        self.drop_waiting_runs(task_id);
+        self.check_line.stop_quick(task_id);
+    }
+
+    /// The runs of the agent's that still wait, for another or for room on the machine, are not made, and the
+    /// conversation says so.
+    fn drop_waiting_runs(&self, task_id: i64) {
         for (n, command) in self.check_line.drop_waiting(task_id) {
             let note = if self.check_line.is_quick(task_id, n) {
-                json!({"text": format!("The quick check `{command}` was not run: the agent finished its turn before it could begin."),
+                json!({"text": format!("The quick check `{command}` was not run: the agent's turn ended before it could begin."),
                     "check_quick": "dropped", "run": n, "command": command})
             } else {
-                json!({"text": format!("The check `{command}` was not run: the agent finished its turn before it could begin."),
+                json!({"text": format!("The check `{command}` was not run: the agent's turn ended before it could begin."),
                     "check_try": "dropped", "run": n, "command": command})
             };
             self.emit(task_id, 0, "note", note);

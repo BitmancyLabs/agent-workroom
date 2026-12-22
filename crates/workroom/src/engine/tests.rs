@@ -478,6 +478,47 @@ fn a_quick_checks_folder_left_by_a_task_that_ended_is_taken_away_at_a_start() {
     }
 }
 
+/// The line of a task's runs is empty after a restart, and the conversation still has the runs from before it: a new
+/// run takes the next number, whichever kind the last one was, and another task's numbers do not count.
+#[test]
+fn a_tasks_runs_go_on_counting_after_a_restart() {
+    let dir = testdir::TestDir::new("wr", "run-numbers");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let note = |task: i64, data: Value| eng.emit(task, 0, "note", data);
+    note(7, json!({"check_try": "passed", "run": 2, "text": "a"}));
+    note(7, json!({"check_quick": "running", "run": 3, "text": "b"}));
+    note(7, json!({"text": "of another kind", "run": 50}));
+    note(8, json!({"check_try": "running", "run": 11, "text": "c"}));
+    let join = |task, quick| eng.join_run(task, "x", quick).map_err(|e| e.text);
+    assert_eq!(join(7, false), Ok(4));
+    assert_eq!(join(7, true), Ok(5));
+    assert_eq!(join(8, true), Ok(12));
+    assert_eq!(join(9, false), Ok(1));
+}
+
+/// A stop ends the quick check that goes, and what waits behind it does not begin in its place.
+#[test]
+fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
+    use check_line::{End, Seen};
+    let dir = testdir::TestDir::new("wr", "stop-runs");
+    let (eng, _, _) = engine_with_two_projects(&dir);
+    let quick = eng.join_run(7, "quick", true).ok().unwrap();
+    assert!(eng.check_line.room(7, quick, false));
+    let behind = eng.join_run(7, "make", false).ok().unwrap();
+    eng.end_runs(7);
+    assert!(eng.check_line.stop_of(7, quick).load(Ordering::SeqCst));
+    let end = |state| End {
+        text: String::new(),
+        state,
+    };
+    eng.check_line.end(7, quick, end("error"));
+    assert!(
+        matches!(eng.check_line.seen(7, behind), Seen::Ended(e) if e.state == "dropped"),
+        "it was dropped before the quick check ended"
+    );
+    assert!(!eng.check_line.busy(7));
+}
+
 /// An engine of its own in `dir`, with two projects, by their ids.
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
     let home = dir.join("home");

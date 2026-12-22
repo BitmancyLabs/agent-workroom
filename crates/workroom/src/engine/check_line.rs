@@ -46,9 +46,11 @@ enum Stage {
     Waiting,
     /// It is the first of its task, and waits for a place on the machine.
     Room,
-    /// It goes since then; and since when it has the work copied, so that a change to it no longer reaches the run.
+    /// It goes since then; whether it has its place on the machine: until then nothing of it was made; and since when
+    /// it has the work copied, so that a change to it no longer reaches the run.
     Going {
         since: Instant,
+        placed: bool,
         copied: Option<Instant>,
     },
     Ended(End),
@@ -61,6 +63,9 @@ struct Run {
     /// The project's quick check (`quick_check.rs`), not a check.
     quick: bool,
     stage: Stage,
+    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. Only a
+    /// quick check is ended so ([`Lines::stop_quick`]).
+    stop: Arc<AtomicBool>,
 }
 
 #[derive(Debug, Default)]
@@ -228,6 +233,7 @@ impl Line {
             {
                 r.stage = Stage::Going {
                     since: Instant::now(),
+                    placed: false,
                     copied: None,
                 };
             }
@@ -257,9 +263,41 @@ impl Lines {
             command: command.to_string(),
             quick,
             stage: Stage::Waiting,
+            stop: Arc::new(AtomicBool::new(false)),
         });
         line.next();
         Some(line.last)
+    }
+
+    /// Has `task` had a run since Workroom started?
+    pub(super) fn known(&self, task: i64) -> bool {
+        lock(&self.lines).contains_key(&task)
+    }
+
+    /// The next run of `task` gets a number above `last`: the numbers go on where they were before a restart.
+    pub(super) fn go_on_after(&self, task: i64, last: i64) {
+        let mut lines = lock(&self.lines);
+        let line = lines.entry(task).or_default();
+        line.last = line.last.max(last);
+    }
+
+    /// What says that run `n` is to end now. A run that is not known is not to go on.
+    pub(super) fn stop_of(&self, task: i64, n: i64) -> Arc<AtomicBool> {
+        lock(&self.lines)
+            .get(&task)
+            .and_then(|l| l.runs.iter().find(|r| r.n == n))
+            .map_or_else(|| Arc::new(AtomicBool::new(true)), |r| r.stop.clone())
+    }
+
+    /// End the quick check of `task` that goes, if one does, however short a time ago it began.
+    pub(super) fn stop_quick(&self, task: i64) {
+        if let Some(l) = lock(&self.lines).get(&task) {
+            for r in &l.runs {
+                if r.quick && matches!(r.stage, Stage::Going { .. }) {
+                    r.stop.store(true, Ordering::SeqCst);
+                }
+            }
+        }
     }
 
     /// Is run `n` the project's quick check?
@@ -311,6 +349,7 @@ impl Lines {
                 } else {
                     Stage::Going {
                         since: Instant::now(),
+                        placed: true,
                         copied: None,
                     }
                 };
@@ -415,13 +454,17 @@ impl Lines {
         self.moved.notify_all();
     }
 
-    /// The agent's turn ended: the runs that still wait are not made, since the work they were asked for is handed
-    /// over. The one that goes is left to end. Gives the dropped runs, each with its command.
+    /// The agent's turn ended or was stopped: the runs that still wait, for another or for a place on the machine, are
+    /// not made, since the work they were asked for is handed over. So is one whose turn has come and that has not
+    /// asked for its place yet. The one that has its place is left to end. Gives the dropped runs, each with its command.
     pub(super) fn drop_waiting(&self, task: i64) -> Vec<(i64, String)> {
         let mut dropped = Vec::new();
         if let Some(l) = lock(&self.lines).get_mut(&task) {
             for r in &mut l.runs {
-                if matches!(r.stage, Stage::Waiting | Stage::Room) {
+                if matches!(
+                    r.stage,
+                    Stage::Waiting | Stage::Room | Stage::Going { placed: false, .. }
+                ) {
                     r.stage = Stage::Ended(End {
                         text: format!("Run {} (`{}`) was not made: your turn ended before it was its turn. Ask for it again if you still need it.", r.n, r.command),
                         state: "dropped",
@@ -749,6 +792,38 @@ mod tests {
         assert!(!lines.room(1, b, false), "a dropped run is never made");
     }
 
+    /// A run is said to go from the moment its turn in the task's line has come, a little before it asks for a place
+    /// on the machine. A stop just then must not leave it to wait there, and to begin long after.
+    #[test]
+    fn a_stop_drops_a_run_that_has_not_asked_for_its_place_yet() {
+        for quick in [false, true] {
+            let lines = Lines::default();
+            let a = lines.join_as(1, "a", quick).unwrap();
+            assert!(lines.my_turn(1, a));
+            assert_eq!(lines.drop_waiting(1), vec![(a, "a".to_string())]);
+            assert!(!lines.room(1, a, true) && !lines.room(1, a, false));
+            assert!(matches!(lines.seen(1, a), Seen::Ended(_)));
+        }
+    }
+
+    #[test]
+    fn a_stop_reaches_a_quick_check_from_its_first_moment_and_no_other_run() {
+        let lines = Lines::default();
+        let quick = lines.join_as(1, "quick", true).unwrap();
+        assert!(lines.room(1, quick, false));
+        let check = lines.join(2, "make").unwrap();
+        assert!(lines.room(2, check, false));
+        // Before anything of the quick check has asked what ends it.
+        lines.stop_quick(1);
+        lines.stop_quick(2);
+        assert!(lines.stop_of(1, quick).load(Ordering::SeqCst));
+        assert!(!lines.stop_of(2, check).load(Ordering::SeqCst));
+        // The task's next one is not stopped with it.
+        lines.end(1, quick, passed("quick"));
+        let next = lines.join_as(1, "quick", true).unwrap();
+        assert!(!lines.stop_of(1, next).load(Ordering::SeqCst));
+    }
+
     impl Lines {
         fn join(&self, task: i64, command: &str) -> Option<i64> {
             self.join_as(task, command, false)
@@ -759,6 +834,7 @@ mod tests {
     fn a_quick_check_stands_in_the_same_line_and_is_known_as_one() {
         let lines = Lines::default();
         let check = lines.join(1, "make").unwrap();
+        assert!(lines.room(1, check, false));
         let quick = lines.join_as(1, "sh words.sh", true).unwrap();
         assert!(matches!(lines.seen(1, quick), Seen::Waiting { .. }));
         assert_eq!(
@@ -837,6 +913,7 @@ mod tests {
     fn the_end_of_a_turn_drops_what_waits_and_leaves_what_goes() {
         let lines = Lines::default();
         let (a, b) = (lines.join(1, "a").unwrap(), lines.join(1, "b").unwrap());
+        assert!(lines.room(1, a, false));
         std::thread::scope(|s| {
             let turn = s.spawn(|| lines.my_turn(1, b));
             assert_eq!(lines.drop_waiting(1), vec![(b, "b".to_string())]);

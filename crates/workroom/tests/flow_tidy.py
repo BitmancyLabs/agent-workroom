@@ -146,7 +146,13 @@ def tidy(base, others):
         vx = hs.wait(x, lambda v: idle(v) and v["turns"])
         hs.wait(y, lambda v: idle(v) and v["turns"])
         wt_x = pathlib.Path(vx["task"]["worktree"])
-        aside = lambda: [p for p in wt_x.parent.iterdir() if p.name.startswith(f".{wt_x.name}.removing-")]
+        aside = lambda name=wt_x.name: [p for p in wt_x.parent.iterdir() if p.name.startswith(f".{name}.removing-")]
+        # What the task's runs of checks and quick checks kept may each be a whole build.
+        builds = {f"t{x}-quick-check": f"quick-checks/t{x}/kept", f"t{x}-check-build": f"check-builds/a{x}"}
+        for at in builds.values():
+            folder = pathlib.Path(hs.home) / at / "target"
+            folder.mkdir(parents=True)
+            (folder / "big.o").write_text("x")
         t0 = time.time()
         status, _ = hs.finish(x)
         merge_secs = time.time() - t0
@@ -154,11 +160,14 @@ def tidy(base, others):
         hs.wait(y, lambda v: idle(v) and len(v["turns"]) == 2, secs=6)
         both_secs = time.time() - t0
         moved = aside()
+        kept = {name: [f.name for p in aside(name) for f in p.rglob("big.o")] for name in builds}
+        check(all(kept.values()) and not any((pathlib.Path(hs.home) / at).exists() for at in builds.values()),
+              "what the task's own runs kept is moved aside too, and its files are deleted after", str(kept))
         check(status == 200 and merge_secs < 4 and both_secs < 6 and not wt_x.exists() and moved and (moved[0] / "node_modules" / "p" / "index.js").exists()
               and record_of(hs, x, "task.merge")[0]["worktree_removed"],
               "a merge takes the worktree out at once and does not wait while its files are deleted, nor does another task's next turn",
               f"{status} merge {merge_secs:.1f}s, with the turn {both_secs:.1f}s, aside {moved}")
-        until(lambda: not aside(), "the files moved aside to be deleted", 30, 0.5)
+        until(lambda: not any(aside(name) for name in (wt_x.name, *builds)), "the files moved aside to be deleted", 30, 0.5)
         check(True, "the files moved aside are deleted after")
         hs.kill(signal.SIGTERM)
     except Exception as e:
