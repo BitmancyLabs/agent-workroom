@@ -1,9 +1,8 @@
 """CI's shortcuts never leave a check out.
 
-CI splits the flow and the page tests between runners (`--shard K/N`), and the merge queue does not test again a tree
-that already passed every job in its pull request's CI (scripts/ci_tested_tree.py). Both only save time: every part and
-file runs in exactly one share, and the queue skips only for an artifact of a run of this repository, for the head
-commit it holds, on the very same tree.
+CI splits the flow and the page tests between runners (`--shard K/N`), and a pull request runs only the quick part of
+CI: the long jobs run once, in the merge queue, on what lands. Both only save time: every part and file runs in exactly
+one share, and nothing reaches main that the queue's run did not test in full.
 """
 import importlib.util
 import json
@@ -26,7 +25,6 @@ def load(path, name):
 
 
 side_by_side = load(ROOT / "scripts/side_by_side.py", "side_by_side")
-tested_tree = load(ROOT / "scripts/ci_tested_tree.py", "ci_tested_tree")
 DURATIONS = json.loads((TESTS / "durations.json").read_text())
 
 
@@ -91,81 +89,115 @@ class SharesTest(unittest.TestCase):
             self.assertTrue(r.stderr.endswith(f"side_by_side: FAILED sh {bad}\n  FAILED the walk ran to its end\n"), r.stderr)
 
 
-TREE, HEAD, REPO_ID = "a" * 40, "b" * 40, 7
+class FullRunTest(unittest.TestCase):
+    """A change is tested in full once: in the merge queue, on the merged result.
 
+    A pull request runs the quick part (the text and secret checks, lint with the unit tests). Its long jobs are left
+    out, and `checks`, which the branch rules require, passes without them there and nowhere a change could reach
+    main from. Until 2026-12 a pull request ran everything on every push and the queue ran it again whenever main had
+    moved; with many contributors at once that kept every job waiting for a runner."""
 
-def artifact(**change):
-    a = {"name": "passed-tree-" + TREE, "expired": False,
-         "workflow_run": {"id": 1, "head_sha": HEAD, "repository_id": REPO_ID, "head_repository_id": REPO_ID}}
-    run = change.pop("run", {})
-    a.update(change)
-    a["workflow_run"].update(run)
-    return a
+    FULL = ("github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || "
+            "startsWith(github.ref, 'refs/heads/workroom-check/') || "
+            "(github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full')")
+    LONG = ["flow", "page", "phone", "old-git"]
 
+    def setUp(self):
+        self.text = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.jobs = SecretJobsRunNoChangeCodeTest.jobs(self.text)
 
-def api_with(artifacts, tree=TREE, head=HEAD):
-    def api(path):
-        if "/git/commits/" in path:
-            return {"tree": {"sha": tree}}
-        if "/pulls/" in path:
-            return {"head": {"sha": head}}
-        if "/actions/artifacts" in path:
-            return {"artifacts": artifacts}
-        return {"id": REPO_ID}
-    return api
+    @classmethod
+    def in_full(cls, event, ref, variable=""):
+        """What the condition says for a run, worked out from its own words."""
+        words = cls.FULL.replace("||", " or ").replace("&&", " and ")
+        words = re.sub(r"startsWith\(([\w.]+), ('[^']*')\)", r"\1.startswith(\2)", words)
+        github = type("github", (), {"event_name": event, "ref": ref})
+        return eval(words, {"__builtins__": {}}, {"github": github, "vars": type("vars", (), {"CI_PULL_REQUESTS": variable})})
 
+    def test_which_runs_test_in_full(self):
+        queue = "refs/heads/gh-readonly-queue/main/pr-343-" + "d" * 40
+        self.assertTrue(self.in_full("merge_group", queue))
+        self.assertTrue(self.in_full("push", "refs/heads/workroom-check/t12"))
+        self.assertTrue(self.in_full("workflow_dispatch", "refs/heads/some-branch"))
+        self.assertFalse(self.in_full("pull_request", "refs/pull/343/merge"))
+        self.assertFalse(self.in_full("push", "refs/heads/main"), "main after the queue: that tree was tested there")
+        self.assertTrue(self.in_full("pull_request", "refs/pull/343/merge", "full"), "a repository with no merge queue")
+        self.assertFalse(self.in_full("pull_request", "refs/pull/343/merge", "quick"))
 
-QUEUE = {"GITHUB_EVENT_NAME": "merge_group", "GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "c" * 40,
-         "GITHUB_REF": "refs/heads/gh-readonly-queue/main/pr-343-" + "d" * 40}
+    def test_the_long_jobs_and_the_required_check_carry_that_one_condition(self):
+        for name in self.LONG:
+            conditions = re.findall(r"^    if: (.*)$", self.jobs[name], re.M)
+            self.assertEqual(conditions, ["${{ " + self.FULL + " }}"], name)
+            self.assertNotRegex(self.jobs[name], r"(?m)^    needs:", f"{name} waits for another job before it starts")
+        self.assertIn("\n          FULL: ${{ " + self.FULL + " }}\n", self.jobs["checks"])
+        said = lambda job: any("CI_PULL_REQUESTS" in line for line in job.splitlines() if not line.lstrip().startswith("#"))
+        conditional = [n for n, job in self.jobs.items() if said(job)]
+        self.assertEqual(conditional, self.LONG + ["checks"])
 
+    def test_lint_runs_every_time(self):
+        self.assertNotRegex(self.jobs["lint"], r"(?m)^    (if|needs):")
 
-class TestedTreeTest(unittest.TestCase):
-    def test_the_queue_skips_a_tree_its_pull_requests_ci_passed(self):
-        skip, tree, why = tested_tree.decide(QUEUE, api_with([artifact()]))
-        self.assertTrue(skip, why)
-        self.assertEqual(tree, TREE)
+    def test_the_required_check_waits_for_every_job(self):
+        checks = self.jobs["checks"]
+        self.assertIn("\n    needs: [names, lint, flow, page, phone, old-git]\n", checks)
+        self.assertIn("\n    if: always()\n", checks)
 
-    def test_the_queue_tests_in_full_when_anything_differs(self):
-        cases = {
-            "another tree (main moved)": api_with([artifact(name="passed-tree-" + "e" * 40)]),
-            "no artifact": api_with([]),
-            "an expired one": api_with([artifact(expired=True)]),
-            "a run of another head commit": api_with([artifact(run={"head_sha": "f" * 40})]),
-            "a run from a fork": api_with([artifact(run={"head_repository_id": 99})]),
-            "a run of another repository": api_with([artifact(run={"repository_id": 99})]),
-        }
-        for what, api in cases.items():
+    def verdict(self, full, lint="success", long="success success success success", names="success", ref="refs/heads/x"):
+        script = re.search(r"^        run: \|\n((?:          .*\n|\n)+)", self.jobs["checks"] + "\n", re.M).group(1)
+        script = "".join(line[10:] if line.strip() else "\n" for line in script.splitlines(True))
+        env = {"PATH": "/usr/bin:/bin", "FULL": full, "LINT": lint, "LONG": long, "NAMES": names, "GITHUB_REF": ref}
+        # As GitHub runs a step: bash, stopping at the first command that fails.
+        return subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True).returncode
+
+    def test_in_the_merge_queue_no_job_may_be_left_out(self):
+        left_out = "skipped skipped skipped skipped"
+        self.assertEqual(self.verdict("true"), 0)
+        for what, change in {
+            "the long jobs left out": {"long": left_out},
+            "one long job left out": {"long": "success success skipped success"},
+            "a long job failed": {"long": "success failure success success"},
+            "a long job stopped": {"long": "success success success cancelled"},
+            "a long job without a result": {"long": "success success success"},
+            "lint failed": {"lint": "failure"},
+            "lint left out": {"lint": "skipped"},
+            "the private names left out": {"names": "skipped"},
+            "the private names failed": {"names": "failure"},
+        }.items():
             with self.subTest(what):
-                skip, _, why = tested_tree.decide(QUEUE, api)
-                self.assertFalse(skip, why)
+                self.assertEqual(self.verdict("true", **change), 1)
+        with self.subTest("the condition gave no answer"):
+            self.assertEqual(self.verdict("", long=left_out), 1)
 
-    def test_a_pull_request_always_runs_in_full(self):
-        env = dict(QUEUE, GITHUB_EVENT_NAME="pull_request")
-        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+    def test_a_pull_request_passes_on_the_quick_part_alone(self):
+        left_out = "skipped skipped skipped skipped"
+        self.assertEqual(self.verdict("false", long=left_out), 0)
+        self.assertEqual(self.verdict("false", long=left_out, lint="failure"), 1)
+        self.assertEqual(self.verdict("false", long=left_out, lint="skipped"), 1)
+        self.assertEqual(self.verdict("false", long=left_out, names="failure"), 1)
+        self.assertEqual(self.verdict("false", long="skipped failure skipped skipped"), 1)
 
-    def test_a_queue_branch_without_a_pull_request_number_runs_in_full(self):
-        env = dict(QUEUE, GITHUB_REF="refs/heads/gh-readonly-queue/main/something")
-        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
+    def test_a_check_branch_passes_without_the_private_names_only(self):
+        check = "refs/heads/workroom-check/t12"
+        self.assertEqual(self.verdict("true", names="skipped", ref=check), 0)
+        self.assertEqual(self.verdict("true", names="failure", ref=check), 1)
+        self.assertEqual(self.verdict("true", names="skipped", ref=check, long="skipped skipped skipped skipped"), 1)
 
-    def test_main_after_the_queue_does_not_test_again(self):
-        env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main")
-        self.assertTrue(tested_tree.decide(env, api_with([]))[0])
+    def test_no_run_vouches_for_another(self):
+        """The queue once left out a tree its pull request's run had passed, told by an artifact of that run. A pull
+        request's run no longer tests in full, so nothing it keeps may count for the queue."""
+        self.assertNotIn("upload-artifact", self.text)
+        self.assertNotIn("download-artifact", self.text)
+        self.assertNotIn("tested", self.jobs)
+        self.assertFalse((ROOT / "scripts/ci_tested_tree.py").exists())
 
-    def test_a_push_to_another_branch_runs_in_full(self):
-        env = dict(QUEUE, GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/workroom-check/t12")
-        self.assertFalse(tested_tree.decide(env, api_with([artifact()]))[0])
-
-    def test_the_pull_request_number_is_read_from_the_queue_branch(self):
-        self.assertEqual(tested_tree.pull_number("refs/heads/gh-readonly-queue/main/pr-343-5258d67051e24017b12a42c76faa370e3b975be8"), 343)
-        self.assertIsNone(tested_tree.pull_number("refs/heads/main"))
-
-
-class WorkflowTest(unittest.TestCase):
-    def test_the_pull_request_run_names_the_tree_only_after_every_job_passed(self):
-        text = (ROOT / ".github/workflows/ci.yml").read_text()
-        checks = text[text.index("\n  checks:"):text.index("\n  secrets:")]
-        self.assertLess(checks.index("Every part of make ci passed"), checks.index("passed-tree-"))
-        self.assertIn("needs: [tested, names, lint, flow, page, phone, old-git]", checks)
+    def test_main_is_reached_only_through_the_merge_queue(self):
+        """What makes the quick pull request run safe: the rules file asks for the queue and for `checks` in it."""
+        rules = {r["type"]: r.get("parameters", {}) for r in json.loads((ROOT / ".github/rulesets/main.json").read_text())["rules"]}
+        self.assertIn("merge_queue", rules, "with no merge queue, pull requests must run in full: see docs/publishing.md")
+        required = [c["context"] for c in rules["required_status_checks"]["required_status_checks"]]
+        self.assertEqual(required, ["checks", "secrets"])
+        self.assertIn("merge_group:", self.text)
+        self.assertIn("CI_PULL_REQUESTS", (ROOT / "docs/publishing.md").read_text())
 
 
 class CachesAreWrittenFromMainTest(unittest.TestCase):

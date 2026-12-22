@@ -93,8 +93,8 @@ long, new features wait until it is short again.
 
 An agent, a Claude session or a Workroom task, runs the quick checks and the tests of what it changed on its own
 machine, then pushes and lets CI run the whole suite on GitHub's hosted runners, and reads the result back
-(AGENTS.md, Commands). Running all of `make ci` locally first takes about ten minutes and only repeats what CI does
-in about four. When Workroom is used to work on this repository, the project's check command covers the whole
+(AGENTS.md, Commands): the quick part on the pull request, all of it once in the merge queue. Running all of
+`make ci` locally first takes about ten minutes and only repeats what CI does in about four. When Workroom is used to work on this repository, the project's check command covers the whole
 workspace (every crate's tests and clippy, not one crate), the long flow and page checks of the change come on top,
 and commands the agent runs are asked about, not allowed by default. The check itself runs in this repository's CI on
 GitHub, not on the machine: the project's check setting *Run it in the project's CI on GitHub* (`check_ci` is

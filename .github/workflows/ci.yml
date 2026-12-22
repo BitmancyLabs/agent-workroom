@@ -5,17 +5,24 @@ on:
   push:
     # workroom-check/*: a Workroom task's commit, pushed by Workroom for the project's check (docs/finding-bugs.md, 8).
     # That commit is an agent's own code, and CI runs it: no step gives it a secret or a token (each use below is
-    # empty on those branches; tests/checks/test_ci_speed.py fails on one that is not), the "already tested?" job does
-    # not run for it (its script would come from the agent's commit), and Workroom refuses a task commit that changes
-    # .github/. It is tested in full.
+    # empty on those branches; tests/checks/test_ci_speed.py fails on one that is not), and Workroom refuses a task
+    # commit that changes .github/. It is tested in full: that run is what the agent learns from.
     branches: [main, "workroom-check/**"]
+  # A pull request runs the quick part: the text and secret checks, and lint with the unit tests (about three minutes,
+  # one job). The long checks (flow, page, phone, old git) wait for the merge queue, which runs them on exactly what
+  # lands. A pull request was once tested in full on every push, and then again in the queue whenever main had moved:
+  # three full runs and more for one change, which kept every job of every contributor waiting for a free runner.
   pull_request:
     types: [opened, edited, synchronize, reopened]
   # The merge queue tests each pull request together with the ones queued ahead of it, on a branch GitHub makes
-  # (gh-readonly-queue/main/...). The required checks (`checks`, `secrets`) must run there too, or nothing leaves the
-  # queue. Nothing here runs only for this event: it is CI on the merged result, before it reaches main.
+  # (gh-readonly-queue/main/...), and nothing reaches main another way (.github/rulesets/main.json). This is the one
+  # run that tests a change in full, on the merged result. A repository with no merge queue has no such run: it sets
+  # the Actions variable CI_PULL_REQUESTS to `full`, and its pull requests run every job (docs/publishing.md).
   merge_group:
     types: [checks_requested]
+  # "Run workflow" on a branch (Actions, CI; or `gh workflow run ci.yml --ref BRANCH`): every job, for a branch that
+  # is not ready for the queue yet.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,33 +32,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/workroom-check/') }}
 
 jobs:
-  # In the merge queue (and on main after it), whether this exact tree already passed every job below in its pull
-  # request's own CI. If it did, the long jobs are not run again (scripts/ci_tested_tree.py says why). Pull requests
-  # always run in full, so this job does not run for them.
-  tested:
-    name: already tested?
-    # Only where a passed run could vouch: the merge queue, and main after it. Not on a workroom-check/ push, whose
-    # copy of the script is the agent's.
-    if: github.event_name == 'merge_group' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-      actions: read
-    outputs:
-      skip: ${{ steps.look.outputs.skip }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: scripts
-      - name: Look for a passed run of the same tree
-        id: look
-        env:
-          GH_TOKEN: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && github.token || '' }}
-        run: python3 scripts/ci_tested_tree.py
-
   # The private-name list (the secret PRIVATE_NAMES) is used here and in no other job. A change's own code may be an
   # agent's, and a step that ran it with the list could print the list in a form the log does not hide. So this job runs
   # no file of the change: the checker is main's copy, run in a folder of its own on the change's files and commits as
@@ -102,13 +82,16 @@ jobs:
           fi
 
   # `make ci` split in jobs that run at once (flow in three shares, page in four); `checks`, the one the branch rules ask
-  # for, passes when all of them did. Together they run every target of `make ci`, so a local `make ci` still checks
-  # what CI checks.
+  # for, passes when every job the run owes did. Together they run every target of `make ci`, so a local `make ci`
+  # still checks what CI checks.
+  #
+  # This job runs every time: it is what a pull request learns from before the queue, and on main it alone keeps
+  # Rust's cache up to date. The four long jobs below run where a change is tested in full: in the merge queue, on a
+  # Workroom task's check branch, when someone asks ("Run workflow"), and on pull requests only where the variable
+  # CI_PULL_REQUESTS says `full`. Each of them and `checks` carry the same condition, word for word (a test of the
+  # checks keeps it so). Not on main after the queue: that tree was tested there.
   lint:
     name: lint, unit tests, licences
-    needs: tested
-    # On main it runs even when the tree was tested, since only this job on main keeps Rust's cache up to date.
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && (needs.tested.outputs.skip != 'true' || github.ref == 'refs/heads/main') }}
     # GitHub-hosted on purpose: a self-hosted runner would run code from any pull request on its own machine.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -148,8 +131,7 @@ jobs:
 
   flow:
     name: flow (${{ matrix.share }} of 3)
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
     strategy:
       fail-fast: false
       matrix:
@@ -175,8 +157,7 @@ jobs:
 
   page:
     name: page (${{ matrix.share }} of 4)
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
     strategy:
       fail-fast: false
       matrix:
@@ -204,8 +185,7 @@ jobs:
 
   phone:
     name: phone
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -284,8 +264,7 @@ jobs:
     # once broke merges and the check there while the newer git of the other jobs passed. The worktree crate holds the
     # git calls; its tests run here against that git.
     name: git of Ubuntu 22.04
-    needs: tested
-    if: ${{ !cancelled() && needs.tested.result != 'failure' && needs.tested.outputs.skip != 'true' }}
+    if: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
     runs-on: ubuntu-24.04
     container: ubuntu:22.04
     timeout-minutes: 20
@@ -310,49 +289,33 @@ jobs:
           cargo test -p worktree --locked
 
   checks:
-    # The check the branch rules require. It runs whatever the others did, and passes only when each of them passed,
-    # or, where `tested` found this tree already passed them all, when they were left out for that reason.
-    needs: [tested, names, lint, flow, page, phone, old-git]
+    # The check the branch rules require. It passes only when each job the run owes passed: lint always, and the long
+    # jobs wherever the run tests in full (the condition they carry). Only where it does not, a long job may have
+    # been left out; in the merge queue none may.
+    needs: [names, lint, flow, page, phone, old-git]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
     steps:
-      - name: Every part of make ci passed
+      - name: Every job this run owes passed
         env:
-          TESTED: ${{ needs.tested.result }}
-          SKIP: ${{ needs.tested.outputs.skip }}
+          FULL: ${{ github.event_name == 'merge_group' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/workroom-check/') || (github.event_name == 'pull_request' && vars.CI_PULL_REQUESTS == 'full') }}
           NAMES: ${{ needs.names.result }}
-          RESULTS: ${{ needs.lint.result }} ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }}
+          LINT: ${{ needs.lint.result }}
+          LONG: ${{ needs.flow.result }} ${{ needs.page.result }} ${{ needs.phone.result }} ${{ needs.old-git.result }}
         run: |
-          echo "already tested: ${TESTED} (skip: ${SKIP:-no}); private names: ${NAMES}; lint, flow, page, phone, old-git: $RESULTS"
-          case "$TESTED" in success|skipped) ;; *) echo "::error::could not tell whether this tree was tested ($TESTED)"; exit 1;; esac
+          echo "in full: ${FULL}; private names: ${NAMES}; lint: ${LINT}; flow, page, phone, old-git: $LONG"
           # "private names" is left out only on a workroom-check/ push, which gets no secret.
           case "$NAMES/$GITHUB_REF" in success/*|skipped/refs/heads/workroom-check/*) ;; *) echo "::error::the private-name check did not pass ($NAMES)"; exit 1;; esac
-          for r in $RESULTS; do
-            if [ "$r" = success ] || { [ "$SKIP" = true ] && [ "$r" = skipped ]; }; then continue; fi
+          if [ "$LINT" != success ]; then echo "::error::lint, unit tests, licences did not pass ($LINT)"; exit 1; fi
+          set -- $LONG
+          if [ $# -ne 4 ]; then echo "::error::a long job gave no result ($LONG)"; exit 1; fi
+          for r in "$@"; do
+            if [ "$r" = success ] || { [ "$FULL" = false ] && [ "$r" = skipped ]; }; then continue; fi
             echo "::error::a part of make ci did not pass ($r)"; exit 1
           done
-      - name: Name the tree that passed
-        # So the merge queue need not test the same tree again (scripts/ci_tested_tree.py).
-        id: tree
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ !startsWith(github.ref, 'refs/heads/workroom-check/') && github.token || '' }}
-        run: |
-          tree=$(gh api "repos/${GITHUB_REPOSITORY}/git/commits/${GITHUB_SHA}" --jq .tree.sha)
-          echo "$tree" > passed-tree.txt
-          echo "tree=$tree" >> "$GITHUB_OUTPUT"
-          echo "Every job passed on tree $tree"
-      - name: Keep the name for the merge queue
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        with:
-          name: passed-tree-${{ steps.tree.outputs.tree }}
-          path: passed-tree.txt
-          retention-days: 7
-          overwrite: true
 
   secrets:
     runs-on: ubuntu-24.04
