@@ -171,8 +171,12 @@ impl Engine {
         self.row("projects", id)
     }
 
+    /// `POST /api/tasks`: the task's row, with what it runs as (`runs_as`, `runs_as_name`): the row's own `kind` is
+    /// empty for the project's agent, which says nothing to whoever asked for it by name.
     pub fn create_task(&self, body: &Value) -> R<Value> {
-        self.create_task_by(body, "person", None)
+        let mut task = self.create_task_by(body, "person", None)?;
+        self.say_runs_as(&mut task);
+        Ok(task)
     }
 
     /// A task made by a person, or (`made`) by a `create_items` action of another task's workflow, by a schedule

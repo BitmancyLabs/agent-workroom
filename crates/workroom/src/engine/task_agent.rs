@@ -323,6 +323,22 @@ impl Engine {
             .unwrap_or_else(|_| self.agents().every.id.clone())
     }
 
+    /// Put on a task's row what it runs as: `runs_as`, the word of the agent program or the account's id, and
+    /// `runs_as_name`, the same as a person reads it. The row's own `kind` is empty for a task that runs whatever its
+    /// project runs. A task whose agent was turned off still runs as that agent (it never runs as another): named as it.
+    pub(super) fn say_runs_as(&self, task: &mut Value) {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let runs_as = match self.agent_of_task(task_id) {
+            Ok(a) => a.id,
+            Err(_) => match task["kind"].as_str().filter(|k| !k.is_empty()) {
+                Some(kind) => kind.to_string(),
+                None => self.agent_id(task_id),
+            },
+        };
+        task["runs_as_name"] = json!(self.account_name(&runs_as));
+        task["runs_as"] = json!(runs_as);
+    }
+
     /// An account or an agent program by the word a task or the record names it with, as a person reads it: the
     /// account's label, else the program's name. The word itself only when it is neither.
     pub(crate) fn account_name(&self, id: &str) -> String {

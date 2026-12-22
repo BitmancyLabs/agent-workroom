@@ -1,0 +1,315 @@
+//! What `workroom task` prints for a person, from what the API says of a task (`engine/standing.rs`), and the exit code
+//! a wait ends with.
+
+use serde_json::Value;
+
+/// What a wait, and nothing else, ends with besides 0 and 1.
+pub const NEEDS_AN_ANSWER: u8 = 3;
+pub const TIME_IS_UP: u8 = 4;
+
+/// Where a task stands, in words.
+pub fn standing(status: &Value) -> &str {
+    match text(status, "standing") {
+        "not_started" => "not started",
+        "working" => "working",
+        "resting" => "resting until its account's usage limit resets",
+        "waits_for_items" => "waiting for the tasks it made",
+        "asks" => "waiting for your answer",
+        "held" => "from outside, waiting for you to let it in",
+        "decide" => "waiting for you to decide in its workflow",
+        "failed" => "its last turn failed",
+        "stopped" => "stopped before it was done",
+        "interrupted" => "interrupted by a restart of Workroom",
+        "check_failed" => "its check did not pass",
+        "ready" => "ready for you to finish",
+        "ended" => "done, with nothing to merge",
+        "answered" => "answered",
+        "finishing" => "merged; the project's command after Finish runs",
+        "finished" => "finished",
+        "discarded" => "discarded",
+        other => other,
+    }
+}
+
+/// How a wait that ended on this status ends: 0 when the work is there, [`NEEDS_AN_ANSWER`] when it goes on once a
+/// person has answered or decided, 1 when it went wrong.
+pub fn wait_code(status: &Value) -> u8 {
+    match text(status, "standing") {
+        "finished"
+            if text(&status["after_finish"], "state") != "done"
+                && !status["after_finish"].is_null() =>
+        {
+            1
+        }
+        "ready" | "ended" | "answered" | "finished" => 0,
+        "asks" | "held" | "decide" | "not_started" => NEEDS_AN_ANSWER,
+        "working" | "resting" | "waits_for_items" | "finishing" => TIME_IS_UP,
+        _ => 1,
+    }
+}
+
+pub fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+
+/// Text of an agent's or a program's for a terminal: without the characters that move the cursor, hide words or set
+/// colours. A request to run a command must read as what it is.
+pub fn plain(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\n' | '\t' => Some(c),
+            c if c.is_control() => None,
+            // Marks that change the order letters are shown in.
+            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => None,
+            c => Some(c),
+        })
+        .collect()
+}
+
+fn indented(text: &str, by: &str) -> String {
+    plain(text)
+        .trim_end()
+        .lines()
+        .map(|l| format!("{by}{l}\n"))
+        .collect()
+}
+
+/// `Task 5 (Fix the login page): working.`
+pub fn line(status: &Value) -> String {
+    format!(
+        "Task {} ({}): {}.\n",
+        status["id"],
+        plain(text(status, "title")).replace('\n', " "),
+        standing(status)
+    )
+}
+
+/// The tasks as a table: number, where each stands, project, title.
+pub fn list(tasks: &[Value]) -> String {
+    if tasks.is_empty() {
+        return "No open tasks (--all shows the finished, discarded and archived ones too).\n"
+            .into();
+    }
+    let rows: Vec<[String; 4]> = tasks
+        .iter()
+        .map(|t| {
+            [
+                t["id"].to_string(),
+                standing(t).to_string(),
+                plain(text(t, "project")),
+                plain(text(t, "title")).replace('\n', " "),
+            ]
+        })
+        .collect();
+    let wide = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let (a, b, c) = (wide(0), wide(1), wide(2));
+    rows.iter()
+        .map(|[id, stands, project, title]| {
+            format!("{id:>a$}  {stands:<b$}  {project:<c$}  {title}\n")
+        })
+        .collect()
+}
+
+/// What waits for an answer, each with the command that answers it.
+pub fn waiting(status: &Value, page: &str) -> String {
+    let id = &status["id"];
+    let list = status["waiting"].as_array().map_or(&[][..], Vec::as_slice);
+    // More than one request: which one is answered must be said.
+    let many = list.iter().filter(|w| w["request"].is_i64()).count() > 1;
+    let mut out = String::new();
+    for w in list {
+        let which = if many {
+            format!(" --request {}", w["request"])
+        } else {
+            String::new()
+        };
+        match text(w, "kind") {
+            "question" => {
+                let questions = w["questions"].as_array().map_or(&[][..], Vec::as_slice);
+                out.push_str("It asks:\n");
+                for q in questions {
+                    out.push_str(&indented(text(q, "question"), "  "));
+                    for o in q["options"].as_array().into_iter().flatten() {
+                        out.push_str(&indented(o.as_str().unwrap_or(""), "    - "));
+                    }
+                }
+                out.push_str(&format!(
+                    "  Answer: workroom task answer {id}{which}{}\n",
+                    " \"...\"".repeat(questions.len().max(1))
+                ));
+            }
+            kind @ ("permission" | "plan") => {
+                out.push_str(&if kind == "plan" {
+                    "It wants to start work on this plan:\n".to_string()
+                } else {
+                    format!("It wants to use {}:\n", plain(text(w, "tool")))
+                });
+                out.push_str(&indented(text(w, "what"), "  "));
+                out.push_str(&format!(
+                    "  Answer: workroom task answer {id}{which} --allow   (or --deny)\n"
+                ));
+            }
+            "folder" => out.push_str(&format!(
+                "It asks to read a folder:\n{}{}  Pick and allow it on the page: {page}\n",
+                indented(text(w, "what"), "  "),
+                indented(text(w, "why"), "  ")
+            )),
+            _ => out.push_str(&format!(
+                "Its workflow waits for you:\n{}  Decide on the page: {page}\n",
+                indented(text(w, "what"), "  ")
+            )),
+        }
+    }
+    out
+}
+
+/// Everything `workroom task show` says of a task.
+pub fn show(status: &Value, page: &str) -> String {
+    let mut out = line(status);
+    let mut who = plain(text(status, "runs_as_name"));
+    if !text(status, "agent").is_empty() {
+        who = format!("{} ({who})", plain(text(status, "agent")));
+    }
+    if !text(status, "model").is_empty() {
+        who.push_str(&format!(", model {}", plain(text(status, "model"))));
+    }
+    out.push_str(&format!(
+        "  Project: {}\n  Agent:   {who}\n  Page:    {page}\n",
+        plain(text(status, "project"))
+    ));
+    let queued = status["queued"].as_i64().unwrap_or(0);
+    if queued > 0 {
+        out.push_str(&format!("  Messages that wait for its turn: {queued}\n"));
+    }
+    let waits = waiting(status, page);
+    if !waits.is_empty() {
+        out.push_str(&format!("\n{waits}"));
+    }
+    let check = &status["check"];
+    if !check.is_null() {
+        out.push_str(&format!("\n{}", check_words(check)));
+    }
+    let after = &status["after_finish"];
+    if !after.is_null() {
+        out.push_str(&format!(
+            "\nAfter Finish:\n{}",
+            indented(text(after, "text"), "  ")
+        ));
+    }
+    let errors = status["errors"].as_array().map_or(&[][..], Vec::as_slice);
+    // A start that failed is said on the task alone when no turn came of it.
+    let note = text(status, "note");
+    let start_failed = note.starts_with("the start failed");
+    if !errors.is_empty() || start_failed {
+        out.push_str("\nWhat went wrong:\n");
+        for e in errors {
+            out.push_str(&indented(text(e, "text"), "  "));
+        }
+        if start_failed {
+            out.push_str(&indented(note, "  "));
+        }
+    }
+    for p in status["proposals"].as_array().into_iter().flatten() {
+        out.push_str(&format!(
+            "\nIt proposes a task: {} (start or dismiss it on the page)\n",
+            plain(text(p, "title"))
+        ));
+    }
+    let reply = text(&status["last_reply"], "text");
+    if !reply.is_empty() {
+        out.push_str(&format!("\nIts last reply:\n{}", indented(reply, "  ")));
+    }
+    out
+}
+
+fn check_words(check: &Value) -> String {
+    let how = match text(check, "state") {
+        "running" => "runs now",
+        "passed" => "passed",
+        "failed" => "failed",
+        _ => "could not run",
+    };
+    let older = if check["current"] == true {
+        ""
+    } else {
+        ", on an earlier version of the work"
+    };
+    let mut out = format!(
+        "Check {how}{older}: {}\n",
+        plain(text(check, "command")).replace('\n', " ")
+    );
+    out.push_str(&indented(text(check, "why"), "  "));
+    out.push_str(&indented(text(check, "output"), "  | "));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_wait_ends_well_only_when_the_work_is_there() {
+        let code = |word: &str| wait_code(&json!({ "standing": word }));
+        for word in ["ready", "ended", "answered", "finished"] {
+            assert_eq!(code(word), 0, "{word}");
+        }
+        for word in ["asks", "held", "decide", "not_started"] {
+            assert_eq!(code(word), NEEDS_AN_ANSWER, "{word}");
+        }
+        for word in [
+            "failed",
+            "stopped",
+            "interrupted",
+            "check_failed",
+            "discarded",
+            "?",
+        ] {
+            assert_eq!(code(word), 1, "{word}");
+        }
+        assert_eq!(code("working"), TIME_IS_UP);
+        let after =
+            |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
+        assert_eq!((after("done"), after("failed")), (0, 1));
+    }
+
+    #[test]
+    fn an_agents_words_cannot_change_what_the_terminal_shows() {
+        let sly = "rm -rf /\x1b[2K\rls \u{202e}fdp\x07";
+        assert_eq!(plain(sly), "rm -rf /[2Kls fdp");
+        let said = waiting(
+            &json!({"id": 5, "waiting": [{"request": 9, "kind": "permission", "tool": "Bash", "what": sly}]}),
+            "PAGE",
+        );
+        assert!(!said.contains(['\x1b', '\r']) && said.contains("rm -rf /"));
+        assert!(said.contains("workroom task answer 5 --allow"), "{said}");
+    }
+
+    #[test]
+    fn two_requests_at_once_are_each_named_by_number() {
+        let ask =
+            |n: i64| json!({"request": n, "kind": "permission", "tool": "Bash", "what": "ls"});
+        let said = waiting(&json!({"id": 5, "waiting": [ask(9), ask(10)]}), "PAGE");
+        assert!(said.contains("--request 9 --allow") && said.contains("--request 10 --allow"));
+    }
+
+    #[test]
+    fn a_task_is_shown_with_its_agent_its_check_its_errors_and_its_reply() {
+        let said = show(
+            &json!({"id": 5, "title": "Fix it", "project": "site", "standing": "check_failed", "runs_as_name": "Claude Code",
+                "agent": "Reviewer", "model": "opus", "waiting": [],
+                "check": {"state": "failed", "current": true, "command": "make test", "why": "", "output": "1 failed\n"},
+                "errors": [{"text": "The turn failed: x"}], "last_reply": {"text": "Done.\nAll of it."}}),
+            "PAGE",
+        );
+        for want in [
+            "Task 5 (Fix it): its check did not pass.",
+            "Reviewer (Claude Code), model opus",
+            "Check failed: make test\n  | 1 failed",
+            "The turn failed: x",
+            "  Done.\n  All of it.",
+        ] {
+            assert!(said.contains(want), "{want:?} in {said}");
+        }
+    }
+}

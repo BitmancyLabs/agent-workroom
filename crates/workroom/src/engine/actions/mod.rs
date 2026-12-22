@@ -241,6 +241,11 @@ impl Flow {
             .filter(|w| !w.is_empty())
     }
 
+    /// The item waits for the items it made to end, and goes on by itself then.
+    pub(super) fn waits_for_items(&self) -> bool {
+        self.0["kids"] == "waiting"
+    }
+
     fn moves(&self) -> i64 {
         self.0["moves"].as_i64().unwrap_or(0)
     }

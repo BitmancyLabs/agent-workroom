@@ -569,9 +569,12 @@ impl Engine {
         );
         let me = self.clone();
         let (live2, ctx2) = (live.clone(), ctx.clone());
+        // The task is not at rest until what follows this turn has begun, also where the turn itself has ended.
+        let follows = self.following(task_id);
         let started = std::thread::Builder::new()
             .name(format!("turn-{turn_id}"))
             .spawn(move || {
+                let _follows = follows;
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     let end = me.drive(&live, &ctx);
                     // What the agent said last, for the task's workflow: an outcome is read from it. The program's

@@ -473,15 +473,7 @@ impl Engine {
         task["ended_in"] = self.ended_in_flow(&task, &mut HashMap::new());
         // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).
         task["speaker"] = json!(self.speaker(task_id));
-        // A task whose agent was turned off still runs as that agent (it never runs as another): named as it.
-        let runs_as = match self.agent_of_task(task_id) {
-            Ok(a) => a.id,
-            Err(_) if !task["kind"].as_str().unwrap_or("").is_empty() => {
-                task["kind"].as_str().unwrap_or("").to_string()
-            }
-            Err(_) => self.agent_id(task_id),
-        };
-        task["runs_as_name"] = json!(self.account_name(&runs_as));
+        self.say_runs_as(&mut task);
         // The item's agent is the one it was made to run as; the one a step put on it is beside it (`agent_on`).
         actions::show_own_agent(&mut task);
         Ok(json!({

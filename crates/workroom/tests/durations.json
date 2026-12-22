@@ -6,7 +6,7 @@
   "every part and file runs in exactly one shard. Update it from a CI log when a part's time changes a lot."
  ],
  "flow": {
-  "account_limits": 81, "combine": 8, "same_tools": 10, "waiting_asks": 7,
+  "account_limits": 81, "combine": 8, "same_tools": 10, "waiting_asks": 7, "task_command": 25,
   "harder": 66,
   "leads": 53,
   "messages": 52,

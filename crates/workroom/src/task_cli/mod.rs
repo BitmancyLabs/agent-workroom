@@ -1,0 +1,585 @@
+//! `workroom task`: start, follow and finish tasks from a terminal or a script (docs/task-command.md).
+//!
+//! It holds no logic of a task's: each command is a request or two to the Workroom that runs on this machine
+//! (`client.rs`), which does what the page's own button does, by the same rules and with the same entry in the record.
+//! Words for a person by default (`said.rs`); with `--json`, one JSON value on standard output, and a refusal as
+//! `{"error": WORDS}` on standard error.
+
+use std::io::Read;
+use std::path::Path;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+mod client;
+mod said;
+mod words;
+
+use client::{Client, Refused};
+use said::text;
+use words::Given;
+
+/// How long a wait goes on asking while nothing answers: a Workroom that starts again comes back sooner.
+const COMES_BACK: Duration = Duration::from_secs(60);
+/// How long one request of a wait is held by Workroom, in seconds.
+const HELD: u64 = 45;
+
+/// Why a command did not do what was asked.
+enum Fault {
+    /// It was called wrongly: exit code 2.
+    Wrong(String),
+    /// It could not be done: exit code 1.
+    Failed(String),
+}
+
+impl From<Refused> for Fault {
+    fn from(r: Refused) -> Fault {
+        match r {
+            Refused::NoAnswer(why) | Refused::Said(why) => Fault::Failed(why),
+        }
+    }
+}
+
+type Done = Result<u8, Fault>;
+
+/// A command: its name, the words after it, the options that take a value, those that stand alone, and what runs it.
+struct Command {
+    name: &'static str,
+    usage: &'static str,
+    valued: &'static [&'static str],
+    switches: &'static [&'static str],
+    run: fn(&Client, &Given) -> Done,
+}
+
+const COMMANDS: &[Command] = &[
+    Command {
+        name: "start",
+        usage: "TEXT | - | --file FILE  [--project NAME|FOLDER|ID] [--title TITLE] [--agent AGENT] [--model MODEL]",
+        valued: &["--file", "--project", "--title", "--agent", "--model"],
+        switches: &[],
+        run: start,
+    },
+    Command {
+        name: "list",
+        usage: "[--project NAME|FOLDER|ID] [--all]",
+        valued: &["--project"],
+        switches: &["--all"],
+        run: list,
+    },
+    Command {
+        name: "show",
+        usage: "TASK",
+        valued: &[],
+        switches: &[],
+        run: show,
+    },
+    Command {
+        name: "wait",
+        usage: "TASK [--timeout SECONDS]",
+        valued: &["--timeout"],
+        switches: &[],
+        run: wait,
+    },
+    Command {
+        name: "send",
+        usage: "TASK TEXT | - | --file FILE",
+        valued: &["--file"],
+        switches: &[],
+        run: send,
+    },
+    Command {
+        name: "answer",
+        usage: "TASK ANSWER... | --allow | --deny [--message WHY]  [--request N]",
+        valued: &["--message", "--request"],
+        switches: &["--allow", "--deny"],
+        run: answer,
+    },
+    Command {
+        name: "update",
+        usage: "TASK",
+        valued: &[],
+        switches: &[],
+        run: update,
+    },
+    Command {
+        name: "finish",
+        usage: "TASK [--head COMMIT] [--anyway]",
+        valued: &["--head"],
+        switches: &["--anyway"],
+        run: finish,
+    },
+];
+
+fn usage() -> String {
+    let lines: Vec<String> = COMMANDS
+        .iter()
+        .map(|c| format!("workroom task {} {}", c.name, c.usage))
+        .collect();
+    format!(
+        "usage: {}\n\
+         Each also takes --json (print JSON) and --port N (the page's port, when it is not the settings' one).\n\
+         TEXT of - is read from standard input. `wait` ends with 0 when the work is there, 3 when it needs an\n\
+         answer, 4 when the time is up, 1 when it went wrong. More: docs/task-command.md",
+        lines.join("\n       ")
+    )
+}
+
+/// `workroom task`.
+pub fn main(args: &[String]) -> ExitCode {
+    if args.iter().take(2).any(|a| a == "-h" || a == "--help") {
+        println!("{}", usage());
+        return ExitCode::SUCCESS;
+    }
+    let Some(command) = args
+        .first()
+        .and_then(|name| COMMANDS.iter().find(|c| c.name == name))
+    else {
+        return crate::cmdline::usage(&usage());
+    };
+    let valued = [command.valued, &["--port"]].concat();
+    let switches = [command.switches, &["--json"]].concat();
+    let done = Given::read(&args[1..], &valued, &switches)
+        .map_err(Fault::Wrong)
+        .and_then(|given| {
+            let client = Client::new(given.value("--port")).map_err(Fault::Failed)?;
+            (command.run)(&client, &given)
+        });
+    let (why, code) = match done {
+        Ok(code) => return ExitCode::from(code),
+        Err(Fault::Wrong(why)) => (
+            format!(
+                "{why}\nusage: workroom task {} {}",
+                command.name, command.usage
+            ),
+            crate::cmdline::CALLED_WRONGLY,
+        ),
+        Err(Fault::Failed(why)) => (why, 1),
+    };
+    // Also where the words could not be read whole: a program that asked for JSON gets it.
+    if args.iter().any(|a| a == "--json") {
+        eprintln!("{}", json!({ "error": why }));
+    } else {
+        eprintln!("workroom task {}: {why}", command.name);
+    }
+    ExitCode::from(code)
+}
+
+fn print(given: &Given, value: &Value, words: impl FnOnce() -> String) {
+    if given.on("--json") {
+        println!("{value:#}");
+    } else {
+        print!("{}", words());
+    }
+}
+
+/// The text a command is given: a word, `-` for standard input, or the file of `--file`. Exactly one of them.
+fn text_of(given: &Given, word: Option<&String>) -> Result<String, Fault> {
+    let text = match (word, given.value("--file")) {
+        (Some(_), Some(_)) => {
+            return Err(Fault::Wrong("a text or --file, not both".into()));
+        }
+        (None, None) => {
+            return Err(Fault::Wrong(
+                "say what to do: a text, - for standard input, or --file FILE".into(),
+            ))
+        }
+        (Some(word), None) if word != "-" => word.clone(),
+        (None, Some(file)) if file != "-" => std::fs::read_to_string(file)
+            .map_err(|e| Fault::Failed(format!("cannot read {file}: {e}")))?,
+        _ => {
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .map_err(|e| Fault::Failed(format!("cannot read standard input: {e}")))?;
+            text
+        }
+    };
+    if text.trim().is_empty() {
+        return Err(Fault::Wrong("the text is empty".into()));
+    }
+    Ok(text)
+}
+
+/// The project named (by name, folder or id), else the one whose folder this command is run in.
+fn project_of<'a>(
+    projects: &'a [Value],
+    named: Option<&str>,
+    here: &Path,
+) -> Result<&'a Value, String> {
+    let names = || {
+        let all: Vec<&str> = projects.iter().map(|p| text(p, "name")).collect();
+        format!("the projects are: {}", all.join(", "))
+    };
+    let holds = |folder: &Path| {
+        projects
+            .iter()
+            .filter(|p| folder.starts_with(text(p, "path")))
+            .max_by_key(|p| text(p, "path").len())
+    };
+    let Some(named) = named else {
+        return holds(here).ok_or_else(|| {
+            format!(
+                "this folder is in no project of Workroom's: say which with --project ({})",
+                names()
+            )
+        });
+    };
+    let by_name: Vec<&Value> = projects
+        .iter()
+        .filter(|p| text(p, "name") == named)
+        .collect();
+    match by_name.as_slice() {
+        [one] => return Ok(one),
+        [] => {}
+        _ => {
+            return Err(format!(
+                "more than one project is called {named}: name its folder"
+            ))
+        }
+    }
+    let number = named.parse::<i64>().ok();
+    projects
+        .iter()
+        .find(|p| number.is_some() && p["id"].as_i64() == number)
+        .or_else(|| {
+            let folder = std::fs::canonicalize(here.join(named)).ok()?;
+            projects
+                .iter()
+                .find(|p| Path::new(text(p, "path")) == folder)
+        })
+        .ok_or_else(|| format!("there is no project {named:?}: {}", names()))
+}
+
+fn project(client: &Client, given: &Given) -> Result<Value, Fault> {
+    let state = client.get("/api/state")?;
+    let here = std::env::current_dir()
+        .and_then(std::fs::canonicalize)
+        .unwrap_or_default();
+    let projects = state["projects"].as_array().map_or(&[][..], Vec::as_slice);
+    project_of(projects, given.value("--project"), &here)
+        .cloned()
+        .map_err(Fault::Failed)
+}
+
+/// What a new task is told of its agent: an agent program or account the project offers (`kind`), else a named agent
+/// of its organization (`agent`), each by its id or its name.
+fn agent_of(
+    project: &Value,
+    named: &[Value],
+    want: &str,
+) -> Result<(&'static str, String), String> {
+    let kinds = project["kinds"].as_array().map_or(&[][..], Vec::as_slice);
+    let is =
+        |v: &Value, id: &str| text(v, id) == want || text(v, "name").eq_ignore_ascii_case(want);
+    if let Some(k) = kinds.iter().find(|k| is(k, "word")) {
+        return Ok(("kind", text(k, "word").to_string()));
+    }
+    if let Some(a) = named.iter().find(|a| is(a, "id")) {
+        return Ok(("agent", text(a, "id").to_string()));
+    }
+    let offered: Vec<&str> = kinds
+        .iter()
+        .map(|k| text(k, "word"))
+        .chain(named.iter().map(|a| text(a, "id")))
+        .collect();
+    Err(format!(
+        "this project has no agent {want:?}: it can run {}",
+        offered.join(", ")
+    ))
+}
+
+/// The first line of the text that says something, as the page titles a task that was given none.
+fn title_of(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = line.unwrap_or("").trim_start_matches('#').trim();
+    if line.chars().count() <= 80 {
+        return if line.is_empty() { "Task" } else { line }.to_string();
+    }
+    let cut: String = line.chars().take(79).collect();
+    format!("{}…", cut.trim_end())
+}
+
+fn start(client: &Client, given: &Given) -> Done {
+    given.at_most(1).map_err(Fault::Wrong)?;
+    let prompt = text_of(given, given.words.first())?;
+    let project = project(client, given)?;
+    let mut body = json!({"project_id": project["id"], "prompt": prompt,
+        "title": given.value("--title").map_or_else(|| title_of(&prompt), str::to_string),
+        "model": given.value("--model").unwrap_or("")});
+    if let Some(want) = given.value("--agent") {
+        let named = client.get(&format!("/api/projects/{}/agents", project["id"]))?;
+        let named = named["agents"].as_array().map_or(&[][..], Vec::as_slice);
+        let (key, word) = agent_of(&project, named, want).map_err(Fault::Failed)?;
+        body[key] = json!(word);
+    }
+    let id = client.post("/api/tasks", &body)?["id"]
+        .as_i64()
+        .unwrap_or(0);
+    let made = |why: Fault| match why {
+        Fault::Failed(why) => Fault::Failed(format!("task {id} was made but not started: {why}")),
+        wrong => wrong,
+    };
+    // On a workflow whose first step starts its agent by itself, a start here would only meet that one.
+    let view = client
+        .get(&format!("/api/tasks/{id}"))
+        .map_err(|e| made(e.into()))?;
+    if view["workflow"]["step"]["starts"] != json!(true) {
+        client
+            .post(&format!("/api/tasks/{id}/start"), &json!({}))
+            .map_err(|e| made(e.into()))?;
+    }
+    let status = status(client, id)?;
+    print(given, &status, || {
+        format!(
+            "Started task {id} in {} with {}: {}\n  Follow it: workroom task wait {id}   or {}\n",
+            text(&status, "project"),
+            said::plain(text(&status, "runs_as_name")),
+            said::plain(text(&status, "title")),
+            client.page_of(id)
+        )
+    });
+    Ok(0)
+}
+
+fn list(client: &Client, given: &Given) -> Done {
+    given.at_most(0).map_err(Fault::Wrong)?;
+    let mut path = format!("/api/tasks?all={}", u8::from(given.on("--all")));
+    if given.value("--project").is_some() {
+        path.push_str(&format!("&project={}", project(client, given)?["id"]));
+    }
+    let tasks = client.get(&path)?["tasks"].take();
+    print(given, &tasks, || {
+        said::list(tasks.as_array().map_or(&[][..], Vec::as_slice))
+    });
+    Ok(0)
+}
+
+fn status(client: &Client, id: i64) -> Result<Value, Refused> {
+    client
+        .get(&format!("/api/tasks/{id}/status"))
+        .map(|s| paged(client, s))
+}
+
+/// The status with where the page shows the task: only this side knows the address it asked.
+fn paged(client: &Client, mut status: Value) -> Value {
+    status["page"] = json!(client.page_of(status["id"].as_i64().unwrap_or(0)));
+    status
+}
+
+/// The task's number, from a command that takes nothing else.
+fn only_task(given: &Given) -> Result<i64, Fault> {
+    given.at_most(1).map_err(Fault::Wrong)?;
+    given.task().map_err(Fault::Wrong)
+}
+
+fn show(client: &Client, given: &Given) -> Done {
+    let status = status(client, only_task(given)?)?;
+    print(given, &status, || {
+        said::show(&status, text(&status, "page"))
+    });
+    Ok(0)
+}
+
+fn wait(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let until = match given.value("--timeout").map(str::parse::<u64>) {
+        None => None,
+        Some(Ok(secs)) => Instant::now().checked_add(Duration::from_secs(secs)),
+        Some(Err(_)) => return Err(Fault::Wrong("--timeout needs a number of seconds".into())),
+    };
+    // The first request is not held: it says at once that no Workroom runs here. After it, one that does not answer
+    // is one that went away, also in the middle of a held request.
+    let mut ever = false;
+    let mut lost: Option<Instant> = None;
+    let status = loop {
+        let left = until.map(|u| u.saturating_duration_since(Instant::now()));
+        // Rounded up: the last part of a second is waited for too, not asked for over and over.
+        let held = left
+            .filter(|_| ever)
+            .map_or(if ever { HELD } else { 0 }, |l| {
+                l.as_millis().div_ceil(1000) as u64
+            })
+            .min(HELD);
+        match client.get(&format!("/api/tasks/{id}/status?wait={held}")) {
+            Ok(status) => {
+                (ever, lost) = (true, None);
+                let up = until.is_some_and(|u| Instant::now() >= u);
+                if up || said::wait_code(&status) != said::TIME_IS_UP {
+                    break paged(client, status);
+                }
+            }
+            // Workroom starts again (an update, a saved setting): the task goes on after it, and so does the wait.
+            Err(Refused::NoAnswer(why)) => {
+                let up = until.is_some_and(|u| Instant::now() >= u);
+                let since = *lost.get_or_insert_with(Instant::now);
+                if !ever || up || since.elapsed() > COMES_BACK {
+                    return Err(Fault::Failed(why));
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            Err(said) => return Err(said.into()),
+        }
+    };
+    print(given, &status, || {
+        let page = text(&status, "page");
+        format!("{}{}", said::line(&status), said::waiting(&status, page))
+    });
+    Ok(said::wait_code(&status))
+}
+
+fn send(client: &Client, given: &Given) -> Done {
+    given.at_most(2).map_err(Fault::Wrong)?;
+    let id = given.task().map_err(Fault::Wrong)?;
+    let words = text_of(given, given.words.get(1))?;
+    let sent = client.post(
+        &format!("/api/tasks/{id}/prompt"),
+        &json!({ "text": words }),
+    )?;
+    // It waits in the line only when it is still there: a turn that had just ended may have taken it at once.
+    let waits = sent["queued"]
+        .as_array()
+        .is_some_and(|q| q.iter().any(|m| m["id"] == sent["queued_now"]));
+    let status = status(client, id)?;
+    print(given, &status, || {
+        if waits {
+            format!("Task {id} has your message and reads it when its turn ends.\n")
+        } else {
+            format!("Sent to task {id}.\n")
+        }
+    });
+    Ok(0)
+}
+
+/// Which request is answered, and with what: the number of the request, and the body of the answer.
+fn answer_for(status: &Value, given: &Given) -> Result<(i64, Value), Fault> {
+    let failed = |why: String| Err(Fault::Failed(why));
+    let id = &status["id"];
+    let asked: Vec<&Value> = status["waiting"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|w| w["request"].is_i64())
+        .collect();
+    let one = match (given.value("--request"), asked.as_slice()) {
+        // Every request in `asked` has a number, so a word that is none finds nothing.
+        (Some(n), all) => match all.iter().find(|w| w["request"].as_i64() == n.parse().ok()) {
+            Some(w) => *w,
+            None => return failed(format!("task {id} waits for no answer to a request {n}")),
+        },
+        (None, [one]) => *one,
+        (None, []) if status["waiting"].as_array().is_some_and(|w| !w.is_empty()) => {
+            return failed(format!(
+                "what task {id} waits for is answered on the page: {}",
+                text(status, "page")
+            ))
+        }
+        (None, []) => return failed(format!("task {id} asks nothing now")),
+        // An answer is never given to a request the caller may not have seen.
+        (None, all) => {
+            let numbers: Vec<String> = all.iter().map(|w| w["request"].to_string()).collect();
+            return failed(format!(
+                "task {id} asks {} things at once: say which with --request ({})",
+                all.len(),
+                numbers.join(", ")
+            ));
+        }
+    };
+    let request = one["request"].as_i64().unwrap_or(0);
+    let words = given.words.get(1..).unwrap_or(&[]);
+    let wrong = |why: &str| Err(Fault::Wrong(why.into()));
+    let why = given.value("--message").unwrap_or("");
+    match (given.on("--allow"), given.on("--deny"), words) {
+        (true, true, _) => wrong("--allow or --deny, not both"),
+        (_, true, []) => Ok((request, json!({"decision": "deny", "message": why}))),
+        (_, _, _) if !why.is_empty() => wrong("--message goes with --deny: it says why"),
+        (_, true, _) => wrong("--deny takes no answer beside it (--message says why)"),
+        (true, _, []) if one["kind"] == "question" => {
+            wrong("it asks a question: give the answer itself, in quotes")
+        }
+        (true, _, []) => Ok((request, json!({"decision": "allow"}))),
+        (false, _, []) => wrong("say the answer, --allow or --deny"),
+        (_, _, _) if one["kind"] != "question" => {
+            wrong("it asks for a permission: answer with --allow or --deny")
+        }
+        (_, _, words) => {
+            let questions: Vec<&str> = one["questions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|q| text(q, "question"))
+                .collect();
+            if questions.len() != words.len() {
+                return Err(Fault::Wrong(format!(
+                    "it asks {} question(s) and {} answer(s) were given: one each, in their order, in quotes",
+                    questions.len(),
+                    words.len()
+                )));
+            }
+            let answers: serde_json::Map<String, Value> = questions
+                .iter()
+                .zip(words)
+                .map(|(q, a)| (q.to_string(), json!(a)))
+                .collect();
+            Ok((request, json!({"decision": "allow", "answers": answers})))
+        }
+    }
+}
+
+fn answer(client: &Client, given: &Given) -> Done {
+    let id = given.task().map_err(Fault::Wrong)?;
+    let (request, body) = answer_for(&status(client, id)?, given)?;
+    client.post(&format!("/api/permissions/{request}/answer"), &body)?;
+    let status = status(client, id)?;
+    print(given, &status, || format!("Answered task {id}.\n"));
+    Ok(0)
+}
+
+fn update(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let said = client.post(&format!("/api/tasks/{id}/update"), &json!({}))?;
+    // What came of it is a note in the task's conversation: brought in, nothing newer, or the agent combines it.
+    let note = said["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|e| e["kind"] == "note" && e["data"]["text"].is_string())
+        .map(|e| said::plain(text(&e["data"], "text")));
+    let status = status(client, id)?;
+    print(given, &status, || {
+        format!("{}\n{}", note.unwrap_or_default(), said::line(&status))
+    });
+    Ok(0)
+}
+
+fn finish(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let now = status(client, id)?;
+    // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
+    if text(&now, "standing") != "ready" && !given.on("--anyway") {
+        return Err(Fault::Failed(format!(
+            "not finished: task {id} is not ready ({}). See `workroom task show {id}`; --anyway finishes it as it is",
+            said::standing(&now)
+        )));
+    }
+    let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
+    let head = given.value("--head").unwrap_or(text(&diff, "head"));
+    let merged = client.post(&format!("/api/tasks/{id}/merge"), &json!({ "head": head }))?;
+    let mut status = status(client, id)?;
+    status["merge_commit"] = merged["merge_commit"].clone();
+    print(given, &status, || {
+        let mut out = said::line(&status);
+        if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {
+            out.push_str("  Files changed by hand in its work copy were not committed, so they are not in it.\n");
+        }
+        if text(&status, "standing") == "finishing" {
+            out.push_str(&format!("  See how that ends: workroom task wait {id}\n"));
+        }
+        out
+    });
+    Ok(0)
+}
+
+#[cfg(test)]
+mod tests;
