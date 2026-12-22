@@ -4,7 +4,7 @@ import base64
 import hashlib
 import json
 import zipfile
-from flowlib import answer_all, check, git, idle, new_repo, says, Workroom
+from flowlib import answer_all, check, git, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
 def wheel(folder):
@@ -30,8 +30,9 @@ def wheel(folder):
 def packages(base, others):
     """A project whose list pins Python packages: the person is told once, when a task starts, that agents cannot
     download them, and where the button is; the button downloads exactly what the list pins, hash-checked, for the
-    sandbox's Python, into Workroom's folder; and from then on the project's agents and checks find them there, with
-    pip told not to ask the index the sandbox cannot reach, so the project's own install works as written."""
+    sandbox's Python, into Workroom's folder; and from then on the project's agents, checks and workflows' commands
+    find them there, with pip told not to ask the index the sandbox cannot reach, so the project's own install works
+    as written."""
     # A newer Python on this computer, where uv keeps them, for the project that asks for one.
     pythons = base / "uv-pythons"
     fake = pythons / "cpython-3.99.1-linux-x86_64-gnu" / "bin"; fake.mkdir(parents=True)
@@ -109,6 +110,39 @@ def packages(base, others):
     last = checks(v3)[-1]
     check(last["state"] == "passed" and "demo_pkg-0.1-py3-none-any.whl" in last.get("output", ""),
           "the project's check installs from the downloaded packages with no network", json.dumps(last)[:900])
+
+    # A workflow's command finds them as the check does; what the command sets itself is what it runs with.
+    install = "python3 -m pip install --no-deps -q --target /tmp/got demo-pkg==0.1 && ls /tmp/got && env"
+    command = lambda *run: "run_command: { run: %s, timeout: 60 }" % json.dumps(run)
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("pip", "todo",
+        step_yaml("todo", "To do", "backlog"),
+        step_yaml("install", "Installing", "active", on={"enter": [command("sh", "-c", install)]}, outcomes={"ok": "own", "failed": "bad"}),
+        step_yaml("own", "Its own", "active", on={"enter": [command("env", "PIP_FIND_LINKS=/mine", "PIP_NO_INDEX=0", "env")]},
+                  outcomes={"ok": "good", "failed": "bad"}),
+        step_yaml("good", "Good", "done"),
+        step_yaml("bad", "Bad", "stopped"))})
+
+    def commands(project, step):
+        """Put a new task into `step`; the step it ends in, and the output and environment of each command it ran."""
+        t = h.new_task(project, "say hi", title=f"From {step}", workflow="pip")
+        h.move(t, step)
+        v = h.wait(t, lambda v: rested(v) and (v["workflow"]["step"]["final"] or v["workflow"]["waiting"]), secs=90)
+        outs = [e["data"].get("output", "") for e in v["events"] if e["kind"] == "workflow"
+                and e["data"]["action"] == "run_command" and e["data"]["result"] != "running"]
+        return v["task"]["step"], outs, [dict(x.split("=", 1) for x in o.splitlines() if "=" in x) for o in outs]
+
+    ended, outs, envs = commands(p, "install")
+    check(ended == "good" and "demo_pkg" in outs[0].split()
+          and [envs[0].get(k) for k in ("PIP_FIND_LINKS", "UV_FIND_LINKS", "PIP_NO_INDEX", "UV_OFFLINE")] == [str(folder), str(folder), "1", "1"],
+          "a workflow's command installs a downloaded package with no network", json.dumps([ended, outs])[:1200])
+    check(len(envs) == 2 and envs[1].get("PIP_FIND_LINKS") == "/mine" and envs[1].get("PIP_NO_INDEX") == "0"
+          and envs[1].get("UV_FIND_LINKS") == str(folder),
+          "a value a workflow's command sets itself is the one it runs with", json.dumps(outs[1:])[:900])
+    bare = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-packages-none"))})["id"]
+    ended, outs, envs = commands(bare, "own")
+    check(ended == "good" and sorted(k for k in envs[0] if k.startswith(("PIP_", "UV_"))) == ["PIP_FIND_LINKS", "PIP_NO_INDEX"]
+          and str(folder.parent.parent) not in outs[0],
+          "a command of a project with no downloaded packages is told of none", json.dumps([ended, outs])[:900])
 
     # A project that asks for a newer Python than agents have: refused before anything is downloaded, in plain words,
     # with the newer Python this computer has, which the settings can show to agents.

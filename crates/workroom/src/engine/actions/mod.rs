@@ -16,8 +16,8 @@
 //!   person starts. There is no second way to run an agent. A turn is never started over a running one.
 //! - **A command runs behind a fence, never on the machine.** `run_command` runs in a sandbox of its own, on the
 //!   files of the task's last commit, with no network at all and no sign-in, with the fence's short environment
-//!   and the project's tool folders. Its words are passed as written: no shell, nothing filled in. What it
-//!   writes does not come back to the task's branch.
+//!   and the project's tool folders and downloaded Python packages. Its words are passed as written: no shell,
+//!   nothing filled in. What it writes does not come back to the task's branch.
 //! - **An outcome is one of the step's own words, or nothing happens.** A word that was reported (the last line
 //!   of the agent's message, a command's end, a person's choice) leads only where the step's `outcomes` say. A
 //!   word the step does not have, or none, moves nothing: the task stays and waits for the person, with the

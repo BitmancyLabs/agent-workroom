@@ -206,9 +206,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
-   Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks and setups,
-   with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the package index,
-   `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A
+   Workroom's data folder (never in it), shown read-only at its own path to the project's agents, checks, setups and
+   workflows' commands, with `PIP_FIND_LINKS`/`UV_FIND_LINKS` naming it and, where the sandbox cannot reach the
+   package index, `PIP_NO_INDEX`/`UV_OFFLINE`. The project's own install then works in each sandbox, in the folder it runs in. A
    project that asks for a newer Python than the sandbox runs (`runtimes.rs`) is refused before anything downloads, and
    a failure is said in one sentence (`plain_failure`) with pip's output kept behind it.
    By default the agent program ends with its turn, so nothing of the agent runs between turns. With
@@ -519,10 +519,11 @@ it was before. What is promised of them:
   starts, as a named agent of the task's organization, and never over a running turn. A workflow never merges.
 - **A workflow's command runs behind a fence, with less than an agent has.** `run_command` runs in a sandbox of
   its own, made for that one run: the files of the task's last commit as its working folder (the copy a
-  project's check uses, so nothing uncommitted reaches it), `/usr` and the project's tool folders read-only, no
-  login folder, no sign-in, and no relay socket, so no network at all. Its environment is the fence's allowed
-  list and three names Workroom sets (`WORKROOM_ITEM_ID`, `WORKROOM_STEP`, `WORKROOM_WORKFLOW`); nothing of
-  Workroom's own environment is passed. Its words go to the fence as they are written: no shell, nothing filled
+  project's check uses, so nothing uncommitted reaches it), `/usr`, the project's tool folders and its
+  downloaded Python packages read-only, no login folder, no sign-in, and no relay socket, so no network at all. Its
+  environment is the fence's allowed list, three names Workroom sets (`WORKROOM_ITEM_ID`, `WORKROOM_STEP`,
+  `WORKROOM_WORKFLOW`) and, when the project has downloaded packages, the four that tell pip and uv of them
+  (`PIP_FIND_LINKS`, `UV_FIND_LINKS`, `PIP_NO_INDEX`, `UV_OFFLINE`); nothing of Workroom's own environment is passed. Its words go to the fence as they are written: no shell, nothing filled
   in. Its output is cut to its last 32 KB, has anything shaped like a sign-in token taken out, and is kept as an
   event; the record has its hash. What it writes does not come back to the task's branch. It may run for its
   `timeout` (an hour at most) and is ended with everything it started. It starts only after "Before you start" is
