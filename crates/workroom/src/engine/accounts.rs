@@ -579,6 +579,7 @@ impl Engine {
         let program_changed =
             was.program != text.program && (was.kind == "acp" || text.kind == "acp");
         let mut fresh_items = vec![];
+        let mut fresh_agents = vec![];
         if was.kind != text.kind || program_changed {
             let users = self.account_users(id)?;
             if !users.is_empty() {
@@ -623,6 +624,9 @@ impl Engine {
                     ));
                 }
                 fresh_items = users.iter().filter_map(|u| u.item).collect();
+                if was.kind == text.kind {
+                    fresh_agents = users;
+                }
             }
         }
         let mut after = before.clone();
@@ -642,12 +646,13 @@ impl Engine {
         )?;
         drop(one);
         let mut said = vec![format!("Account {id} saved to {}.", file.display())];
+        self.agents_of_other_program(&fresh_agents)?;
         if !fresh_items.is_empty() {
             self.start_conversations_afresh(
                 id,
+                &who_runs::program_word(&text.kind, &text.program),
                 &fresh_items,
-                &program_name(&was),
-                &program_name(&text),
+                (&program_name(&was), &program_name(&text)),
             );
             said.push(format!(
                 "{} {} a new conversation from {} next turn.",

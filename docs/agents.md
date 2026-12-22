@@ -101,6 +101,14 @@ in the same work, and its agent is told so first. Moved to another program, the 
 back to that program's defaults. Only a person moves a task this way, never while a turn runs, and not while a step of
 its workflow has put a named agent of its own on it: that agent's file says what it runs as.
 
+The same holds however a task comes to run as something else: its account was removed with another in its place, its
+account rests (`agent.fallback`), a step of its workflow hands it to another agent or gives it back, or the settings
+now name another program for its account or its project, on the page, with `workroom config` or in a text editor. On
+another account it starts a new conversation. On another program its model, thinking level and list of models are the
+new program's too; on another account of the same program it keeps them. Two `acp` agents are one program when they
+start the same file. One file of the source decides this and writes it (`engine/who_runs.rs`), and a test fails when
+another does.
+
 Any task can be moved the same way at any time: the Agent menu beside the model in its reply box lists what its project
 offers. When a turn fails because its account is used up (a monthly quota, a usage limit, no credit left) or is not
 signed in, the page says so above the reply box with the same choice (`account_stop` of the task's view), and "Switch

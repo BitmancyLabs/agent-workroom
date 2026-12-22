@@ -74,6 +74,7 @@ row_struct! {
         visits: String,
         flow: String,
         own_agent: String,
+        runs_program: String,
         source: String,
         room: String,
         update_after: String,

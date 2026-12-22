@@ -411,11 +411,12 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
-                    made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes],
+                    made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
+                    who_runs::program_of(&new.agent)],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();

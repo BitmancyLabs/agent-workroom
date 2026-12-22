@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "16:12",
+  "kind": "fixed",
+  "title": "A moved task takes the new agent's model",
+  "body": "When a task moves to another agent program, for example because you removed its account, its model and thinking level are now the new program's defaults, and the reply box lists that program's models at once.",
+  "open": "",
+  "moved": []
+}

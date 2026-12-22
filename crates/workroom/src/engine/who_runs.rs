@@ -1,0 +1,866 @@
+//! What a task runs as, and what must go with a change of it: the one place that writes it.
+//!
+//! A task runs as an account, which is a login of an agent program. Its model and thinking level are names that
+//! program gave, the list of them (`agent_report`) is what that program said it offers, and its conversation is kept by
+//! the account it was had with. So a task that comes to run as something else loses, in the same step:
+//!
+//! - its conversation, whenever the account is another one;
+//! - its model, thinking level and list too, when the program is another one. Between two accounts of one program it
+//!   keeps them.
+//!
+//! Whoever moves a task says who it runs as from now on, and this file decides the rest: a person's move
+//! (`runs_as.rs`), an account taken away (`account_users.rs`), an account that rests (`rest.rs`), a step of a workflow
+//! and the way back from it (`actions/agents.rs`). A change of the settings moves tasks with nobody naming them (an
+//! account becomes another program, a project's own agent is another one, on the page, with `workroom config` or in a
+//! text editor): `runs_program` holds the program a task's choices were made for, and [`Engine::settle_programs`]
+//! compares it with what the settings say now.
+//!
+//! No other file writes these columns; the test at the end reads the source for one that does.
+
+use super::*;
+
+/// What of an item's row says which agent runs it and how: what a step of its workflow puts on it, and what
+/// `own_agent` keeps of the agent the item was made to run as.
+pub(super) const WHO: [&str; 10] = [
+    "kind",
+    "named_agent",
+    "agent_name",
+    "agent_notes",
+    "agent_tools",
+    "agent_messages",
+    "model",
+    "effort",
+    "mode",
+    "runs_program",
+];
+
+/// The values of [`WHO`], of a row or of its `own_agent`.
+pub(super) type Who = BTreeMap<&'static str, String>;
+
+/// Who a task runs as from now on.
+pub(super) struct RunsAs {
+    /// The word its row holds: a kind's, an account's id, or empty for the project's own agent.
+    pub(super) kind: String,
+    /// The program, as [`program_of`] says it.
+    pub(super) program: String,
+    /// The account's id, as the task's conversations name it.
+    pub(super) account: String,
+}
+
+impl RunsAs {
+    pub(super) fn of(kind: &str, agent: &AgentEntry) -> RunsAs {
+        RunsAs {
+            kind: kind.to_string(),
+            program: program_of(agent),
+            account: agent.id.clone(),
+        }
+    }
+}
+
+/// Which program an agent is, as `runs_program` holds it: its kind's word. Two ACP agents of the settings' own
+/// (`acp`) are one program only when they start the same file.
+pub(super) fn program_of(agent: &AgentEntry) -> String {
+    program_word(agent.kind.word(), &agent.program_named.to_string_lossy())
+}
+
+pub(super) fn program_word(kind: &str, program: &str) -> String {
+    if kind == AgentKind::Acp.word() {
+        format!("{kind}:{program}")
+    } else {
+        kind.to_string()
+    }
+}
+
+/// A program of `runs_program`, for a person.
+fn program_name(word: &str) -> String {
+    match word.split_once(':') {
+        Some((_, program)) if !program.is_empty() => format!("the program {program}"),
+        _ => AgentKind::parse(Some(word)).map_or_else(|_| word.to_string(), |k| k.name().into()),
+    }
+}
+
+fn text(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or("").to_string()
+}
+
+pub(super) fn who_in(v: &Value) -> Who {
+    WHO.iter().map(|k| (*k, text(v, k))).collect()
+}
+
+/// The agent a task was made to run as, where a step of its workflow has named another since.
+pub(super) fn own_in(row: &Value) -> Option<Who> {
+    serde_json::from_str::<Value>(row["own_agent"].as_str()?)
+        .ok()
+        .filter(Value::is_object)
+        .map(|own| who_in(&own))
+}
+
+/// Put `to` in place of what `who` ran, which was the program `ran` (None: no longer known, so what was chosen for it
+/// may be anything). Whether it is another program.
+pub(super) fn put_on(who: &mut Who, to: &RunsAs, ran: Option<&str>) -> bool {
+    let other = ran != Some(to.program.as_str());
+    who.insert("kind", to.kind.clone());
+    who.insert("runs_program", to.program.clone());
+    if other {
+        who.insert("model", String::new());
+        who.insert("effort", String::new());
+    }
+    other
+}
+
+/// The values of `who` that `row` does not hold already.
+fn changed(row: &Value, who: &Who) -> Vec<(&'static str, String)> {
+    who.iter()
+        .filter(|(k, v)| row[**k].as_str() != Some(v.as_str()))
+        .map(|(k, v)| (*k, v.clone()))
+        .collect()
+}
+
+impl Engine {
+    fn dir_of_row(&self, row: &Value) -> R<String> {
+        let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
+        Ok(project.path)
+    }
+
+    /// The program `who` ran: as kept, else (a row from before it was kept) as the settings say now.
+    pub(super) fn program_ran(&self, dir: &str, who: &Who) -> Option<String> {
+        let get = |k: &str| who.get(k).map_or("", String::as_str);
+        Some(get("runs_program").to_string())
+            .filter(|p| !p.is_empty())
+            .or_else(|| self.agent_of_kind(dir, get("kind")).map(|a| program_of(&a)))
+    }
+
+    /// Write `set` on the task's row and, with `account`, have its conversations begin anew as that account.
+    fn write_who(&self, task_id: i64, set: &[(&str, String)], account: Option<&str>) -> R<()> {
+        self.write_who_if(task_id, set, account, None).map(|_| ())
+    }
+
+    /// The same, with `still` only where the task runs as that row says yet and no turn of it runs. Whether it was
+    /// written.
+    fn write_who_if(
+        &self,
+        task_id: i64,
+        set: &[(&str, String)],
+        account: Option<&str>,
+        still: Option<&Value>,
+    ) -> R<bool> {
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            if let Some(row) = still {
+                let same = db::one(
+                    &tx,
+                    "SELECT id FROM tasks WHERE id = ?1 AND kind = ?2 AND runs_program = ?3 \
+                     AND (?4 = 0 OR own_agent = ?5) \
+                     AND NOT EXISTS (SELECT 1 FROM sessions WHERE task_id = ?1 AND state = 'running')",
+                    params![
+                        task_id,
+                        text(row, "kind"),
+                        text(row, "runs_program"),
+                        set.iter().any(|(key, _)| *key == "own_agent"),
+                        text(row, "own_agent")
+                    ],
+                )?;
+                if same.is_none() {
+                    return Ok(false);
+                }
+            }
+            for (key, value) in set {
+                db::exec(
+                    &tx,
+                    &format!("UPDATE tasks SET {key} = ?1 WHERE id = ?2"),
+                    params![value, task_id],
+                )?;
+            }
+            if let Some(account) = account {
+                // A conversation is kept by the account it was had with: another one starts a new one.
+                db::exec(
+                    &tx,
+                    "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE task_id = ?2",
+                    params![account, task_id],
+                )?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(true)
+        })
+    }
+
+    /// The task of `row` runs as `to` from its next turn on. `task`: what runs it now; `own`: the agent it was made to
+    /// run as, which a step that names none gives it back to. `mode`, where the move changes that too. Whether it is
+    /// another program.
+    pub(super) fn run_task_as(
+        &self,
+        row: &Value,
+        to: &RunsAs,
+        parts: (bool, bool),
+        mode: Option<&str>,
+    ) -> R<bool> {
+        self.run_task_if(row, to, parts, mode, None)
+    }
+
+    /// [`Engine::run_task_as`], with `still` as [`Engine::write_who_if`] takes it: false also where that wrote nothing.
+    fn run_task_if(
+        &self,
+        row: &Value,
+        to: &RunsAs,
+        (task, own): (bool, bool),
+        mode: Option<&str>,
+        still: Option<&Value>,
+    ) -> R<bool> {
+        let dir = self.dir_of_row(row)?;
+        let mut set = Vec::new();
+        let mut own_other = false;
+        if let Some(mut who) = own_in(row).filter(|_| own) {
+            let ran = self.program_ran(&dir, &who);
+            own_other = put_on(&mut who, to, ran.as_deref());
+            set.push(("own_agent", json!(who).to_string()));
+        }
+        let id = row["id"].as_i64().unwrap_or(0);
+        if !task {
+            return Ok(self.write_who_if(id, &set, None, still)? && own_other);
+        }
+        let mut who = who_in(row);
+        let ran = self.program_ran(&dir, &who);
+        let other = put_on(&mut who, to, ran.as_deref());
+        // Only what this decides: `row` may be a part of the row.
+        who.retain(|k, _| ["kind", "runs_program", "model", "effort"].contains(k));
+        set.extend(changed(row, &who));
+        if let Some(mode) = mode {
+            set.push(("mode", mode.to_string()));
+        }
+        if other {
+            set.push(("agent_report", String::new()));
+        }
+        let anew = other || row["kind"] != to.kind.as_str();
+        let written = self.write_who_if(id, &set, anew.then_some(to.account.as_str()), still)?;
+        Ok(written && other)
+    }
+
+    /// Put on the item the agent of a step, all of it (`who`), running as `account`. Whether it is another program
+    /// than ran last.
+    pub(super) fn put_agent(&self, row: &Value, who: &Who, account: Option<&str>) -> R<bool> {
+        let dir = self.dir_of_row(row)?;
+        let to = who.get("runs_program").filter(|p| !p.is_empty());
+        let other = to.is_some() && self.program_ran(&dir, &who_in(row)).as_ref() != to;
+        let mut set = changed(row, who);
+        if other {
+            set.push(("agent_report", String::new()));
+        }
+        let id = row["id"].as_i64().unwrap_or(0);
+        self.write_who(id, &set, account.filter(|_| other))?;
+        Ok(other)
+    }
+
+    /// Keep the agent the item was made to run as, before a step puts another on it.
+    pub(super) fn keep_own_agent(&self, row: &Value) -> R<()> {
+        let own = json!(who_in(row)).to_string();
+        self.write_who(row["id"].as_i64().unwrap_or(0), &[("own_agent", own)], None)
+    }
+
+    /// Give an item back the agent its row named, and its conversation, as they were before a start that failed.
+    pub(in crate::engine) fn agent_back(&self, task: &Value, session: Option<&Value>) {
+        let set: Vec<(&str, String)> = WHO
+            .iter()
+            .chain(&["own_agent", "agent_report"])
+            .map(|k| (*k, text(task, k)))
+            .collect();
+        let _ = self.write_who(task["id"].as_i64().unwrap_or(0), &set, None);
+        if let Some(s) = session {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE sessions SET agent_session = ?1, agent_cost = ?2, agent = ?3 WHERE id = ?4",
+                    params![
+                        text(s, "agent_session"),
+                        text(s, "agent_cost"),
+                        text(s, "agent"),
+                        s["id"].as_i64().unwrap_or(0)
+                    ],
+                )
+            });
+        }
+    }
+
+    /// Another agent than the one that ran last does not go on in that one's conversation: the session's next
+    /// turn starts a new one, as the account that agent runs with.
+    pub(in crate::engine) fn fresh_conversation(
+        &self,
+        task_id: i64,
+        sid: i64,
+    ) -> Result<(), String> {
+        let agent_id = self.agent_id(task_id);
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE id = ?2",
+                params![agent_id, sid],
+            )
+        })
+        .map(|_| ())
+        .map_err(|r| r.text)
+    }
+
+    /// The conversations the task had with the account `id` are forgotten. How many there were.
+    pub(super) fn forget_conversations(&self, task_id: i64, id: &str) -> usize {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE task_id = ?1 AND agent = ?2 AND agent_session != ''",
+                params![task_id, id],
+            )
+        })
+        .unwrap_or(0)
+    }
+
+    /// The model, thinking level or mode a person chose for the task, of those what it runs as offers.
+    pub(super) fn put_choice(&self, task_id: i64, key: &str, value: &str) -> R<()> {
+        self.write_who(task_id, &[(key, value.to_string())], None)
+    }
+
+    /// What the task's agent says it offers.
+    pub(super) fn put_report(&self, task_id: i64, report: String) -> R<()> {
+        self.write_who(task_id, &[("agent_report", report)], None)
+    }
+
+    /// The tasks whose program is another one in the settings than their choices were made for: they are cleared as by
+    /// any move, and the person is told on the task. Every open one, or `only` one before and after its turn. A
+    /// task whose turn runs or starts is left for its end, and one whose agent is turned off until it runs again.
+    ///
+    /// It takes the line's lock and more (the note on `Engine`), so its caller holds none but `starting`.
+    pub(super) fn settle_programs(&self, only: Option<i64>) {
+        self.settle(only, None);
+    }
+
+    /// The settings were read anew, by someone who may hold any lock: every task is settled in a thread, which holds
+    /// none. A turn that starts before it is through settles its own task first.
+    pub(super) fn settle_soon(&self) {
+        let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
+            return;
+        };
+        let started = std::thread::Builder::new()
+            .name("settle-programs".into())
+            .spawn(move || me.settle_programs(None));
+        if let Err(e) = started {
+            eprintln!(
+                "workroom: the settings changed, and what each task runs as is settled only at its next turn: {e}"
+            );
+        }
+    }
+
+    /// The person made the account `id` another program (`program`, as [`program_word`] says it), which `task_id` may
+    /// run as: settled now also where nobody is offered the account, as when the program is not installed yet.
+    pub(super) fn settle_switched(&self, task_id: i64, id: &str, program: &str) {
+        self.settle(Some(task_id), Some((id, program)));
+    }
+
+    fn settle(&self, only: Option<i64>, switched: Option<(&str, &str)>) {
+        let starting: Vec<i64> = match only {
+            Some(_) => vec![],
+            None => self.starting.under_way().iter().map(|s| s.0).collect(),
+        };
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
+                 (SELECT COUNT(*) FROM sessions s WHERE s.task_id = t.id AND s.agent_session != '') AS talks \
+                 FROM tasks t JOIN projects p ON p.id = t.project_id \
+                 WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'discarded') ELSE t.id = ?1 END \
+                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')",
+                params![only.unwrap_or(0)],
+            )
+        });
+        for row in rows.unwrap_or_default() {
+            let id = row["id"].as_i64().unwrap_or(0);
+            if starting.contains(&id) {
+                continue;
+            }
+            if let Err(e) = self.settle_program(&row, switched) {
+                eprintln!(
+                    "workroom: what task {id} runs as could not be settled: {}",
+                    e.text
+                );
+            }
+        }
+    }
+
+    fn settle_program(&self, row: &Value, switched: Option<(&str, &str)>) -> R<()> {
+        let dir = text(row, "path");
+        // What the settings run now, where the row holds another program or none yet.
+        let now_runs = |kind: &str, held: &str| {
+            let offered = self.agent_of_kind(&dir, kind).map(|a| RunsAs::of(kind, &a));
+            let said = switched
+                .filter(|(id, _)| *id == kind)
+                .map(|(id, program)| RunsAs {
+                    kind: id.to_string(),
+                    program: program.to_string(),
+                    account: id.to_string(),
+                });
+            offered.or(said).filter(|to| to.program != held)
+        };
+        if let Some(own) = own_in(row) {
+            if let Some(to) = now_runs(&own["kind"], &own["runs_program"]) {
+                self.run_task_if(row, &to, (false, true), None, Some(row))?;
+            }
+        }
+        let (kind, held) = (text(row, "kind"), text(row, "runs_program"));
+        let Some(to) = now_runs(&kind, &held) else {
+            return Ok(());
+        };
+        // Another settling, a person's move or a turn may have come since the row was read: that one stands then, and
+        // nothing is said twice.
+        if self.run_task_if(row, &to, (true, false), None, Some(row))? {
+            self.say_settled(row, &to, &held);
+        }
+        Ok(())
+    }
+
+    /// The person is told what a change of the settings took from the task, where it took something.
+    fn say_settled(&self, row: &Value, to: &RunsAs, held: &str) {
+        let id = row["id"].as_i64().unwrap_or(0);
+        self.line_moved(id, &to.account);
+        let (old, new) = (program_name(held), program_name(&to.program));
+        let talks = row["talks"].as_i64().unwrap_or(0);
+        let mut chosen = serde_json::Map::new();
+        for key in ["model", "effort"] {
+            let was = text(row, key);
+            if !was.is_empty() {
+                chosen.insert(key.into(), json!({"from": was, "to": ""}));
+            }
+        }
+        // An account the person chose for the task is said also when there was nothing to take.
+        if to.kind.is_empty() && talks == 0 && chosen.is_empty() {
+            return;
+        }
+        let mut said = if to.kind.is_empty() {
+            format!("Your settings now run this task as {new}.")
+        } else {
+            format!("The account {} now runs {new}.", to.account)
+        };
+        if talks > 0 {
+            said += &format!(
+                " {new} cannot pick up the conversation {old} had here, so the next turn starts a new one: what was \
+                 said stays on this page, but the agent is not told it."
+            );
+            self.note(
+                id,
+                "workroom",
+                "session.started_afresh",
+                json!({"account": to.account, "from": old, "to": new, "sessions": talks}),
+            );
+        }
+        if !chosen.is_empty() {
+            said += &format!(
+                " The model and thinking level were {old}'s, so they are the new program's defaults."
+            );
+            chosen.insert(
+                "why".into(),
+                json!(format!("the settings run it as {new}, not {old}")),
+            );
+            self.note(id, "workroom", "task.config", Value::Object(chosen));
+        }
+        self.emit(id, 0, "note", json!({"text": said}));
+    }
+
+    /// A turn that ran as `ran` has ended. Where the task was given another account or program meanwhile (its account
+    /// was removed, the settings changed), what the turn wrote since of its conversation and its list goes too.
+    pub(super) fn who_after_turn(&self, task_id: i64, ran: &RunsAs) {
+        self.settle_programs(Some(task_id));
+        // One that is turned off may be turned on again, and goes on where it was.
+        let Ok(agent) = self.agent_of_task(task_id) else {
+            return;
+        };
+        let now = RunsAs::of("", &agent);
+        let same = now.program == ran.program;
+        if (same && now.account == ran.account)
+            || !matches!(self.running_session(task_id), Ok(None))
+        {
+            return;
+        }
+        let set: &[(&str, String)] = if same {
+            &[]
+        } else {
+            &[("agent_report", String::new())]
+        };
+        let _ = self.write_who(task_id, set, Some(&now.account));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each statement of `source` that writes a column this file owns, as `(table, columns)`. A statement whose
+    /// table or column is put in when it runs counts as writing them: it cannot be told.
+    fn writes(source: &str) -> Vec<(String, Vec<String>)> {
+        const SESSIONS: [&str; 3] = ["agent", "agent_session", "agent_cost"];
+        // One line, without the marks that carry a string on.
+        let flat = source.replace("\\\n", " ");
+        let flat = flat.split_whitespace().collect::<Vec<_>>().join(" ");
+        let owned = |table: &str, column: &str| {
+            column.contains('{')
+                || (table != "sessions"
+                    && (WHO.contains(&column) || ["own_agent", "agent_report"].contains(&column)))
+                || (table != "tasks" && SESSIONS.contains(&column))
+        };
+        let mut out = Vec::new();
+        for (word, insert) in [("UPDATE ", false), ("INTO ", true)] {
+            for (at, _) in flat.match_indices(word) {
+                let rest = &flat[at + word.len()..];
+                let (table, rest) = rest.split_once(' ').unwrap_or((rest, ""));
+                if !["tasks", "sessions"].contains(&table) && !table.starts_with('{') {
+                    continue;
+                }
+                let columns: Vec<String> = if insert {
+                    let inner = rest.strip_prefix('(').and_then(|r| r.split(')').next());
+                    inner
+                        .unwrap_or("")
+                        .split(',')
+                        .map(|c| c.trim().to_string())
+                        .collect()
+                } else {
+                    let Some(set) = rest.strip_prefix("SET ") else {
+                        continue;
+                    };
+                    let set = set.split(['"', ';']).next().unwrap_or("");
+                    let set = set.split(" WHERE ").next().unwrap_or("");
+                    // Commas between columns, not those inside a function's brackets.
+                    let mut depth = 0;
+                    set.split(|ch| {
+                        depth += i32::from(ch == '(') - i32::from(ch == ')');
+                        ch == ',' && depth == 0
+                    })
+                    .map(|part| part.split('=').next().unwrap_or("").trim().to_string())
+                    .collect()
+                };
+                let mine: Vec<String> = columns.into_iter().filter(|c| owned(table, c)).collect();
+                if !mine.is_empty() {
+                    out.push((table.to_string(), mine));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_write_of_who_runs_a_task_is_seen_however_it_is_written() {
+        for sql in [
+            "UPDATE tasks SET kind = ?1 WHERE id = ?2",
+            "UPDATE tasks SET note = '', \\\n   effort = CASE WHEN ?1 THEN '' ELSE effort END WHERE id = ?2",
+            "UPDATE tasks SET note = MAX(a, b), model = ''",
+            "UPDATE tasks SET {key} = ?1 WHERE id = ?2",
+            "UPDATE {table} SET agent_session = '' WHERE id = ?1",
+            "UPDATE sessions SET agent = ?1 WHERE id = ?2",
+            "INSERT INTO tasks (project_id, title, model) VALUES (1, 't', 'opus')",
+        ] {
+            assert_eq!(writes(&format!("x(\"{sql}\")")).len(), 1, "{sql}");
+        }
+        for sql in [
+            "UPDATE tasks SET state = 'idle', note = 'model = opus' WHERE kind = ?1",
+            "UPDATE sessions SET state = 'idle' WHERE agent = ?1",
+            "UPDATE projects SET kind = ?1 WHERE id = ?2",
+            "SELECT model FROM tasks",
+        ] {
+            assert_eq!(writes(&format!("x(\"{sql}\")")), vec![], "{sql}");
+        }
+    }
+
+    /// What a task runs as is written here and nowhere else. A new place that moves a task calls
+    /// [`Engine::run_task_as`] or [`Engine::put_agent`], which clear what must go with it.
+    #[test]
+    fn no_other_file_writes_who_runs_a_task() {
+        // A new row, and the program that runs telling its own conversation's id and cost.
+        let allowed: [(&str, &str, &[&str]); 6] = [
+            ("engine/new_task.rs", "tasks", &WHO),
+            ("engine/tasks.rs", "sessions", &["agent"]),
+            ("engine/acp.rs", "sessions", &["agent_session"]),
+            ("engine/turn/stream.rs", "sessions", &["agent_session"]),
+            ("engine/turn/count.rs", "sessions", &["agent_cost"]),
+            (
+                "engine/turn/finish.rs",
+                "sessions",
+                &["agent_session", "agent_cost"],
+            ),
+        ];
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut folders = vec![src.clone()];
+        let (mut files, mut seen, mut wrong) = (0, HashSet::new(), Vec::new());
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                let name = path
+                    .strip_prefix(&src)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if !name.ends_with(".rs")
+                    || name.ends_with("tests.rs")
+                    || name.ends_with("who_runs.rs")
+                {
+                    continue;
+                }
+                files += 1;
+                let source = std::fs::read_to_string(&path).unwrap();
+                // A file's own tests, at its end, make the rows they need.
+                let source = source.split("#[cfg(test)]\nmod ").next().unwrap();
+                for (table, columns) in writes(source) {
+                    let of = allowed.iter().find(|(f, t, _)| *f == name && *t == table);
+                    if of.is_some_and(|(_, _, may)| {
+                        columns.iter().all(|c| may.contains(&c.as_str()))
+                    }) {
+                        seen.insert(name.clone());
+                    } else {
+                        wrong.push(format!("{name}: {table}.{}", columns.join(", ")));
+                    }
+                }
+            }
+        }
+        assert!(files > 100, "the source was read ({files} files)");
+        assert_eq!(
+            seen.len(),
+            allowed.len(),
+            "each exception is still one: {seen:?}"
+        );
+        assert!(
+            wrong.is_empty(),
+            "only engine/who_runs.rs writes what a task runs as, so that nothing of the old program stays on it; \
+             call it from: {wrong:#?}"
+        );
+    }
+
+    /// A Workroom whose tasks can run as Claude Code (the project's own, and the accounts `a` and `b`), as Copilot CLI
+    /// (`cop`) and as two ACP programs (`one`, `two`), with a project.
+    fn engine(dir: &testdir::TestDir) -> (Arc<Engine>, i64) {
+        let file = dir.join("settings.toml");
+        let account = |id: &str, kind: &str, program: &str| {
+            let login = match kind {
+                "acp" => String::new(),
+                _ => format!("login_dir = \"{}\"\n", dir.join("me").join(id).display()),
+            };
+            format!("[accounts.{id}]\nkind = \"{kind}\"\nprogram = \"{program}\"\n{login}")
+        };
+        let settings = [
+            "[agent]\nprogram = \"/bin/true\"\nkinds = \"a,b,cop,one,two\"\n".to_string(),
+            account("a", "claude", "/bin/true"),
+            account("b", "claude", "/bin/true"),
+            account("cop", "copilot", "/bin/true"),
+            account("one", "acp", "/bin/true"),
+            account("two", "acp", "/bin/false"),
+        ];
+        std::fs::write(&file, settings.concat()).unwrap();
+        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+        let home = dir.join("home");
+        let agents = crate::settings::Agents::of(&settings, Some(&dir.join("me")), &home).unwrap();
+        let eng = Engine::open(
+            home,
+            Config {
+                fence_bin: PathBuf::from("/bin/true"),
+                program_bin: PathBuf::from("/bin/true"),
+                agents,
+                flags: Vec::new(),
+                settings_at_start: Vec::new(),
+                page_port: None,
+            },
+        )
+        .unwrap();
+        let project = eng
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/tmp/no-such-proj', 'main', 1)",
+                    [],
+                )
+            })
+            .unwrap();
+        (eng, project)
+    }
+
+    /// A task that has talked with `kind`, with a model and thinking level chosen.
+    fn talked(eng: &Engine, project: i64, kind: &str, program: &str) -> i64 {
+        eng.db(|c| {
+            let id = db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, kind, runs_program, model, effort, agent_report, created_ts) \
+                 VALUES (?1, 't', 'p', 'idle', ?2, ?3, 'opus', 'high', '{\"models\":[]}', 1)",
+                params![project, kind, program],
+            )?;
+            db::insert(
+                c,
+                "INSERT INTO sessions (task_id, role, agent, agent_session, state, created_ts) VALUES (?1, 'author', ?2, 'talk', 'idle', 1)",
+                params![id, if kind.is_empty() { "claude" } else { kind }],
+            )?;
+            Ok(id)
+        })
+        .unwrap()
+    }
+
+    /// `kind model effort list conversation account`, `-` for an empty one.
+    fn shown(eng: &Engine, id: i64) -> String {
+        let row = eng.row("tasks", id).unwrap();
+        let s = eng.author_session(id).unwrap();
+        [
+            text(&row, "kind"),
+            text(&row, "model"),
+            text(&row, "effort"),
+            text(&row, "agent_report"),
+            text(&s, "agent_session"),
+            text(&s, "agent"),
+        ]
+        .map(|v| if v.is_empty() { "-".into() } else { v })
+        .join(" ")
+    }
+
+    #[test]
+    fn a_move_to_another_program_clears_what_the_first_one_named() {
+        let dir = testdir::TestDir::new("wr", "who-runs");
+        let (eng, project) = engine(&dir);
+        let to =
+            |word: &str| RunsAs::of(word, &eng.agent_of_kind("/tmp/no-such-proj", word).unwrap());
+        let go = |id: i64, word: &str| {
+            let row = eng.row("tasks", id).unwrap();
+            eng.run_task_as(&row, &to(word), (true, true), None)
+                .unwrap()
+        };
+        // Another account of the same program: only the conversation is new.
+        let t = talked(&eng, project, "a", "claude");
+        assert!(!go(t, "b"));
+        assert_eq!(shown(&eng, t), "b opus high {\"models\":[]} - b");
+        // Another program, and a start that fails afterwards: all of it comes back.
+        let (row, s) = (eng.row("tasks", t).unwrap(), eng.author_session(t).unwrap());
+        assert!(go(t, "cop"));
+        assert_eq!(shown(&eng, t), "cop - - - - cop");
+        eng.agent_back(&row, Some(&s));
+        assert_eq!(shown(&eng, t), "b opus high {\"models\":[]} - b");
+        // Two agents of the kind `acp` are two programs when they start different files.
+        let t = talked(&eng, project, "one", "");
+        assert!(go(t, "two"));
+        assert_eq!(shown(&eng, t), "two - - - - two");
+        // The agent a workflow gives the task back to is moved with it, its model too.
+        let t = talked(&eng, project, "a", "claude");
+        eng.keep_own_agent(&eng.row("tasks", t).unwrap()).unwrap();
+        go(t, "cop");
+        let own = own_in(&eng.row("tasks", t).unwrap()).unwrap();
+        assert_eq!(
+            (
+                own["kind"].as_str(),
+                own["model"].as_str(),
+                own["runs_program"].as_str()
+            ),
+            ("cop", "", "copilot")
+        );
+    }
+
+    /// A settling works from rows it read a moment ago: a person's move, another settling or a turn that came since
+    /// stands.
+    #[test]
+    fn a_settling_leaves_a_task_that_was_moved_meanwhile() {
+        let dir = testdir::TestDir::new("wr", "who-meanwhile");
+        let (eng, project) = engine(&dir);
+        let cop = RunsAs::of(
+            "cop",
+            &eng.agent_of_kind("/tmp/no-such-proj", "cop").unwrap(),
+        );
+        let settle = |row: &Value| {
+            eng.run_task_if(row, &cop, (true, false), None, Some(row))
+                .unwrap()
+        };
+        let t = talked(&eng, project, "a", "claude");
+        let read = eng.row("tasks", t).unwrap();
+        // A turn began.
+        let turn = |state: &str| {
+            eng.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE sessions SET state = ?1 WHERE task_id = ?2",
+                    params![state, t],
+                )
+            })
+            .unwrap()
+        };
+        turn("running");
+        assert!(!settle(&read));
+        assert_eq!(shown(&eng, t), "a opus high {\"models\":[]} talk a");
+        turn("idle");
+        // The person moved it.
+        let b = RunsAs::of("b", &eng.agent_of_kind("/tmp/no-such-proj", "b").unwrap());
+        eng.run_task_as(&read, &b, (true, true), None).unwrap();
+        assert!(!settle(&read));
+        assert_eq!(shown(&eng, t), "b opus high {\"models\":[]} - b");
+        // Nothing came between; and the second of two that read the same row has nothing to say.
+        let read = eng.row("tasks", t).unwrap();
+        assert!(settle(&read));
+        assert!(!settle(&read));
+        assert_eq!(shown(&eng, t), "cop - - - - cop");
+    }
+
+    #[test]
+    fn a_change_of_the_settings_moves_the_tasks_it_is_about() {
+        let dir = testdir::TestDir::new("wr", "who-settles");
+        let (eng, project) = engine(&dir);
+        // Its choices were made for Copilot CLI, and the settings run Claude Code now, as the project's own agent.
+        let moved = talked(&eng, project, "", "copilot");
+        // The same program still; one from before the program was kept; one whose turn runs.
+        let same = talked(&eng, project, "a", "claude");
+        let old = talked(&eng, project, "a", "");
+        let busy = talked(&eng, project, "", "copilot");
+        let running = |state: &str| {
+            eng.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE sessions SET state = ?1 WHERE task_id = ?2",
+                    params![state, busy],
+                )
+            })
+            .unwrap()
+        };
+        running("running");
+        // An account that nobody is offered, made another program on the page.
+        let off = talked(&eng, project, "off", "claude");
+        eng.settle_programs(None);
+        assert_eq!(
+            shown(&eng, off),
+            "off opus high {\"models\":[]} talk off",
+            "turned off, it waits"
+        );
+        eng.settle_switched(off, "off", "pi");
+        assert_eq!(shown(&eng, off), "off - - - - off");
+        assert_eq!(shown(&eng, moved), "- - - - - claude");
+        let kept = "a opus high {\"models\":[]} talk a";
+        assert_eq!(shown(&eng, same), kept);
+        assert_eq!(shown(&eng, old), kept);
+        assert_eq!(eng.row("tasks", old).unwrap()["runs_program"], "claude");
+        assert_eq!(
+            shown(&eng, busy),
+            "- opus high {\"models\":[]} talk claude",
+            "a turn that runs keeps what it runs with"
+        );
+        running("idle");
+        eng.who_after_turn(
+            busy,
+            &RunsAs {
+                kind: String::new(),
+                program: "copilot".into(),
+                account: "copilot".into(),
+            },
+        );
+        assert_eq!(shown(&eng, busy), "- - - - - claude");
+        let notes = eng
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note'",
+                    params![moved],
+                )
+            })
+            .unwrap();
+        assert!(
+            notes.len() == 1
+                && notes[0]["data"].as_str().unwrap().contains(
+                    "Your settings now run this task as Claude Code. Claude Code cannot pick up the conversation GitHub Copilot CLI had here"
+                ),
+            "{notes:?}"
+        );
+    }
+}

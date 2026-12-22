@@ -304,14 +304,7 @@ impl Engine {
         if report == before {
             return;
         }
-        let text = report.to_string();
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET agent_report = ?1 WHERE id = ?2",
-                params![text, task_id],
-            )
-        });
+        let _ = self.put_report(task_id, report.to_string());
         // The event holds what changed, not the whole report: the list of the program's commands and models is
         // long and the same turn after turn, while how full the conversation is changes with every answer. The
         // whole report is in the task's row; a reader of the events puts each change over what it has.
@@ -412,8 +405,7 @@ impl Engine {
                     }
                 ),
             });
-            let sql = format!("UPDATE tasks SET {key} = ?1 WHERE id = ?2");
-            self.db(|c| db::exec(c, &sql, params![value, task_id]))?;
+            self.put_choice(task_id, key, &value)?;
         }
         if changed.is_empty() {
             return self.task_view(task_id);

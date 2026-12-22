@@ -39,20 +39,19 @@ impl Engine {
                 (text.kind.clone(), to.to_string(), name)
             }
         };
+        // The program `to` runs, and whether it is another than `id`'s, as the settings write them.
+        let of = |login: &str| {
+            let text = s.account_text(login).unwrap_or_default();
+            (text.kind, text.program)
+        };
+        let program = who_runs::program_word(&kind, &of(to).1);
+        let was = of(id);
+        let other_program = who_runs::program_word(&was.0, &was.1) != program;
         let mut n = 0;
         for u in users {
             if let Some((org, agent)) = &u.agent {
-                let dir = crate::orgs::root()
-                    .map(|root| crate::orgs::agents_of(&root, org))
-                    .ok_or_else(|| {
-                        no(
-                            409,
-                            "no place for named agents: set HOME or WORKROOM_CONFIG",
-                        )
-                    })?;
-                let mut a = crate::agent_files::load(&dir, agent)
-                    .map_err(|why| no(409, format!("the named agent {agent}: {why}")))?;
-                if a.kind != kind {
+                let mut a = named_agent_file(org, agent)?;
+                if other_program {
                     a.model.clear();
                     a.effort.clear();
                 }
@@ -68,28 +67,65 @@ impl Engine {
             account.clone()
         };
         for t in users.iter().filter_map(|u| u.item) {
-            let changed = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET kind = ?1 WHERE id = ?2 AND kind = ?3",
-                    params![word, t, id],
-                )
-            })?;
-            if changed > 0 {
-                n += 1;
-                self.emit(t, 0, "note", json!({"text": format!(
+            let row = self.row("tasks", t)?;
+            // It runs as the account now, or its workflow would give it back to an agent of it.
+            let runs = row["kind"] == id;
+            let own = who_runs::own_in(&row).is_some_and(|own| own["kind"] == id);
+            if !runs && !own {
+                continue;
+            }
+            let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
+            let to = match self.agent_of_kind(&project.path, &word) {
+                Some(agent) => who_runs::RunsAs::of(&word, &agent),
+                // Not offered in the project now: the item runs once it is.
+                None => who_runs::RunsAs {
+                    kind: word.clone(),
+                    program: program.clone(),
+                    account: word.clone(),
+                },
+            };
+            let reset = self.run_task_as(&row, &to, (runs, own), None)?;
+            n += 1;
+            let mut said = if runs {
+                self.line_moved(t, &to.account);
+                format!(
                     "The account {id} was removed, so this item now runs as {name}. Its next turn starts a new \
                      conversation: what was said stays on this page, but the agent is not told it."
-                )}));
-                self.note(
-                    t,
-                    "person",
-                    "task.account_moved",
-                    json!({"from": id, "to": word}),
-                );
+                )
+            } else {
+                format!(
+                    "The account {id} was removed, so this item's own agent now runs as {name}. The agent of the \
+                     step it is in stays as it is."
+                )
+            };
+            if reset {
+                said += " It is another agent program, so the model and thinking level are its own defaults.";
             }
+            self.emit(t, 0, "note", json!({ "text": said }));
+            self.note(
+                t,
+                "person",
+                "task.account_moved",
+                json!({"from": id, "to": word, "model_reset": reset}),
+            );
         }
         Ok((name, n))
+    }
+
+    /// The account `id` starts another program of the same kind now (`acp`): the named agents of it among `users` keep
+    /// no model or thinking level of the old one. One whose kind is no longer the account's is not used until the
+    /// person changes its file, which says so, and is left as it is.
+    pub(super) fn agents_of_other_program(&self, users: &[User]) -> R<()> {
+        for (org, agent) in users.iter().filter_map(|u| u.agent.as_ref()) {
+            let mut a = named_agent_file(org, agent)?;
+            if a.model.is_empty() && a.effort.is_empty() {
+                continue;
+            }
+            a.model.clear();
+            a.effort.clear();
+            self.change_named_agent(org, agent, &a.json())?;
+        }
+        Ok(())
     }
 
     /// What uses the account `id`: each item not merged or discarded that runs as it or has a conversation of it that
@@ -145,20 +181,24 @@ impl Engine {
             .collect()
     }
 
-    /// The account `id` became another program: each of `items` forgets the conversation its sessions of the account
-    /// had, so its next turn starts a new one, and is told why. Its sandbox and a program kept ready are made
-    /// anew at that turn, as for any change of the agent's settings (`live_for`, `warm.rs`).
-    pub(super) fn start_conversations_afresh(&self, id: &str, items: &[i64], old: &str, new: &str) {
+    /// The account `id` became another program (`program`, as `who_runs` says it). Those of `items` that run as it are
+    /// cleared here, before the page has its answer, unless that has happened since the file was saved; one that
+    /// runs as another now and still has a conversation of the account forgets it, and is told why. Its sandbox
+    /// and a program kept ready are made anew at its next turn, as for any change of the agent's settings
+    /// (`live_for`, `warm.rs`).
+    pub(super) fn start_conversations_afresh(
+        &self,
+        id: &str,
+        program: &str,
+        items: &[i64],
+        (old, new): (&str, &str),
+    ) {
         for &t in items {
-            let cleared = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET agent_session = '' WHERE task_id = ?1 AND agent = ?2 AND agent_session != ''",
-                        params![t, id],
-                    )
-                })
-                .unwrap_or(0);
+            self.settle_switched(t, id, program);
+            let cleared = self.forget_conversations(t, id);
+            if cleared == 0 {
+                continue;
+            }
             self.emit(t, 0, "note", json!({"text": format!(
                 "The account {id} now runs {new}. {new} cannot pick up the conversation {old} had here, so the next \
                  turn starts a new one: what was said stays on this page, but the agent is not told it."
@@ -173,13 +213,30 @@ impl Engine {
     }
 }
 
-/// The items not merged or discarded that run as the account `id` or have a conversation of it that could be resumed:
-/// each one's id, title, and whether it is working now.
+/// A named agent's file, read to be changed.
+fn named_agent_file(org: &str, agent: &str) -> R<crate::agent_files::NamedAgent> {
+    let dir = crate::orgs::root()
+        .map(|root| crate::orgs::agents_of(&root, org))
+        .ok_or_else(|| {
+            no(
+                409,
+                "no place for named agents: set HOME or WORKROOM_CONFIG",
+            )
+        })?;
+    crate::agent_files::load(&dir, agent)
+        .map_err(|why| no(409, format!("the named agent {agent}: {why}")))
+}
+
+/// The items not merged or discarded that run as the account `id`, have a conversation of it that could be resumed, or
+/// were made to run as it and are with the agent of a step of their workflow: each one's id, title, and whether it is
+/// working as it now.
 fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, String> {
     Ok(db::rows(
         c,
-        "SELECT id, title, state FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
-         (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
+        "SELECT * FROM (SELECT id, title, state, (kind = ?1 OR id IN \
+         (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) AS runs, \
+         CASE WHEN json_valid(own_agent) THEN json_extract(own_agent, '$.kind') ELSE '' END AS own \
+         FROM tasks WHERE state NOT IN ('merged', 'discarded')) WHERE runs OR own = ?1 ORDER BY id",
         params![id],
     )?
     .iter()
@@ -187,7 +244,7 @@ fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, Str
         Some((
             r["id"].as_i64()?,
             r["title"].as_str().unwrap_or("").to_string(),
-            r["state"].as_str() == Some("working"),
+            r["state"].as_str() == Some("working") && r["runs"] == 1,
         ))
     })
     .collect())

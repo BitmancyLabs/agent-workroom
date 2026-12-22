@@ -339,6 +339,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // the agent the task was made to run as (kind, named agent, model, effort, mode), as JSON, kept the first
         // time a step of its workflow names another: a step that names none runs as this one again
         ("tasks", "own_agent"),
+        // the agent program the task's model, thinking level, list and conversation are of (`engine::who_runs`): its
+        // kind's word, with the program's path for a kind of the settings' own (`acp:PATH`); empty is not kept yet
+        ("tasks", "runs_program"),
         // what made the task when no person and no other item did: `schedule:ORG/WORKFLOW/ID` or `hook:ID`
         ("tasks", "source"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
