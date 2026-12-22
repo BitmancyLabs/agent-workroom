@@ -40,6 +40,8 @@ def intake(base, others):
         repo = new_repo(base / "repo-in")
         pa = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         tasks = lambda: [t for t in h.ok("GET", "/api/state")["tasks"] if t["project_id"] == pa]
+        # Workroom's own first backup comes by the clock, at any moment of these checks, and is no doing of theirs.
+        written = lambda: [e for e in h.entries() if e["action"] != "workroom.backup"]
         by = lambda source: [t for t in tasks() if t.get("source") == source]
         sha_of = lambda text: hashlib.sha256(text.encode()).hexdigest()
 
@@ -100,7 +102,7 @@ def intake(base, others):
               and '[hooks.inbox]' in cfg.read_text() and h.call("POST", "/api/hooks", {"id": "inbox", "project_id": pa})[0] == 409,
               "a hook is a table of the settings file, with its project, organization and workflow; it has no key yet", json.dumps(hook))
         body = json.dumps({"issue": {"title": "Login  broken\nfor all", "number": 7}, "note": "say injected-by-the-body"}, indent=1).encode()
-        before = len(h.entries())
+        before = len(written())
         s, said = post("/hooks/inbox", body, signed(new_key(), body, "msg_0"))
         check(s == 401 and said == {"error": "not taken"}, "a hook with no key takes nothing", f"{s} {said}")
         got = h.ok("POST", "/api/hooks/inbox/secret")
@@ -112,7 +114,7 @@ def intake(base, others):
               and secret not in everywhere and secret[6:] not in everywhere and h.ok("GET", "/api/hooks")["hooks"][0]["has_key"] is True
               and [e["detail"]["replaced"] for e in h.entries("hook.secret")] == [False],
               "the key is made by Workroom, given once, and kept in a file only its owner reads: not in the settings, the record or any other answer")
-        before = len(h.entries())
+        before = len(written())
 
         # Refused, each with the same words, and nothing but a count kept.
         now = int(time.time())
@@ -136,11 +138,11 @@ def intake(base, others):
         s_get, _ = post("/hooks/inbox", method="GET")
         counts = h.ok("GET", "/api/hooks")
         n = counts["hooks"][0]["since_start"]
-        check(s_big == 413 and s_get == 405 and len(h.entries()) == before and tasks() == []
+        check(s_big == 413 and s_get == 405 and len(written()) == before and tasks() == []
               and (n["taken"], n["refused"]) == (0, 9) and counts["unknown_since_start"]["refused"] == 2 and n["last_refusal"] == "too large",
               "a request over 256 KB is refused though its signature is right; every refusal is counted and none is in the record or makes anything",
               f"{s_big} {said_big} {s_get} {json.dumps(n)} unknown {json.dumps(counts['unknown_since_start'])} "
-              f"new in the record: {[(e['action'], e.get('actor')) for e in h.entries()[before:]]}")
+              f"new in the record: {[(e['action'], e.get('actor')) for e in written()[before:]]}")
         # Only a hook that is there takes a hook's 256 KB: a path that names none takes what a request that has not
         # signed in may send, so made-up ids hold no more of the server than any stranger's request.
         mid = b"{\"pad\": \"" + b"x" * (20 * 1024) + b"\"}"
@@ -270,10 +272,10 @@ def intake(base, others):
         # One hook takes only so many signed requests a minute; requests without its key never use them up.
         h.ok("POST", "/api/hooks", {"id": "burst", "project_id": pa})
         key_b = h.ok("POST", "/api/hooks/burst/secret")["secret"]
-        before = len(h.entries())
+        before = len(written())
         unsigned = [post("/hooks/burst", b"{}", {"content-type": "application/json"})[0] for _ in range(34)]
         unsigned += [post("/hooks/burst", big, {"content-type": "application/json"})[0] for _ in range(34)]
-        check(unsigned == [401] * 34 + [413] * 34 and len(h.entries()) == before and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 0,
+        check(unsigned == [401] * 34 + [413] * 34 and len(written()) == before and h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]["too_many"] == 0,
               "requests without the key, too large ones too, are refused and only counted, however many, and use up nothing of the hook's limit", str(unsigned))
         taken = [post("/hooks/burst", b"{}", signed(key_b, b"{}", f"burst_{i}"))[0] for i in range(31)]
         still = post("/hooks/inbox", b"{\"n\": 3}", signed(secret, b"{\"n\": 3}", "msg_3"))

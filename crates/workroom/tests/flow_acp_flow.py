@@ -1,8 +1,8 @@
 """The flow check's `acp_flow` part, in a Workroom of its own: `flow.py WORKROOM --only acp_flow` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, signal
-from flowlib import (check, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, until, workflow_yaml,
-    Workroom)
+from flowlib import (check, children_of, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, until,
+    workflow_yaml, Workroom)
 
 
 def acp_flow(base, others):
@@ -556,17 +556,21 @@ def acp_flow(base, others):
 
     def at_once():
         """the agents of the settings are asked what they offer at the same time, not one after another (#258)"""
-        import time
         cfg = base / "acp-once-settings" / "config.toml"; cfg.parent.mkdir()
         ids = ["one", "two", "three"]
         cfg.write_text('[agent]\nkinds = "one,two,three"\n' + "".join(
             f'\n[accounts.{i}]\nkind = "acp"\nprogram = "{FAKE_ACP}"\nargs = "acp --slow-init --profile {i}"\n' for i in ids))
-        began = time.monotonic()
         w = Workroom(base / "h-acp-once", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
-        until(lambda: all(w.ok("GET", "/api/state")["agent_reports"].get(i, {}).get("probed") for i in ids), "the three reports", 40)
-        took = time.monotonic() - began
-        # Each waits three seconds before it answers initialize: one after another would take nine and more.
-        check(took < 8, "three agents that are slow to answer are asked at once: the menus wait for the slowest, not the sum", f"{took:.1f} s")
+        # Each waits three seconds before it answers, so all three run together only when none waits for another's
+        # answer. Looked at as programs that run, not as seconds: a busy machine takes long to start anything.
+        most = []
+        def answered():
+            nonlocal most
+            running = children_of(w)
+            most = max(most, [i for i in ids if any(f"--slow-init --profile {i} " in c for c in running)], key=len)
+            return all(w.ok("GET", "/api/state")["agent_reports"].get(i, {}).get("probed") for i in ids)
+        until(answered, "the three reports", 40)
+        check(most == ids, "three agents that are slow to answer are asked at once: the menus wait for the slowest, not the sum", f"running together: {most}")
         w.kill(signal.SIGTERM)
 
     def per_project():

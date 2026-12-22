@@ -179,6 +179,19 @@ def processes_of(home, server=None):
     return found
 
 
+def children_of(server):
+    """The command lines of the programs this Workroom has started itself and that run now, as the agents it asks what
+    they offer are."""
+    found = []
+    for d in pathlib.Path("/proc").iterdir():
+        try:
+            if d.name.isdigit() and f"\nPPid:\t{server.proc.pid}\n" in (d / "status").read_text(errors="replace"):
+                found.append((d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+        except OSError:
+            continue
+    return found
+
+
 def says(view):
     return [e["data"].get("text", "") for e in view["events"] if e["kind"] == "say"]
 
