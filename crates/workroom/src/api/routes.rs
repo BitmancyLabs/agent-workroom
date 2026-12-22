@@ -492,4 +492,9 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/design/theme.css" => Some(("text/css; charset=utf-8", DESIGN_THEME)),
         _ => None,
     }
+    .map(|(kind, built)| {
+        let name = path.trim_start_matches('/');
+        let name = if name.is_empty() { "index.html" } else { name };
+        (kind, page_text(name, built))
+    })
 }

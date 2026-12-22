@@ -151,6 +151,11 @@ pub const ACTIONS: &[Action] = &[
         "check.tried",
         "ran {command} in the check's sandbox, on its work copy",
     ),
+    a("project.quick_check", "set the quick check to {command}"),
+    a(
+        "check.quick",
+        "ran the project's quick check {command} on what the task changed: {state}",
+    ),
     a(
         "project.rule_removed",
         "took back an \"always allow\" of {tool} in a project",

@@ -103,6 +103,7 @@ mod prompts;
 mod proposals;
 mod publish;
 mod push_refused;
+mod quick_check;
 mod reading;
 mod recover;
 mod referred;
@@ -836,6 +837,8 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
+    /// Quick checks that run now (`quick_check.rs`).
+    quick_checks: quick_check::Running,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// Held while an agent or the person changes a project's memory or files: a change is looked at, recorded and
@@ -1007,6 +1010,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            quick_checks: Mutex::new(HashMap::new()),
             check_line: check_line::Lines::default(),
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),

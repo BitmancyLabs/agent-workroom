@@ -353,8 +353,13 @@ pub(super) fn page_build() -> &'static str {
     BUILD.get_or_init(|| {
         use sha2::{Digest, Sha256};
         let mut all = Sha256::new();
-        for file in [INDEX_HTML, UI_JS, UI_GRAPH_JS, UI_CSS] {
-            all.update(file.as_bytes());
+        for (name, built) in [
+            ("index.html", INDEX_HTML),
+            ("ui.js", UI_JS),
+            ("ui-graph.js", UI_GRAPH_JS),
+            ("ui.css", UI_CSS),
+        ] {
+            all.update(page_text(name, built).as_bytes());
             all.update([0]);
         }
         ledger::hex::hex(&all.finalize()[..8])
@@ -370,7 +375,7 @@ pub(super) fn page_with_nonce(nonce: &str) -> (String, String) {
         &format!("style-src 'self'; style-src-elem 'self' 'nonce-{nonce}';"),
         1,
     );
-    let page = INDEX_HTML
+    let page = page_text("index.html", INDEX_HTML)
         .replace("__CSP_NONCE__", nonce)
         .replace("__PAGE_BUILD__", page_build());
     (page, rules)

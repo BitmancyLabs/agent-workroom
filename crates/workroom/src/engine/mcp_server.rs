@@ -15,7 +15,8 @@
 //! - `memory`: `memory_list`, `memory_read`, `memory_write`, `memory_delete` (a project's memory)
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
 //! - `update_waits`: `bring_in_newest` (the project's newest version, into the task when the turn ends)
-//! - `check_fix`: `run_check` (the project's check, or a command of the agent's, in the check's sandbox)
+//! - `check_fix`: `run_check` (the project's check, its quick check (`quick_check`), or a command of the agent's, in
+//!   the check's sandbox)
 //! - `web`: `read_web_page` (every agent), `web_search` (agents with no working search of their own)
 //! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
 //!   that they change nothing
@@ -205,8 +206,8 @@ impl Engine {
             if self.files_for(task_id) {
                 l.extend(project_files::file_tools());
             }
-            if self.check_tool_for(task_id) {
-                l.push(check_fix::check_tool());
+            if let Some(p) = self.checked_project(task_id) {
+                l.push(check_fix::check_tool(&p));
             }
             if let Some(web) = self.web_for(task_id) {
                 l.extend(web.list());
@@ -394,9 +395,9 @@ impl Engine {
             self.lead_project(task_id).is_some(),
             self.memory_for(task_id),
         );
-        if self.check_tool_for(task_id) {
+        if let Some(p) = self.checked_project(task_id) {
             said.push(' ');
-            said.push_str(check_fix::CHECK_TOOL_INSTRUCTIONS);
+            said.push_str(&check_fix::check_instructions(&p));
         }
         if let Some(web) = self.web_for(task_id) {
             said.push(' ');

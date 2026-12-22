@@ -179,7 +179,7 @@ ARCH = $(shell uname -m)
 DIST = workroom-$(VERSION)-$(ARCH)-linux
 # A release program has no test hooks (WORKROOM_TEST_CLOCK_FILE moves the schedules' clock, WORKROOM_TEST_SLOW_REMOVE
 # slows the deleting of a removed worktree, WORKROOM_TEST_MINUTE_SECS shortens the minutes of agent.quiet_minutes and
-# agent.warm_minutes, in a debug build only): a name of theirs in the program would mean the code that reads it was
+# agent.warm_minutes, WORKROOM_TEST_WEB_DIR serves the page's files from a folder, in a debug build only): a name of theirs in the program would mean the code that reads it was
 # built in.
 dist:
 	cargo build --locked --release --workspace

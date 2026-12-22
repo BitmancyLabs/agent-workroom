@@ -548,6 +548,8 @@ function ProjectCheck({ p }: { p: any }) {
   const [prepare, setPrepare] = useState(p.check_prepare ?? "");
   const [carry, setCarry] = useState(p.check_carry ?? "");
   const [asked, setAsked] = useState(p.check_when === "asked");
+  const [quick, setQuick] = useState(p.quick_check ?? "");
+  const sameQuick = quick.trim() === (p.quick_check ?? "");
   // How many times in a row a failed check goes back to the agent (empty in the row: 2), and what it may use.
   const savedRounds = p.check_fix === undefined || p.check_fix === null || p.check_fix === "" ? "2" : String(p.check_fix);
   const [rounds, setRounds] = useState(savedRounds);
@@ -558,7 +560,7 @@ function ProjectCheck({ p }: { p: any }) {
   const [inCi, setInCi] = useState(savedCi);
   const [why, setWhy] = useState("");
   const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
-    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi;
+    && asked === (p.check_when === "asked") && rounds === savedRounds && nested === savedNeeds.includes("nested") && browsers === savedNeeds.includes("browsers") && inCi === savedCi && sameQuick;
   const save = async () => {
     setWhy("");
     try {
@@ -567,8 +569,8 @@ function ProjectCheck({ p }: { p: any }) {
       await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn",
         ...(rounds !== savedRounds ? { fix_rounds: Number(rounds) } : {}),
         ...(needsNow.join(",") !== savedNeeds.join(",") ? { needs: needsNow } : {}),
-        ...(inCi !== savedCi ? { in_ci: inCi } : {}) });
-      toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
+        ...(inCi !== savedCi ? { in_ci: inCi } : {}), ...(sameQuick ? {} : { quick }) });
+      toast(!command.trim() ? (quick.trim() ? "Saved: a quick check for the agent, and no check after its turns." : "Saved: no check.") : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
         : "Saved: Workroom runs it after each turn of the agent.");
       await loadState().catch(() => {});
       void queryClient.invalidateQueries({ queryKey: ["task"] });
@@ -591,6 +593,7 @@ function ProjectCheck({ p }: { p: any }) {
         <div className="setting-control"><select id="ps-check-fix" value={rounds} onChange={(e) => { setRounds(e.target.value); setWhy(""); }}>
           {["0", "1", "2", "3", "4", "5"].map((n) => <option key={n} value={n}>{fixWords(n)}</option>)}</select></div>
       </div>
+      {field("quick", "Quick check", "A command the agent can run while it works, with or without a check above. Workroom gives it the files the task has changed so far, and the agent and you get what it prints. End with 0 when it finds nothing and with 1 when it finds something. It never counts as the check. WORKROOM_CHANGED_FILES names a file with the list, each name ended by a zero byte; the full description is in docs/quick-check.md.", quick, setQuick, "e.g. sh look-for-words.sh (none)")}
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
       <div className="setting" data-key="check.when">

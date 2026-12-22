@@ -27,6 +27,10 @@ This repository is public from the first push, and it is being filled piece by p
   `flow_walk.py`), beside what they share in `flowlib.py`. To run one part:
   `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`; one page file:
   `node crates/workroom/tests/pages-NAME.mjs target/debug/workroom`.
+- While you work, use the quick check instead of putting a command together: `run_check` with `quick` in a Workroom task,
+  `python3 scripts/quick_check.py` in a clone. It builds once, runs the tests that fit what you changed, and says what it
+  left out ([docs/quick-check.md](docs/quick-check.md)). It is not the check. A new test that no file's name leads to, or
+  a file it says it has no rule for, gets a line in `scripts/quick_check_rules.py`.
 - The quickest way to one failing test, from quickest: `cargo test -p CRATE NAME` for a Rust test;
   `cargo build --workspace` then one page file (about 30 to 40 s each; a page test starts `workroom`, which needs
   `workroom-fence` beside it, so `-p workroom` alone is not enough); `LAYOUT_ONLY="VIEW WIDTH"` (see

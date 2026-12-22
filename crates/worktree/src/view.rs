@@ -198,9 +198,15 @@ pub fn view(
     // What the repository leaves out of `git status` beside its .gitignore files, and the depth of a shallow clone.
     for (from, to) in [("info/exclude", "info/exclude"), ("shallow", "shallow")] {
         let to = dir.join(to);
+        if from == "info/exclude" {
+            let _ = std::fs::remove_file(dir.join(OWN_EXCLUDE));
+        }
         match std::fs::read(common.join(from)) {
             Ok(mut bytes) => {
                 if from == "info/exclude" {
+                    let _ = std::fs::create_dir_all(dir.join("info"));
+                    std::fs::write(dir.join(OWN_EXCLUDE), &bytes)
+                        .map_err(|e| format!("cannot write the view's {OWN_EXCLUDE}: {e}"))?;
                     with_placeholders(&mut bytes);
                 }
                 if let Some(parent) = to.parent() {
@@ -283,6 +289,10 @@ pub const PLACEHOLDER_NAMES: [&str; 12] = [
     "/.idea/",
     "/.vscode/",
 ];
+
+/// Where the view keeps the repository's exclude file as it is, without those names, for
+/// [`changed_in_view`](super::changed_in_view).
+pub(super) const OWN_EXCLUDE: &str = "info/exclude-of-the-repository";
 
 /// The view's exclude file: the repository's, then [`PLACEHOLDER_NAMES`].
 fn with_placeholders(bytes: &mut Vec<u8>) {

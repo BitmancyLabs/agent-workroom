@@ -1086,15 +1086,16 @@ impl Engine {
         if self.check_tool_for(task_id) {
             let command = if run_check_cmd {
                 format!(
-                    "; the same as a command at {} (`run-check [COMMAND]`)",
+                    "; the same as a command at {} (`run-check [--quick | COMMAND]`)",
                     crate::run_check_cli::FENCED_RUN_CHECK
                 )
             } else {
                 String::new()
             };
             lines.push(format!(
-                "check: Workroom's own tool run_check at {}, which runs the project's check, or one command such as \
-                 one test file, on the work copy as it is, in the check's sandbox with what you let the check use{command}",
+                "check: Workroom's own tool run_check at {}, which runs the project's check, its quick check, or one \
+                 command of the agent's, on the work copy as it is, in the check's sandbox with what you let the check \
+                 use{command}",
                 agent::mcp::WORKROOM_URL,
             ));
         }

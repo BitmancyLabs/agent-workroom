@@ -67,7 +67,7 @@ pub(super) fn respond_https_page(
         .map_or_else(|| format!("localhost:{port}"), str::to_string);
     let page = format!("https://{host}/");
     let body = match &https.source {
-        crate::https::Source::Local { name, fingerprint, names, .. } => HTTPS_HTML
+        crate::https::Source::Local { name, fingerprint, names, .. } => page_text("https.html", HTTPS_HTML)
             .replace("{{AUTHORITY}}", &escape(name))
             .replace("{{FINGERPRINT}}", fingerprint)
             .replace("{{NAMES}}", &escape(&names.join(", ")))

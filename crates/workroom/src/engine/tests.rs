@@ -441,6 +441,43 @@ fn drop_task_copies_keeps_copy_while_check_runs() {
     assert!(!index.exists(), "idle check index should be removed");
 }
 
+/// The folder a task's quick checks keep is passed over when the task ends while one runs, so the look after a start
+/// takes the folders of tasks that were merged or discarded, or that are not there, and leaves those of open ones.
+#[test]
+fn a_quick_checks_folder_left_by_a_task_that_ended_is_taken_away_at_a_start() {
+    let dir = testdir::TestDir::new("wr", "quick-left");
+    let (eng, one, _) = engine_with_two_projects(&dir);
+    let kept = |id: i64| dir.join(format!("home/quick-checks/t{id}/kept/target/a.o"));
+    let make = |id: i64| {
+        std::fs::create_dir_all(kept(id).parent().unwrap()).unwrap();
+        std::fs::write(kept(id), "x").unwrap();
+    };
+    let task = |state: &str| {
+        let id = eng
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) \
+                     VALUES (?1, 't', 'p', ?2, 1)",
+                    params![one, state],
+                )
+            })
+            .unwrap();
+        make(id);
+        id
+    };
+    let (open, merged, discarded) = (task("idle"), task("merged"), task("discarded"));
+    make(987);
+    eng.tidy_tick(now());
+    assert!(kept(open).is_file(), "an open task keeps its folder");
+    for id in [merged, discarded, 987] {
+        assert!(
+            !dir.join(format!("home/quick-checks/t{id}")).exists(),
+            "{id}"
+        );
+    }
+}
+
 /// An engine of its own in `dir`, with two projects, by their ids.
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
     let home = dir.join("home");

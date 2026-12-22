@@ -4,13 +4,15 @@
 //!
 //! ```text
 //! run-check [COMMAND...]        COMMAND's words joined by spaces; none runs the project's whole check
+//! run-check --quick             the project's quick check, on what the task has changed so far
 //! ```
 //!
 //! It asks the same tool the agent's MCP client would, on Workroom's own path (`proxy::LOCAL_PATH`) through the
 //! sandbox's relay socket ([`fence::bwrap::SANDBOX_EGRESS_SOCK`]), which the session's proxy answers as that session's
 //! agent and passes nowhere. So it can do nothing an agent with Workroom's tools cannot, and outside a task's sandbox
 //! there is no such socket and it sends nothing anywhere. It prints what the tool says and ends with 0 when the run
-//! passed, 1 when it failed, and 2 when it could not run or could not be asked.
+//! passed (a quick check: found nothing), 1 when it failed (found something), and 2 when it could not run or could not
+//! be asked.
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
 
@@ -20,7 +22,8 @@ use serde_json::{json, Value};
 pub const FENCED_RUN_CHECK: &str = "/opt/workroom/bin/run-check";
 /// The folder put first on the sandbox's PATH, so `run-check` is found by its name.
 pub const FENCED_BIN_DIR: &str = "/opt/workroom/bin";
-const USAGE: &str = "usage: run-check [COMMAND...]   (no command: the project's whole check)";
+const USAGE: &str = "usage: run-check [COMMAND...]   (no command: the project's whole check)\n       \
+                     run-check --quick        (the project's quick check, on what this task has changed)";
 
 /// Is this program started under the name `run-check` (the sandbox's bind), not `workroom`?
 pub fn called_so(argv0: Option<&str>) -> bool {
@@ -34,12 +37,7 @@ pub fn main(args: &[String]) -> ExitCode {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
-    let command = command_of(args);
-    let mut arguments = json!({});
-    if !command.trim().is_empty() {
-        arguments["command"] = json!(command);
-    }
-    let (text, code) = outcome(to_the_end(arguments, |tool, arguments| {
+    let (text, code) = outcome(to_the_end(arguments_of(args), |tool, arguments| {
         let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}});
         ask(
@@ -54,6 +52,19 @@ pub fn main(args: &[String]) -> ExitCode {
         eprintln!("{text}");
     }
     ExitCode::from(code)
+}
+
+/// What the tool is asked for, from this program's words.
+fn arguments_of(args: &[String]) -> Value {
+    if matches!(args, [one] if one == "--quick") {
+        return json!({"quick": true});
+    }
+    let command = command_of(args);
+    if command.trim().is_empty() {
+        json!({})
+    } else {
+        json!({"command": command})
+    }
 }
 
 /// Ask for the run, and wait for it to end: the tool comes back while a long run goes on, or waits in line, and
@@ -137,8 +148,8 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
         return (format!("run-check: {text}"), 2);
     }
     let code = match result["_meta"]["workroom/state"].as_str() {
-        Some("passed") => 0,
-        Some("failed") => 1,
+        Some("passed" | "nothing") => 0,
+        Some("failed" | "found") => 1,
         _ => 2,
     };
     (text, code)
@@ -171,6 +182,10 @@ mod tests {
         assert_eq!(w(&["cargo", "test", "-p", "x"]), "cargo test -p x");
         assert_eq!(w(&["sh", "-c", "echo a; exit 3"]), "sh -c 'echo a; exit 3'");
         assert_eq!(w(&["echo", "it's", ""]), "echo 'it'\\''s' ''");
+        let a = |a: &[&str]| arguments_of(&a.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["--quick"]), json!({"quick": true}));
+        assert_eq!(a(&[]), json!({}));
+        assert_eq!(a(&["ls", "--quick"]), json!({"command": "ls --quick"}));
     }
 
     #[test]
@@ -181,6 +196,8 @@ mod tests {
         };
         assert_eq!(outcome(Ok(said("passed"))), ("done".into(), 0));
         assert_eq!(outcome(Ok(said("failed"))), ("done".into(), 1));
+        assert_eq!(outcome(Ok(said("nothing"))).1, 0);
+        assert_eq!(outcome(Ok(said("found"))).1, 1);
         assert_eq!(outcome(Ok(said("error"))).1, 2);
         let refused =
             json!({"result": {"content": [{"type": "text", "text": "no check"}], "isError": true}});

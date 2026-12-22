@@ -174,6 +174,9 @@ pub(super) fn tail(text: &str, max: usize) -> String {
     format!("… ({at} bytes before this not shown)\n{}", &text[at..])
 }
 
+/// Hears what a program behind a fence writes, as it comes (both of its outputs, from a thread each).
+pub(super) type Hear = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// How a program run behind a fence ended, and the end of what it wrote.
 pub(super) struct Fenced {
     pub end: FencedEnd,
@@ -253,6 +256,8 @@ impl Engine {
         };
         // How often a failed check goes back to the agent, and what the check may use, when they are sent.
         let extras = Self::check_extras(body)?;
+        // The project's quick check, set beside the check and there without one (`quick_check.rs`).
+        let quick = Self::quick_check_sent(body)?;
         // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
         let when = match &body["when"] {
             Value::Null => None,
@@ -314,6 +319,9 @@ impl Engine {
             )?;
         }
         self.set_check_extras(&project, extras)?;
+        if let Some(quick) = quick {
+            self.set_quick_check(&project, &quick)?;
+        }
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
         }
@@ -530,7 +538,7 @@ impl Engine {
                     &copy,
                     (repo, head),
                     (prepare, command, &needs),
-                    &|| {},
+                    (None, &|| {}),
                 );
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
@@ -556,8 +564,9 @@ impl Engine {
 
     /// `run` names the run's own folders (`c12` for check 12); `back`, the check copy that what the check built is
     /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
-    /// the longest it may run, below the check's own limit. `copied` is called once `copy` was read: a change made to it
-    /// after that does not reach the run.
+    /// the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
+    /// is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step. `copied` is
+    /// called once `copy` was read: a change made to it after that does not reach the run.
     pub(super) fn check_in_sandbox(
         &self,
         (run, back, most): (&str, Option<&str>, Duration),
@@ -565,7 +574,7 @@ impl Engine {
         copy: &Path,
         (repo, head): (&Path, &str),
         (prepare, command, needs): (&str, &str, &[&str]),
-        copied: &dyn Fn(),
+        (quick, copied): (Option<&quick_check::Given>, &dyn Fn()),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
@@ -628,6 +637,9 @@ impl Engine {
                 start.env.insert(name.into(), value);
             }
         }
+        if let Some(given) = quick {
+            given.show_in(&mut start);
+        }
         // A check that starts sandboxes or a browser runs many more processes and threads than one test program.
         let heavy = !needs.is_empty();
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
@@ -674,7 +686,25 @@ impl Engine {
                     CHECK_TIMEOUT
                 }
                 .min(most);
-                self.prepare_and_run(&mut fence, prepare, command, limit)
+                match quick {
+                    None => self.prepare_and_run(&mut fence, prepare, command, limit),
+                    // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
+                    Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
+                        Err(e) => failed(format!("what the task changed could not be read: {e}")),
+                        Ok(()) => {
+                            let argv = shell::argv(command);
+                            let ran = self.run_in_fence(
+                                &mut fence,
+                                &argv,
+                                limit,
+                                MAX_CHECK_OUTPUT,
+                                Some(&given.stop),
+                                Some(given.hear.clone()),
+                            );
+                            quick_check::end_of(ran.end, ran.output, limit)
+                        }
+                    },
+                }
             }
         };
         fence.stop();
@@ -744,7 +774,7 @@ impl Engine {
 
     fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
         let argv = shell::argv(command);
-        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None);
+        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None, None);
         let output = ran.output;
         let outcome = match ran.end {
             FencedEnd::NotStarted(why) => {
@@ -845,7 +875,8 @@ impl Engine {
     /// Run one program behind a fence that is there already, and wait for it: its words as they are, both of its
     /// outputs read together with the end of them kept (`keep` bytes), ended when it runs longer than `timeout` or
     /// when `stop` is set. The program leads a process group of its own, so ending it ends what it started. A
-    /// project's check and a workflow's command both run through here.
+    /// project's check and a workflow's command both run through here. `hear` is given the output as it comes; the
+    /// lines that said a failure are then not looked for, since whoever hears it all reads it for themselves.
     pub(super) fn run_in_fence(
         &self,
         fence: &mut Session,
@@ -853,6 +884,7 @@ impl Engine {
         timeout: Duration,
         keep: usize,
         stop: Option<&AtomicBool>,
+        hear: Option<Hear>,
     ) -> Fenced {
         let not_started = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
@@ -891,6 +923,7 @@ impl Engine {
         .map(|mut stream| {
             let output = output.clone();
             let seen = seen.clone();
+            let hear = hear.clone();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 let mut line = String::new();
@@ -899,6 +932,9 @@ impl Engine {
                         break;
                     }
                     let text = String::from_utf8_lossy(&buf[..n]);
+                    if let Some(hear) = &hear {
+                        hear(&text);
+                    }
                     for part in text.split_inclusive('\n') {
                         if line.len() < 4096 {
                             line.push_str(part);
@@ -939,7 +975,7 @@ impl Engine {
         }
         let mut output = std::mem::take(&mut *lock(&output));
         let (said, cut) = std::mem::take(&mut *lock(&seen));
-        if cut && !said.is_empty() {
+        if cut && !said.is_empty() && hear.is_none() {
             output.push_str(&check_fix::seen_block(&said));
         }
         let end = match waited {
@@ -1076,6 +1112,7 @@ impl Engine {
         // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
         if !self.check_line.busy(task_id) {
             remove_tree(&self.home.join("check-builds").join(format!("a{task_id}")));
+            self.drop_quick_check_dir(task_id);
         }
         self.drop_check_copy(&super::actions::command_copy(task_id));
     }
@@ -1284,7 +1321,7 @@ fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
 /// Remove the folder at `path` and all in it, with no link followed and whatever its parts' permission bits (a run's
 /// own build output may have taken its own write bits away); anything else there (a file, a link) is removed itself,
 /// and a missing one is no error.
-fn remove_tree(path: &Path) {
+pub(super) fn remove_tree(path: &Path) {
     if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()) {
         let _ = std::fs::remove_file(path);
         return;

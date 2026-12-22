@@ -424,7 +424,7 @@ pub(super) fn signed_out(
             stream,
             200,
             "text/html; charset=utf-8",
-            SIGNIN_HTML.as_bytes(),
+            page_text("signin.html", SIGNIN_HTML).as_bytes(),
         ),
         ("GET", "/signin.js" | "/signin.css" | "/design/theme.css") => {
             if let Some((kind, text)) = asset(&req.path) {
@@ -487,7 +487,7 @@ pub(super) fn setting_up(
             stream,
             200,
             "text/html; charset=utf-8",
-            SIGNIN_HTML.as_bytes(),
+            page_text("signin.html", SIGNIN_HTML).as_bytes(),
         ),
         ("GET", "/signin.js" | "/signin.css" | "/design/theme.css") => {
             if let Some((kind, text)) = asset(&req.path) {

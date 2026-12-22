@@ -41,6 +41,9 @@ import { Button } from "@/components/ui/button";
 import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
 
+// A note that a quick check began or ended: not that one waits, or was dropped, while another runs.
+const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "dropped"].includes(e.data.check_quick);
+
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {
   // The workflow lets go of an item without an event (its claim just ends), so while it says it is acting the page
@@ -54,6 +57,8 @@ function useTask(id: number) {
   // What Workroom says is under way before a turn starts (a sandbox being made), while it lasts: shown under the message
   // the person just sent. Not kept by the server; the turn's own prompt ends it.
   const [preparing, setPreparing] = useState("");
+  // What the quick check that runs has printed so far. Not kept by the server either: its end holds the output.
+  const [quickSaid, setQuickSaid] = useState("");
   useEffect(() => {
     const again = later(reread([["task", id]]), { ms: 100, mode: "debounce" });
     const soon = again.soon;
@@ -62,6 +67,8 @@ function useTask(id: number) {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.task_id !== id) return;
         if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
+        if (e.kind === "quick_check") { setQuickSaid(String(e.data?.output ?? "")); return; }
+        if (quickRan(e)) setQuickSaid("");
         if (e.kind === "prompt") setPreparing("");
         const cached: any = queryClient.getQueryData(["task", id]);
         if (cached) {
@@ -89,8 +96,10 @@ function useTask(id: number) {
     const all = new Map<number, Ev>();
     for (const e of v?.events ?? []) all.set(e.id, e);
     for (const e of extra) all.set(e.id, e);
-    return [...all.values()].sort((a, b) => a.id - b.id);
-  }, [v?.events, extra]);
+    const sorted = [...all.values()].sort((a, b) => a.id - b.id);
+    const quick = quickSaid ? sorted.filter(quickRan).pop() : undefined;
+    return quick?.data.check_quick === "running" ? sorted.map((e) => (e === quick ? { ...e, data: { ...e.data, output: quickSaid } } : e)) : sorted;
+  }, [v?.events, extra, quickSaid]);
   return { v, events, error: q.error as Error | null, textBack, preparing, setPreparing };
 }
 

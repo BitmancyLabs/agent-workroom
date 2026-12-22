@@ -222,11 +222,23 @@ copy of your files. What it wrote comes back through one checked path, and you r
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result.
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
-   `run-check [COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
+   `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
    run passed, 1 when it failed and 2 when it could not run. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
    named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
+   A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
+   without one: a command of yours that the agent asks `run_check` for, on the files its task has changed. It runs in the
+   check's sandbox with two folders more: the lists of those files, read-only, which Workroom writes from git's view of
+   the work, and one folder of the task's own that the command can write and that is kept until the task's copies go.
+   That folder is the only thing outside the copy of the work such a run can write, and no other sandbox shows it, the
+   agent's own neither: a socket made in it could be reached even where the folder is read-only, and would join two
+   sandboxes that are apart. The command runs files of the agent's own work copy, and those can write the folder, so what
+   is kept there is no proof of anything. It stands in the line of the agent's runs like any
+   other, but ends with the turn, however that ends. A folder that is left by a task that is merged,
+   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from its exit code
+   alone: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
+   because of it; the record has each run as `check.quick`.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits

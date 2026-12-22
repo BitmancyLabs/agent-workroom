@@ -53,6 +53,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_needs` | let the check use {needs} | Workroom |
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
+| `project.quick_check` | set the quick check to {command} | Workroom |
+| `check.quick` | ran the project's quick check {command} on what the task changed: {state} | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
 | `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
 | `project.rule_lapsed` | an "always allow" of {tool} in a project lapsed after {days} days | Workroom |

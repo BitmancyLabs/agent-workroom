@@ -340,6 +340,7 @@ export default function ProjectPage() {
                 <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code>
                 <p id="pp-check-fix" className="text-xs text-muted-foreground">{fixLine(p.check_fix)}</p>
               </> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
+              {p.quick_check ? <p id="pp-quick-check" className="truncate text-xs text-muted-foreground" title={p.quick_check}>Quick check while it works: <code className="font-mono">{p.quick_check}</code></p> : null}
             </Side>
           </aside>
         </div>
