@@ -193,6 +193,9 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
       return {
         id: s.id, type: "step", position: old?.dragging ? old.position : placed[s.id], selected: s.id === selected,
         data: { step: s, start: s.id === start, agentName: s.agent ? agents[s.agent] ?? s.agent : "" }, dragging: old?.dragging,
+        // Its size as last measured is kept: React Flow hides a box with none until it has measured it again, so without
+        // this every box went away for a moment, and took no press, at each change of the text.
+        measured: old?.measured,
       };
     }));
   }, [steps, placed, start, selected, agents]);
