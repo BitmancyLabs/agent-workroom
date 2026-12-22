@@ -357,7 +357,8 @@ typo) leaves agents with the settings from before, and the panel says why.
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If newer work there changed the same files, Finish says so and offers to have the agent combine the two
-   in the task; then you finish. After the merge the task's worktree is removed and its branch deleted, since the
+   in the task; then you finish. A document or picture the agent does not combine is yours to choose: one version, the
+   other, or both side by side. After the merge the task's worktree is removed and its branch deleted, since the
    base branch holds the work (a worktree with anything in it that is not committed stays; build output such as
    `__pycache__` does not count); a message to the task makes them again. A discarded task's branch stays.
    For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there

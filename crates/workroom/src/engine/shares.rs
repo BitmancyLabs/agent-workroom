@@ -271,7 +271,7 @@ impl Engine {
 
     /// A name for a new share of `project_id` that no share of the project has.
     fn free_name(&self, project_id: i64, folder: &str) -> R<String> {
-        let taken: Vec<String> = self
+        let mut taken: Vec<String> = self
             .db(|c| {
                 db::rows(
                     c,
@@ -282,6 +282,8 @@ impl Engine {
             .iter()
             .filter_map(|r| r["name"].as_str().map(str::to_string))
             .collect();
+        // Workroom's own place there.
+        taken.push(versions::SHOWN_AS.into());
         Ok(unique(&name_of(folder), &taken))
     }
 
@@ -578,16 +580,25 @@ impl Engine {
         out
     }
 
-    /// What the agent is told of its shares at the start of each turn: where each is, and what it is.
-    /// Whether the task is shown any folder the person shared, now.
+    /// Whether the task is shown any folder below [`SHARE_ROOT`] now: one the person shared, or the versions of files
+    /// both sides changed (`versions.rs`).
     pub(in crate::engine) fn has_shares(&self, ctx: &TurnCtx) -> bool {
-        self.task(ctx.task_id)
-            .ok()
-            .and_then(|task| self.task_shares_rows(task.project_id, ctx.task_id).ok())
-            .is_some_and(|rows| !rows.is_empty())
+        self.versions_bind(ctx.task_id).is_some()
+            || self
+                .task(ctx.task_id)
+                .ok()
+                .and_then(|task| self.task_shares_rows(task.project_id, ctx.task_id).ok())
+                .is_some_and(|rows| !rows.is_empty())
     }
 
+    /// What the agent is told at the start of each turn of the folders it is shown there: where each is, and what it is.
     pub(in crate::engine) fn shares_note(&self, ctx: &TurnCtx) -> Option<String> {
+        let shared = self.shared_note(ctx).unwrap_or_default();
+        let versions = self.versions_note(ctx.task_id).unwrap_or_default();
+        Some(format!("{shared}{versions}")).filter(|t| !t.is_empty())
+    }
+
+    fn shared_note(&self, ctx: &TurnCtx) -> Option<String> {
         let task = self.task(ctx.task_id).ok()?;
         let rows = self.task_shares_rows(task.project_id, ctx.task_id).ok()?;
         if rows.is_empty() {

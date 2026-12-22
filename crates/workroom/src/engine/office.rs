@@ -410,7 +410,7 @@ fn unescape(s: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     /// A zip of the given files, each deflated, the way Word and Excel write them.

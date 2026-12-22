@@ -11,7 +11,7 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { capital, cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
+import { capital, choiceWaits, choiceWords, cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
@@ -129,6 +129,13 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       <WaitCard {...at} tone="red" icon={CircleAlert} kind="Turn failed"
         actions={<><CardButton main className="need-retry" onClick={() => void retryTurn(t.id)}>Retry the turn</CardButton>{open("Open")}</>}>
         <What>{plainWhy(failWords(t.last_turn)).head}</What>
+      </WaitCard>
+    );
+  }
+  if (choiceWaits(t)) {
+    return (
+      <WaitCard {...at} tone="amber" icon={Hand} kind="Your choice" actions={open("Choose", true)}>
+        <What>{choiceWords(t)}</What>
       </WaitCard>
     );
   }

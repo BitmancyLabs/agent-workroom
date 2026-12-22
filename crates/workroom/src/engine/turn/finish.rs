@@ -101,7 +101,7 @@ impl Engine {
             commit,
             problem,
             follow_up: made_told,
-        } = self.keep_work(live, ctx);
+        } = self.keep_work(live, ctx, state == "done");
         // A stop asked for while the work was kept (a command that writes files again) stops what would follow too.
         let made_told = made_told.filter(|_| !live.stop_asked.load(Ordering::SeqCst));
         let head_end = self.head_kept(live, ctx, &commit);

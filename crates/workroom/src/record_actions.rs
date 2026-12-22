@@ -255,6 +255,10 @@ pub const ACTIONS: &[Action] = &[
     a("task.archive", "archived (it left the sidebar's list)"),
     a("task.unarchive", "brought back from the archive"),
     a("task.update", "updated from the base"),
+    a(
+        "task.version",
+        "settled two versions of {file}, and kept {kept}",
+    ),
     a("task.update_waits", "asked for an update from the base when the turn ends"),
     a(
         "task.base_behind",

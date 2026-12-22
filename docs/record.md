@@ -107,6 +107,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.archive` | archived (it left the sidebar's list) | Workroom |
 | `task.unarchive` | brought back from the archive | Workroom |
 | `task.update` | updated from the base | Workroom |
+| `task.version` | settled two versions of {file}, and kept {kept} | Workroom |
 | `task.update_waits` | asked for an update from the base when the turn ends | Workroom |
 | `task.base_behind` | saw the project's {base} behind {upstream} (commits behind: {behind}) | Workroom |
 | `task.base_fetch_failed` | could not fetch {upstream} to compare the project's {base} with it: {why} | Workroom |

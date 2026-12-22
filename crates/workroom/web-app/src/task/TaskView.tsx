@@ -17,7 +17,7 @@ import { queryClient } from "../lib/query";
 import { readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, choiceWaits, choiceWords, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -323,7 +323,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
-    : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.

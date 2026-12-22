@@ -178,7 +178,16 @@ fn keeping_work_both_changed_names_the_files_and_changes_nothing_until_chosen() 
     let (_t, dir, work) = both_changed("unchosen");
     let before = one_line(&dir, &["rev-parse", "HEAD"]).unwrap();
     let got = keep_work(&dir, "main", &work, "keep", &BTreeMap::new());
-    assert_eq!(got, Err(KeepRefused::BothChanged(vec!["menu.txt".into()])));
+    let Err(KeepRefused::BothChanged(files)) = got else {
+        panic!("{got:?}");
+    };
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].file, "menu.txt");
+    let theirs = files[0].side(Side::Incoming).unwrap();
+    assert_eq!(
+        super::super::read(&dir, theirs, 100).unwrap().0,
+        b"monday: pasta\n"
+    );
     assert_eq!(read(&dir, "menu.txt"), "monday: salad\n");
     assert!(!dir.join("shopping.txt").exists() && in_progress(&dir).is_none());
     assert_eq!(one_line(&dir, &["rev-parse", "HEAD"]).unwrap(), before);
@@ -186,13 +195,14 @@ fn keeping_work_both_changed_names_the_files_and_changes_nothing_until_chosen() 
 
 #[test]
 fn keeping_work_settles_each_file_as_the_person_chose() {
-    for (choice, menu, copy) in [
-        (Choice::Mine, "monday: salad\n", None),
-        (Choice::Agents, "monday: pasta\n", None),
-        (Choice::Both, "monday: salad\n", Some("monday: pasta\n")),
+    for (word, menu, copy) in [
+        ("mine", "monday: salad\n", None),
+        ("agent", "monday: pasta\n", None),
+        ("both", "monday: salad\n", Some("monday: pasta\n")),
     ] {
-        let (_t, dir, work) = both_changed(&format!("chose-{choice:?}"));
-        let choices = BTreeMap::from([("menu.txt".to_string(), choice)]);
+        let (_t, dir, work) = both_changed(&format!("chose-{word}"));
+        let choice = Choice::parse(word, "agent's version").unwrap();
+        let choices = BTreeMap::from([("menu.txt".to_string(), choice.clone())]);
         keep_work(&dir, "main", &work, "keep", &choices).unwrap();
         assert_eq!(read(&dir, "menu.txt"), menu, "{choice:?}");
         assert_eq!(
@@ -218,7 +228,8 @@ fn keeping_work_settles_each_file_as_the_person_chose() {
 #[test]
 fn a_keep_is_undone_and_what_the_person_changed_after_it_stays() {
     let (_t, dir, work) = both_changed("undo");
-    let choices = BTreeMap::from([("menu.txt".to_string(), Choice::Both)]);
+    let both = Choice::Both("agent's version".into());
+    let choices = BTreeMap::from([("menu.txt".to_string(), both)]);
     let keep = keep_work(&dir, "main", &work, "keep", &choices).unwrap();
     std::fs::write(dir.join("forms.txt"), "field trip: signed\n").unwrap();
     save_folder(&dir, "later").unwrap().unwrap();
@@ -256,7 +267,13 @@ fn a_keep_is_not_undone_over_a_later_change_to_the_agents_work() {
 fn the_agents_copy_beside_a_file_takes_a_free_name() {
     let t = temp("beside");
     std::fs::write(t.join("menu (agent's version).txt"), "x").unwrap();
-    assert_eq!(beside(&t, "menu.txt"), "menu (agent's version 2).txt");
-    assert_eq!(beside(&t, "a/.env"), "a/.env (agent's version)");
-    assert_eq!(beside(&t, "notes"), "notes (agent's version)");
+    let of = |file: &str| beside(&t, file, "agent's version");
+    assert_eq!(of("menu.txt"), "menu (agent's version 2).txt");
+    assert_eq!(of("a/.env"), "a/.env (agent's version)");
+    assert_eq!(of("notes"), "notes (agent's version)");
+    let long = of(&format!("{}.docx", "\u{e9}".repeat(120)));
+    assert!(
+        long.len() <= 250 && long.ends_with(" (agent's version).docx"),
+        "{long}"
+    );
 }

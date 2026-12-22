@@ -39,6 +39,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    task and nothing into the project. Finish on a task whose base has newer work on the same files changes nothing
    and says so with the files (`api.combine`): the page asks there, and one press updates the task, where the agent
    combines the two. Update asked for again while the two are not combined asks the agent again.
+   A file that cannot carry both sides in its text (a document, a spreadsheet, a picture, or a file one side removed)
+   is never taken as combined because it has no marks (`worktree/src/clash.rs`, `engine/versions.rs`): it stays open in
+   the task's worktree, and no commit and no Finish goes past it, until it is settled. The agent is shown the task's
+   version, the other one and the one both started from, read-only at `/opt/ref/both-versions`, from a folder beside
+   Workroom's data folder that is there only while the file is open; its prompt says what each side changed in a
+   `.docx` or `.xlsx`. The agent settles a file by changing it; a document or spreadsheet must also open and hold
+   something new from each side. What it did not settle the person settles, with the choice a plain folder's Finish
+   has too: one version, the other, or both, the second saved beside the first under a name that says whose it is
+   (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
+   own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
+   history store and is fetched from the line of the conversation that names it, with no time limit.
+   `crates/workroom/tests/flow_documents.py` holds all of this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,

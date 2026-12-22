@@ -39,7 +39,8 @@ pub enum Updated {
     UpToDate,
     /// Merged cleanly: the new commit.
     Merged(String),
-    /// The merge is left in progress in the worktree, with both sides marked in these files.
+    /// The merge is left in progress in the worktree: both sides changed these files. Where they are text both sides
+    /// are marked in them; of the others, see [`unsettled`].
     Conflicts(Vec<String>),
 }
 
@@ -77,9 +78,19 @@ pub(crate) fn merge_commit_in(
             Updated::Merged(after)
         });
     }
+    let settled = settle_alone(worktree, false)?;
     let files = unmerged(worktree)?;
     if merge_head(worktree).is_some() && !files.is_empty() {
         return Ok(Updated::Conflicts(files));
+    }
+    if settled {
+        let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
+        let id = ["-c", name.as_str(), "-c", mail.as_str()];
+        git(
+            worktree,
+            &[&id[..], &["commit", "-q", "--no-verify", "--no-edit"]].concat(),
+        )?;
+        return head(worktree).map(Updated::Merged);
     }
     if merge_head(worktree).is_some() {
         let _ = run(worktree, &["merge", "--abort"]);

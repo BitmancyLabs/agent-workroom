@@ -7,7 +7,9 @@
 //! found a change goes into the record as `folder.save`.
 
 use super::*;
-use std::collections::BTreeMap;
+
+/// How the message of a save of the person's own changes starts ([`Engine::save_kept`]).
+pub(super) const YOUR_OWN: &str = "Your own changes, saved before ";
 
 impl Engine {
     /// Whether a task's project is a plain folder Workroom keeps the history of: what the task says is then said
@@ -59,7 +61,7 @@ impl Engine {
             return Ok(());
         }
         let dir = Path::new(project["path"].as_str().unwrap_or(""));
-        let saved = worktree::save_folder(dir, &format!("Your own changes, saved before {why}"))
+        let saved = worktree::save_folder(dir, &format!("{YOUR_OWN}{why}"))
             .map_err(|e| {
                 no(
                     409,
@@ -168,50 +170,6 @@ impl Engine {
             )
         })?;
         Ok(json!({"ok": true, "commit": undone, "copy_back": copy.is_ok()}))
-    }
-}
-
-/// The person's choices for files both they and the agent changed, from a request's `choices`: an object of file
-/// names, each `mine`, `agent` or `both`.
-pub(super) fn choices(given: Option<&Value>) -> R<BTreeMap<String, worktree::Choice>> {
-    let Some(given) = given.filter(|v| !v.is_null()) else {
-        return Ok(BTreeMap::new());
-    };
-    let Some(map) = given.as_object() else {
-        return Err(no(
-            400,
-            "`choices` must name each file with mine, agent or both",
-        ));
-    };
-    map.iter()
-        .map(|(file, word)| {
-            word.as_str()
-                .and_then(worktree::Choice::parse)
-                .map(|c| (file.clone(), c))
-                .ok_or_else(|| {
-                    no(
-                        400,
-                        format!("the choice for {file} must be mine, agent or both"),
-                    )
-                })
-        })
-        .collect()
-}
-
-/// Why a task's work did not come into a plain folder, in words without git. Both changed: the files are in
-/// `api.both_changed`, for the page to ask which version to keep of each.
-pub(super) fn refused(why: worktree::KeepRefused) -> Refusal {
-    match why {
-        worktree::KeepRefused::BothChanged(files) => Refusal {
-            status: 409,
-            text: format!(
-                "Not kept yet: you and the agent both changed {} since the task began. Choose for each which version \
-                 to keep: yours, the agent's, or both (the agent's is saved beside yours). Nothing in your folder changed.",
-                files.join(", ")
-            ),
-            api: Some(json!({"both_changed": files})),
-        },
-        worktree::KeepRefused::Other(e) => no(409, format!("Not kept: {e}. Nothing in your folder changed.")),
     }
 }
 

@@ -319,6 +319,8 @@ mod aside;
 pub use aside::*;
 mod changes;
 pub use changes::*;
+mod clash;
+pub use clash::*;
 mod clone;
 pub use clone::*;
 mod commit;

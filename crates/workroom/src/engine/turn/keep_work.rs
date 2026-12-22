@@ -28,8 +28,9 @@ struct Taken {
 }
 
 impl Engine {
-    /// Bring the turn's work out of the sandbox and commit it.
-    pub(super) fn keep_work(&self, live: &Arc<Live>, ctx: &TurnCtx) -> KeptWork {
+    /// Bring the turn's work out of the sandbox and commit it. `ended_well`: the agent said it was done. Only then does
+    /// a file it wrote count as made of two versions (`versions.rs`).
+    pub(super) fn keep_work(&self, live: &Arc<Live>, ctx: &TurnCtx, ended_well: bool) -> KeptWork {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         if ctx.read_only {
             // A turn that only reads leaves nothing to bring back: its work copy was read-only where the agent
@@ -63,12 +64,19 @@ impl Engine {
             Err(e) => unchecked = Some(e),
         }
         // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
-        // commit, unless a file still has both sides marked.
+        // commit, unless a file still has both sides marked, or has no marks and is not settled.
         let merging = worktree::merge_head(&ctx.worktree);
         let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
             unchecked.get_or_insert(e);
             Vec::new()
         });
+        let mut left = Vec::new();
+        if merging.is_some() && unchecked.is_none() {
+            match self.agent_settled(task_id, sid, ended_well && problem.is_none()) {
+                Ok(open) => left = open,
+                Err(e) => unchecked = Some(e),
+            }
+        }
         if let Some(why) = unchecked {
             let text = format!("the work is in the worktree and was not committed, because it could not be checked: {why}");
             self.emit(
@@ -79,15 +87,23 @@ impl Engine {
             );
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "check", "why": clip(&why, 1000)}));
             problem.get_or_insert(text);
-        } else if !marked.is_empty() {
-            let text = format!("these files still have conflict markers, so the two versions are not combined yet: {}. Press Finish or Update to have the agent go on with it", marked.join(", "));
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("Not committed: {text}."), "error": true}),
-            );
-            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "conflict markers", "files": marked}));
+        } else if !marked.is_empty() || !left.is_empty() {
+            let mut files = marked.clone();
+            files.extend(left.iter().map(|t| t.file.clone()));
+            self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "two versions not combined", "files": files}));
+            // A person is asked once the agent is done with it: for its own text files it goes on first.
+            let text = if marked.is_empty() && ended_well && problem.is_none() {
+                self.ask_which_version(task_id, sid, &left)
+            } else {
+                let text = format!("the two versions of these files are not combined yet: {}. Press Finish or Update to go on with it", files.join(", "));
+                self.emit(
+                    task_id,
+                    sid,
+                    "note",
+                    json!({"text": format!("Not done yet: {text}."), "error": true}),
+                );
+                text
+            };
             problem.get_or_insert(text);
         } else {
             match self.commit_turn(ctx, &brought, merging.as_deref()) {
@@ -235,6 +251,7 @@ impl Engine {
     ) -> Result<String, String> {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let message = self.turn_commit_message(ctx);
+        let concluded = merging.map(|_| self.combined_words(ctx));
         let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
         if let Ok(c) = &done {
             self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, brought);
@@ -256,7 +273,8 @@ impl Engine {
                             params![base_tip, task_id],
                         )
                     });
-                    self.emit(task_id, sid, "note", json!({"text": "The update from the base branch is concluded: the agent combined the two versions, and the result is committed."}));
+                    self.clear_versions(task_id);
+                    self.tell(task_id, sid, &concluded.unwrap_or_default());
                 }
                 Ok(sha)
             }
@@ -273,6 +291,24 @@ impl Engine {
                 Err(text)
             }
         }
+    }
+
+    /// What is said when the turn's commit ends an update: who else changed the text files the agent combined. The other
+    /// files each had a line of their own when they were settled.
+    fn combined_words(&self, ctx: &TurnCtx) -> String {
+        let done = "This task has the project's newest files now.";
+        let texts = worktree::unmerged(&ctx.worktree).unwrap_or_default();
+        if texts.is_empty() {
+            return done.to_string();
+        }
+        let task = self.row("tasks", ctx.task_id).unwrap_or(Value::Null);
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .unwrap_or(Value::Null);
+        format!(
+            "{}. The agent combined the two versions. {done}",
+            self.who_changed_words(&task, &project, &texts)
+        )
     }
 
     /// The message of the turn's commit. It is named after the item, and the step of its workflow the turn ran in:
@@ -394,7 +430,7 @@ impl Engine {
         let marked = still_marked(wt)?;
         if !marked.is_empty() {
             return Err(format!(
-                "these files still have conflict markers: {}",
+                "the two versions of these files are not combined yet: {}",
                 marked.join(", ")
             ));
         }
@@ -494,7 +530,7 @@ pub(in crate::engine) fn still_marked(wt: &Path) -> Result<Vec<String>, String> 
     }
     Ok(worktree::unmerged(wt)?
         .into_iter()
-        .filter(|f| has_conflict_markers(&wt.join(f)))
+        .filter(|f| worktree::has_marks(&wt.join(f)))
         .collect())
 }
 

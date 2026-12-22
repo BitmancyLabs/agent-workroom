@@ -482,10 +482,15 @@ impl Engine {
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         if worktree::merge_head(wt).is_some() {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            if let Some(choose) = self.choice_before_finish(&task, &project) {
+                return Err(choose);
+            }
+            let files = worktree::unmerged(wt).unwrap_or_default();
             return Err(combine_first(
                 project["base_branch"].as_str().unwrap_or(""),
-                &worktree::unmerged(wt).unwrap_or_default(),
+                &files,
                 true,
+                &self.who_changed_words(&task, &project, &files),
             ));
         }
         let head = worktree::head(wt).map_err(|e| no(500, e))?;
@@ -529,7 +534,11 @@ impl Engine {
                 "`choices` is only for a plain folder whose history Workroom keeps",
             ));
         }
-        let choices = kept::choices(choices)?;
+        let choices = if plain {
+            self.choices_at_finish(&task, &project, &head, choices)?
+        } else {
+            BTreeMap::new()
+        };
         // Files a command of the person's writes, which both sides changed: written again from the two together.
         let (_one_at_a_time, made) = self.made_at_finish(
             one_at_a_time,
@@ -553,19 +562,13 @@ impl Engine {
             sha.clone()
         } else if plain {
             worktree::keep_work(folder, base, &head, &message, &choices)
-                .map_err(kept::refused)
+                .map_err(|why| self.keep_refused(why, &task, &project, &head))
                 .map_err(with_why)?
         } else {
             let sha = match made.merged {
                 Some(sha) => sha,
                 None => self
-                    .merge_repo(
-                        folder,
-                        base,
-                        task["base_sha"].as_str().unwrap_or(""),
-                        &head,
-                        &message,
-                    )
+                    .merge_repo(&task, &project, &head, &message)
                     .map_err(with_why)?,
             };
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
@@ -585,6 +588,7 @@ impl Engine {
             )
         })?;
         self.drop_task_lives(task_id);
+        self.say_kept_at_finish(&task, &project, &head, &sha, &choices);
         // Its check copy's build output seeds the first check of the project's next tasks.
         self.keep_as_seed(task_id);
         let tidied = self.tidy_merged(
@@ -619,7 +623,11 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))}),
+            json!({"text": if plain {
+                "The task's work is in your folder now.".to_string()
+            } else {
+                format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
+            }}),
         );
         self.set_task(task_id, TaskState::Merged, "merged");
         self.after_finish_start(&task, &project, &sha);
@@ -633,16 +641,17 @@ impl Engine {
     }
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
-    fn merge_repo(
-        &self,
-        repo: &Path,
-        base: &str,
-        was: &str,
-        head: &str,
-        message: &str,
-    ) -> R<String> {
+    fn merge_repo(&self, task: &Value, project: &Value, head: &str, message: &str) -> R<String> {
+        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let base = project["base_branch"].as_str().unwrap_or("");
+        let was = task["base_sha"].as_str().unwrap_or("");
         worktree::merge(repo, base, was, head, message).map_err(|e| match e {
-            worktree::NotMerged::Clash(files) => combine_first(base, &files, false),
+            worktree::NotMerged::Clash(files) => combine_first(
+                base,
+                &files,
+                false,
+                &self.who_changed_at_finish(task, project, head, &files),
+            ),
             worktree::NotMerged::Other(why) => no(409, why),
         })
     }
@@ -677,6 +686,11 @@ impl Engine {
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
         let mut ask_instead = None;
+        // Files with two versions and no marks in them, and as the agent is told of them.
+        let mut open: Vec<versions::TwoVersions> = Vec::new();
+        let mut unmarked = String::new();
+        // Who changed the files too, or what is left of them, as the conversation says it.
+        let mut who = String::new();
         let (base, files, again) = 'merged: {
             let one_at_a_time = self.starting.of(task_id);
             let task = self.row("tasks", task_id)?;
@@ -708,12 +722,28 @@ impl Engine {
             let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
             if worktree::merge_head(wt).is_some() {
                 // The last update waits for its author: it is asked again, on what is left.
-                let left = turn::still_marked(wt).unwrap_or_default();
-                let left = if left.is_empty() {
-                    worktree::unmerged(wt).unwrap_or_default()
-                } else {
-                    left
-                };
+                open = self
+                    .open_versions(&task, &project)
+                    .map_err(|e| no(500, e))?;
+                let all = worktree::unmerged(wt).map_err(|e| no(500, e))?;
+                if all.is_empty() {
+                    // Settled whole, and Workroom stopped before it was committed.
+                    self.end_update(task_id, wt)?;
+                    self.check_after_turn(task_id);
+                    return self.task_view(task_id);
+                }
+                let texts = without(all, &open);
+                let marked = turn::still_marked(wt).unwrap_or_default();
+                let left = if marked.is_empty() { texts } else { marked };
+                if left.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it) {
+                    self.ask_which_version(task_id, 0, &open);
+                    return self.task_view(task_id);
+                }
+                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
+                unmarked = Self::told_of_versions(wt, &open);
+                let mut left = left;
+                left.extend(open.iter().map(|t| t.file.clone()));
+                who = format!("Not combined yet: {}", left.join(", "));
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
@@ -815,7 +845,7 @@ impl Engine {
                         )
                         .map_err(|e| no(500, e))?;
                         self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": if kept::is_kept(&project) {
-                            "Your folder's newest files are in this task's copy now. The agent's next turn starts from them.".to_string()
+                            "Your folder's newest files are in this task's copy now, with the task's own changes. The agent's next turn starts from them.".to_string()
                         } else {
                             format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])
                         }})));
@@ -844,21 +874,54 @@ impl Engine {
                             json!({"base": base, "base_sha": base_tip, "conflicts": files}),
                         )
                         .map_err(|e| no(500, e))?;
+                        open = self
+                            .open_versions(&task, &project)
+                            .map_err(|e| no(500, e))?;
+                        who = self.who_changed_words(&task, &project, &files);
+                        let texts = without(files.clone(), &open);
+                        // One side removed each of them: there is nothing to combine, so the person is asked at once.
+                        if texts.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it)
+                        {
+                            self.ask_which_version(task_id, 0, &open);
+                            self.set_task(
+                                task_id,
+                                TaskState::Idle,
+                                "two versions wait for your choice",
+                            );
+                            return self.task_view(task_id);
+                        }
+                        self.put_versions(&task, &open).map_err(|e| no(500, e))?;
+                        unmarked = Self::told_of_versions(wt, &open);
                         (base.to_string(), files, false)
                     }
                 }
             }
         };
-        let text = format!(
-            "Workroom merged the branch {base} into your task's branch, and {}these files have conflicts: {}.\n\
-             In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
-             conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
-             Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-             Do not run git: Workroom concludes the merge when your turn ends.{}",
-            if again { "it is not concluded yet: " } else { "" },
-            files.join(", "),
-            self.due_told(task_id)
-        );
+        let git = "Do not run git: Workroom concludes the merge when your turn ends.";
+        let marked = without(files.clone(), &open);
+        let not_yet = if again {
+            "it is not concluded yet: "
+        } else {
+            ""
+        };
+        let text = if marked.is_empty() {
+            format!(
+                "Workroom merged the branch {base} into your task's branch, and {not_yet}some files have two versions. \
+                 {git}{}\n\n{unmarked}",
+                self.due_told(task_id)
+            )
+        } else {
+            format!(
+                "Workroom merged the branch {base} into your task's branch, and {not_yet}these files have conflicts: {}.\n\
+                 In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
+                 conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
+                 Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
+                 {git}{}{}{unmarked}",
+                marked.join(", "),
+                self.due_told(task_id),
+                if unmarked.is_empty() { "" } else { "\n\n" },
+            )
+        };
         // The two versions are combined already, and only the command that writes the made files did not work.
         let only_unmade = ask_instead.is_some();
         let text = ask_instead.unwrap_or(text);
@@ -874,16 +937,8 @@ impl Engine {
                 format!("see to {it}"),
             )
         } else {
-            let why = if again {
-                format!(
-                    "This task is not combined with {base} yet{}. ",
-                    in_files(&files)
-                )
-            } else {
-                format!("{base} and this task both changed: {}. ", files.join(", "))
-            };
             (
-                why,
+                format!("{who}. "),
                 "combines the two versions".to_string(),
                 "combine the two versions".to_string(),
             )
@@ -903,7 +958,8 @@ impl Engine {
                 task_id,
                 0,
                 "note",
-                json!({"text": format!("{why}{then}"), "combine": files}),
+                // `begun`: the agent has the versions now, so a question about them that stood before is over.
+                json!({"text": format!("{why}{then}"), "combine": files, "begun": matches!(started, Ok(turn) if turn > 0)}),
             );
         }
         started?;
@@ -987,12 +1043,21 @@ impl Engine {
                  of it.",
                 short(&base_tip)
             );
-            if !conflicts.is_empty() {
+            let open = self
+                .open_versions(&task, &project)
+                .map_err(|e| no(500, e))?;
+            let texts = without(conflicts.clone(), &open);
+            if !texts.is_empty() {
                 preface.push_str(&format!(
                     " Bringing {base} in left conflicts in: {}. Resolve them first (keep what both sides meant, remove every \
                      marker line; do not commit, Workroom does).",
-                    conflicts.join(", ")
+                    texts.join(", ")
                 ));
+            }
+            if !open.is_empty() {
+                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
+                preface.push_str("\n\n");
+                preface.push_str(&Self::told_of_versions(&wt, &open));
             }
             (
                 format!(
@@ -1101,6 +1166,7 @@ impl Engine {
             removed = true;
         }
         self.drop_task_copies(task_id);
+        self.clear_versions(task_id);
         self.rec(
             "person",
             "task.discard",
@@ -1164,10 +1230,16 @@ fn in_files(files: &[String]) -> String {
     }
 }
 
+/// `files` but those of `open`.
+fn without(mut files: Vec<String>, open: &[versions::TwoVersions]) -> Vec<String> {
+    files.retain(|f| !open.iter().any(|t| t.file == *f));
+    files
+}
+
 /// Finish refused because the base has newer work on the same files: the two have to be combined in the task first,
 /// which its agent does at an Update. The answer's `api.combine` says so to the page, which asks the person there and
-/// then, with one button, instead of naming another button to look for.
-pub(super) fn combine_first(base: &str, files: &[String], under_way: bool) -> Refusal {
+/// then, with one button, instead of naming another button to look for. `who`: who changed them, for `api.who`.
+pub(super) fn combine_first(base: &str, files: &[String], under_way: bool, who: &str) -> Refusal {
     Refusal {
         status: 409,
         text: if under_way {
@@ -1184,7 +1256,9 @@ pub(super) fn combine_first(base: &str, files: &[String], under_way: bool) -> Re
                 in_files(files)
             )
         },
-        api: Some(json!({"combine": {"base": base, "files": files, "under_way": under_way}})),
+        api: Some(
+            json!({"combine": {"base": base, "files": files, "under_way": under_way}, "who": who}),
+        ),
     }
 }
 

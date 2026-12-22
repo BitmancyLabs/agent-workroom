@@ -209,7 +209,7 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
       <div className="setting-text">
         <div className="setting-label">{label}{saved ? <span className="saved">{`✓ Saved${savedWhen(r)}`}</span> : null}{r.restart ? <span className="pill info" title="Saved, and used from the next start of Workroom">after restart</span> : null}</div>
         <div className="setting-help">{help}{scope.means ? ` ${scope.means}` : ""}</div>
-        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}<span className="setting-source rounded-full border border-border px-2 py-0.5" data-source={scope.source ?? ""}>{scope.from}</span>
+        <div className="setting-key"><span className="mono">{r.key}</span>{" · "}<span className="setting-source rounded-full border border-border px-2 py-0.5 wrap-anywhere" data-source={scope.source ?? ""}>{scope.from}</span>
           {own !== null && !scope.readonly ? <>{" · "}<button className="link" type="button" data-fid={fid("reset")} onClick={() => scope.save(null)}>{scope.resetWords}</button></> : null}</div>
         {scope.note ? <div className="setting-note">{scope.note}</div> : null}
         {error ? <div className="setting-error" role="alert">{error}</div> : null}
