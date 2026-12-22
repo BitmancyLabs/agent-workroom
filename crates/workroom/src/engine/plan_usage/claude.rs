@@ -1,6 +1,10 @@
 //! Claude Code's plan (seen with 2.1.354): the control request `get_usage` on its standard input, as Workroom asks
 //! `get_context_usage` in a turn, with no prompt. Its `rate_limits` holds a window by name (`five_hour`, `seven_day`,
-//! ...) with `utilization`, a percentage, and `resets_at`.
+//! ...) with `utilization`, a percentage, and `resets_at`. A newer version puts a list, `limits`, beside them, with a
+//! row for each limit of the plan, one model's own too. By the program's own description a row has a `kind`
+//! (`session`, `weekly_all`, `weekly_scoped`), a `group` (`session`, `weekly`), a share of 0 to 100, what a scoped
+//! row is for, with a label, and when it starts again. No row of a real answer was seen when this was written, so
+//! its fields are looked for under several names ([`listed`]).
 
 use super::*;
 
@@ -22,7 +26,8 @@ const ARGS: [&str; 14] = [
     r#"{"disableAllHooks":true}"#,
 ];
 
-/// The windows shown, in their order. Others it may name are for its maker's other products, or not a plan's.
+/// The windows shown, in their order. Others it may name are for its maker's other products, or not a plan's: a limit
+/// of the plan that is not here is in the list.
 const WINDOWS: [(&str, &str); 4] = [
     ("five_hour", "5-hour limit"),
     ("seven_day", "Weekly limit"),
@@ -81,7 +86,7 @@ fn answer(v: &Value) -> Option<Plan> {
         ));
     }
     let limits = &answer["rate_limits"];
-    let quotas: Vec<Value> = WINDOWS
+    let mut quotas: Vec<Value> = WINDOWS
         .iter()
         .filter_map(|(key, name)| {
             let window = &limits[*key];
@@ -89,10 +94,167 @@ fn answer(v: &Value) -> Option<Plan> {
             Some(quota(name, Used::Percent(used), &window["resets_at"]))
         })
         .collect();
+    let windows = quotas.len();
+    let list = [field(limits, "limits"), field(answer, "limits")]
+        .into_iter()
+        .find_map(Value::as_array);
+    for row in list.into_iter().flatten().filter_map(listed) {
+        // The same limit under a window's name, or the same row again. Two rows of one name with other numbers are
+        // two limits Workroom cannot tell apart by name: both are shown.
+        let again = quotas[..windows].iter().any(|q| same_name(q, &row)) || quotas.contains(&row);
+        if !again {
+            quotas.push(row);
+        }
+    }
     Some(quotas_or(
         quotas,
         "Claude Code could not say how much of its plan is used just now",
     ))
+}
+
+fn same_name(a: &Value, b: &Value) -> bool {
+    let name = |q: &Value| q["name"].as_str().map(str::to_lowercase);
+    name(a) == name(b)
+}
+
+/// A row of the list as a quota; None when it does not say how much is used.
+fn listed(row: &Value) -> Option<Value> {
+    let used = [
+        "percent",
+        "utilization",
+        "usedpercent",
+        "percentused",
+        "usedpercentage",
+    ]
+    .iter()
+    .find_map(|k| amount(field(row, k)))?;
+    let resets = ["resetsat", "resetat", "resettime"]
+        .iter()
+        .map(|k| field(row, k))
+        .find(|v| v.is_string())
+        .unwrap_or(&Value::Null);
+    Some(quota(&row_name(row), Used::Percent(used), resets))
+}
+
+/// A row's name, in the words of [`WINDOWS`] where its kind (else its group) names a period: "Weekly limit, Fable".
+/// A kind not known here is put in words: `burst_pool` is "Burst pool limit".
+fn row_name(row: &Value) -> String {
+    let first = |keys: &[&str]| keys.iter().find_map(|k| label(field(row, k)));
+    let shown = first(&["displayname", "label", "title", "name"]);
+    let kind = first(&["kind", "type", "window", "key", "id"]);
+    let scope = first(&["scope", "model", "surface"])
+        .filter(|s| !["all", "all models"].contains(&s.to_lowercase().as_str()));
+    // With no kind, the label is all there is to go by.
+    let (kind, shown) = match kind {
+        Some(kind) => (kind, shown),
+        None => (shown.unwrap_or_default(), None),
+    };
+    let scoped = kind.to_lowercase().contains("scoped");
+    let (period, said) = period_of(&kind);
+    let mut period = period.or_else(|| period_of(&first(&["group"])?).0);
+    // What it limits: its label where the kind says more than a period, else that rest of its kind; and its scope.
+    let mut what = Vec::new();
+    if !said.is_empty() || (scoped && scope.is_none()) {
+        let of_label = shown.and_then(|s| match period_of(&s) {
+            (_, more) if more.is_empty() => None,
+            (Some(p), more) => {
+                period = period.or(Some(p));
+                Some(more)
+            }
+            (None, _) => Some(in_words_of(&s)),
+        });
+        what.extend(of_label.or((!said.is_empty()).then_some(said)));
+    }
+    if let Some(scope) = scope.map(|s| in_words_of(&s)) {
+        if !what.contains(&scope) {
+            what.push(scope);
+        }
+    }
+    let what = what.join(", ");
+    match period {
+        // Not the limit for everything, though it does not say what it is for.
+        Some(period) if what.is_empty() && scoped => format!("{period}, one part of the plan"),
+        Some(period) if what.is_empty() => period.into(),
+        Some(period) => format!("{period}, {what}"),
+        None if what.is_empty() => "Another limit".into(),
+        None if what.to_lowercase().contains("limit") => what,
+        None => format!("{what} limit"),
+    }
+}
+
+/// The short text of a field, or of the object it holds. One that could be an address is not taken.
+fn label(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => {
+            let s = s.trim();
+            let ok = s.chars().any(char::is_alphanumeric)
+                && s.chars().count() <= 60
+                && !s.chars().any(|c| c == '@' || c.is_control());
+            ok.then(|| s.to_string())
+        }
+        Value::Object(_) => ["displayname", "label", "name", "model", "surface", "id"]
+            .iter()
+            .find_map(|k| label(field(v, k))),
+        _ => None,
+    }
+}
+
+/// The words of a name: `weekly_scoped`, `weekly-scoped` and `weeklyScoped` are two.
+fn words(name: &str) -> Vec<String> {
+    let camel = name.starts_with(char::is_lowercase);
+    let mut words = vec![String::new()];
+    let mut before = ' ';
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (camel && before.is_lowercase() && c.is_uppercase()) {
+            words.push(String::new());
+        }
+        if c.is_alphanumeric() {
+            words.last_mut().expect("never empty").push(c);
+        }
+        before = c;
+    }
+    words.retain(|w| !w.is_empty());
+    words
+}
+
+/// The period a kind or a label begins with, as the limit's name, and what else it says, in words. "Everything" and
+/// "a limit" are not said: `weekly_all` and "Current week (all models)" are "Weekly limit" and nothing else.
+fn period_of(name: &str) -> (Option<&'static str>, String) {
+    const UNSAID: [&str; 8] = [
+        "all", "current", "limit", "limits", "model", "models", "only", "scoped",
+    ];
+    let mut words = words(name);
+    words.retain(|w| !UNSAID.contains(&w.to_lowercase().as_str()));
+    let word = |i: usize| words.get(i).map(|w| w.to_lowercase()).unwrap_or_default();
+    let (period, n) = match (word(0).as_str(), word(1).as_str()) {
+        ("five" | "5", "hour") => (Some("5-hour limit"), 2),
+        ("seven" | "7", "day") => (Some("Weekly limit"), 2),
+        ("session", _) => (Some("5-hour limit"), 1),
+        ("weekly" | "week", _) => (Some("Weekly limit"), 1),
+        ("daily" | "day", _) => (Some("Daily limit"), 1),
+        ("monthly" | "month", _) => (Some("Monthly limit"), 1),
+        _ => (None, 0),
+    };
+    (period, capital(&words[n..].join(" ")))
+}
+
+/// A label as it is, or a code word in words.
+fn in_words_of(label: &str) -> String {
+    let code =
+        !label.contains(' ') && (label.contains('_') || label.starts_with(char::is_lowercase));
+    if code {
+        capital(&words(label).join(" "))
+    } else {
+        label.to_string()
+    }
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|c| c.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -125,6 +287,94 @@ pub(super) mod tests {
         );
         // Another message of the program is not the answer.
         assert_eq!(answer(&json!({"type": "system", "subtype": "init"})), None);
+    }
+
+    #[test]
+    fn every_limit_of_its_list_is_shown_once_beside_its_windows() {
+        let week = "2031-01-08T00:00:00Z";
+        let said = says(json!({"rate_limits": {
+            "five_hour": {"utilization": 37, "resets_at": "2031-01-01T05:00:00Z"},
+            "seven_day": {"utilization": 75, "resets_at": week},
+            "seven_day_opus": {"utilization": 0, "resets_at": null},
+            "limits": [
+                {"kind": "session", "group": "session", "percent": 37, "resets_at": "2031-01-01T05:00:00.5Z"},
+                {"kind": "weekly_all", "group": "weekly", "percent": 75.4, "resets_at": week, "scope": null},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 0, "scope": {"model": {"display_name": "Opus"}}},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 3, "resets_at": week,
+                 "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}},
+                {"kind": "weekly_scoped", "group": "weekly", "percent": 3, "resets_at": week,
+                 "scope": {"model": {"id": null, "display_name": "Fable"}, "surface": null}},
+                {"kind": "burst_pool", "group": "other", "percent": 9, "resets_at": "someone@example.com"},
+                {"kind": "weekly_scoped", "scope": {"model": {"display_name": "No number"}}},
+                "not a row",
+            ],
+        }}));
+        assert_eq!(
+            answer(&said),
+            Some(Plan::Quotas(vec![
+                json!({"name": "5-hour limit", "used_percent": 37.0, "resets": "2031-01-01T05:00:00Z"}),
+                json!({"name": "Weekly limit", "used_percent": 75.0, "resets": week}),
+                json!({"name": "Weekly limit, Opus", "used_percent": 0.0}),
+                json!({"name": "Weekly limit, Fable", "used_percent": 3.0, "resets": week}),
+                json!({"name": "Burst pool limit", "used_percent": 9.0}),
+            ]))
+        );
+        // The list alone is enough, and one that is no list changes nothing.
+        let alone =
+            says(json!({"rate_limits": {"limits": [{"kind": "weekly_all", "percent": 75}]}}));
+        assert_eq!(
+            answer(&alone),
+            Some(Plan::Quotas(vec![
+                json!({"name": "Weekly limit", "used_percent": 75.0})
+            ]))
+        );
+        let odd = says(json!({"rate_limits": {"seven_day": {"utilization": 1}, "limits": "none"}}));
+        assert!(matches!(answer(&odd), Some(Plan::Quotas(q)) if q.len() == 1));
+    }
+
+    #[test]
+    fn a_limit_not_seen_before_has_a_name_in_words_whatever_its_fields_are_called() {
+        for (row, name) in [
+            (json!({"kind": "seven_day_fable"}), "Weekly limit, Fable"),
+            (
+                json!({"kind": "weekly_scoped", "scope": "Fable"}),
+                "Weekly limit, Fable",
+            ),
+            (
+                json!({"kind": "weekly_scoped", "displayName": "Fable 5.2"}),
+                "Weekly limit, Fable 5.2",
+            ),
+            (
+                json!({"type": "weeklyScoped", "scope": {"surface": {"id": "code_review"}}}),
+                "Weekly limit, Code review",
+            ),
+            (
+                json!({"label": "Current week (Fable only)"}),
+                "Weekly limit, Fable",
+            ),
+            (json!({"name": "Current week (all models)"}), "Weekly limit"),
+            // Never taken for the limit for everything, which would hide it.
+            (
+                json!({"kind": "weekly_scoped", "label": "Weekly limit"}),
+                "Weekly limit, one part of the plan",
+            ),
+            (
+                json!({"kind": "cedar_cove", "group": "weekly"}),
+                "Weekly limit, Cedar cove",
+            ),
+            (
+                json!({"kind": "cedar_cove", "label": "Night runs"}),
+                "Night runs limit",
+            ),
+            (
+                json!({"kind": "monthly_all", "scope": {"label": "All models"}}),
+                "Monthly limit",
+            ),
+            (json!({"kind": "someone@example.com"}), "Another limit"),
+            (json!({}), "Another limit"),
+        ] {
+            assert_eq!(row_name(&row), name, "{row}");
+        }
     }
 
     #[test]

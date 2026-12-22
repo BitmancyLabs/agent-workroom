@@ -4,9 +4,6 @@ import { whole } from "@/lib/figures";
 import { resetWords, restEnds } from "@/lib/time";
 import { cn } from "@/lib/utils";
 
-/** The most quotas a row shows; it says how many more there are. */
-const SHOWN = 6;
-
 export function Reported({ a, way }: { a: Account; way: Way }) {
   return (
     <div className="min-w-0 text-xs text-muted-foreground">
@@ -17,15 +14,12 @@ export function Reported({ a, way }: { a: Account; way: Way }) {
   );
 }
 
-/** A plan's quotas. Numbers that are not new say when they are from, and why there are none newer. */
+/** A plan's quotas, every one: a limit left out is found out about when a task stops. Numbers that are not new say when they are from, and why there are none newer. */
 function PlanReport({ a, quotas }: { a: Account; quotas: Quota[] }) {
   const { as_of, plan_why } = a.usage;
   return (
     <>
-      <ul className="space-y-1.5">{quotas.slice(0, SHOWN).map((q, i) => <QuotaLine key={i} q={q} />)}</ul>
-      {quotas.length > SHOWN && (
-        <div className="mt-1.5" title={quotas.slice(SHOWN).map((q) => q.name ?? "Quota").join(", ")}>and {quotas.length - SHOWN} more</div>
-      )}
+      <ul className="space-y-1.5">{quotas.map((q, i) => <QuotaLine key={i} q={q} />)}</ul>
       {as_of !== undefined && (
         <div className={cn("mt-1.5", plan_why && "text-wb-s-amber")} data-as-of={as_of} title={plan_why}>
           As of {restEnds(as_of)}{plan_why ? "; it could not be asked since" : ""}

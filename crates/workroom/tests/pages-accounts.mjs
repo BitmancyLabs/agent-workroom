@@ -429,11 +429,21 @@ case "$1" in
   *) echo 0.0.1 ;;
 esac
 `, { mode: 0o755 });
+  // Claude Code signed in too: its answer names the weekly limit twice, and one model's own limit only in its list.
+  // With the settings' sign-in file `none`, as these checks start, it would not be asked.
+  const loginFileBefore = w.env.WORKROOM_AGENT_LOGIN_FILE;
+  delete w.env.WORKROOM_AGENT_LOGIN_FILE;
+  fs.mkdirSync(`${home}/.claude`, { recursive: true });
+  fs.writeFileSync(`${home}/.claude/.credentials.json`, "stand-in sign-in\n");
   w.env.HOME = home;
   await w.restart();
   await w.open("accounts");
   await b.reload();
   await b.wait("#account-list li[data-account=copilot]", 20000);
+  const claudeSays = await b.text("#account-list li[data-account=claude]");
+  ok(/Weekly limit, Fable\s+3% used/.test(claudeSays) && (claudeSays.match(/Weekly limit\s+85% used/g) ?? []).length === 1 && !/weekly_/.test(claudeSays),
+    "Claude Code's row shows every limit it reports, one model's own too, each once and in words", claudeSays);
+  fs.rmSync(`${home}/.claude/.credentials.json`);
   const copState = () => b.text("#account-list li[data-account=copilot]");
   ok(/Signed in/.test(await copState()) && !/Sign-in not known/.test(await copState()),
     "Copilot CLI signed in with its token in its own config file shows as signed in", await copState());
@@ -514,6 +524,7 @@ esac
     `${a.kind_name}, not installed, offers ${a.install_line ? "its installer" : "its maker's page"}`, await b.text("#account-missing").catch(() => "none"));
   }
   w.env.HOME = homeBefore;
+  w.env.WORKROOM_AGENT_LOGIN_FILE = loginFileBefore;
   await w.restart();
   await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
 
