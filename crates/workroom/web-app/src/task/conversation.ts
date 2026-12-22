@@ -38,6 +38,12 @@ export type Block =
   | { t: "tried"; key: string; run: number | null; command: string; state: string; secs: number | null; failing: string[]; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
+  // The task's copy of the project is too big for a sandbox: what is big in it and in no commit, each with a button that
+  // deletes it (until it went, or a sandbox was made after all).
+  | { t: "tooBig"; key: string; text: string; ways: string[]; more?: string; task: number; done: boolean; items: { path: string; shown: string; size: string; kind: string; inFolder: boolean; gone: boolean }[] }
+  // What Workroom cleared from a task's copy that had grown too big, with a button for each build folder it only moved
+  // out of it, which puts that back (until it was, or its day is over).
+  | { t: "setAside"; key: string; text: string; task: number; ts: number; items: { id: string; shown: string; size: string; gone: boolean }[] }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
   | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
@@ -360,6 +366,25 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         } else {
           alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
         }
+      } else if (k === "note" && Array.isArray(d.too_big)) {
+        // Only the newest one offers its buttons: it says what is big now.
+        for (const b of blocks) if (b.t === "tooBig") b.done = true;
+        alone({ t: "tooBig", key: `e${e.id}`, text: d.lead ?? d.text ?? "", ways: Array.isArray(d.ways) ? d.ways.map(String) : [],
+          more: d.output ? String(d.output) : undefined, task: where?.task ?? 0, done: false,
+          items: d.too_big.map((x: any) => ({ path: String(x.path), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), kind: String(x.kind ?? ""), inFolder: !!x.in_folder, gone: false })) });
+      } else if (k === "note" && Array.isArray(d.cleared)) {
+        // What was cleared from the task's copy, by Workroom or by the person: a line of its own, never folded.
+        for (const b of blocks) if (b.t === "tooBig") {
+          for (const x of b.items) if (d.cleared.includes(x.path)) x.gone = true;
+          if (d.fits) b.done = true;
+        }
+        if (Array.isArray(d.set_aside) && d.set_aside.length) {
+          alone({ t: "setAside", key: `e${e.id}`, text: d.text ?? "", task: where?.task ?? 0, ts: e.ts ?? 0,
+            items: d.set_aside.map((x: any) => ({ id: String(x.id), shown: String(x.shown ?? x.path), size: String(x.size ?? ""), gone: false })) });
+        } else alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
+      } else if (k === "note" && d.put_back) {
+        for (const b of blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
+        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && (d.after_no || d.combine || d.made === "wrote")) {
         // Workroom started the agent, and why (after the person's no; to combine two versions), or combined two
         // versions itself and wrote the project's made files again: never folded away.
@@ -369,6 +394,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // the setup group, whose line shows only the latest note.
         alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "", more: d.output ? String(d.output) : undefined });
       } else if (k === "note") {
+        // A sandbox was made: the copy fits, however it came to.
+        if (/^Sandbox ready/.test(d.text ?? "")) for (const b of blocks) if (b.t === "tooBig") b.done = true;
         const b = block("setup", e) as Block & { t: "setup" };
         b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });
         // The workflow stopped for the person: that stays the group's line, marked, until a note says it went on (the

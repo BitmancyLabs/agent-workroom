@@ -25,12 +25,6 @@ const MAX_CARRY_PATH: usize = 200;
 /// The most entries a new check copy is seeded with ([`Engine::seed_check_copy`]).
 const MAX_SEED_ENTRIES: u64 = 1_000_000;
 
-/// What the sandbox says of a copy over its limits (`fence::copy::Limits`).
-fn too_big_to_hand_in(why: &str) -> bool {
-    why.contains("more bytes than this copy may carry")
-        || why.contains("entries in the host folder")
-}
-
 /// The first line of a check that ran again without the build output kept from earlier checks.
 const TOO_BIG_NOTE: &str = "[Workroom] The build output kept from earlier checks had grown past what a sandbox is \
 handed, so it was removed (with the project's kept build output) and this check built from the commit alone. The next \
@@ -545,7 +539,7 @@ impl Engine {
             }
         };
         let end = run(true);
-        if end.state != "error" || !too_big_to_hand_in(&end.why) {
+        if end.state != "error" || !super::big_copy::too_big(&end.why) {
             return end;
         }
         // The build output kept from earlier checks (this task's, and the seed of the project it started from) grows
@@ -590,7 +584,7 @@ impl Engine {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
-        start.limits.link_roots = agent::entry::LINK_ROOTS;
+        start.limits = super::big_copy::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),
@@ -1357,21 +1351,6 @@ fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Pat
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_copy_over_the_sandbox_limits_is_known_by_the_sandbox_words() {
-        // As a real check ended, its kept cargo output past 4 GiB (fence's `Limits`).
-        assert!(too_big_to_hand_in(
-            "the commit could not be handed to the sandbox: refused: cannot copy \"target/debug/incremental/w-1/dep-graph.bin\": more bytes than this copy may carry"
-        ));
-        assert!(too_big_to_hand_in(
-            "the commit could not be handed to the sandbox: refused: more than 200000 entries in the host folder"
-        ));
-        assert!(!too_big_to_hand_in(
-            "the sandbox could not be made: no bwrap"
-        ));
-        assert!(!too_big_to_hand_in("the check failed"));
-    }
 
     #[test]
     fn a_kept_build_goes_even_when_it_took_its_own_permissions_away() {

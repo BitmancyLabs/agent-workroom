@@ -245,6 +245,22 @@ pub fn merge_base_in(
     merge_commit_in(worktree, &format!("refs/heads/{base}"), message)
 }
 
+/// Move a task's branch that holds no work yet (it is still at `was`, the commit it started from) to the base branch as
+/// it is now. Gives the commit it is at then; None when there is nothing to do: the base has not moved, or the task has
+/// commits of its own.
+pub fn start_over_at_base(
+    worktree: &Path,
+    was: &str,
+    base: &str,
+) -> Result<Option<String>, String> {
+    let tip = head_of(worktree, base)?;
+    if tip == was || head(worktree)? != was || in_progress(worktree).is_some() {
+        return Ok(None);
+    }
+    git(worktree, &["reset", "--keep", "--quiet", &tip])?;
+    Ok(Some(tip))
+}
+
 /// The task's own change as one commit on `was`, where the base let go of the commit the task's change is counted from
 /// ([`base_let_go_of`]): what goes onto the base then. None when a merge of `work` itself brings the same.
 pub(crate) fn own_change(

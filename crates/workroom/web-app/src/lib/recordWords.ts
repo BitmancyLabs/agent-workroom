@@ -62,6 +62,8 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.workflow": (d) => (d.workflow ? `set the workflow of new tasks in ${folderName(d.project)} to ${d.workflow}` : `set new tasks in ${folderName(d.project)} back to their organization's workflow`),
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
   "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
+  "work.cleared": (d) => `cleared from the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
+  "work.put_back": (d) => `put back into the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
   "check.run": (d) => `check ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"} on ${short(d.head).slice(0, 7)}`,
   "workroom.backup": (d) => (d.error ? `could not make a backup: ${d.error}` : `made the backup ${d.name ?? ""}`),
   "budget.allow": (d) => `allowed ${d.turns} more turn${d.turns === 1 ? "" : "s"} past budget ${d.budget}${d.item ? " for this task" : ""}`,

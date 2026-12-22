@@ -7,6 +7,7 @@ mod commit;
 mod history;
 mod in_name;
 mod made;
+mod made_again;
 mod merge;
 mod remote;
 mod tracking;

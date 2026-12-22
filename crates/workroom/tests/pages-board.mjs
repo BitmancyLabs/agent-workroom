@@ -20,6 +20,21 @@ async function openCard(id) {
   await b.wait(`${PANEL}[data-card-panel="${id}"]`, 10000);
   await b.settle();
 }
+// Send in the panel. An item can look at rest a moment before its workflow has taken its turn's end up; the server then
+// refuses with "acting on it now", what was written stays in the box, and a person sends again. So does this, for that
+// answer only (as `Workroom.prompt` in flowlib.py does). Gives the note the page showed last.
+async function sendFromPanel() {
+  const note = () => b.evaluate("document.querySelector('#toast')?.hidden ? '' : document.querySelector('#toast-text')?.textContent ?? ''");
+  let last = "";
+  for (let i = 0; i < 20; i++) {
+    await b.click("#cp-send");
+    await b.until("document.querySelector('#cp-text')?.value === '' || (!document.querySelector('#cp-send')?.disabled && !document.querySelector('#toast')?.hidden)", "the message to go, or a note why not", 5000).catch(() => {});
+    last = await note();
+    if (await b.evaluate("document.querySelector('#cp-text')?.value === ''") || !last.includes("acting on it now")) break;
+    await sleep(250);
+  }
+  return last;
+}
 
 try {
   await post("/api/orgs/default/workflows", { text: [
@@ -93,7 +108,7 @@ try {
 
   // ------------------------------------------------------------------------------------------- a message to the agent
   await b.type("#cp-text", "md Here is the **second** draft.");
-  await b.click("#cp-send");
+  await sendFromPanel();
   await waitFor(async () => { const v = await view(letter); return v.task.state === "idle" && said(v).includes("Here is the **second** draft.") ? v : null; }, "the agent's answer to the message");
   await b.until(`!!document.querySelector('#cp-said strong')`, "the answer in the panel", 15000).catch(() => {});
   ok(await b.evaluate(`document.querySelector('#cp-said strong')?.innerText === 'second'`), "a message from the panel goes to the agent, and its answer shows, as Markdown", await b.text("#cp-said"));
@@ -107,7 +122,7 @@ try {
   ok(await b.evaluate("document.querySelectorAll('#cp-chips .cm-chip.pic img').length") === 1, "Ctrl V of a screenshot in the panel's box is a picture chip", await b.text("#cp-chips"));
   await w.shot("card-panel-pasted.png");
   await b.type("#cp-text", "blocks");
-  await b.click("#cp-send");
+  const toast = await sendFromPanel();
   const pictured = await waitFor(async () => { const v = await view(letter); return v.task.state === "idle" && said(v).some((x) => /^text parts.*images: image\/png/.test(x)) ? v : null; }, "the agent's answer to the picture").catch(() => null);
   // On a failure, what the item and the panel show instead: whether the message went, with what, and what came back.
   const instead = pictured ? null : await view(letter).then((v) => ({ state: v.task.state, note: v.task.note,
@@ -115,7 +130,7 @@ try {
     said: said(v).slice(-2), queued: v.queued })).catch((e) => String(e));
   ok(!!pictured && await b.evaluate("document.querySelectorAll('#cp-chips .cm-chip').length") === 0,
     "the pasted screenshot goes to the agent as a picture with the message, and the box is empty again",
-    JSON.stringify(pictured ? said(pictured).slice(-2) : { instead, chips: await b.text("#cp-chips"), box: await b.evaluate("document.querySelector('#cp-text')?.value"), toast: await b.text("[data-sonner-toast]").catch(() => "") }).slice(0, 1500));
+    JSON.stringify(pictured ? said(pictured).slice(-2) : { instead, chips: await b.text("#cp-chips"), box: await b.evaluate("document.querySelector('#cp-text')?.value"), toast }).slice(0, 1500));
 
   // ---------------------------------------------------------------- the note of a move stays with the board it was said on
   // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,

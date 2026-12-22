@@ -189,13 +189,48 @@ impl Engine {
                 "this item came from outside and waits for you to let it in: read it, then press Let it in",
             ));
         }
+        let tried = task["worktree"].as_str().is_some_and(|w| !w.is_empty());
         let sid = self.worktree_and_session(task_id, by)?;
+        if tried {
+            self.newest_for_start(task_id)?;
+        }
         let prompt = task["prompt"].as_str().unwrap_or("");
         if let Err(e) = self.begin_turn_with(sid, prompt, by, self.task_attached(task_id)) {
             self.start_failed(task_id, sid, &e);
             return Err(e);
         }
         self.task_view(task_id)
+    }
+
+    /// A start that is pressed again after one that failed: the task's copy, which holds no work yet, is brought up to
+    /// the project as it is now. What the person did about the failure (moved big files out, say) then counts.
+    fn newest_for_start(&self, task_id: i64) -> R<()> {
+        let _one_at_a_time = self.starting.of(task_id);
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let of = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
+        let (wt, base) = (of(&task, "worktree"), of(&project, "base_branch"));
+        self.save_kept(&project, &format!("task {task_id} started"))?;
+        let Some(tip) = worktree::start_over_at_base(Path::new(&wt), &of(&task, "base_sha"), &base)
+            .map_err(|e| no(409, e))?
+        else {
+            return Ok(());
+        };
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET base_sha = ?1, head_sha = ?1 WHERE id = ?2",
+                params![tip, task_id],
+            )
+        })?;
+        self.drop_task_lives(task_id);
+        let text = if kept::is_kept(&project) {
+            "The task's copy has your folder's files as they are now.".to_string()
+        } else {
+            format!("The task starts from {base} as it is now.")
+        };
+        self.emit(task_id, 0, "note", json!({ "text": text }));
+        Ok(())
     }
 
     /// A task's first start failed: the person can press Start again.
@@ -755,7 +790,11 @@ impl Engine {
                         (base.to_string(), due.files, false)
                     }
                     worktree::Updated::UpToDate => {
-                        self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from this project's {base}.")}));
+                        self.emit(task_id, 0, "note", json!({"text": if kept::is_kept(&project) {
+                            "This task already has your folder's newest files.".to_string()
+                        } else {
+                            format!("The task's branch already has everything from this project's {base}.")
+                        }}));
                         return self.task_view(task_id);
                     }
                     worktree::Updated::Merged(sha) => {
@@ -775,7 +814,11 @@ impl Engine {
                             json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
                         )
                         .map_err(|e| no(500, e))?;
-                        self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])})));
+                        self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": if kept::is_kept(&project) {
+                            "Your folder's newest files are in this task's copy now. The agent's next turn starts from them.".to_string()
+                        } else {
+                            format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])
+                        }})));
                         self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
                         if unmade.is_some() {
                             ask_instead = unmade;
