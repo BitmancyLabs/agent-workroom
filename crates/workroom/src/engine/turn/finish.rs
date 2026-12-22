@@ -73,6 +73,11 @@ impl Engine {
             && end.count.used() == (None, None)
             && matches!(end.outcome, Some(Outcome::Fence(_)));
         let (mut state, mut outcome) = ended_as(ctx, &end, stopped, lingered);
+        // Said plainly, with the program's own words under Details.
+        let mut details = None;
+        if state == "failed" && pi_part_missing(ctx, &end, &outcome) {
+            details = Some(std::mem::replace(&mut outcome, pi_part_missing_words()));
+        }
         // Where the conversation's own total stands now, for its next turn.
         let total = end.count.to_keep();
         // What the program reported and nothing else, for the meter, the turn's row, the record and the page alike,
@@ -163,12 +168,12 @@ impl Engine {
             self.budget_give_back(task_id, ctx.turn_id, &ctx.allowed);
         }
         if state == "failed" && problem.is_none() {
-            self.emit(
-                task_id,
-                sid,
-                "note",
-                json!({"text": format!("The turn failed: {outcome}"), "error": true}),
-            );
+            let mut said = json!({"text": format!("The turn failed: {outcome}"), "error": true});
+            if let Some(details) = &details {
+                said["warn"] = json!(true);
+                said["output"] = json!(details);
+            }
+            self.emit(task_id, sid, "note", said);
         }
         if lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not find its earlier conversation. The next prompt starts a new one in the same worktree."}));
@@ -420,6 +425,28 @@ fn failed_why(ctx: &TurnCtx, end: &TurnEnd) -> String {
     why
 }
 
+/// Did Pi (or its adapter) end before a conversation opened because a module it needs is not there? `why` is what the
+/// programs said ([`failed_why`]): the adapter reports only that Pi ended, and Pi's own words are on standard error.
+fn pi_part_missing(ctx: &TurnCtx, end: &TurnEnd, why: &str) -> bool {
+    let not_opened = match &end.error {
+        Some(e) => e.starts_with(super::acp::NOT_OPENED),
+        None => !end.init_seen && matches!(end.outcome, Some(Outcome::Program(_))),
+    };
+    ctx.kind == AgentKind::Pi
+        && end.acp.never_opened()
+        && not_opened
+        && agent::pi::says_part_missing(why)
+}
+
+/// What the person is told then. No "; " in it: a failed turn's line stops at the first one.
+fn pi_part_missing_words() -> String {
+    format!(
+        "Pi could not start, because a part of its install is missing. Install Pi again with `{}`, then send a \
+         follow-up. If you start Pi with a launcher of your own, install that launcher's packages again too",
+        AgentKind::Pi.install_steps()[0]
+    )
+}
+
 /// The places the turn's program reached or tried to, and how often each was let through or not.
 fn network_of(live: &Live) -> BTreeMap<String, Value> {
     live.egress
@@ -452,6 +479,45 @@ fn bridge_named(said: &str, server_url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pi_that_misses_a_part_of_its_install_is_told_from_other_failures() {
+        let pi = TurnCtx {
+            kind: AgentKind::Pi,
+            ..TurnCtx::for_tests()
+        };
+        let missing = "[pi 12] Error: Failed to load extension: Cannot find module 'jiti'";
+        let ended = |error: &str, stderr: &str| TurnEnd {
+            error: Some(error.into()),
+            stderr: stderr.into(),
+            init_seen: true,
+            ..TurnEnd::default()
+        };
+        let not_opened = format!(
+            "{}: Internal error: pi process exited",
+            super::super::acp::NOT_OPENED
+        );
+        let is = |ctx: &TurnCtx, end: &TurnEnd| pi_part_missing(ctx, end, &failed_why(ctx, end));
+        assert!(is(&pi, &ended(&not_opened, missing)));
+        // The adapter itself misses one: it ends before it answers anything.
+        let adapter = TurnEnd {
+            outcome: Some(Outcome::Program(1)),
+            stderr: "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'zod' imported from x"
+                .into(),
+            ..TurnEnd::default()
+        };
+        assert!(is(&pi, &adapter));
+        // Another reason, another failure with such words beside it, and another agent.
+        assert!(!is(&pi, &ended(&not_opened, "[pi 12] out of memory")));
+        assert!(!is(&pi, &ended("the agent is not signed in: no", missing)));
+        assert!(!is(&TurnCtx::for_tests(), &ended(&not_opened, missing)));
+        let words = pi_part_missing_words();
+        assert!(
+            words.contains("npm install -g @earendil-works/pi-coding-agent pi-acp")
+                && !words.contains("; "),
+            "{words}"
+        );
+    }
 
     #[test]
     fn a_failed_turn_that_names_the_bridge_is_told_the_real_server() {

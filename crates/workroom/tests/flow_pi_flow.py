@@ -34,6 +34,55 @@ def stand_in_pi(me):
     return launcher, f"{bin_dir}:{node.parent}"
 
 
+def stand_in_newer_pi(me):
+    """Pi beside that adapter as `npm install -g` lays out 1.11.0: its program at dist/bundle/cli.js, linked from
+    ~/npm/bin/pi, and its dependencies in the package's own node_modules. As the real one, it ends at once when it
+    does not find jiti, looked for as Node.js does. Returns the package's folder."""
+    package = me / "npm" / "lib" / "node_modules" / "@earendil-works" / "pi-coding-agent"
+    (package / "dist" / "bundle").mkdir(parents=True)
+    (package / "package.json").write_text(json.dumps({"name": "@earendil-works/pi-coding-agent", "version": "1.11.0", "type": "module",
+                                                      "bin": {"pi": "dist/bundle/cli.js"}}))
+    (package / "dist" / "cli.js").write_text("")
+    cli = package / "dist" / "bundle" / "cli.js"
+    cli.write_text("#!/usr/bin/env node\nimport json, pathlib, sys\n"
+                   "if not any((p / 'node_modules' / 'jiti' / 'package.json').is_file() for p in pathlib.Path(__file__).resolve().parents):\n"
+                   "    sys.exit(\"Error: Failed to load extension: Cannot find module 'jiti'\")\n"
+                   "print(json.dumps(sys.argv[1:]))\n")
+    cli.chmod(0o755)
+    (package / "node_modules" / "jiti").mkdir(parents=True)
+    (package / "node_modules" / "jiti" / "package.json").write_text('{"name": "jiti"}')
+    (me / "npm" / "bin" / "pi").symlink_to("../lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js")
+    return package
+
+
+def newer_pi(h, me, project, url):
+    """Pi 1.11.0, the `pi` on PATH: it starts with its whole package shown and has Workroom's tools; with a part of
+    its install gone, the task says so in plain words."""
+    package = stand_in_newer_pi(me)
+    h.ok("POST", "/api/accounts", {"id": "pn", "kind": "pi", "label": "Newer Pi", "base_url": url, "model": "stand-in-qwen"})
+    h.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "pn"})
+    c = h.ok("GET", "/api/consent")
+    text = json.dumps(c)
+    check(f"{package}," in text and str(package / "dist") not in text, "\"Before you start\" names the newer Pi's package", text[:900])
+    h.ok("POST", "/api/consent", {"hash": c["hash"]})
+    jiti = package / "node_modules" / "jiti"
+    t = h.new_task(project, f"exists {jiti / 'package.json'}\nexists {package.parent.parent}/pi-acp/package.json\nwr list",
+                   title="Newer Pi", kind="pn", start=True)
+    v = answer_all(h, t)
+    said = "\n".join(says(v))
+    check(f"exists: {jiti / 'package.json'} yes" in said and "ask_user" in said,
+          "a newer Pi starts, sees its package's own node_modules and has Workroom's tools", json.dumps([said, v["events"][-3:]])[:1500])
+    shutil.rmtree(jiti)
+    t = h.new_task(project, "argv", title="Broken Pi", kind="pn", start=True)
+    v = answer_all(h, t)
+    notes = [e["data"] for e in v["events"] if e["kind"] == "note"]
+    last = next((n for n in notes if n["text"].startswith("The turn failed")), {})
+    check("a part of its install is missing" in last.get("text", "") and "npm install -g @earendil-works/pi-coding-agent pi-acp" in last["text"]
+          and not any("Internal error" in n["text"] or "jiti" in n["text"] for n in notes) and last.get("warn")
+          and "Cannot find module 'jiti'" in last.get("output", ""),
+          "a Pi with a part of its install missing says so and what to do, with its own words under Details", json.dumps(notes)[:1500])
+
+
 def pi_flow(base, others):
     """Pi as an account on a model server of the person's own, with a stand-in install: it is found from its launcher,
     the adapter and the launcher's runtime; only their packages and the runtime are shown, never ~/.pi; the adapter is
@@ -149,5 +198,6 @@ def pi_flow(base, others):
               and all(p["state"] != "pending" for p in v["permissions"]) and len(rec) == 1,
               "a launcher's question it stopped waiting for is taken away when the command it held ends, and the "
               "person is told why", json.dumps([gone, v["permissions"][-2:], rec])[:1200])
+        newer_pi(h, me, project, url)
     finally:
         server.close()

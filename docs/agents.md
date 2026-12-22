@@ -1120,9 +1120,12 @@ and `agent.kinds = "pi-qwen"` offers it for a task. As with Hermes Agent, an acc
 the launcher, `pi` on `PATH` when it names none; a launcher of your own built on Pi is named there instead. Workroom
 reads three things from them: the launcher, the adapter (`pi-acp` on `PATH`), and the runtime the launcher's first
 line names (`#!/usr/bin/env node` or `bun`), which runs the adapter too. Each script is shown read-only with the
-folder of its package (the folder above its `bin` or `dist`, or the `node_modules` folder it was installed in beside
-its dependencies), at its own path, and the runtime by itself, its folder first on `PATH`. Nothing else of your home
-folder is shown. `~/.pi`, where Pi keeps its sign-ins and keys (`auth.json`), is one of the private folders no agent
+folder of its package, at its own path, and the runtime by itself, its folder first on `PATH`. For a package npm
+installed, that is the package's whole folder, wherever in it the program lies, or the `node_modules` folder it was
+installed in when its dependencies are beside it there. For a launcher in a folder of your own, it is the folder above
+its `bin` or `dist` (else the launcher's own folder), or the folder further up whose `package.json` names the launcher
+in `bin` and that has the `node_modules`. Nothing else of your home folder is shown. When Pi cannot start because a
+part of its install is missing, the task says so, with the command that installs it again. `~/.pi`, where Pi keeps its sign-ins and keys (`auth.json`), is one of the private folders no agent
 is shown. A folder that is your home folder, that meets a private folder, a login folder or Workroom's data folder, or
 that holds a `.env` or an `auth.json` (looked for as for Hermes) is refused, and the account is left out with why;
 the install is checked so again before every turn.

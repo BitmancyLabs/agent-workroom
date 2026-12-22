@@ -201,32 +201,69 @@ pub fn runtime_of(script: &Path) -> Result<String, String> {
     Ok(runner.to_string())
 }
 
-/// The folder of the package a script belongs to: the folder above its `bin` or `dist`, else its own folder. When
+/// The folder of the package a script belongs to. When the folder above its `bin` or `dist`, else its own folder,
+/// keeps a `node_modules`, that is it, with a `package.json` or without. Otherwise the package whose `package.json`
+/// says so ([`package_by_json`]), however deep in it the script lies, and that first folder when there is none. When
 /// the package keeps no `node_modules` of its own and lies in one (a package installed beside its dependencies),
 /// that `node_modules` folder, where the dependencies are.
 pub fn package_of(script: &Path) -> Option<PathBuf> {
     let dir = script.parent()?;
-    let package = if dir.file_name().is_some_and(|n| n == "bin" || n == "dist") {
-        dir.parent()?.to_path_buf()
+    let near = if dir.file_name().is_some_and(|n| n == "bin" || n == "dist") {
+        dir.parent()?
     } else {
-        dir.to_path_buf()
+        dir
     };
-    if package.join("node_modules").is_dir() {
-        return Some(package);
+    if near.join("node_modules").is_dir() {
+        return Some(near.to_path_buf());
     }
+    let package = package_by_json(script, near).unwrap_or(near);
+    if package.join("node_modules").is_dir() {
+        return Some(package.to_path_buf());
+    }
+    Some(modules_around(package).unwrap_or(package).to_path_buf())
+}
+
+/// The `node_modules` folder that `package` is installed in (`node_modules/NAME` or `node_modules/@SCOPE/NAME`).
+fn modules_around(package: &Path) -> Option<&Path> {
+    let is_modules = |p: &&Path| p.file_name().is_some_and(|n| n == "node_modules");
     let up = package.parent()?;
-    let modules = if up.file_name().is_some_and(|n| n == "node_modules") {
-        Some(up)
-    } else if up
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().starts_with('@'))
-    {
-        up.parent()
-            .filter(|m| m.file_name().is_some_and(|n| n == "node_modules"))
-    } else {
-        None
+    if is_modules(&up) {
+        return Some(up);
+    }
+    let scope = up.file_name()?.to_string_lossy().starts_with('@');
+    up.parent().filter(|m| scope && is_modules(m))
+}
+
+/// The package above `near` (the script's own folder, or the one above its `bin` or `dist`) that its `package.json`
+/// shows the script to be part of. In a `node_modules`, that is the package installed there, never a folder further
+/// up. Anywhere else a `package.json` further up proves nothing (people have one in their home folder): it counts
+/// only when it is the nearest one with a name, its `bin` names this very script, and its dependencies are beside it.
+fn package_by_json<'a>(script: &Path, near: &'a Path) -> Option<&'a Path> {
+    if let Some(installed) = near.ancestors().find(|a| modules_around(a).is_some()) {
+        return Some(installed).filter(|p| p.join("package.json").is_file());
+    }
+    let (package, json) = near.ancestors().find_map(|a| {
+        let text = std::fs::read(a.join("package.json")).ok()?;
+        let json: serde_json::Value = serde_json::from_slice(&text).ok()?;
+        json["name"].is_string().then_some((a, json))
+    })?;
+    let script = std::fs::canonicalize(script).ok()?;
+    let is_script = |v: &serde_json::Value| {
+        v.as_str()
+            .and_then(|p| std::fs::canonicalize(package.join(p)).ok())
+            .is_some_and(|p| p == script)
     };
-    Some(modules.map(Path::to_path_buf).unwrap_or(package))
+    let bin = &json["bin"];
+    let named = is_script(bin) || bin.as_object().is_some_and(|m| m.values().any(is_script));
+    (named && package.join("node_modules").is_dir()).then_some(package)
+}
+
+/// Do the words of a Pi that did not start say that a module it needs is not there? Node.js and Bun both say it so,
+/// of a module and of a package.
+pub fn says_part_missing(words: &str) -> bool {
+    ["Cannot find module", "Cannot find package"]
+        .iter()
+        .any(|w| words.contains(w))
 }
 
 /// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
@@ -490,6 +527,178 @@ mod tests {
             package_of(&base.join("local/node_modules/@s/pi/dist/cli.js")),
             Some(base.join("local/node_modules"))
         );
+    }
+
+    const PI: &str = "node_modules/@earendil-works/pi-coding-agent";
+
+    /// Pi as npm installs it in `at` (`lib` for `-g`), its program at `program`; `own`: its dependencies are in its
+    /// own `node_modules`, not beside it. Returns the program.
+    fn npm_pi(at: &Path, program: &str, own: bool) -> PathBuf {
+        let pi = at.join(PI);
+        write(
+            &pi.join("package.json"),
+            &format!(
+                r#"{{"name": "@earendil-works/pi-coding-agent", "type": "module", "bin": {{"pi": "{program}"}}}}"#
+            ),
+        );
+        write(&pi.join("dist/index.js"), "");
+        write(&pi.join(program), "#!/usr/bin/env node\n");
+        let modules = if own {
+            pi.join("node_modules")
+        } else {
+            at.join("node_modules")
+        };
+        write(&modules.join("jiti/package.json"), r#"{"name": "jiti"}"#);
+        pi.join(program)
+    }
+
+    #[test]
+    fn pi_is_found_by_its_package_wherever_its_program_lies_in_it() {
+        let dir = testdir::TestDir::new("pi", "npm");
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        // A package.json in the home folder, as people have one, and a node_modules beside it.
+        write(&home.join("package.json"), r#"{"name": "me"}"#);
+        write(
+            &home.join("node_modules/x/package.json"),
+            r#"{"name": "x"}"#,
+        );
+        for (n, program) in ["dist/bundle/cli.js", "dist/cli.js", "out/a/b/pi.js"]
+            .into_iter()
+            .enumerate()
+        {
+            let global = home.join(format!("npm{n}/lib"));
+            let cli = npm_pi(&global, program, true);
+            assert_eq!(package_of(&cli), Some(global.join(PI)), "-g {program}");
+            // Some packages say in a small package.json without a name how the files of one folder are read.
+            write(
+                &global.join(PI).join("dist/package.json"),
+                r#"{"type": "module"}"#,
+            );
+            assert_eq!(package_of(&cli), Some(global.join(PI)), "-g {program}");
+            let local = home.join(format!("local{n}"));
+            write(&local.join("package.json"), r#"{"name": "local"}"#);
+            let cli = npm_pi(&local, program, false);
+            assert_eq!(
+                package_of(&cli),
+                Some(local.join("node_modules")),
+                "{program}"
+            );
+        }
+        // Found from the link npm makes, with the adapter beside it: only the two packages are shown.
+        let bin = home.join("npm0/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(format!("../lib/{PI}/dist/bundle/cli.js"), bin.join("pi"))
+            .unwrap();
+        let acp = home.join("npm0/lib/node_modules/pi-acp");
+        write(&acp.join("dist/index.js"), "#!/usr/bin/env node\n");
+        std::fs::create_dir_all(acp.join("node_modules")).unwrap();
+        let node = home.join("tools/node");
+        write(&node, "\x7fELF");
+        let find_pi = || {
+            find(
+                &bin.join("pi"),
+                Some(&acp.join("dist/index.js")),
+                &home,
+                &[],
+                &|_| Some(node.clone()),
+            )
+        };
+        let pi = home.join("npm0/lib").join(PI);
+        assert_eq!(find_pi().unwrap().folders, vec![pi.clone(), acp.clone()]);
+        // The whole package is shown, so the whole package is looked through for keys.
+        write(&pi.join("docs/.env"), "KEY=x\n");
+        assert!(find_pi().unwrap_err().contains(".env"));
+    }
+
+    #[test]
+    fn a_launcher_of_ones_own_shows_its_checkout_and_nothing_further_up() {
+        let dir = testdir::TestDir::new("pi", "checkout");
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        write(&home.join("package.json"), r#"{"name": "me"}"#);
+        write(
+            &home.join("node_modules/x/package.json"),
+            r#"{"name": "x"}"#,
+        );
+        let script = |path: &str| {
+            write(&home.join(path), "#!/usr/bin/env node\n");
+            home.join(path)
+        };
+        // CHECKOUT/bin/NAME with CHECKOUT/node_modules: the checkout, whatever package.json there is.
+        let launch = script("src/launch/bin/pi-launch");
+        let checkout = home.join("src/launch");
+        std::fs::create_dir_all(checkout.join("node_modules")).unwrap();
+        assert_eq!(package_of(&launch), Some(checkout.clone()));
+        write(&checkout.join("bin/package.json"), r#"{"name": "inner"}"#);
+        assert_eq!(package_of(&launch), Some(checkout.clone()));
+        write(&checkout.join("package.json"), r#"{"name": "launch"}"#);
+        assert_eq!(package_of(&launch), Some(checkout.clone()));
+        // A launcher that needs nothing beside it: its own folder, not the project or the home folder above it.
+        assert_eq!(
+            package_of(&script("tools/pi/launch.js")),
+            Some(home.join("tools/pi"))
+        );
+        let deep = script("src/launch/out/js/launch.js");
+        assert_eq!(package_of(&deep), Some(checkout.join("out/js")));
+        // The checkout says that this is its program (a package.json without a name on the way says nothing).
+        write(&checkout.join("out/package.json"), r#"{"type": "module"}"#);
+        for bin in [
+            r#""./out/js/launch.js""#,
+            r#"{"launch": "out/js/launch.js"}"#,
+        ] {
+            write(
+                &checkout.join("package.json"),
+                &format!(r#"{{"name": "launch", "bin": {bin}}}"#),
+            );
+            assert_eq!(package_of(&deep), Some(checkout.clone()), "{bin}");
+        }
+    }
+
+    /// A checkout with neither a package.json nor a node_modules at its top, whose launcher starts a Pi deeper in
+    /// it. Returns the checkout and the launcher.
+    fn vendored(home: &Path) -> (PathBuf, PathBuf) {
+        let checkout = home.join("src/my-pi");
+        let launcher = checkout.join("bin/my-pi");
+        write(&launcher, "#!/usr/bin/env node\n");
+        let vendor = checkout.join("vendor/pi");
+        write(&vendor.join("package.json"), r#"{"name": "pi-monorepo"}"#);
+        write(
+            &vendor.join("node_modules/jiti/package.json"),
+            r#"{"name": "jiti"}"#,
+        );
+        let pi = vendor.join("packages/coding-agent");
+        write(
+            &pi.join("package.json"),
+            r#"{"name": "@earendil-works/pi-coding-agent", "bin": {"pi": "dist/bundle/cli.js"}}"#,
+        );
+        write(&pi.join("dist/bundle/cli.js"), "#!/usr/bin/env node\n");
+        (checkout, launcher)
+    }
+
+    #[test]
+    fn a_checkout_with_its_pi_deeper_inside_is_shown_whole() {
+        let dir = testdir::TestDir::new("pi", "vendored");
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let (checkout, launcher) = vendored(&home);
+        assert_eq!(package_of(&launcher), Some(checkout));
+    }
+
+    #[test]
+    fn a_package_json_above_such_a_checkout_changes_nothing() {
+        let dir = testdir::TestDir::new("pi", "vendored-home");
+        let home = std::fs::canonicalize(dir.path()).unwrap();
+        let (checkout, launcher) = vendored(&home);
+        for json in [
+            r#"{"dependencies": {"x": "1"}}"#,
+            r#"{"name": "me", "bin": {"other": "bin/other"}}"#,
+        ] {
+            write(&home.join("package.json"), json);
+            assert_eq!(package_of(&launcher), Some(checkout.clone()), "{json}");
+        }
+        write(
+            &home.join("node_modules/x/package.json"),
+            r#"{"name": "x"}"#,
+        );
+        assert_eq!(package_of(&launcher), Some(checkout));
     }
 
     /// A launcher on Bun in a checkout of its own, the adapter from npm, and Bun in a folder of the home folder.
