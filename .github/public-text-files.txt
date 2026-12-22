@@ -20,5 +20,6 @@ crates/*
 Cargo.toml
 Cargo.lock
 rust-toolchain.toml
+.cargo/config.toml
 deny.toml
 .leakgate-line-allow
