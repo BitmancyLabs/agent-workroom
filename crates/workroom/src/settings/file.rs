@@ -67,7 +67,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
         for (group, item) in table.iter() {
             if group == PROJECT_ORG {
                 match item.as_str() {
-                    Some(id) if crate::orgs::id_ok(id) => continue,
+                    Some(id) if crate::names::file_id_ok(id) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_ORG} in [{PROJECTS}.\"{dir}\"] must be an organization's id: lower-case letters, digits and dashes, in quotes"
@@ -77,7 +77,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             }
             if group == PROJECT_WORKFLOW {
                 match item.as_str() {
-                    Some(id) if crate::workflows::word_ok(id) => continue,
+                    Some(id) if crate::names::word_ok(id) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_WORKFLOW} in [{PROJECTS}.\"{dir}\"] must be a workflow's id: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
@@ -87,7 +87,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             }
             if group == PROJECT_INTAKE {
                 match item.as_str() {
-                    Some(word) if crate::workflows::word_ok(word) => continue,
+                    Some(word) if crate::names::word_ok(word) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_INTAKE} in [{PROJECTS}.\"{dir}\"] must be the word schedules name this project by: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
@@ -225,7 +225,7 @@ pub(super) fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
         "{at}: {HOOKS} is a table of webhooks, as [{HOOKS}.inbox]"
     ))?;
     for (id, item) in hooks.iter() {
-        if !crate::hooks::id_ok(id) {
+        if !crate::names::word_ok(id) {
             return Err(format!(
                 "{at}: [{HOOKS}.{id}]: a hook's id is a lower-case letter, then lower-case letters, digits and dashes"
             ));
@@ -242,9 +242,9 @@ pub(super) fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
                     ))
                 }
                 ("project", Some(v)) => v.starts_with('/'),
-                ("workflow", Some(v)) => crate::workflows::word_ok(v),
-                ("org", Some(v)) => crate::orgs::id_ok(v),
-                ("title", Some(v)) => crate::hooks::pointer_ok(v),
+                ("workflow", Some(v)) => crate::names::word_ok(v),
+                ("org", Some(v)) => crate::names::file_id_ok(v),
+                ("title", Some(v)) => crate::names::pointer_ok(v),
                 _ => {
                     return Err(format!(
                         "{at}: {key} in [{HOOKS}.{id}] is not something a hook has ({})",
@@ -386,7 +386,7 @@ impl AccountText {
         out
     }
 
-    pub(super) fn pairs(&self) -> [(&'static str, &str); 13] {
+    pub(crate) fn pairs(&self) -> [(&'static str, &str); 13] {
         [
             ("kind", &self.kind),
             ("label", &self.label),

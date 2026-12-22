@@ -37,6 +37,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
+pub use crate::names::word_ok;
 use crate::yaml::{self, Entry, Item, Node};
 use crate::{agent_files, orgs};
 
@@ -136,7 +137,6 @@ const MAX_STEPS: usize = 50;
 const MAX_NAME: usize = 60;
 const MAX_ABOUT: usize = 300;
 const MAX_LIST: usize = 20;
-const MAX_WORD: usize = 40;
 const MAX_ARG: usize = 1000;
 /// The most workflow files read from one folder.
 const MAX_FILES: usize = 200;
@@ -795,18 +795,6 @@ pub fn category_rank(category: &str) -> usize {
         .iter()
         .position(|c| *c == category)
         .unwrap_or(CATEGORIES.len())
-}
-
-/// A fixed word of a workflow: a step's id, an outcome, a workflow's own id. A lower-case letter, then
-/// lower-case letters, digits and dashes.
-pub fn word_ok(word: &str) -> bool {
-    let rule = agent::slug::SlugRule {
-        max: MAX_WORD,
-        letter_first: true,
-        trailing_dash: true,
-        underscore: false,
-    };
-    agent::slug::slug_ok(word, rule)
 }
 
 const WORD_RULE: &str = "a lower-case letter, then lower-case letters, digits and dashes";

@@ -1,9 +1,16 @@
 //! `workroom config`: the command line that reads and changes the settings file, its projects, accounts, schedules,
 //! hooks, workflows and organizations.
 
-use super::*;
+use std::path::Path;
+use std::process::ExitCode;
 
-pub(super) fn usage() -> ExitCode {
+use crate::settings::{
+    accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
+    Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
+    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, SETTINGS,
+};
+
+fn usage() -> ExitCode {
     eprintln!("usage: workroom config path | list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config project DIR list | get KEY | set KEY VALUE | unset KEY");
     eprintln!("       workroom config project DIR get org | set org ID | unset org");
@@ -41,7 +48,7 @@ pub(super) fn usage() -> ExitCode {
     ExitCode::from(crate::cmdline::CALLED_WRONGLY)
 }
 
-pub(super) fn shown(v: &str) -> String {
+fn shown(v: &str) -> String {
     if v.is_empty() {
         "(empty)".into()
     } else {
@@ -126,7 +133,7 @@ pub fn project_dir(dir: &str) -> Result<String, String> {
 }
 
 /// `workroom config project DIR ...`.
-pub(super) fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode {
+fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode {
     let dir = match project_dir(dir) {
         Ok(d) => d,
         Err(why) => {
@@ -205,16 +212,12 @@ pub(super) fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -
 }
 
 /// What a running Workroom does with a saved change of what agents run with.
-pub(super) const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
+const LIVE_NOTE: &str = "A running Workroom uses it from the next turn of an agent, with no restart. If it lets agents \
                          do more than you accepted, \"Before you start\" will ask you again first.";
 
 /// `workroom config project DIR set org ID`: the organization must be one whose files can be used, so a typing
 /// mistake does not leave the project with no agents to offer.
-pub(super) fn change_project_org(
-    settings: &mut Settings,
-    dir: &str,
-    new: Option<&str>,
-) -> ExitCode {
+fn change_project_org(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
     if let Some(id) = new {
         let found = crate::orgs::root()
             .ok_or_else(|| "no place for organizations: set HOME or WORKROOM_CONFIG".to_string())
@@ -227,7 +230,7 @@ pub(super) fn change_project_org(
     // The workflow the project names for its new tasks must be one of the organization it goes to, or no task
     // of it could be made.
     let to = new.unwrap_or(crate::orgs::DEFAULT);
-    if let Err(why) = workflow_goes_with(settings, dir, to) {
+    if let Err(why) = crate::workflows::workflow_goes_with(settings, dir, to) {
         eprintln!("workroom config: not saved: {why}");
         return ExitCode::FAILURE;
     }
@@ -251,29 +254,9 @@ pub(super) fn change_project_org(
     }
 }
 
-/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
-/// `org` has and can use: a project is not put in an organization where no task of it could be made.
-pub(crate) fn workflow_goes_with(settings: &Settings, dir: &str, org: &str) -> Result<(), String> {
-    let Some(id) = settings.project_workflow(dir) else {
-        return Ok(());
-    };
-    let Some(root) = crate::orgs::root() else {
-        return Ok(());
-    };
-    crate::workflows::named_usable(&root, org, &id).map_err(|why| {
-        format!(
-            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
-        )
-    })
-}
-
 /// `workroom config project DIR set workflow ID`: the workflow must be one of the project's organization that
 /// can be used, so a typing mistake does not leave the project with no task that can be made.
-pub(super) fn change_project_workflow(
-    settings: &mut Settings,
-    dir: &str,
-    new: Option<&str>,
-) -> ExitCode {
+fn change_project_workflow(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
     if let Some(id) = new {
         let org = settings.project_org(dir);
         let found = crate::orgs::root()
@@ -321,11 +304,7 @@ pub(super) fn change_project_workflow(
 }
 
 /// `workroom config project DIR set intake WORD`: the word a workflow's schedule names this project by.
-pub(super) fn change_project_intake(
-    settings: &mut Settings,
-    dir: &str,
-    new: Option<&str>,
-) -> ExitCode {
+fn change_project_intake(settings: &mut Settings, dir: &str, new: Option<&str>) -> ExitCode {
     if let Some(word) = new.filter(|w| !crate::workflows::word_ok(w)) {
         eprintln!("workroom config: not saved: {word:?} is not a word: a lower-case letter, then lower-case letters, digits and dashes");
         return ExitCode::FAILURE;
@@ -353,7 +332,7 @@ pub(super) fn change_project_intake(
 
 /// `workroom config schedules`: every schedule of every workflow as the files are now, with when it fires next
 /// and the project it makes its items in on this machine. Ends with 1 when one would make nothing.
-pub(super) fn schedules_main(settings: &Settings) -> ExitCode {
+fn schedules_main(settings: &Settings) -> ExitCode {
     let Some(root) = crate::orgs::root() else {
         eprintln!("workroom config: no place for workflows: set HOME or WORKROOM_CONFIG");
         return ExitCode::FAILURE;
@@ -433,7 +412,7 @@ pub(super) fn schedules_main(settings: &Settings) -> ExitCode {
 }
 
 /// `workroom config hooks`: every webhook of the settings file, and whether it has a key. Never the key.
-pub(super) fn hooks_main(settings: &Settings) -> ExitCode {
+fn hooks_main(settings: &Settings) -> ExitCode {
     let home = home_folder(None, settings);
     println!(
         "intake.hooks_start is {}",
@@ -480,7 +459,7 @@ pub(super) fn hooks_main(settings: &Settings) -> ExitCode {
 
 /// `workroom config workflows`: every workflow of every organization as its files are now, with what is wrong
 /// with any file. Ends with 1 when a file cannot be used, so a person who edits the files by hand can check them.
-pub(super) fn workflows_main() -> ExitCode {
+fn workflows_main() -> ExitCode {
     let Some(root) = crate::orgs::root() else {
         eprintln!("workroom config: no place for workflows: set HOME or WORKROOM_CONFIG");
         return ExitCode::FAILURE;
@@ -538,7 +517,7 @@ pub(super) fn workflows_main() -> ExitCode {
 
 /// `workroom config orgs`: every organization as its files are now, with its named agents and what is wrong with
 /// any file. Ends with 1 when a file cannot be used, so a person who edits the files by hand can check them.
-pub(super) fn orgs_main(settings: &Settings) -> ExitCode {
+fn orgs_main(settings: &Settings) -> ExitCode {
     let Some(root) = crate::orgs::root() else {
         eprintln!("workroom config: no place for organizations: set HOME or WORKROOM_CONFIG");
         return ExitCode::FAILURE;
@@ -595,12 +574,7 @@ pub(super) fn orgs_main(settings: &Settings) -> ExitCode {
     }
 }
 
-pub(super) fn change_project(
-    settings: &mut Settings,
-    dir: &str,
-    key: &str,
-    new: Option<&str>,
-) -> ExitCode {
+fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {
     settings.put_project(dir, key, new);
     if let Err(why) = check_all(settings, None) {
         eprintln!("workroom config: not saved: {why}");
@@ -626,7 +600,7 @@ pub(super) fn change_project(
     }
 }
 
-pub(super) fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
+fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> ExitCode {
     settings.put(key, new);
     // Checked as `start` would check it, before anything is written: a typo is caught now, not at the next start.
     if let Err(why) = check_all(settings, Some(key)) {
@@ -660,7 +634,7 @@ pub(super) fn change(settings: &mut Settings, key: &str, new: Option<&str>) -> E
 
 /// Why a key is refused in an account's table: it is not one of an account's, or it is a key, which is never
 /// written in the file. None: it is one of the account's keys.
-pub(super) fn account_key_refused(id: &str, key: &str) -> Option<String> {
+fn account_key_refused(id: &str, key: &str) -> Option<String> {
     if NOT_IN_THE_FILE.contains(&key.to_ascii_lowercase().as_str()) {
         return Some(format!(
             "{key} in [{ACCOUNTS}.{id}]: a key is never written in the settings file. Give it to \
@@ -681,7 +655,7 @@ pub(super) fn account_key_refused(id: &str, key: &str) -> Option<String> {
 /// ones), and a change is saved only when the whole file passes the checks it is read with, as [`change`] does for
 /// a setting: a value they refuse leaves the file as it was. None: the words are not one of these, and a `key`
 /// command is [`crate::keys_cli`]'s. These touch the settings file only, so they take no `--home`.
-pub(super) fn account_field(settings: &mut Settings, id: &str, words: &[&str]) -> Option<ExitCode> {
+fn account_field(settings: &mut Settings, id: &str, words: &[&str]) -> Option<ExitCode> {
     let text = || {
         let found = settings.account_text(id);
         if found.is_none() {
@@ -738,12 +712,7 @@ pub(super) fn account_field(settings: &mut Settings, id: &str, words: &[&str]) -
 /// `workroom config account ID set KEY VALUE` and `unset KEY`: one key of an account's table changed, the rest of
 /// the account kept as it is, and the file written only when the checks pass. An empty value takes the key out, as
 /// [`Settings::put_account`] reads it.
-pub(super) fn change_account(
-    settings: &mut Settings,
-    id: &str,
-    key: &str,
-    value: Option<&str>,
-) -> ExitCode {
+fn change_account(settings: &mut Settings, id: &str, key: &str, value: Option<&str>) -> ExitCode {
     if let Some(why) = account_key_refused(id, key) {
         eprintln!("workroom config: {why}");
         return ExitCode::FAILURE;
@@ -794,3 +763,6 @@ pub(super) fn change_account(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

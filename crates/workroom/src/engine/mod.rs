@@ -29,9 +29,14 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use store::Store;
 
+use crate::clock::minutes_waited;
+pub use crate::clock::now;
 use crate::db;
+use crate::folders::PROJECT_NOTE_FILES;
+use crate::record_entry::to_ledger;
 use crate::rows;
 use crate::task_state::TaskState;
+pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
 use agent::kinds::{AgentKind, Protocol};
@@ -132,9 +137,6 @@ const SIGN_IN_LOST: [&str; 3] = [
     "Failed to authenticate",
     "authentication_error",
 ];
-/// The files of a project's own instructions that are passed on to its agent, in this order: Claude Code's, and the
-/// one many other agents read.
-pub(crate) const PROJECT_NOTE_FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
 /// How much of a project's instruction files, together, is passed on to the agent.
 const MAX_PROJECT_NOTES: usize = 64 * 1024;
 /// How long the agent program may keep running after it sent its result, before Workroom ends it.
@@ -285,66 +287,6 @@ pub(super) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn now() -> i64 {
-    ledger::record::now_ts() as i64
-}
-
-/// How long the clock waits for `secs` that a setting counts in whole minutes (`agent.quiet_minutes`,
-/// `agent.warm_minutes`): `secs` itself. Only a debug build can be told to make each of those minutes
-/// `WORKROOM_TEST_MINUTE_SECS` seconds (1 to 60), so that the flow check sees a quiet turn ended or a kept program let go
-/// without waiting whole minutes; what Workroom says and records still counts the minutes set. A release build is
-/// compiled without it (`cfg(debug_assertions)`), and `make dist` refuses a release program that holds the name.
-pub fn minutes_waited(secs: u64) -> u64 {
-    #[cfg(debug_assertions)]
-    if let Some(minute) = std::env::var("WORKROOM_TEST_MINUTE_SECS")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|m| (1..=60).contains(m))
-    {
-        return secs * minute / 60;
-    }
-    secs
-}
-
-/// Cut a text for showing, on a character boundary, and say how much was cut.
-pub fn clip(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let mut at = max;
-    while at > 0 && !text.is_char_boundary(at) {
-        at -= 1;
-    }
-    format!(
-        "{}… ({} more bytes not shown)",
-        &text[..at],
-        text.len() - at
-    )
-}
-
-/// Cut a text for showing by its middle, keeping its start and its end, on character boundaries. For what a
-/// program said when it failed: the start says what failed, and the end often says why (a model server's error
-/// comes last, after the words the program puts before it).
-pub fn clip_ends(text: &str, max: usize) -> String {
-    if text.len() <= max {
-        return text.to_string();
-    }
-    let mut head = max / 2;
-    while head > 0 && !text.is_char_boundary(head) {
-        head -= 1;
-    }
-    let mut tail = text.len() - (max - max / 2);
-    while tail < text.len() && !text.is_char_boundary(tail) {
-        tail += 1;
-    }
-    format!(
-        "{} … ({} bytes not shown) … {}",
-        text[..head].trim_end(),
-        tail - head,
-        text[tail..].trim_start()
-    )
-}
-
 /// The same value with every long string cut, for an event that is shown.
 fn clip_value(v: &Value, max: usize) -> Value {
     each_text(v, &|s| clip(s, max))
@@ -411,33 +353,6 @@ fn summarize(tool: &str, input: &Value) -> String {
         _ => None,
     };
     clip(&text.unwrap_or_else(|| input.to_string()), 300)
-}
-
-pub(crate) fn to_ledger(v: &Value) -> LValue {
-    match v {
-        Value::Null => LValue::Null,
-        Value::Bool(b) => LValue::Bool(*b),
-        Value::Number(n) => {
-            if let Some(i) = n.as_i64() {
-                LValue::Int(i.to_string())
-            } else if let Some(u) = n.as_u64() {
-                LValue::Int(u.to_string())
-            } else {
-                match n.as_f64() {
-                    Some(f) if f.is_finite() => LValue::Float(f),
-                    _ => LValue::Null,
-                }
-            }
-        }
-        // The record is kept for good, in every backup, and cannot have a line taken out without the chain showing
-        // it: no text goes into it with a sign-in token or key in it, whoever wrote the text (an agent's message, the
-        // person's own words).
-        Value::String(s) => LValue::Str(agent::guards::redact(s).into_owned()),
-        Value::Array(a) => LValue::Array(a.iter().map(to_ledger).collect()),
-        Value::Object(o) => {
-            LValue::Object(o.iter().map(|(k, x)| (k.clone(), to_ledger(x))).collect())
-        }
-    }
 }
 
 /// End every process of a systemd scope at once. `systemctl stop` alone asks them to end with a signal that the
@@ -612,6 +527,9 @@ pub struct Config {
     /// served from (`settings::Setting::at_start`).
     pub flags: Vec<(&'static str, String)>,
     pub settings_at_start: Vec<crate::settings::Resolved>,
+    /// The port the page listens on (the one it was given, or the one the system chose for `--port 0`); none where
+    /// no page is served.
+    pub page_port: Option<u16>,
 }
 
 struct TurnHandle {

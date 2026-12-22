@@ -57,7 +57,11 @@ pub fn accounts_of(
         }
         let kind = AgentKind::parse(Some(&text.kind))
             .map_err(|why| at(why.replacen("agent.kind", "kind", 1)))?;
-        if let Some(bad) = text.org_ids().into_iter().find(|o| !crate::orgs::id_ok(o)) {
+        if let Some(bad) = text
+            .org_ids()
+            .into_iter()
+            .find(|o| !crate::names::file_id_ok(o))
+        {
             return Err(at(format!(
                 "orgs names organizations by their ids, split at commas: {bad:?} is not one"
             )));
@@ -682,7 +686,7 @@ impl Agents {
     pub fn org_of(&self, dir: &str) -> &str {
         self.orgs
             .get(dir)
-            .map_or(crate::orgs::DEFAULT, String::as_str)
+            .map_or(crate::names::DEFAULT_ORG, String::as_str)
     }
 
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some.

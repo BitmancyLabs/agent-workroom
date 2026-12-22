@@ -44,6 +44,8 @@ use std::path::{Path, PathBuf};
 use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
+pub use crate::names::file_id_ok as id_ok;
+
 /// The keys a header may have, in the order they are written.
 pub const KEYS: [&str; 9] = [
     "name", "about", "kind", "account", "model", "effort", "mode", "tools", "messages",
@@ -145,16 +147,6 @@ pub fn id_from(name: &str) -> String {
     } else {
         out
     }
-}
-
-pub fn id_ok(id: &str) -> bool {
-    let rule = agent::slug::SlugRule {
-        max: 40,
-        letter_first: false,
-        trailing_dash: true,
-        underscore: false,
-    };
-    agent::slug::slug_ok(id, rule)
 }
 
 /// A header's keys with their values, in the file's order.

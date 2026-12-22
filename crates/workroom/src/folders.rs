@@ -5,6 +5,10 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
+/// The files of a project's own instructions that are passed on to its agent, in this order: Claude Code's, and the
+/// one many other agents read.
+pub const PROJECT_NOTE_FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
+
 /// A folder in a listing.
 pub struct Entry {
     pub name: String,

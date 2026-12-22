@@ -1,4 +1,4 @@
-//! Usage by account, organization, project or model, and `workroom usage`.
+//! Usage by account, organization, project or model.
 
 use super::*;
 
@@ -221,88 +221,4 @@ pub fn budget_line(v: &Value) -> String {
         String::new()
     };
     format!("{id}: {words}: {used}{state}{missing}")
-}
-
-/// `workroom usage`: what the meter holds, as a table, and the budgets below it.
-pub fn main(args: &[String]) -> std::process::ExitCode {
-    use std::process::ExitCode;
-    let usage_line =
-        "usage: workroom usage [--by account|org|item|model|day] [--since DAY] [--json] [--home DIR]";
-    let (mut by, mut since, mut json_out, mut home) = ("account".to_string(), None, false, None);
-    let mut words = crate::cmdline::Words::new(args);
-    while let Some(word) = words.next() {
-        match word {
-            "--json" => json_out = true,
-            "--by" | "--since" | "--home" => {
-                let Ok(v) = words.value(word) else {
-                    return crate::cmdline::usage(usage_line);
-                };
-                match word {
-                    "--by" => by = v,
-                    "--since" => since = Some(v),
-                    _ => home = Some(v),
-                }
-            }
-            _ => return crate::cmdline::usage(usage_line),
-        }
-    }
-    let run = || -> Result<String, String> {
-        let home = crate::home_folder(home)?;
-        let file = crate::paths::db_file(&home);
-        if !file.exists() {
-            return Err(format!(
-                "there is no Workroom data in {}: nothing has run yet",
-                home.display()
-            ));
-        }
-        let conn = db::open(&file)?;
-        let tz = TimeZone::system();
-        let now = crate::engine::now();
-        // Without `--since`: this month.
-        let since = match &since {
-            Some(text) => since_of(text, &tz)?,
-            None => bounds(Period::Month, &tz, now)?.0,
-        };
-        let rows = usage(&conn, &by, since, &tz)?;
-        let budgets = crate::settings::Settings::load()?.budgets()?;
-        let views = budgets
-            .iter()
-            .map(|b| view(&conn, b, now))
-            .collect::<Result<Vec<_>, _>>()?;
-        if json_out {
-            return Ok(format!(
-                "{:#}\n",
-                json!({"by": by, "since": since, "usage": rows, "budgets": views})
-            ));
-        }
-        let mut out = format!(
-            "What the agent programs reported since {} (Workroom works out no price of its own):\n\n",
-            shown(since, &tz)
-        );
-        if rows.is_empty() {
-            out.push_str("No turn has run since then.\n");
-        } else {
-            out.push_str(&usage_table(&by, &rows));
-            if by == "model" {
-                out.push_str(LAST_MODEL);
-            }
-        }
-        if !views.is_empty() {
-            out.push_str("\nBudgets:\n");
-            for v in &views {
-                out.push_str(&format!("  {}\n", budget_line(v)));
-            }
-        }
-        Ok(out)
-    };
-    match run() {
-        Ok(text) => {
-            print!("{text}");
-            ExitCode::SUCCESS
-        }
-        Err(why) => {
-            eprintln!("workroom: {why}");
-            ExitCode::FAILURE
-        }
-    }
 }

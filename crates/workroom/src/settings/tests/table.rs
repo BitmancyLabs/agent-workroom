@@ -170,7 +170,7 @@ fn every_default_is_a_value_its_setting_takes_and_its_sentence_says_it() {
     }
     assert_eq!(
         setting("port").unwrap().default,
-        Some(crate::api::DEFAULT_PORT.to_string().as_str())
+        Some(DEFAULT_PORT.to_string().as_str())
     );
     // The data folder's default is where `home_folder` looks: $XDG_DATA_HOME first.
     assert!(setting("home")
@@ -202,14 +202,6 @@ fn messages_reach_is_one_of_its_words_and_another_is_refused() {
     }
     let t = AccountCli::new();
     assert_eq!(t.settings().messages_reach(), "project");
-    // `workroom config set` refuses a word that is not one of them, and writes nothing.
-    let before = t.text();
-    let mut s = t.settings();
-    assert_eq!(
-        change(&mut s, MESSAGES_REACH, Some("everyone")),
-        ExitCode::FAILURE
-    );
-    assert_eq!(t.text(), before);
     let mut s = t.settings();
     s.put(MESSAGES_REACH, Some("everyone"));
     assert_eq!(

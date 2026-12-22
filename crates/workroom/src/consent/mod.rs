@@ -553,13 +553,13 @@ pub const REFUSAL: &str =
 
 /// Append one entry, as the program does when it runs: under the record's lock, with its anchor copy.
 fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
-    crate::paths::append_as_person(home, action, SUBJECT, detail)
+    crate::record_entry::append_as_person(home, action, SUBJECT, detail)
 }
 
 /// The facts for this machine, from the settings, as `start` would find them.
 pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let settings = Settings::load()?;
-    let home = crate::paths::data_folder(home, &settings)?;
+    let home = settings::data_folder(home, &settings)?;
     // The person's home folder as the server reads it: an empty HOME is none, in both.
     let agents = settings::Agents::of(&settings, crate::paths::user_home().as_deref(), &home)?;
     let facts = Facts::of_agents(&agents, &home);
