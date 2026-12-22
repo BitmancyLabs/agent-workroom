@@ -213,13 +213,19 @@ impl Engine {
         self.db(|c| {
             db::one(
                 c,
-                "SELECT extra FROM task_attachments WHERE task_id = ?1",
+                "SELECT a.extra, t.source FROM task_attachments a JOIN tasks t ON t.id = a.task_id WHERE a.task_id = ?1",
                 params![task_id],
             )
         })
         .ok()
         .flatten()
-        .map(|row| composer::Extra::stored_in(&row))
+        .map(|row| {
+            let mut extra = composer::Extra::stored_in(&row);
+            extra.by_lead = row["source"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("lead:"));
+            extra
+        })
         .unwrap_or_default()
     }
 

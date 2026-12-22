@@ -8,7 +8,7 @@
  "flow": {
   "account_limits": 81, "combine": 8, "same_tools": 10, "waiting_asks": 7, "task_command": 25, "starts": 40,
   "harder": 66,
-  "leads": 53,
+  "leads": 53, "lead_choices": 45,
   "messages": 52,
   "acp_flow": 34,
   "account_fallback": 33,

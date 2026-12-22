@@ -76,6 +76,9 @@ pub(super) struct Extra {
     /// The message is about what the agent's next sandbox holds (a folder just shared): while a turn runs it waits for
     /// that turn to end, and is never given to the running turn, whose sandbox does not hold it.
     pub after_turn: bool,
+    /// The text files are summaries the project's coordinator handed on with a task it made (`lead_choices.rs`): the
+    /// agent is not told that the person attached them.
+    pub by_lead: bool,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work
@@ -151,6 +154,7 @@ impl Extra {
         self.images.extend(other.images);
         self.files.extend(other.files);
         self.docs.extend(other.docs);
+        self.by_lead |= other.by_lead;
     }
 
     /// The attachments of a waiting message's row, as its `extra` column keeps them.
@@ -198,6 +202,7 @@ impl Extra {
             after_restart: None,
             request: String::new(),
             after_turn: v["after_turn"] == json!(true),
+            by_lead: false,
         }
     }
 
@@ -236,9 +241,14 @@ impl Extra {
                 self.preface
             )
         };
+        let by = if self.by_lead {
+            "the project's coordinator"
+        } else {
+            "the person"
+        };
         for (name, body) in &self.files {
             text.push_str(&format!(
-                "\n\n[File attached by the person: {name}]\n{body}\n[End of {name}]"
+                "\n\n[File attached by {by}: {name}]\n{body}\n[End of {name}]"
             ));
         }
         for d in &self.docs {
@@ -430,7 +440,7 @@ impl Engine {
                 "queue",
                 json!({"queued": self.queued(task_id)?}),
             );
-            self.note_referred(task_id, &referred);
+            self.note_referred(task_id, "person", &referred);
             // The turn may have ended while this was stored.
             self.send_queued(task_id);
             let mut view = self.task_view(task_id)?;
@@ -440,7 +450,7 @@ impl Engine {
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
         // happens with it, and only that.
         if self.flow_comment(task_id, &text, &extra)? {
-            self.note_referred(task_id, &referred);
+            self.note_referred(task_id, "person", &referred);
             return self.task_view(task_id);
         }
         self.not_while_flowing(task_id)?;
@@ -449,7 +459,7 @@ impl Engine {
         }
         let s = self.author_session(task_id)?;
         self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
-        self.note_referred(task_id, &referred);
+        self.note_referred(task_id, "person", &referred);
         self.task_view(task_id)
     }
 }

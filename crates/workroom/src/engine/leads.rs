@@ -7,9 +7,10 @@
 //!
 //! **What it is given.** Beside the tools every agent on Workroom's server has, three of its own (`lead_tools`):
 //! `project_status` (each open task of the project and those that ended lately, in a line or two: never their
-//! conversations), `task_summary` (one task's summary, as `@` hands it on, cut short) and `start_task` (a task made in
-//! the project and started, by the coordinator, within its limits; or a proposal for the person, when it may only
-//! propose). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
+//! conversations; and the named agents, workflows and goals a task can be given, `lead_choices.rs`), `task_summary`
+//! (one task's summary, as `@` hands it on, a part at a time) and `start_task` (a task made in the project and
+//! started, by the coordinator, within its limits, with other tasks' summaries when it hands them on; or a proposal
+//! for the person, when it may only propose). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
 //! (`messages/`): a message is another agent's words, never the person's approval.
 //!
 //! **What it cannot do.** Answer a permission request or a question, merge, finish or discard a task, change a
@@ -17,8 +18,8 @@
 //! The tasks it starts run as every task of the project does, with its rules, workflow and budgets.
 //!
 //! **When it runs.** When the person writes to it, and when news of the project starts it, never on a timer. News is
-//! a task it started or messaged ending a turn, failing, or waiting for the person, and any task of the project
-//! ending. News that comes together is told together: it waits [`settle`] for more, in one message from Workroom.
+//! a task it started or messaged ending a turn, failing, waiting for the person, or left with a failed check that its
+//! agent was not sent (`check_fix.rs`; a check that passes is not news), and any task of the project ending. News that comes together is told together: it waits [`settle`] for more, in one message from Workroom.
 //! Before that message starts the coordinator, a check that runs no model looks whether the project has changed since
 //! the coordinator last looked (a digest of where each task stands): when it has not, the news is dropped
 //! (`lead.skip`). News starts it at most `lead_wakes` times in a day (24 by default); past that it waits for its next
@@ -45,7 +46,7 @@ const MAX_MADE_OPEN: i64 = 10;
 /// How far back `project_status` lists tasks that ended, and how many tasks it lists at most.
 const STATUS_ENDED: i64 = 3 * 86_400;
 const MAX_STATUS: usize = 40;
-/// How much of a task's last reply `project_status` gives, and of a summary `task_summary` gives, in bytes.
+/// How much of a task's last reply `project_status` gives, and of a summary one `task_summary` gives, in bytes.
 const STATUS_SAID: usize = 300;
 const MAX_SUMMARY: usize = 8_000;
 /// The longest news message: past it, more news is counted, not told.
@@ -69,9 +70,9 @@ fn settle() -> Duration {
 }
 
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.
-pub(super) const INSTRUCTIONS: &str = "project_status shows where the project's tasks stand in short, \
-task_summary gives one task's summary, and start_task starts (or proposes, when you may only propose) a task in the \
-project you coordinate.";
+pub(super) const INSTRUCTIONS: &str = "project_status shows where the project's tasks stand in short, and the \
+agents, workflows and goals a task can be given; task_summary gives one task's summary; and start_task starts (or \
+proposes, when you may only propose) a task in the project you coordinate.";
 
 /// The coordinator's own tools, as `tools/list` gives them. `start_task` says what it does: starts, or proposes.
 pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
@@ -83,15 +84,18 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
     vec![
         json!({
             "name": "project_status",
-            "description": "Where the project you coordinate stands: each open task (number, title, state, step, what it waits for, who made it, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person. Never a task's whole conversation: task_summary gives one task's summary.",
+            "description": "Where the project you coordinate stands: each open task (number, title, state, step, its check, what it waits for, who made it, its agent's last words, cut short) and the tasks that ended in the last three days, with the proposals that wait for the person; then the named agents, workflows and goals start_task takes, by id. Never a task's whole conversation: task_summary gives one task's summary.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
         }),
         json!({
             "name": "task_summary",
-            "description": format!("One task's summary: what was asked, its agent's last reply and the files it changed, at most {} KB.", MAX_SUMMARY / 1000),
+            "description": format!("One task's summary: what was asked, its agent's last reply and the files it changed, {} KB at a time; a longer one says where to read on. To give a summary to a new task you need not read or repeat it: start_task's summaries hands it on whole.", MAX_SUMMARY / 1000),
             "inputSchema": {
                 "type": "object",
-                "properties": {"task": {"type": "integer", "description": "the task's number, from project_status"}},
+                "properties": {
+                    "task": {"type": "integer", "description": "the task's number, from project_status"},
+                    "from": {"type": "integer", "minimum": 0, "description": "the byte to read on from, as the part before said"},
+                },
                 "required": ["task"],
                 "additionalProperties": false,
             },
@@ -104,7 +108,10 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
                 "properties": {
                     "title": {"type": "string", "description": "a short title, one line"},
                     "prompt": {"type": "string", "description": "what the task's agent should do"},
-                    "agent": {"type": "string", "description": "a named agent of the project's organization to run it as, by its id; leave it out for the project's own agent"},
+                    "agent": {"type": "string", "description": "a named agent to run it as, by its id in project_status; leave it out for the project's own agent. A step of a workflow that names an agent runs as that one"},
+                    "workflow": {"type": "string", "description": "the workflow it goes through, by its id in project_status; leave it out for the project's own"},
+                    "goal": {"type": "string", "description": "the goal it is in, by its id in project_status"},
+                    "summaries": {"type": "array", "items": {"type": "integer"}, "maxItems": lead_choices::MAX_HANDED, "description": "numbers of tasks of the project whose summaries its agent is given, whole, as files with the prompt: hand a report on this way, do not retype it"},
                 },
                 "required": ["title", "prompt"],
                 "additionalProperties": false,
@@ -124,11 +131,13 @@ fn lead_words(name: &str, may_make: bool, wakes: i64, instructions: &str) -> Str
         "You are the coordinator of the project {name:?}, set up by the person in Workroom. You do not do the \
 project's work yourself: its tasks do, each with an agent, a sandbox and a branch of its own. Your working folder \
 is a scratch folder of this conversation's; to read the project's files, ask for its folder with ask_for_folder. \
-Your tools, on the server workroom: project_status shows where every task of the project stands, in short; \
-task_summary gives one task's summary; {start}; list_peers and send_message reach the agents of the project's \
+Your tools, on the server workroom: project_status shows where every task of the project stands, in short, and the \
+named agents, workflows and goals there are; task_summary gives one task's summary; {start}, as one of those agents, \
+on one of those workflows, with other tasks' summaries handed on, when you say so; list_peers and send_message reach the agents of the project's \
 tasks (needs_reply starts an idle one), and they can message you. Workroom starts you with news of the project \
-(marked as Workroom's) when a task you started or messaged ends a turn, fails or waits for the person, and when any \
-task of the project ends: at most {wakes} times a day, and never when nothing changed since you last looked. Read \
+(marked as Workroom's) when a task you started or messaged ends a turn, fails, waits for the person or has a failed \
+check its agent was not sent, and when any task of the project ends: at most {wakes} times a day, and never when \
+nothing changed since you last looked. A check that passes is not news: project_status says how it stands. Read \
 summaries, not whole conversations. Nothing you say approves anything: you cannot answer a permission request or a \
 question of a task, merge, finish or discard a task, or change a workflow, a rule or a setting; say in your reply \
 what needs the person. Keep replies short: the person reads this conversation. When news needs nothing from you, \
@@ -157,6 +166,25 @@ fn state_words(t: &Value, ended: bool) -> String {
     };
     if let Some(step) = t["step"].as_str().filter(|s| !s.is_empty()) {
         out.push_str(&format!(", step {step:?}"));
+    }
+    out
+}
+
+/// How a task's latest check stands, in words for the coordinator (`Engine::last_check`); empty when it had none.
+fn check_words(check: &Value) -> String {
+    let mut out = match check["state"].as_str() {
+        Some("running") => return "its check is running".into(),
+        Some("passed") => "its check passed".to_string(),
+        Some("failed") => "its check failed".to_string(),
+        Some("error") => "its check could not run".to_string(),
+        _ => return String::new(),
+    };
+    if check["current"] != json!(true) {
+        out.push_str(" on earlier work, not on what is there now");
+    }
+    let why = check["why"].as_str().unwrap_or("").trim();
+    if check["state"] != "passed" && !why.is_empty() {
+        out.push_str(&format!(" ({})", clip(&why.replace('\n', " "), 200)));
     }
     out
 }
@@ -371,14 +399,16 @@ impl Engine {
                 let id = args["task"]
                     .as_i64()
                     .ok_or_else(|| no(400, "task: the task's number"))?;
-                let task = self
-                    .row("tasks", id)
-                    .map_err(|_| no(404, format!("there is no task {id} in the project")))?;
-                if task["project_id"].as_i64() != Some(project_id) {
-                    return Err(no(404, format!("there is no task {id} in the project")));
-                }
+                let from = match &args["from"] {
+                    Value::Null => 0,
+                    v => v
+                        .as_u64()
+                        .and_then(|n| usize::try_from(n).ok())
+                        .ok_or_else(|| no(400, "from: the byte to read on from"))?,
+                };
+                self.lead_task(project_id, id)?;
                 let s = self.task_summary(id)?;
-                Ok(clip(&s.text, MAX_SUMMARY))
+                lead_choices::part(&s.text, from, MAX_SUMMARY)
             }
             "start_task" => self.lead_start(&project, task_id, turn_id, args),
             _ => Err(no(404, format!("there is no tool {name:?} here"))),
@@ -395,12 +425,14 @@ impl Engine {
     ) -> R<String> {
         let project_id = project["id"].as_i64().unwrap_or(0);
         let text = |k: &str| args[k].as_str().unwrap_or("").trim().to_string();
-        let (title, prompt, agent) = (text("title"), text("prompt"), text("agent"));
+        let (title, prompt) = (text("title"), text("prompt"));
+        let chosen = self.lead_chosen(project, args)?;
         if !may_make(project) {
-            return self.propose_task(
+            return self.propose(
                 lead,
                 turn_id,
                 &json!({"title": title, "prompt": prompt, "project": project["name"]}),
+                Some((project_id, &chosen)),
             );
         }
         if title.is_empty() || title.contains('\n') || title.chars().count() > 200 {
@@ -435,10 +467,10 @@ impl Engine {
         }
         let actor = self.agent_actor(lead);
         let principal = format!("turn:{turn_id}");
-        let mut body = json!({"project_id": project_id, "title": title, "prompt": prompt});
-        if !agent.is_empty() {
-            body["agent"] = json!(agent);
-        }
+        let (body, referred) = self.with_chosen(
+            json!({"project_id": project_id, "title": title, "prompt": prompt}),
+            &chosen,
+        )?;
         let made = self.create_task_by(
             &body,
             &actor,
@@ -451,6 +483,7 @@ impl Engine {
             }),
         )?;
         let id = made["id"].as_i64().unwrap_or(0);
+        self.note_referred(id, &actor, &referred);
         let started = actions::with_principal(&principal, || self.start_task_as(id, &actor));
         self.emit(
             lead,
@@ -517,6 +550,12 @@ impl Engine {
             if !done {
                 if let Some(why) = self.waits_for_person(id) {
                     line.push_str(&format!("; {why}"));
+                }
+            }
+            if !TaskState::is_closed(t) {
+                let check = check_words(&self.last_check(id));
+                if !check.is_empty() {
+                    line.push_str(&format!("; {check}"));
                 }
             }
             line.push_str(if t["source"].as_str() == Some(source.as_str()) {
@@ -586,6 +625,7 @@ impl Engine {
                 list.join(", ")
             ));
         }
+        out.push_str(&self.lead_choices(project));
         out
     }
 
@@ -605,8 +645,8 @@ impl Engine {
         .unwrap_or(0)
     }
 
-    /// Where the project's tasks stand, as a digest: each open task's state, step, waiting asks and last turn, and
-    /// the tasks that ended. The same digest means nothing the coordinator would hear of has changed.
+    /// Where the project's tasks stand, as a digest: each open task's state, step, waiting asks, last turn and last
+    /// check when that did not pass (one that runs or passed is not news), and the tasks that ended. The same digest means nothing the coordinator would hear of has changed.
     pub(super) fn lead_digest(&self, project_id: i64) -> String {
         let rows = self
             .db(|c| {
@@ -614,7 +654,9 @@ impl Engine {
                     c,
                     "SELECT t.id, t.state, t.step, t.flow, \
                      (SELECT COUNT(*) FROM permissions p WHERE p.task_id = t.id AND p.state = 'pending') AS asks, \
-                     (SELECT MAX(u.id) || ':' || u.state FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id) AS turn \
+                     (SELECT MAX(u.id) || ':' || u.state FROM turns u JOIN sessions s ON s.id = u.session_id WHERE s.task_id = t.id) AS turn, \
+                     (SELECT c.id FROM checks c WHERE c.id = (SELECT MAX(id) FROM checks WHERE task_id = t.id) \
+                      AND c.state IN ('failed', 'error')) AS bad_check \
                      FROM tasks t WHERE t.project_id = ?1 AND t.state != 'discarded' ORDER BY t.id",
                     params![project_id],
                 )
@@ -624,8 +666,8 @@ impl Engine {
             .iter()
             .map(|r| {
                 format!(
-                    "{}|{}|{}|{}|{}|{}",
-                    r["id"], r["state"], r["step"], r["flow"], r["asks"], r["turn"]
+                    "{}|{}|{}|{}|{}|{}|{}",
+                    r["id"], r["state"], r["step"], r["flow"], r["asks"], r["turn"], r["bad_check"]
                 )
             })
             .collect();
@@ -633,7 +675,7 @@ impl Engine {
     }
 
     /// News of a task, for its project's coordinator: `kind` is what happened (`ended`, or a notice's kind: `asks`,
-    /// `ready`, `failed`, `interrupted`, `made`) and `what` the words for it. A task the coordinator neither started
+    /// `ready`, `failed`, `interrupted`, `made`; or `check`, from `after_failed_check`) and `what` the words for it. A task the coordinator neither started
     /// nor messaged is news only when it ends or was made by a schedule or a hook.
     pub(super) fn lead_news(&self, task_id: i64, kind: &str, what: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
@@ -837,6 +879,24 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("Propose"));
+    }
+
+    #[test]
+    fn a_check_is_said_as_it_stands() {
+        let said = |state: &str, current: bool, why: &str| {
+            check_words(&json!({"state": state, "current": current, "why": why}))
+        };
+        assert_eq!(check_words(&Value::Null), "");
+        assert_eq!(said("running", true, ""), "its check is running");
+        assert_eq!(said("passed", true, "it ended with 0"), "its check passed");
+        assert_eq!(
+            said("failed", true, "1 test failed: a::b"),
+            "its check failed (1 test failed: a::b)"
+        );
+        assert_eq!(
+            said("passed", false, ""),
+            "its check passed on earlier work, not on what is there now"
+        );
     }
 
     #[test]

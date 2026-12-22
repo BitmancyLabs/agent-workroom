@@ -295,6 +295,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // (`engine::requests`); empty is none. `wait`: "1" when the item that proposed it waits for its answer
         ("proposals", "goal"),
         ("proposals", "wait"),
+        // what a project's coordinator chose for the task it proposes (`engine/lead_choices.rs`), as JSON: the agent,
+        // workflow and goal with their names, and the tasks whose summaries go with it; empty is nothing
+        ("proposals", "chosen"),
         // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
         ("projects", "kind"),
         // a plain folder whose history Workroom keeps itself: the repository in Workroom's data folder that keeps it

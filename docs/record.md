@@ -109,7 +109,7 @@ prints it as it is. Another document that names an action names one of these.
 | `task.move` | moved the task from step {from} to {to} | Workroom |
 | `task.comment` | wrote to the task: {text} | Workroom |
 | `task.config` | changed how the task runs | Workroom |
-| `task.referred` | sent a message with the summary of task {from_task} | Workroom |
+| `task.referred` | handed on the summary of task {from_task} | Workroom |
 | `task.agent` | put the agent {name} on the task | Workroom |
 | `task.account_fallback` | moved the task to the account {to} while {from} rests | Workroom |
 | `task.runs_as` | moved the task from {from} to {to} | Workroom |

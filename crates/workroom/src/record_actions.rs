@@ -253,7 +253,7 @@ pub const ACTIONS: &[Action] = &[
     a("task.config", "changed how the task runs"),
     a(
         "task.referred",
-        "sent a message with the summary of task {from_task}",
+        "handed on the summary of task {from_task}",
     ),
     a("task.agent", "put the agent {name} on the task"),
     a(

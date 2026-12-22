@@ -7,7 +7,8 @@
 //! the person already; nothing else goes in: no sign-in, no environment, no folder of Workroom's, nothing of the record.
 //!
 //! Agents stay within their project: no agent reads another project's task, and messages between agents never cross
-//! projects (docs/messages.md). Crossing happens only by the person's own pick. So the message names the task by its
+//! projects (docs/messages.md). Crossing happens only by the person's own pick; a project's coordinator hands a summary
+//! on within its project alone (`lead_choices.rs`). So the message names the task by its
 //! number, and the server builds the summary again as the message is taken, whatever text the page sent with it: the
 //! agent is given what Workroom built from the task, and the record says the person referred to it (`task.referred`).
 
@@ -300,13 +301,13 @@ impl Engine {
         Ok((body, referred))
     }
 
-    /// The person sent a message that carries the summary of these tasks: the record says so, in the task it was
-    /// sent in.
-    pub(super) fn note_referred(&self, task_id: i64, referred: &[(i64, String)]) {
+    /// The person, or their project's coordinator (`by`), sent a message, or made a task, that carries the summary of
+    /// these tasks: the record says so, in the task it was sent in.
+    pub(super) fn note_referred(&self, task_id: i64, by: &str, referred: &[(i64, String)]) {
         for (other, name) in referred {
             self.note(
                 task_id,
-                "person",
+                by,
                 "task.referred",
                 json!({"task": task_id, "from_task": other, "name": name}),
             );

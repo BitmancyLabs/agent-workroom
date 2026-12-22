@@ -47,11 +47,15 @@ try {
 
   // What it proposes waits for the person in Needs you.
   const before = (await view(lead)).turns.length;
-  await post(`/api/tasks/${lead}/prompt`, { text: 'wr start_task {"title": "Tidy the readme", "prompt": "say tidied"}' });
+  await post("/api/orgs/default/agents", { name: "Tidier", kind: "claude" });
+  const past = (await post("/api/tasks", { project_id: pid, title: "Look first", prompt: "say looked" })).id;
+  await post(`/api/tasks/${lead}/prompt`, { text: `wr start_task {"title": "Tidy the readme", "prompt": "say tidied", "agent": "tidier", "workflow": "simple", "summaries": [${past}]}` });
   await waitFor(async () => { const v = await view(lead); return v.task.state === "idle" && v.turns.length > before; }, "its turn");
   await w.open("needs");
   await b.until("/Tidy the readme/.test(document.body.innerText)", "the proposal in Needs you", 15000);
-  ok(true, "a task the coordinator proposes waits in Needs you");
+  const chosen = await b.text("#needs-list .proposal .proposal-chosen");
+  ok(/^Started, it runs as “Tidier”, on the workflow “.+”, with the summary of task \d+\.$/.test(chosen.trim()),
+    "a task the coordinator proposes waits in Needs you, and its card says what the coordinator chose for it", chosen);
   await w.shot("coordinator-proposal.png");
 
   // From the side column, its conversation opens.

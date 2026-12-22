@@ -431,7 +431,8 @@ impl Engine {
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
         task["resumes_at"] = resumes_row.map_or(Value::Null, |r| r["at"].clone());
-        // What the person attached to the task's own prompt, by name and size.
+        // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
+        // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row
             .map(|row| composer::Extra::stored_in(&row))
             .unwrap_or_default()
