@@ -115,3 +115,14 @@ e6483f6d04866f335bef6c86a5e2a1e674860a783547b33b8c87d3cf69a69a33 crates/workroom
 e39ea6d245711bbe1f7f4a2af6fd3c6ef4070db677e7f1fcdc0b7d8198414782 crates/workroom/web-app/src/lib/signin.ts [credential] a type's field, no secret
 ed0df3e858db5df598806247ebe491e8a0b2b84c68602b29fe7731be537f6a2f crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 2e0d5ba43d4000c58382e82a3a557a54d3f94e2a753755210f21d874102e7928 crates/worktree/src/tests/aside.rs [user-at-host] a made-up git identity in a test, no address
+95c2397d67eb344a0d6a67119f7db595f9e185d23aaab2fe161a0b3d364489ac crates/proxy/src/tests/web.rs [user-at-host] a made-up mailto link a test expects to be refused, no address
+ae0644004f93d5720d60a90691c0c90053e02d4c68fac639492b862229e8cee9 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+3b55389cb23939d68f4be82e8b499ee3ab18f02498475771f522b9c8c1604b51 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+54f255cda0f95a6ec8d1df7174de61bcd74c318d90b51480e2d5bae63d8647af crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+f90b0aa22fa00ec3e42fdc224d1840946e276fde8ce1343195c5613bb1368cc0 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+03c33dfc03df1dd5e716125c612940e24a85a95dde08d8e06f0dd166c5a0565d crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+1081405198d0ff8acbece522942f78fd9828ca543f05381ff1006d1fa20ab48b crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+790041498044788e6a853a17bcf06dab61604e4c2f6124a78cff57e88d390359 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
+bf4c61eb551daab887d6143f2a58b960d5a490ad68969a17849b4c3cd120b60c crates/workroom/src/settings/tests/table.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
+81e4196631c9a4cf7eef78968c7f822937528f115e99c7b905252a94839b6e5b crates/workroom/src/web/search.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
+bbc1beee937e2a66a0a6407de14a36cbbd5b16bea8db71c0aafa3854819121de crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
