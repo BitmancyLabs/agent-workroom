@@ -124,8 +124,18 @@ pub struct Committed {
 }
 
 /// Commit everything in the worktree but build output (see [`BUILD_OUTPUT`]). What is left out stays in the
-/// worktree, not committed, so it is in no diff and no merge.
+/// worktree, not committed, so it is in no diff and no merge. Refused while a merge has a file that is not settled and
+/// has no marks to show it ([`unsettled`]): staging everything would settle it with whatever lies in the folder.
 pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Committed, String> {
+    if merge_head(worktree).is_some() {
+        let left: Vec<String> = unsettled(worktree)?.into_iter().map(|c| c.file).collect();
+        if !left.is_empty() {
+            return Err(format!(
+                "there are two versions of {}, and which one to keep is not settled yet",
+                left.join(", ")
+            ));
+        }
+    }
     git(worktree, &["add", "-A"])?;
     let added = git(
         worktree,

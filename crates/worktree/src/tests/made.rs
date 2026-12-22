@@ -189,7 +189,11 @@ fn a_clash_in_another_file_names_only_that_one() {
     write(&t.dir, "both.txt", "the base's\n");
     t.tip = save(&t.dir, "more", "test");
     for how in [Join::Update, Join::Finish, Join::Keep] {
-        assert_eq!(t.join(how), Joined::Clash(vec!["both.txt".into()]));
+        let Joined::Clash(all) = t.join(how) else {
+            panic!("no clash");
+        };
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].file, "both.txt");
         drop_join(&t.dir, &t.side);
     }
     assert!(t.clean());

@@ -48,7 +48,11 @@ export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!
 // itself, so nothing waits on the person.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
-export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line;
+// A turn that left two versions of a file for the person to choose from did not fail: the server says it in these words
+// (engine/versions.rs), and no work goes on or in until they chose, unless the agent is to go on with it.
+export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");
+export const choiceWords = (t: any) => `${t.last_turn.outcome}.`;
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && !choiceWaits(t);
 export const restWords = (t: any) => (t.starts_after_restart ? "starts after the restart" : `resting until ${restEnds(t.resumes_at)}`);
 /** What a resting item waits for, as a sentence. */
 export const restWhy = (t: any) => (t.starts_after_restart ? "Workroom waits to restart and starts no turn until then. This item's next turn starts by itself after it."

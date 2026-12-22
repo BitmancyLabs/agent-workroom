@@ -12,6 +12,7 @@ import { toast } from "../lib/toast";
 import { Said } from "@/components/app/said";
 import { useConfirm, type ConfirmAsk } from "@/components/workbench/confirm";
 import { plainWhy } from "../lib/plain";
+import { AskVersions, GetVersions } from "./versions";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -336,6 +337,8 @@ export function BlockView({ b }: { b: Block }) {
       <span>{b.ts ? ` · ${hm(b.ts)}` : ""}</span>
     </div>;
     case "behind": return <Behind b={b} />;
+    case "askVersions": return <AskVersions b={b} />;
+    case "versions": return <GetVersions b={b} />;
     case "tooBig": return <TooBig b={b} />;
     case "setAside": return <SetAside b={b} />;
     case "afterAgain": return <AfterAgain b={b} />;

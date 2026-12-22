@@ -2,6 +2,7 @@ use super::*;
 
 mod aside;
 mod changes;
+mod clash;
 mod clone;
 mod commit;
 mod history;

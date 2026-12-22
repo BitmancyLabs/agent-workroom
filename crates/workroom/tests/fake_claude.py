@@ -8,6 +8,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   md TEXT                  an answer in words over several lines: each \\n in TEXT is a line break (a prompt line is one line)
   write PATH TEXT          ask to use Write, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as under "allow file edits")
+  putnow PATH BASE64       write a file that is not text (a document, a picture) without asking, from its bytes in base64
   edit PATH OLD|NEW        ask to use Edit, replacing OLD with NEW in the file (each \\n a line break), and do it if allowed
   bash COMMAND             ask to use Bash, and run it if allowed
   bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
@@ -73,6 +74,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            follows the ask does
   onclash PATH TEXT        later in this conversation, when Workroom has merged newer work in and asks to have the files
                            with conflicts combined, write TEXT to PATH, as an agent that combines the two does
+  onversions LINE          later in this conversation, when Workroom asks to make one file of two versions that cannot be
+                           marked (a document, a picture), do LINE, one of these; each such line adds one. Without any,
+                           the agent leaves the files alone, as the real one does where no program here writes them
+  digest PATH              read a file of any kind without asking, and say the first 12 letters of its sha256
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
@@ -108,7 +113,7 @@ whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.cla
 reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything. A `get_usage` control
 request before any prompt is answered with the plan's windows where that file is, and with none where it is not.
 """
-import json, os, re, select, socket, subprocess, sys, time, uuid
+import base64, hashlib, json, os, re, select, socket, subprocess, sys, time, uuid
 
 args = sys.argv[1:]
 if args[:1] == ["--version"]:
@@ -419,6 +424,8 @@ while True:
         ending = state["onask"]
     if "these files have conflicts: " in prompt and state.get("onclash"):
         prompt += "\nwritenow " + state["onclash"]
+    if "which cannot be marked: " in prompt:
+        prompt += "".join("\n" + line for line in state.get("onversions", []))
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -439,6 +446,15 @@ while True:
                     result_of(tid, f"could not write: {e}", True); last = f"could not write {name}: {e}"
             else:
                 result_of(tid, got, True); last = f"not allowed to write {name}: {got}"
+            if not quiet:
+                say(last)
+        elif verb == "putnow":
+            name, _, data = rest.partition(" ")
+            path = os.path.join(os.getcwd(), name)
+            tid, _, _ = tool("Write", {"file_path": path, "content": "(not text)"}, ask=False)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").write(base64.b64decode(data))
+            result_of(tid, f"File created successfully at: {path}"); last = f"wrote {name}"
             if not quiet:
                 say(last)
         elif verb == "edit":
@@ -508,6 +524,16 @@ while True:
             state["onask"] = rest.strip(); save_state(state)
         elif verb == "onclash":
             state["onclash"] = rest.strip(); save_state(state)
+        elif verb == "onversions":
+            state.setdefault("onversions", []).append(rest.strip()); save_state(state)
+        elif verb == "digest":
+            path = os.path.join(os.getcwd(), rest)
+            tid, _, _ = tool("Read", {"file_path": path}, ask=False)
+            try:
+                last = f"digest {rest}: {hashlib.sha256(open(path, 'rb').read()).hexdigest()[:12]}"
+            except OSError as e:
+                last = f"digest {rest}: could not read: {e.strerror}"
+            result_of(tid, last); say(last)
         elif verb == "ask":
             parts = rest.split("|")
             q = {"question": parts[0], "header": "Choice", "multiSelect": False, "options": [{"label": p, "description": p} for p in parts[1:]]}

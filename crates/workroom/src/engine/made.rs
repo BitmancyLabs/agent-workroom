@@ -153,7 +153,7 @@ struct Written {
 enum Made {
     Wrote(Written),
     /// These other files clash too.
-    Others(Vec<String>),
+    Others(Vec<worktree::Clash>),
     Not(Unmade),
     Stopped,
 }
@@ -925,7 +925,10 @@ impl Engine {
         let failed = match end {
             // Still to be written: the next update, finish or turn does it.
             Made::Stopped => return (commit, None),
-            Made::Others(files) => unmade(format!("{} still clash", files.join(", "))),
+            Made::Others(files) => {
+                let files: Vec<String> = files.into_iter().map(|c| c.file).collect();
+                unmade(format!("{} still clash", files.join(", ")))
+            }
             Made::Not(no) => no,
             Made::Wrote(w) => match worktree::forward(&ctx.worktree, &work, &w.commit) {
                 Err(e) => unmade(e),
@@ -1057,9 +1060,14 @@ impl Engine {
                     ))
                 }
                 Made::Others(files) if kept => {
-                    return Err(kept::refused(worktree::KeepRefused::BothChanged(files)))
+                    let why = worktree::KeepRefused::BothChanged(files);
+                    return Err(self.keep_refused(why, task, project, seen));
                 }
-                Made::Others(files) => return Err(tasks::combine_first(base, &files, false)),
+                Made::Others(files) => {
+                    let files: Vec<String> = files.into_iter().map(|c| c.file).collect();
+                    let who = self.who_changed_at_finish(task, project, seen, &files);
+                    return Err(tasks::combine_first(base, &files, false, &who));
+                }
                 Made::Not(no) => {
                     last = no;
                     break;
@@ -1090,7 +1098,7 @@ impl Engine {
         if !due.files.is_empty() {
             let then = "Nothing was finished.";
             self.say_unmade(task_id, 0, &files, &made.command, &last, then);
-            let mut refused = tasks::combine_first(base, &due.files, true);
+            let mut refused = tasks::combine_first(base, &due.files, true, "");
             refused.text = format!(
                 "Not finished, and nothing changed: {} still {} to be written again with `{}`, and that did not work: {}. \
                  Update asks the agent to see to it; then finish again.",

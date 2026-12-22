@@ -11,6 +11,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
+import { saveFile } from "../lib/download";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
@@ -54,14 +55,7 @@ export function ProjectFiles({ projectId }: { projectId: number }) {
   };
   const download = async (name: string) => {
     const f = await act(() => api("GET", `/api/projects/${projectId}/files/${encodeURIComponent(name)}`), null);
-    if (!f) return;
-    const raw = atob(f.data);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    const url = URL.createObjectURL(new Blob([bytes]));
-    const a = document.createElement("a");
-    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    if (f) saveFile(name, f.data);
   };
   const remove = async (name: string) => {
     if (!(await confirm({ name: "file-remove", title: `Take ${name} out of the project's files?`, body: "Tasks of this project no longer see it. The record keeps that it was there.", yes: "Take it away", danger: true }))) return;

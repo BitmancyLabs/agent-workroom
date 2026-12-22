@@ -189,6 +189,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        // Files with two versions the person chooses from, their choice, and a version that was not kept
+        // (`engine::versions`).
+        ("GET", ["api", "tasks", id, "versions"]) => engine.versions_view(id_of(id)?),
+        ("POST", ["api", "tasks", id, "versions"]) => engine.settle_versions(id_of(id)?, &body),
+        ("GET", ["api", "tasks", id, "version"]) => {
+            let number = |name: &str| req.query.get(name).and_then(|n| n.parse::<u32>().ok());
+            let (Some(note), Some(n)) = (number("note"), number("n")) else {
+                return Err(no(400, "say which version: note=EVENT&n=NUMBER"));
+            };
+            engine.version_file(id_of(id)?, note.into(), n as usize)
+        }
         // Delete one of the big parts of a copy that no sandbox takes any more, as its conversation offered it.
         ("POST", ["api", "tasks", id, "clear"]) => engine.clear_big(id_of(id)?, &body),
         // Put a build folder that Workroom moved out of the copy back, while it is kept.

@@ -25,7 +25,7 @@ pub(super) fn newest_tool(base: &str, kept: bool) -> Value {
     };
     json!({
         "name": "bring_in_newest",
-        "description": format!("Bring the newest version of the project ({what}) into your work copy, once this turn ends. Use it when the person wants the task finished, or you need newer work, and the project has moved on since the task started: do not ask the person to press Update. End your turn after it. Where {clash}, Workroom starts a turn of yours with those files marked, and you combine the two; otherwise nothing more is asked of you. Workroom then runs the project's check on the result, if it has one. It puts nothing into the project: that stays the person's step."),
+        "description": format!("Bring the newest version of the project ({what}) into your work copy, once this turn ends. Use it when the person wants the task finished, or you need newer work, and the project has moved on since the task started: do not ask the person to press Update. End your turn after it. Where {clash}, Workroom starts a turn of yours that says which files and where both versions of each are, and you combine the two; otherwise nothing more is asked of you. Workroom then runs the project's check on the result, if it has one. It puts nothing into the project: that stays the person's step."),
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     })
 }

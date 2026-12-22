@@ -106,8 +106,9 @@ pub enum Join {
 pub enum Joined {
     /// All of it is combined and staged, but for the made files, which are the base's: these have to be written.
     Ready(Vec<String>),
-    /// These files, none of them made, clash too: a person or an agent has to combine them.
-    Clash(Vec<String>),
+    /// These files, none of them made, clash too: a person or an agent has to combine them. `here` is the version of
+    /// the side the other is joined to: the task's in an update, else the project's.
+    Clash(Vec<Clash>),
 }
 
 /// Join the two sides in a new worktree at `dir`, with no branch. Of each made file that is in `take` or clashes, the
@@ -142,20 +143,21 @@ pub fn join(
         },
     }
     let (code, out, err) = run(dir, &args)?;
-    let clashing = unmerged(dir)?;
-    if code != 0 && clashing.is_empty() {
+    let settled = settle_alone(dir, how == Join::Keep)?;
+    let clashing = clashes(dir)?;
+    if code != 0 && clashing.is_empty() && !settled {
         let said = if err.trim().is_empty() { out } else { err };
         return Err(format!("the two could not be combined: {}", said.trim()));
     }
     let mut made: BTreeSet<String> = take.iter().cloned().collect();
     let mut others = Vec::new();
-    for f in clashing {
-        if is_made(s.made, &f) {
-            made.insert(f);
-        } else if let (Join::Keep, Some(choice)) = (how, choices.get(&f)) {
-            settle(dir, &f, *choice)?;
+    for c in clashing {
+        if is_made(s.made, &c.file) {
+            made.insert(c.file);
+        } else if let (Join::Keep, Some(choice)) = (how, choices.get(&c.file)) {
+            settle_as(dir, &c.file, choice, Side::Here)?;
         } else {
-            others.push(f);
+            others.push(c);
         }
     }
     if !others.is_empty() {

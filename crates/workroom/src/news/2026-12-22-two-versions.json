@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "08:12",
+  "kind": "fixed",
+  "title": "No version of a document gets lost",
+  "body": "When two tasks changed the same document, spreadsheet, picture or PDF, one change could vanish. Now the agent gets both versions, and if it can't make one of them, you choose: one, the other, or both. The one you don't keep can be fetched from the conversation.",
+  "open": "tasks",
+  "moved": []
+}

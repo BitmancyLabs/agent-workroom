@@ -3,16 +3,15 @@
 // the commit, the base branch and how many commits and files it brings. And the words for an item whose own workflow
 // has ended in a final step with its work not merged yet: Finish is what is left, and it is the person's.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { GitMerge } from "lucide-react";
 import { useConfirm } from "@/components/workbench/confirm";
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
 import { doneNothingLeft, finishLeft, lineOf, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
+import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
@@ -42,8 +41,8 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean; why?: string };
-export function combineAsk({ base, files, under_way, why }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string };
+export function combineAsk({ base, files, under_way, why, who }: Combine): { title: string; body: string; yes: string } {
   // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
   if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. The agent can see to it; you finish when it is done.`, yes: "Let the agent see to it" };
   const some = files.slice(0, 4).map((f) => f.split("/").pop()).join(", ") + (files.length > 4 ? ` and ${files.length - 4} more` : "");
@@ -54,51 +53,11 @@ export function combineAsk({ base, files, under_way, why }: Combine): { title: s
     yes: "Let the agent go on",
   } : {
     title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
-    body: `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}. Nothing was added to ${base}. `
+    // `who`: the server's sentence that names the other task, or the person, where that is known.
+    body: `${who || `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
       + "The agent can combine the two so that both are kept; you finish when it is done.",
     yes: "Let the agent combine them",
   };
-}
-
-type Pick = "mine" | "agent" | "both";
-const PICKS: [Pick, string][] = [["mine", "Mine"], ["agent", "The agent's"], ["both", "Both"]];
-
-// A plain folder where the person and the agent both changed files: which version of each to keep. Both, at first,
-// loses nothing: theirs stays where it is and the agent's is saved beside it.
-function useChooseVersions(): [ReactNode, (files: string[]) => Promise<Record<string, Pick> | null>] {
-  const [files, setFiles] = useState<string[] | null>(null);
-  const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const done = useRef<(p: Record<string, Pick> | null) => void>(() => undefined);
-  const choose = useCallback((f: string[]) => new Promise<Record<string, Pick> | null>((r) => {
-    done.current = r; setPicks(Object.fromEntries(f.map((x) => [x, "both" as Pick]))); setFiles(f);
-  }), []);
-  const end = (p: Record<string, Pick> | null) => { setFiles(null); done.current(p); };
-  const dialog = (
-    <AlertDialog open={files !== null} onOpenChange={(open: boolean) => { if (!open && files) end(null); }}>
-      <AlertDialogContent id="choose-versions">
-        <AlertDialogHeader>
-          <AlertDialogTitle>You and the agent both changed {files?.length === 1 ? "this file" : "these files"}</AlertDialogTitle>
-          <AlertDialogDescription>Choose which version to keep. Both keeps yours where it is and saves the agent's beside it.</AlertDialogDescription>
-        </AlertDialogHeader>
-        {files?.map((f) => (
-          <div key={f} className="flex flex-wrap items-center justify-between gap-2" data-file={f}>
-            <span className="min-w-0 truncate font-medium">{f}</span>
-            <div role="group" aria-label={`Which version of ${f} to keep`} className="flex gap-1">
-              {PICKS.map(([k, label]) => (
-                <Button key={k} size="sm" variant={picks[f] === k ? "default" : "outline"} data-pick={k} aria-pressed={picks[f] === k}
-                  onClick={() => setPicks((p) => ({ ...p, [f]: k }))}>{label}</Button>
-              ))}
-            </div>
-          </div>
-        ))}
-        <AlertDialogFooter>
-          <Button variant="outline" onClick={() => end(null)}>Not yet</Button>
-          <Button onClick={() => end(picks)}>Keep the work</Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-  return [dialog, choose];
 }
 
 // The Finish of one task: `[dialog, finish]`; render the dialog, call `finish(id, base, head?)`. `head` is the commit
@@ -115,27 +74,27 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
     const ok = diff?.kept ? "Kept in your folder." : `Added to ${base}.`;
     const merge = (choices?: Record<string, Pick>) => api("POST", `/api/tasks/${id}/merge`, { head: at, choices });
-    // Both changed some files of a plain folder: the answer names them, and the person chooses before anything changes.
-    const asked: { files?: string[]; combine?: Combine } = {};
+    // Some files have two versions: the answer names them, and the person chooses before anything changes.
+    const asked: { versions?: Versions; combine?: Combine } = {};
     const merged = await act(() => merge().catch((e: ApiError) => {
-      asked.files = e.api?.both_changed as string[] | undefined;
-      asked.combine = e.api?.combine as Combine | undefined;
-      if (asked.files || asked.combine) return null;
+      if (e.api?.versions) asked.versions = e.api as unknown as Versions;
+      if (e.api?.combine) asked.combine = { ...(e.api.combine as Combine), who: e.api.who as string | undefined };
+      if (asked.versions || asked.combine) return null;
       throw e;
     }), null);
     if (merged) toast(ok);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
     if (asked.combine) {
-      if (!(await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" }))) return false;
-      const v: any = await act(() => api("POST", `/api/tasks/${id}/update`, {}), null);
-      if (v) toast(v.task?.state === "working" ? "The agent is combining the two versions. Finish again when it is done."
-        : lineOf(v.task) || v.task?.starts_after_restart ? "The agent combines the two versions when its turn comes. Finish again when it is done."
-        : "The task has the newest version now. You can finish it.");
+      if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id);
       return false;
     }
-    if (merged || !asked.files) return !!merged;
-    const picks = await choose(asked.files);
-    return !!picks && !!(await act(() => merge(picks), ok));
+    if (merged || !asked.versions) return !!merged;
+    const picks = await choose(asked.versions);
+    if (picks === "agent") await letAgentCombine(id);
+    if (!picks || picks === "agent") return false;
+    // Chosen for the task's own copy: the person looks at the result first, and finishes that.
+    if (asked.versions.under_way) { await keepChoice(id, picks); return false; }
+    return !!(await act(() => merge(picks), ok));
   }, [confirm, choose]);
   return [<>{dialog}{chooser}</>, finish];
 }

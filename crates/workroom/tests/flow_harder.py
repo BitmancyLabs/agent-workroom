@@ -149,12 +149,12 @@ def harder(base, others):
               "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
         h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)
         status, data = h.finish(t, anyway=True)
-        check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and "<<<<<<<" in (wt / "both.txt").read_text()
+        check(v["turns"][-1]["state"] == "failed" and "not combined yet: both.txt" in v["turns"][-1]["outcome"] and "<<<<<<<" in (wt / "both.txt").read_text()
               and status == 409 and "not fully combined yet: both.txt" in data["error"] and data["api"]["combine"]["under_way"] is True,
               "a conflict the author did not resolve is not committed, and the task cannot be merged in that state", str(v["turns"][-1]))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write both.txt both-sides"}); v = answer_all(h, t)
         assert h.finish(t, anyway=True)[0] == 200
-        check((repo / "both.txt").read_text() == "both-sides\n" and any(e["kind"] == "note" and "update from the base branch is concluded" in e["data"]["text"] for e in v["events"])
+        check((repo / "both.txt").read_text() == "both-sides\n" and any(e["kind"] == "note" and "The agent combined the two versions" in e["data"]["text"] for e in v["events"])
               and record_of(h, t, "task.update")[-1]["conflicts"] == ["both.txt"],
               "the author resolves the conflict in its sandbox, Workroom concludes the update, and the task merges")
 
@@ -407,7 +407,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         (repo7 / "caf\u00e9.txt").write_text("main-side\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "same file")
         before = git(wt, "rev-parse", "HEAD")
         h8.ok("POST", f"/api/tasks/{t}/update"); v = h8.wait(t, idle)
-        check(v["turns"][-1]["state"] == "failed" and "conflict markers" in v["turns"][-1]["outcome"] and git(wt, "rev-parse", "HEAD") == before,
+        check(v["turns"][-1]["state"] == "failed" and "not combined yet: caf\u00e9.txt" in v["turns"][-1]["outcome"] and git(wt, "rev-parse", "HEAD") == before,
               "conflict markers in a file whose name git would quote are seen", str(v["turns"][-1]))
         h8.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow other.txt x\nsleep 120"})
         h8.wait(t, lambda v: sum(e["kind"] == "tool_result" for e in v["events"]) >= 2)

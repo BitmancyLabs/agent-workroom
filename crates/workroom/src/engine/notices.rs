@@ -147,7 +147,11 @@ impl Engine {
                 kind: "failed",
                 task_id,
                 room_id: 0,
-                title: format!("{title}: the turn failed"),
+                title: if turn.outcome.starts_with(versions::WAITS) {
+                    format!("{title}: choose which version to keep")
+                } else {
+                    format!("{title}: the turn failed")
+                },
                 body: turn.outcome.clone(),
             }),
             Some(turn) if turn.state == "done" => {

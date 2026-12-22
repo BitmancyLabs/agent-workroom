@@ -130,6 +130,7 @@ mod tidy;
 mod turn;
 mod turn_line;
 mod update_waits;
+mod versions;
 mod wait_for;
 mod warm;
 mod workflows;
@@ -491,16 +492,6 @@ fn subject_line(text: &str, max: usize) -> String {
     };
     let cut = cut.trim_end_matches(|c: char| c.is_whitespace() || ",;:-–—(".contains(c));
     format!("{cut}…")
-}
-
-/// Does a file still have both sides of a merge marked in it?
-fn has_conflict_markers(path: &Path) -> bool {
-    let Ok(text) = std::fs::read(path) else {
-        return false;
-    };
-    let text = String::from_utf8_lossy(&text[..text.len().min(8 << 20)]).into_owned();
-    text.lines().any(|l| l.starts_with("<<<<<<< "))
-        && text.lines().any(|l| l.starts_with(">>>>>>> "))
 }
 
 fn subject(task_id: i64) -> String {

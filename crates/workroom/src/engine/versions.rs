@@ -1,0 +1,1346 @@
+//! Two versions of one file that git cannot mark in the file itself: a document, a spreadsheet, a picture, or a file
+//! one side removed and the other changed. Git leaves one of them in the folder and says so nowhere the agent or the
+//! person looks, so without this the other version was gone at the end of the agent's turn.
+//!
+//! - **What is not settled is read from git each time** (`worktree::unsettled`), never kept beside it: it holds over a
+//!   restart, and no commit is made while there is any (`worktree::commit_work`).
+//! - **The agent gets each version as a file** ([`Engine::put_versions`]): the task's, the project's and the one both
+//!   started from, read-only and outside its work copy, as `git mergetool` hands them to a program. For a .docx or
+//!   .xlsx it is told what each side changed. The files are gone once all is settled.
+//! - **It is settled by the agent** only with a new file made of the two in a turn that ended well ([`counts`]).
+//!   Otherwise **the person chooses** ([`Engine::settle_versions`]): one, the other, or both, the second beside the
+//!   first with whose it is in its name, as Dropbox names a conflicted copy. It is the choice a plain folder's Finish
+//!   asks for (`kept.rs`), with the same words here.
+//! - **A version that was not kept can be fetched** from the line in the conversation that says so
+//!   ([`Engine::version_file`]), as Excel lets one open an unmerged copy, but for as long as the history has it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use base64ct::{Base64, Encoding};
+use worktree::{Choice, Clash, Side, Version};
+
+use super::*;
+
+/// The folder the versions are in, below `shares::SHARE_ROOT`.
+pub(super) const SHOWN_AS: &str = "both-versions";
+/// How the outcome of a turn that left a file to choose starts; the page knows it by these words too.
+pub(super) const WAITS: &str = "Two versions wait for your choice";
+/// The largest version read for what changed in it, and the largest given to the page.
+const MAX_READ: usize = 32 << 20;
+const MAX_GIVEN: usize = 256 << 20;
+/// How many changes of one side are told, and how long each is.
+const TOLD: usize = 40;
+const TOLD_LONG: usize = 300;
+
+/// Who changed a file in the project since the task began.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Who {
+    You,
+    /// Another task, by its title.
+    Task(String),
+    /// Not known, or more than one.
+    Newer,
+}
+
+fn quoted(title: &str) -> String {
+    format!("\u{201c}{title}\u{201d}")
+}
+
+impl Who {
+    /// That they changed these files, to go on from after a capital or a comma.
+    fn changed(&self, files: &str) -> String {
+        match self {
+            Who::You => format!("you changed {files} too"),
+            Who::Task(t) => format!("the task {} changed {files} too", quoted(t)),
+            Who::Newer => format!("the project has a newer version of {files}"),
+        }
+    }
+
+    /// That they removed this file.
+    fn removed(&self) -> String {
+        match self {
+            Who::You => "you removed this file".into(),
+            Who::Task(t) => format!("the task {} removed this file", quoted(t)),
+            Who::Newer => "this file is no longer in the project".into(),
+        }
+    }
+
+    /// The project's version, by whose it is.
+    fn version(&self) -> String {
+        match self {
+            Who::You => "your version".into(),
+            Who::Task(t) => format!("the version from the task {}", quoted(t)),
+            Who::Newer => "the newer version".into(),
+        }
+    }
+
+    /// The task's own version, next to that one.
+    fn ours(&self) -> &'static str {
+        match self {
+            Who::You => "the agent's version",
+            _ => "this task's version",
+        }
+    }
+
+    /// The project's version in the name of a file the agent reads.
+    fn label(&self) -> String {
+        match self {
+            Who::You => "the person's version".into(),
+            Who::Task(t) => format!("from the task {}", in_a_name(t)),
+            Who::Newer => "a newer version".into(),
+        }
+    }
+
+    /// The task's version in the name of the second file, where the person keeps both.
+    fn copy_label(&self, title: &str) -> String {
+        match self {
+            Who::You => "agent's version".into(),
+            _ => format!("from {}", in_a_name(title)),
+        }
+    }
+}
+
+/// A task's title as part of a file's name, on any system the file may be copied to.
+fn in_a_name(title: &str) -> String {
+    let plain: String = title
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    let short = subject_line(&words, 60);
+    let short = short.trim_end_matches(['.', ' ']);
+    if short.is_empty() {
+        "another task".into()
+    } else {
+        short.into()
+    }
+}
+
+fn first_big(text: &str) -> String {
+    let mut c = text.chars();
+    c.next()
+        .map(|f| f.to_uppercase().chain(c).collect())
+        .unwrap_or_default()
+}
+
+/// Names in words: "a, b and c".
+fn listed(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Who else changed these files, as a sentence without its end.
+fn changed_words(files: &[(String, Who)]) -> String {
+    let mut by: Vec<(&Who, Vec<&str>)> = Vec::new();
+    for (file, who) in files {
+        match by.iter_mut().find(|(w, _)| *w == who) {
+            Some((_, names)) => names.push(file),
+            None => by.push((who, vec![file])),
+        }
+    }
+    let all: Vec<String> = by.iter().map(|(w, n)| w.changed(&listed(n))).collect();
+    first_big(&all.join(", and "))
+}
+
+/// Where a task's work and the project meet: the commit each side is at, and the one they parted at.
+pub(super) struct Meeting {
+    /// A folder git answers in for both.
+    dir: PathBuf,
+    project: Value,
+    task_id: i64,
+    title: String,
+    start: String,
+    theirs: String,
+    ours: String,
+}
+
+/// The versions of one file, and who changed the project's.
+#[derive(Clone, Debug)]
+pub(super) struct TwoVersions {
+    pub file: String,
+    pub who: Who,
+    start: Option<Version>,
+    ours: Option<Version>,
+    theirs: Option<Version>,
+}
+
+impl TwoVersions {
+    pub(super) fn both_have_it(&self) -> bool {
+        self.ours.is_some() && self.theirs.is_some()
+    }
+}
+
+/// A version to be fetched later, as a line of the conversation has it.
+fn to_get(says: String, name: String, v: &Version) -> Value {
+    json!({"says": says, "name": name, "object": v.object})
+}
+
+/// What a version changed since `start`, in lines a person reads: a document's paragraphs, a spreadsheet's cells
+/// (their values, not their formulas or their look). None when that cannot be read.
+fn changes(file: &str, start: &[u8], now: &[u8]) -> Option<Vec<String>> {
+    let (a, b) = (office::read(file, start), office::read(file, now));
+    let mut out = match (a["kind"].as_str(), b["kind"].as_str()) {
+        (Some("document"), Some("document")) => {
+            paragraphs_changed(&strings(&a["paragraphs"]), &strings(&b["paragraphs"]))
+        }
+        (Some("sheets"), Some("sheets")) => cells_changed(&a["sheets"], &b["sheets"]),
+        _ => return None,
+    };
+    if out.is_empty() {
+        out.push("nothing in its text (its look, pictures or formulas may differ)".into());
+    }
+    if out.len() > TOLD {
+        let more = out.len() - TOLD;
+        out.truncate(TOLD);
+        out.push(format!("and {more} more changes"));
+    }
+    Some(out)
+}
+
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| s.as_str().unwrap_or("").to_string())
+        .collect()
+}
+
+fn paragraphs_changed(a: &[String], b: &[String]) -> Vec<String> {
+    let same_first = a.iter().zip(b).take_while(|(x, y)| x == y).count();
+    let (a, b) = (&a[same_first..], &b[same_first..]);
+    let same_last = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let (a, b) = (&a[..a.len() - same_last], &b[..b.len() - same_last]);
+    // The longest run of paragraphs both have, in order. A document changed nearly throughout is told as one change.
+    let (n, m) = (a.len(), b.len());
+    let mut long = vec![vec![0u32; m + 1]; if n * m <= 1 << 20 { n + 1 } else { 0 }];
+    if !long.is_empty() {
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                long[i][j] = if a[i] == b[j] {
+                    long[i + 1][j + 1] + 1
+                } else {
+                    long[i + 1][j].max(long[i][j + 1])
+                };
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n || j < m {
+        let (from_i, from_j) = (i, j);
+        while i < n || j < m {
+            if i < n && j < m && a[i] == b[j] {
+                break;
+            }
+            if j >= m || (i < n && (long.is_empty() || long[i + 1][j] >= long[i][j + 1])) {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+        let (gone, new) = (&a[from_i..i], &b[from_j..j]);
+        for k in 0..gone.len().max(new.len()) {
+            let say = |s: &String| quoted(&clip(&s.replace('\n', " "), TOLD_LONG));
+            out.push(match (gone.get(k), new.get(k)) {
+                (Some(g), Some(n)) => format!("was {}, now {}", say(g), say(n)),
+                (Some(g), None) => format!("removed {}", say(g)),
+                (None, Some(n)) => format!("added {}", say(n)),
+                (None, None) => continue,
+            });
+        }
+        while i < n && j < m && a[i] == b[j] {
+            (i, j) = (i + 1, j + 1);
+        }
+    }
+    out
+}
+
+/// A cell's name as a spreadsheet shows it: B4.
+fn cell_name(row: usize, col: usize) -> String {
+    let mut letters = String::new();
+    let mut n = col + 1;
+    while n > 0 {
+        letters.insert(0, (b'A' + ((n - 1) % 26) as u8) as char);
+        n = (n - 1) / 26;
+    }
+    format!("{letters}{}", row + 1)
+}
+
+fn cells_changed(a: &Value, b: &Value) -> Vec<String> {
+    let sheets = |v: &Value| -> Vec<(String, Value)> {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|s| {
+                (
+                    s["name"].as_str().unwrap_or("").to_string(),
+                    s["rows"].clone(),
+                )
+            })
+            .collect()
+    };
+    let (a, b) = (sheets(a), sheets(b));
+    let mut out = Vec::new();
+    for (name, _) in a.iter().filter(|(n, _)| !b.iter().any(|(m, _)| m == n)) {
+        out.push(format!("removed the sheet {}", quoted(name)));
+    }
+    for (name, rows) in &b {
+        let was = a.iter().find(|(n, _)| n == name).map(|(_, r)| r);
+        if was.is_none() {
+            out.push(format!("added the sheet {}", quoted(name)));
+        }
+        let was = was.unwrap_or(&Value::Null);
+        let len = |v: &Value| v.as_array().map_or(0, Vec::len);
+        for r in 0..len(rows).max(len(was)) {
+            for c in 0..len(&rows[r]).max(len(&was[r])) {
+                let cell = |v: &Value| v[r][c].as_str().unwrap_or("").to_string();
+                let (x, y) = (cell(was), cell(rows));
+                if x != y {
+                    let say = |s: &str| {
+                        if s.is_empty() {
+                            "empty".to_string()
+                        } else {
+                            clip(s, TOLD_LONG)
+                        }
+                    };
+                    out.push(format!(
+                        "{name}, {}: was {}, now {}",
+                        cell_name(r, c),
+                        say(&x),
+                        say(&y)
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The words of an office file's text; none when it cannot be read.
+fn words_in(file: &str, bytes: &[u8]) -> Option<BTreeSet<String>> {
+    fn all(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::String(s) => out.extend(
+                s.split(|c: char| !(c.is_alphanumeric() || ".,-".contains(c)))
+                    .map(|w| w.trim_matches(|c: char| ".,-".contains(c)).to_lowercase())
+                    .filter(|w| !w.is_empty()),
+            ),
+            Value::Array(a) => a.iter().for_each(|v| all(v, out)),
+            Value::Object(o) => o.values().for_each(|v| all(v, out)),
+            _ => {}
+        }
+    }
+    let got = office::read(file, bytes);
+    if got["kind"] == "unreadable" {
+        return None;
+    }
+    let mut out = BTreeSet::new();
+    all(
+        if got["kind"] == "document" {
+            &got["paragraphs"]
+        } else {
+            &got["sheets"]
+        },
+        &mut out,
+    );
+    Some(out)
+}
+
+/// Whether what the agent wrote is made of both, as far as that can be read: a document or spreadsheet opens, and has
+/// something of what each side brought in. An agent that only went on with its own version has nothing of the other's.
+/// Else why not, in words.
+fn counts(
+    file: &str,
+    start: Option<&[u8]>,
+    ours: &[u8],
+    theirs: &[u8],
+    wrote: &[u8],
+) -> Result<(), &'static str> {
+    let (Some(a), Some(b)) = (words_in(file, ours), words_in(file, theirs)) else {
+        return Ok(());
+    };
+    let Some(now) = words_in(file, wrote) else {
+        return Err("what the agent wrote cannot be opened");
+    };
+    let before = start.and_then(|s| words_in(file, s)).unwrap_or_default();
+    let has_of = |side: &BTreeSet<String>, other: &BTreeSet<String>| {
+        let mut new = side
+            .iter()
+            .filter(|w| !before.contains(*w) && !other.contains(*w))
+            .peekable();
+        new.peek().is_none() || new.any(|w| now.contains(w))
+    };
+    if has_of(&a, &b) && has_of(&b, &a) {
+        Ok(())
+    } else {
+        Err("what the agent wrote has nothing of one of the two")
+    }
+}
+
+/// The change of `file` at a commit, when a task's Finish made it: the task's number. Workroom's own message.
+fn finished_task(message: &str) -> Option<i64> {
+    let first = message.lines().next()?;
+    let rest = first.strip_prefix("Merge task T")?;
+    let (id, _) = rest.split_once(':')?;
+    first
+        .ends_with("(Workroom)")
+        .then(|| id.parse().ok())
+        .flatten()
+}
+
+impl Engine {
+    fn meeting(
+        &self,
+        dir: &Path,
+        task: &Value,
+        project: &Value,
+        ours: &str,
+        theirs: &str,
+    ) -> Meeting {
+        Meeting {
+            dir: dir.to_path_buf(),
+            project: project.clone(),
+            task_id: task["id"].as_i64().unwrap_or(0),
+            title: task["title"].as_str().unwrap_or("").trim().to_string(),
+            start: worktree::parted_at(dir, ours, theirs).unwrap_or_default(),
+            theirs: theirs.into(),
+            ours: ours.into(),
+        }
+    }
+
+    /// Who changed `file` in the project since the two parted. Known only where every change to it is one's.
+    fn who_changed(&self, m: &Meeting, file: &str) -> Who {
+        if m.start.is_empty() {
+            return Who::Newer;
+        }
+        let made = worktree::changes_to(&m.dir, &m.start, &m.theirs, file).unwrap_or_default();
+        let mut who: Option<Who> = None;
+        for c in &made {
+            let this = self.who_made(m, c);
+            if who.as_ref().is_some_and(|w| *w != this) {
+                return Who::Newer;
+            }
+            who = Some(this);
+        }
+        who.unwrap_or(Who::Newer)
+    }
+
+    fn who_made(&self, m: &Meeting, c: &worktree::Change) -> Who {
+        let project = m.project["id"].as_i64().unwrap_or(0);
+        let task = self
+            .db(|db| {
+                db::one(
+                    db,
+                    "SELECT id, title FROM tasks WHERE project_id = ?1 AND id != ?2 AND (merge_sha = ?3 OR id = ?4) \
+                     ORDER BY merge_sha = ?3 DESC LIMIT 1",
+                    params![project, m.task_id, c.commit, finished_task(&c.message).unwrap_or(0)],
+                )
+            })
+            .ok()
+            .flatten();
+        if let Some(t) = task {
+            let title = subject_line(t["title"].as_str().unwrap_or(""), 80);
+            return if title.is_empty() {
+                Who::Newer
+            } else {
+                Who::Task(title)
+            };
+        }
+        let yours = if kept::is_kept(&m.project) {
+            // A command for after Finish may write into the folder too.
+            c.message.starts_with(kept::YOUR_OWN)
+                && m.project["after_finish"]
+                    .as_str()
+                    .unwrap_or("")
+                    .trim()
+                    .is_empty()
+        } else {
+            !c.joined
+                && !c.message.contains("(Workroom)")
+                && !c.message.to_lowercase().contains("co-authored-by:")
+                && worktree::is_the_persons(&m.dir, &c.email)
+        };
+        if yours {
+            Who::You
+        } else {
+            Who::Newer
+        }
+    }
+
+    /// `c`, of a merge into the task (`into_task`) or of the task into the project.
+    fn two_of(&self, m: &Meeting, c: &Clash, into_task: bool) -> TwoVersions {
+        let (ours, theirs) = if into_task {
+            (Side::Here, Side::Incoming)
+        } else {
+            (Side::Incoming, Side::Here)
+        };
+        TwoVersions {
+            file: c.file.clone(),
+            who: self.who_changed(m, &c.file),
+            start: c.side(Side::Start).cloned(),
+            ours: c.side(ours).cloned(),
+            theirs: c.side(theirs).cloned(),
+        }
+    }
+
+    /// The update a task is in the middle of, when it is in one.
+    fn update_under_way(&self, task: &Value, project: &Value) -> Option<Meeting> {
+        let wt = Path::new(task["worktree"].as_str().filter(|w| !w.is_empty())?);
+        let theirs = worktree::merge_head(wt)?;
+        let ours = worktree::head(wt).ok()?;
+        Some(self.meeting(wt, task, project, &ours, &theirs))
+    }
+
+    /// The files of a task's update that are not settled and have no marks to show it.
+    pub(super) fn open_versions(
+        &self,
+        task: &Value,
+        project: &Value,
+    ) -> Result<Vec<TwoVersions>, String> {
+        let Some(m) = self.update_under_way(task, project) else {
+            return Ok(Vec::new());
+        };
+        Ok(worktree::unsettled(&m.dir)?
+            .iter()
+            .map(|c| self.two_of(&m, c, true))
+            .collect())
+    }
+
+    /// Who else changed these files of the update under way, as a sentence without its end.
+    pub(super) fn who_changed_words(
+        &self,
+        task: &Value,
+        project: &Value,
+        files: &[String],
+    ) -> String {
+        let named: Vec<(String, Who)> = match self.update_under_way(task, project) {
+            Some(m) => files
+                .iter()
+                .map(|f| (f.clone(), self.who_changed(&m, f)))
+                .collect(),
+            None => files.iter().map(|f| (f.clone(), Who::Newer)).collect(),
+        };
+        changed_words(&named)
+    }
+
+    /// The same at Finish, where the task's work at `seen` clashes with the project as it is now.
+    pub(super) fn who_changed_at_finish(
+        &self,
+        task: &Value,
+        project: &Value,
+        seen: &str,
+        files: &[String],
+    ) -> String {
+        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let base = project["base_branch"].as_str().unwrap_or("");
+        let tip = worktree::head_of(repo, base).unwrap_or_default();
+        let m = self.meeting(repo, task, project, seen, &tip);
+        let named: Vec<(String, Who)> = files
+            .iter()
+            .map(|f| (f.clone(), self.who_changed(&m, f)))
+            .collect();
+        changed_words(&named)
+    }
+
+    // ------------------------------------------------------------------ what the agent gets
+
+    /// Beside Workroom's data folder, not in it: no sandbox is shown any of that.
+    fn versions_dir(&self, task_id: i64) -> PathBuf {
+        let name = self
+            .home
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "workroom".into());
+        self.home
+            .with_file_name(format!("{name}-versions"))
+            .join(format!("t{task_id}"))
+    }
+
+    /// The names the versions of a file have there: the task's, the project's and the one before both.
+    fn names_of(two: &TwoVersions) -> [(String, Option<&Version>); 3] {
+        let plain = |v: &'_ Option<Version>| v.as_ref().is_some_and(Version::is_plain);
+        [
+            ("this task's version".to_string(), &two.ours),
+            (two.who.label(), &two.theirs),
+            ("before both changes".to_string(), &two.start),
+        ]
+        .map(|(label, v)| {
+            (
+                worktree::labelled(&two.file, &label),
+                v.as_ref().filter(|_| plain(v)),
+            )
+        })
+    }
+
+    /// Put each version of these files where the task's agent can read it, in place of what was there.
+    pub(super) fn put_versions(&self, task: &Value, two: &[TwoVersions]) -> Result<(), String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        self.clear_versions(task_id);
+        let top = self.versions_dir(task_id);
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        for (name, v) in two
+            .iter()
+            .filter(|t| t.both_have_it())
+            .flat_map(Self::names_of)
+        {
+            let Some(v) = v else { continue };
+            let to = top.join(name);
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(to.parent().unwrap_or(&top))
+                .map_err(|e| format!("{} could not be made: {e}", top.display()))?;
+            worktree::write_version(wt, v, &to)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn clear_versions(&self, task_id: i64) {
+        let _ = std::fs::remove_dir_all(self.versions_dir(task_id));
+    }
+
+    /// The read-only bind of a task's versions, while its update waits for them. What a stop of Workroom left behind
+    /// is removed here.
+    pub(super) fn versions_bind(&self, task_id: i64) -> Option<(String, String)> {
+        let dir = self.versions_dir(task_id);
+        if !dir.is_dir() {
+            return None;
+        }
+        let task = self.row("tasks", task_id).ok()?;
+        if worktree::merge_head(Path::new(task["worktree"].as_str().unwrap_or(""))).is_none() {
+            self.clear_versions(task_id);
+            return None;
+        }
+        Some((
+            dir.to_string_lossy().into_owned(),
+            format!("{}/{SHOWN_AS}", shares::SHARE_ROOT),
+        ))
+    }
+
+    /// What each side changed in a file, when it can be read: the task's, the project's.
+    fn changes_of(dir: &Path, two: &TwoVersions) -> [Option<Vec<String>>; 2] {
+        let read = |v: &Option<Version>| {
+            v.as_ref()
+                .filter(|v| v.is_plain() && office::kind_of(&two.file).is_some())
+                .and_then(|v| worktree::read(dir, v, MAX_READ).ok())
+                .filter(|(_, cut)| !cut)
+                .map(|(bytes, _)| bytes)
+        };
+        let Some(start) = read(&two.start) else {
+            return [None, None];
+        };
+        [&two.ours, &two.theirs].map(|v| read(v).and_then(|now| changes(&two.file, &start, &now)))
+    }
+
+    /// What the agent's standing instructions say at each turn while files wait to be settled, for a turn that is about
+    /// something else. What the files hold is told in the turn that asks for them alone ([`Engine::told_of_versions`]):
+    /// it is other people's text, and no instruction.
+    pub(super) fn versions_note(&self, task_id: i64) -> Option<String> {
+        self.versions_bind(task_id)?;
+        let task = self.row("tasks", task_id).ok()?;
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()?;
+        let open = self.open_versions(&task, &project).ok()?;
+        let names: Vec<&str> = open
+            .iter()
+            .filter(|t| t.both_have_it())
+            .map(|t| t.file.as_str())
+            .collect();
+        (!names.is_empty()).then(|| {
+            format!(
+                "\n\nThe project was brought into this task, and there are two versions of these files, not yet made \
+                 into one: {}. Your work copy has this task's version of each. The others are in {}/{SHOWN_AS}, \
+                 read-only. Change such a file only to make one file of both versions; if you cannot, leave it as it \
+                 is, and Workroom asks the person which version to keep.",
+                names.join(", "),
+                shares::SHARE_ROOT
+            )
+        })
+    }
+
+    /// What the agent is told when it is asked to make one file of two versions: which files, where each version is,
+    /// what each side changed, and what to do. Empty when there is none for it.
+    pub(super) fn told_of_versions(wt: &Path, open: &[TwoVersions]) -> String {
+        let (two, removed): (Vec<_>, Vec<_>) = open.iter().partition(|t| t.both_have_it());
+        if two.is_empty() {
+            return String::new();
+        }
+        let at = format!("{}/{SHOWN_AS}", shares::SHARE_ROOT);
+        let names: Vec<&str> = two.iter().map(|t| t.file.as_str()).collect();
+        let mut out = format!(
+            "Both sides changed these files, which cannot be marked: {}. Your work copy has this task's version of each \
+             and nothing of the other's. Each version is a file in {at}, read-only and outside your work copy:",
+            names.join(", ")
+        );
+        for t in &two {
+            out.push_str(&format!("\n\n{} ({}):", t.file, t.who.changed("it")));
+            let [ours, theirs] = Self::changes_of(wt, t);
+            for ((name, v), told) in Self::names_of(t).into_iter().zip([ours, theirs, None]) {
+                if v.is_some() {
+                    out.push_str(&format!("\n- {at}/{name}"));
+                }
+                for line in told.into_iter().flatten() {
+                    out.push_str(&format!("\n  - {line}"));
+                }
+            }
+        }
+        out.push_str(
+            "\n\nMake one file of the versions that keeps what both sides changed, and write it at its own place in \
+             your work copy. Open what you wrote and check that both changes are in it. If you cannot (no program here \
+             writes such a file, or it is a picture or a scan), leave the file as it is and say so in your reply: \
+             Workroom then asks the person which version to keep. Never put one side's version there as the result, \
+             and do not copy the files of that folder into your work copy.",
+        );
+        if !removed.is_empty() {
+            let names: Vec<&str> = removed.iter().map(|t| t.file.as_str()).collect();
+            out.push_str(&format!(
+                "\n\nOne side removed {} and the other changed it. Leave that as it is: Workroom asks the person.",
+                names.join(", ")
+            ));
+        }
+        out
+    }
+
+    // ------------------------------------------------------------------ the end of the agent's turn
+
+    /// At the end of a turn in an update's middle: take the files the agent made of both versions, when the turn ended
+    /// well, and give those still to be settled.
+    pub(super) fn agent_settled(
+        &self,
+        task_id: i64,
+        sid: i64,
+        ended_well: bool,
+    ) -> Result<Vec<TwoVersions>, String> {
+        let task = self.row("tasks", task_id).map_err(|e| e.text)?;
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .map_err(|e| e.text)?;
+        let Some(m) = self.update_under_way(&task, &project) else {
+            return Ok(Vec::new());
+        };
+        let mut left = Vec::new();
+        for c in worktree::unsettled(&m.dir)? {
+            let two = self.two_of(&m, &c, true);
+            if !worktree::is_combined(&m.dir, &c) {
+                left.push(two);
+                continue;
+            }
+            let why = if !ended_well {
+                Err("the turn did not end")
+            } else if !two.both_have_it() {
+                Err("one side had removed the file")
+            } else {
+                self.made_of_both(&m.dir, &two)?
+            };
+            match why {
+                Ok(()) => {
+                    worktree::accept(&m.dir, &c.file)?;
+                    self.emit(task_id, sid, "note", json!({
+                        "text": format!("{}. The agent made one file of the two versions.", first_big(&two.who.changed(&two.file))),
+                        "get": Self::get_both(&two),
+                    }));
+                    self.note(
+                        task_id,
+                        &self.agent_actor(task_id),
+                        "task.version",
+                        json!({"file": two.file, "kept": "one file made of both"}),
+                    );
+                }
+                Err(why) => {
+                    // The person chooses between the two versions: what the agent wrote is not one, and stays to be had.
+                    if let Ok(v) = worktree::keep_written(&m.dir, &c.file) {
+                        let name = worktree::labelled(&c.file, "what the agent wrote");
+                        self.emit(task_id, sid, "note", json!({
+                            "text": format!("The agent changed {} in this turn, but that does not count as made of both versions: {why}.", c.file),
+                            "get": [to_get("Get what the agent wrote".into(), name, &v)],
+                        }));
+                    }
+                    left.push(two);
+                }
+            }
+        }
+        Ok(left)
+    }
+
+    fn made_of_both(
+        &self,
+        dir: &Path,
+        two: &TwoVersions,
+    ) -> Result<Result<(), &'static str>, String> {
+        if office::kind_of(&two.file).is_none() {
+            return Ok(Ok(()));
+        }
+        let read = |v: &Option<Version>| match v {
+            Some(v) => worktree::read(dir, v, MAX_READ).map(|(b, cut)| (!cut).then_some(b)),
+            None => Ok(None),
+        };
+        let (start, ours, theirs) = (read(&two.start)?, read(&two.ours)?, read(&two.theirs)?);
+        let (Some(ours), Some(theirs)) = (ours, theirs) else {
+            return Ok(Ok(()));
+        };
+        let wrote = std::fs::read(dir.join(&two.file))
+            .map_err(|e| format!("{} could not be read: {e}", two.file))?;
+        Ok(counts(&two.file, start.as_deref(), &ours, &theirs, &wrote))
+    }
+
+    /// Both versions of a file, to be fetched later.
+    fn get_both(two: &TwoVersions) -> Vec<Value> {
+        [
+            (two.ours.as_ref(), two.who.ours().to_string()),
+            (two.theirs.as_ref(), two.who.version()),
+        ]
+        .into_iter()
+        .filter_map(|(v, says)| Self::get_one(two, v, &says))
+        .collect()
+    }
+
+    fn get_one(two: &TwoVersions, v: Option<&Version>, says: &str) -> Option<Value> {
+        let v = v.filter(|v| v.is_plain())?;
+        let label = if says == two.who.ours() {
+            says.trim_start_matches("the ").to_string()
+        } else if two.who == Who::You {
+            "your version".into()
+        } else {
+            two.who.label()
+        };
+        Some(to_get(
+            format!("Get {says}"),
+            worktree::labelled(&two.file, &label),
+            v,
+        ))
+    }
+
+    /// Ask the person which version to keep. Gives the outcome of the turn that led here.
+    pub(super) fn ask_which_version(&self, task_id: i64, sid: i64, two: &[TwoVersions]) -> String {
+        let named: Vec<(String, Who)> = two
+            .iter()
+            .map(|t| (t.file.clone(), t.who.clone()))
+            .collect();
+        let files: Vec<&str> = two.iter().map(|t| t.file.as_str()).collect();
+        let why = if two.iter().all(TwoVersions::both_have_it) {
+            "The agent did not make one file of the two versions."
+        } else if two.iter().any(TwoVersions::both_have_it) {
+            "The two versions are not one file yet, and one of them may be a removed file."
+        } else {
+            "One of the two removed it, and the other changed it."
+        };
+        self.emit(task_id, sid, "note", json!({
+            "text": format!("{}. {why} Choose which version to keep. Until then nothing is lost: both are kept apart.", changed_words(&named)),
+            "ask_versions": files,
+        }));
+        format!("{WAITS}: {}", listed(&files))
+    }
+
+    // ------------------------------------------------------------------ the person's choice
+
+    /// One file to choose for, as the page shows it.
+    fn choice_shown(dir: &Path, title: &str, two: &TwoVersions) -> Value {
+        let [ours, theirs] = Self::changes_of(dir, two);
+        let side = |v: &Option<Version>, changes: Option<Vec<String>>| json!({"removed": v.is_none(), "changes": changes});
+        let mut theirs = side(&two.theirs, theirs);
+        let mut ours = side(&two.ours, ours);
+        theirs["who"] = json!(match &two.who {
+            Who::You => "Mine".to_string(),
+            Who::Task(t) => format!("From {}", quoted(t)),
+            Who::Newer => "The newer one".to_string(),
+        });
+        ours["who"] = json!(match two.who {
+            Who::You => "The agent's",
+            _ => "This task's",
+        });
+        json!({
+            "file": two.file,
+            "says": first_big(&if two.theirs.is_none() { two.who.removed() } else { two.who.changed("this file") }),
+            "you": two.who == Who::You,
+            "theirs": theirs,
+            "ours": ours,
+            "second": two.both_have_it().then(|| worktree::labelled(&two.file, &two.who.copy_label(title))),
+        })
+    }
+
+    /// Finish refused until the person chose. `under_way`: the choice is for the task's own copy (`settle_versions`),
+    /// not for a Finish with `choices`.
+    fn choose_first(
+        &self,
+        dir: &Path,
+        title: &str,
+        two: &[TwoVersions],
+        under_way: bool,
+    ) -> Refusal {
+        let files: Vec<&str> = two.iter().map(|t| t.file.as_str()).collect();
+        let named: Vec<(String, Who)> = two
+            .iter()
+            .map(|t| (t.file.clone(), t.who.clone()))
+            .collect();
+        let text = if two.iter().all(|t| t.who == Who::You) && !under_way {
+            format!(
+                "Not kept yet: you and the agent both changed {} since the task began. Choose for each which version \
+                 to keep: yours, the agent's, or both (the agent's is saved beside yours). Nothing in your folder changed.",
+                files.join(", ")
+            )
+        } else {
+            format!(
+                "Not finished yet, and nothing changed: {}. Choose for each which version to keep, or keep both.",
+                changed_words(&named)
+            )
+        };
+        Refusal {
+            status: 409,
+            text,
+            api: Some(json!({
+                "both_changed": files,
+                "versions": two.iter().map(|t| Self::choice_shown(dir, title, t)).collect::<Vec<_>>(),
+                "under_way": under_way,
+                "agent": two.iter().any(TwoVersions::both_have_it),
+            })),
+        }
+    }
+
+    /// Why a task's work did not come into a plain folder, in words without git, and what the person chooses from.
+    pub(super) fn keep_refused(
+        &self,
+        why: worktree::KeepRefused,
+        task: &Value,
+        project: &Value,
+        seen: &str,
+    ) -> Refusal {
+        match why {
+            worktree::KeepRefused::BothChanged(files) => {
+                let folder = Path::new(project["path"].as_str().unwrap_or(""));
+                let base = project["base_branch"].as_str().unwrap_or("");
+                let tip = worktree::head_of(folder, base).unwrap_or_default();
+                let m = self.meeting(folder, task, project, seen, &tip);
+                let two: Vec<TwoVersions> =
+                    files.iter().map(|c| self.two_of(&m, c, false)).collect();
+                self.choose_first(folder, &m.title, &two, false)
+            }
+            worktree::KeepRefused::Other(e) => no(
+                409,
+                format!("Not kept: {e}. Nothing in your folder changed."),
+            ),
+        }
+    }
+
+    /// Finish refused while an update waits for the person's choice; None when it waits for nothing of theirs.
+    pub(super) fn choice_before_finish(&self, task: &Value, project: &Value) -> Option<Refusal> {
+        let two = self
+            .open_versions(task, project)
+            .ok()
+            .filter(|t| !t.is_empty())?;
+        let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
+        let title = task["title"].as_str().unwrap_or("").trim();
+        Some(self.choose_first(wt, title, &two, true))
+    }
+
+    /// The person's choices from a request's `choices`: an object of file names, each `mine`, `agent` or `both`.
+    /// `mine` is the project's version, also where another task made it.
+    fn choices(&self, m: &Meeting, given: Option<&Value>) -> R<BTreeMap<String, Choice>> {
+        let Some(given) = given.filter(|v| !v.is_null()) else {
+            return Ok(BTreeMap::new());
+        };
+        let Some(map) = given.as_object() else {
+            return Err(no(
+                400,
+                "`choices` must name each file with mine, agent or both",
+            ));
+        };
+        map.iter()
+            .map(|(file, word)| {
+                let label = self.who_changed(m, file).copy_label(&m.title);
+                word.as_str()
+                    .and_then(|w| Choice::parse(w, &label))
+                    .map(|c| (file.clone(), c))
+                    .ok_or_else(|| {
+                        no(
+                            400,
+                            format!("the choice for {file} must be mine, agent or both"),
+                        )
+                    })
+            })
+            .collect()
+    }
+
+    /// The choices of a Finish of the task's work at `seen` into a plain folder.
+    pub(super) fn choices_at_finish(
+        &self,
+        task: &Value,
+        project: &Value,
+        seen: &str,
+        given: Option<&Value>,
+    ) -> R<BTreeMap<String, Choice>> {
+        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let base = project["base_branch"].as_str().unwrap_or("");
+        let tip = worktree::head_of(folder, base).map_err(|e| no(409, e))?;
+        self.choices(&self.meeting(folder, task, project, seen, &tip), given)
+    }
+
+    /// Say which version was kept of a file, whose the other was, and where to get it.
+    fn say_kept(&self, task_id: i64, two: &TwoVersions, choice: &Choice, second: Option<&str>) {
+        let (file, ours, theirs) = (&two.file, two.who.ours(), two.who.version());
+        let kept_one = |v: &Option<Version>, whose: &str, other: &Option<Version>, others: &str| {
+            let mut text = match v {
+                Some(_) => format!("You kept {whose} of {file}."),
+                None => format!("You left {file} removed."),
+            };
+            text.push_str(&match other {
+                Some(_) => format!(
+                    " {} was not kept; you can get it here at any time.",
+                    first_big(others)
+                ),
+                None => " The other side had removed it.".to_string(),
+            });
+            let get = Self::get_one(two, other.as_ref(), others);
+            (text, get.into_iter().collect::<Vec<_>>())
+        };
+        let (text, get, word) = match (choice, second) {
+            (Choice::Mine, _) => {
+                let (t, g) = kept_one(&two.theirs, &theirs, &two.ours, ours);
+                (t, g, theirs.clone())
+            }
+            (Choice::Agents, _) => {
+                let (t, g) = kept_one(&two.ours, ours, &two.theirs, &theirs);
+                (t, g, ours.to_string())
+            }
+            (Choice::Both(_), Some(second)) => (
+                format!("You kept both versions of {file}: {theirs} under its own name, and {ours} beside it as {second}."),
+                Vec::new(),
+                "both".to_string(),
+            ),
+            (Choice::Both(_), None) => (
+                format!("You kept {file}, which one side had removed."),
+                Vec::new(),
+                "the changed version".to_string(),
+            ),
+        };
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": text, "get": get, "kept_version": file}),
+        );
+        self.note(
+            task_id,
+            "person",
+            "task.version",
+            json!({"file": file, "kept": word, "second": second}),
+        );
+    }
+
+    /// The same after a Finish into a plain folder with choices, which made the commit `sha`.
+    pub(super) fn say_kept_at_finish(
+        &self,
+        task: &Value,
+        project: &Value,
+        seen: &str,
+        sha: &str,
+        choices: &BTreeMap<String, Choice>,
+    ) {
+        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let Some(before) = worktree::parent(folder, sha).filter(|_| !choices.is_empty()) else {
+            return;
+        };
+        let m = self.meeting(folder, task, project, seen, &before);
+        for (file, choice) in choices {
+            let at = |commit: &str| worktree::version_at(folder, commit, file);
+            let two = TwoVersions {
+                file: file.clone(),
+                who: self.who_changed(&m, file),
+                start: at(&m.start),
+                ours: at(&m.ours),
+                theirs: at(&m.theirs),
+            };
+            // A choice for a file only one side changed settled nothing.
+            if two.ours == two.theirs || two.start == two.ours || two.start == two.theirs {
+                continue;
+            }
+            let second = match choice {
+                Choice::Both(label) => (1..100)
+                    .map(|n| match n {
+                        1 => worktree::labelled(file, label),
+                        n => worktree::labelled(file, &format!("{label} {n}")),
+                    })
+                    .find(|name| {
+                        worktree::version_at(folder, sha, name).is_some()
+                            && worktree::version_at(folder, &before, name).is_none()
+                    }),
+                _ => None,
+            };
+            self.say_kept(m.task_id, &two, choice, second.as_deref());
+        }
+    }
+
+    /// `GET /api/tasks/N/versions`: the files the person is asked about now, as a refused Finish gives them.
+    pub fn versions_view(&self, task_id: i64) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        Ok(self
+            .choice_before_finish(&task, &project)
+            .and_then(|r| r.api)
+            .unwrap_or_else(
+                || json!({"both_changed": [], "versions": [], "under_way": true, "agent": false}),
+            ))
+    }
+
+    /// `POST /api/tasks/N/versions` with `{"choices": {FILE: "mine" | "agent" | "both"}}`: settle the files an update
+    /// waits for as the person chose, and end the update when nothing else is open.
+    pub fn settle_versions(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        self.not_for_a_chat(task_id, "choose a version in")?;
+        let held = self.starting.of(task_id);
+        let task = self.row("tasks", task_id)?;
+        if task["state"] != TaskState::Idle || self.running_session(task_id)?.is_some() {
+            return Err(no(
+                409,
+                "the agent is at work in this task; wait for it or stop it first, then choose",
+            ));
+        }
+        // Its turn would start later, on versions that are settled by then.
+        if self.in_line(task_id) {
+            return Err(no(
+                409,
+                "the agent's turn waits in line in this task; take it out of the line first, then choose",
+            ));
+        }
+        self.not_while_flowing(task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let Some(m) = self.update_under_way(&task, &project) else {
+            return Err(no(409, "there is nothing to choose in this task any more"));
+        };
+        let open = self
+            .open_versions(&task, &project)
+            .map_err(|e| no(500, e))?;
+        let choices = self.choices(&m, body.get("choices"))?;
+        if open.is_empty() || open.iter().any(|t| !choices.contains_key(&t.file)) {
+            return Err(self
+                .choice_before_finish(&task, &project)
+                .unwrap_or_else(|| no(409, "there is nothing to choose in this task any more")));
+        }
+        for two in &open {
+            let choice = &choices[&two.file];
+            let second = worktree::settle_update(&m.dir, &two.file, choice).map_err(|e| {
+                no(
+                    500,
+                    format!("{} could not be kept as you chose: {e}", two.file),
+                )
+            })?;
+            self.say_kept(task_id, two, choice, second.as_deref());
+        }
+        // The work copies in the sandboxes are of the files before the choice.
+        self.drop_task_lives(task_id);
+        self.clear_versions(task_id);
+        self.no_longer_waits(task_id);
+        // Text the agent has still to combine: it goes on with that.
+        if !worktree::unmerged(&m.dir).unwrap_or_default().is_empty() {
+            drop(held);
+            return self.update_by(task_id, "person");
+        }
+        self.end_update(task_id, &m.dir)?;
+        drop(held);
+        self.check_after_turn(task_id);
+        self.task_view(task_id)
+    }
+
+    /// Commit an update in which every file is settled. The caller holds the task.
+    pub(super) fn end_update(&self, task_id: i64, wt: &Path) -> R<()> {
+        let tip =
+            worktree::merge_head(wt).ok_or_else(|| no(409, "this task is up to date already"))?;
+        self.commit_rest(task_id, 0, wt, "brought up to date with the project")
+            .map_err(|e| no(409, e))?;
+        let head = worktree::head(wt).map_err(|e| no(500, e))?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET base_sha = ?1, head_sha = ?2 WHERE id = ?3",
+                params![tip, head, task_id],
+            )
+        })?;
+        self.drop_task_lives(task_id);
+        self.clear_versions(task_id);
+        // Where only the project's version was kept, the page offers no Finish: there is nothing to add.
+        let next = if worktree::same_files(wt, &tip, &head) {
+            "It has no change of its own left, so there is nothing to finish: discard it, or tell the agent what to do next."
+        } else {
+            "Look at the result, then finish."
+        };
+        self.tell(
+            task_id,
+            0,
+            &format!("This task has the project's newest files now. {next}"),
+        );
+        self.set_task(task_id, TaskState::Idle, "brought up to date");
+        Ok(())
+    }
+
+    /// The turn that ended with a file to choose is not a failed one once the person chose.
+    fn no_longer_waits(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turns SET state = 'done', outcome = 'finished; the person chose which version to keep' \
+                 WHERE state = 'failed' AND outcome LIKE ?1 \
+                 AND session_id IN (SELECT id FROM sessions WHERE task_id = ?2)",
+                params![format!("{WAITS}%"), task_id],
+            )
+        });
+    }
+
+    /// `GET /api/tasks/N/version?note=EVENT&n=I`: a version a line of the conversation offers, as `{"name", "data"}`
+    /// (base64). Only what such a line names is given.
+    pub fn version_file(&self, task_id: i64, note: i64, n: usize) -> R<Value> {
+        let gone = || no(404, "that version is not there");
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let event = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT data FROM events WHERE id = ?1 AND task_id = ?2 AND kind = 'note'",
+                    params![note, task_id],
+                )
+            })?
+            .ok_or_else(gone)?;
+        let data: Value =
+            serde_json::from_str(event["data"].as_str().unwrap_or("")).unwrap_or(Value::Null);
+        let v =
+            Version::kept_as(data["get"][n]["object"].as_str().unwrap_or("")).ok_or_else(gone)?;
+        let repo = Path::new(project["path"].as_str().unwrap_or(""));
+        let (bytes, cut) = worktree::read(repo, &v, MAX_GIVEN)
+            .map_err(|_| no(410, "this version is no longer in the project's history"))?;
+        if cut {
+            return Err(no(413, "this version is too big to get from the page"));
+        }
+        Ok(
+            json!({"name": data["get"][n]["name"], "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn docx(paragraphs: &[&str]) -> Vec<u8> {
+        let body: String = paragraphs
+            .iter()
+            .map(|p| format!("<w:p><w:r><w:t>{p}</w:t></w:r></w:p>"))
+            .collect();
+        let xml = format!("<w:document><w:body>{body}</w:body></w:document>");
+        office::tests::zip_of(&[("word/document.xml", &xml)])
+    }
+
+    #[test]
+    fn what_changed_in_a_document_is_told_by_paragraph() {
+        let start = docx(&["Offer", "The price is 100.", "Delivery in May.", "Regards"]);
+        let now = docx(&[
+            "Offer",
+            "The price is 120.",
+            "Delivery in May.",
+            "Two years.",
+            "Regards",
+        ]);
+        assert_eq!(
+            changes("o.docx", &start, &now).unwrap(),
+            [
+                "was \u{201c}The price is 100.\u{201d}, now \u{201c}The price is 120.\u{201d}",
+                "added \u{201c}Two years.\u{201d}"
+            ]
+        );
+        assert_eq!(
+            changes("o.docx", &now, &start).unwrap()[1],
+            "removed \u{201c}Two years.\u{201d}"
+        );
+        assert!(changes("o.docx", &start, &start).unwrap()[0].starts_with("nothing in its text"));
+        assert!(changes("o.docx", &start, b"PK\0").is_none());
+        assert!(changes("o.png", &start, &now).is_none());
+        let many: Vec<String> = (0..100).map(|i| format!("line {i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let told = changes("o.docx", &docx(&[]), &docx(&many)).unwrap();
+        assert_eq!(told.len(), TOLD + 1);
+        assert_eq!(told[TOLD], "and 60 more changes");
+    }
+
+    #[test]
+    fn what_changed_in_a_spreadsheet_is_told_by_cell() {
+        let a = json!([{"name": "Budget", "rows": [["Rent", "100"], ["Food"]]}, {"name": "Old", "rows": []}]);
+        let b = json!([{"name": "Budget", "rows": [["Rent", "120"], ["Food", "40"]]}, {"name": "New", "rows": [["x"]]}]);
+        assert_eq!(
+            cells_changed(&a, &b),
+            [
+                "removed the sheet \u{201c}Old\u{201d}",
+                "Budget, B1: was 100, now 120",
+                "Budget, B2: was empty, now 40",
+                "added the sheet \u{201c}New\u{201d}",
+                "New, A1: was empty, now x",
+            ]
+        );
+        assert_eq!(cell_name(3, 1), "B4");
+        assert_eq!(cell_name(0, 27), "AB1");
+    }
+
+    /// The most usual way to combine two offers changes one paragraph into what neither side had.
+    #[test]
+    fn a_document_counts_as_made_of_both_when_it_has_something_of_each() {
+        let start = docx(&["The price is 100, delivery in April."]);
+        let ours = docx(&["The price is 100, delivery in May."]);
+        let theirs = docx(&["The price is 120, delivery in April."]);
+        let is = |wrote: &[u8]| counts("o.docx", Some(&start), &ours, &theirs, wrote);
+        assert!(is(&docx(&["The price is 120, delivery in May."])).is_ok());
+        // It went on with its own version, or took the other's and changed something else.
+        assert!(is(&docx(&["The price is 100, delivery in May.", "Regards"])).is_err());
+        assert!(is(&docx(&["The price is 120, delivery in April.", "Regards"])).is_err());
+        assert!(is(b"half a file").unwrap_err().contains("cannot be opened"));
+        // A side that only took something away brought nothing that could be looked for.
+        let less = docx(&["The price is 100."]);
+        assert!(counts(
+            "o.docx",
+            Some(&start),
+            &less,
+            &theirs,
+            &docx(&["The price is 120."])
+        )
+        .is_ok());
+        // What cannot be read is the agent's word.
+        assert!(counts("o.docx", None, b"x", b"y", b"z").is_ok());
+    }
+
+    #[test]
+    fn who_changed_a_file_is_said_in_words() {
+        let t = Who::Task("Autumn budget".into());
+        let of = |f: &str, w: &Who| (f.to_string(), w.clone());
+        assert_eq!(
+            changed_words(&[of("a.docx", &t), of("b.txt", &Who::You), of("c.xlsx", &t)]),
+            "The task \u{201c}Autumn budget\u{201d} changed a.docx and c.xlsx too, and you changed b.txt too"
+        );
+        assert_eq!(
+            changed_words(&[of("a.docx", &Who::Newer)]),
+            "The project has a newer version of a.docx"
+        );
+        assert_eq!(in_a_name("Q3/Q4: \"new\" prices..."), "Q3 Q4 new prices");
+        assert_eq!(in_a_name("///"), "another task");
+    }
+
+    #[test]
+    fn a_finish_names_its_task() {
+        assert_eq!(
+            finished_task("Merge task T12: Offer (Workroom)\n\nx"),
+            Some(12)
+        );
+        assert_eq!(finished_task("Merge task T12: Offer"), None);
+        assert_eq!(finished_task("Add T12: (Workroom)"), None);
+    }
+}

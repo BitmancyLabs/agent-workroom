@@ -261,6 +261,8 @@ impl Engine {
         agent.extra_ro.extend(shared);
         // The project's Python packages, when the person had them downloaded (`packages.rs`), read-only.
         agent.extra_ro.extend(self.packages_bind(task.project_id));
+        // Each version of the files both sides changed, while they wait to be made one (`versions.rs`), read-only.
+        agent.extra_ro.extend(self.versions_bind(task_id));
         Ok(agent)
     }
 

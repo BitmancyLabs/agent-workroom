@@ -162,8 +162,8 @@ pub fn in_progress(dir: &Path) -> Option<&'static str> {
     }
 }
 
-/// Put one path of a worktree back as it is in the last commit; a path that commit does not have is removed. An error
-/// means the file may still be there, so a caller that must not keep it must not commit.
+/// Put one path of a worktree back as it is in the last commit, or, while a merge is in progress, as the merge has it;
+/// a path that is in neither is removed. An error means the file may still be there, so a caller that must not keep it must not commit.
 pub fn restore_path(worktree: &Path, path: &str) -> Result<(), String> {
     let plain = Path::new(path)
         .components()
@@ -171,8 +171,11 @@ pub fn restore_path(worktree: &Path, path: &str) -> Result<(), String> {
     if path.is_empty() || !plain {
         return Err(format!("{path:?} is not a path inside the worktree"));
     }
-    let listed = git(worktree, &["ls-tree", "--name-only", "-z", "HEAD", path])?;
-    if !listed.is_empty() {
+    if merge_head(worktree).is_some() {
+        if as_merged(worktree, path)? {
+            return Ok(());
+        }
+    } else if !git(worktree, &["ls-tree", "--name-only", "-z", "HEAD", path])?.is_empty() {
         return git(worktree, &["checkout", "-q", "HEAD", "--", path]).map(|_| ());
     }
     // Removed on disk, so no folder on the way may be a link that leads out of the worktree.

@@ -38,6 +38,11 @@ export type Block =
   | { t: "tried"; key: string; run: number | null; command: string; state: string; secs: number | null; failing: string[]; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
+  // Two versions of a file wait for the person: the note, with a button that opens the choice (until it is settled, or
+  // asked anew further down).
+  | { t: "askVersions"; key: string; text: string; task: number; done: boolean }
+  // What became of two versions, with each that can still be had: `note` is the event's number, and `get` its list.
+  | { t: "versions"; key: string; text: string; task: number; note: number; get: { says: string; name: string }[] }
   // The task's copy of the project is too big for a sandbox: what is big in it and in no commit, each with a button that
   // deletes it (until it went, or a sandbox was made after all).
   | { t: "tooBig"; key: string; text: string; ways: string[]; more?: string; task: number; done: boolean; items: { path: string; shown: string; size: string; kind: string; inFolder: boolean; gone: boolean }[] }
@@ -366,6 +371,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         } else {
           alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
         }
+      } else if (k === "note" && where?.task && Array.isArray(d.ask_versions)) {
+        for (const b of blocks) if (b.t === "askVersions") b.done = true;
+        alone({ t: "askVersions", key: `e${e.id}`, text: d.text ?? "", task: where.task, done: false });
+      } else if (k === "note" && where?.task && Array.isArray(d.get)) {
+        // Chosen: the question above is answered.
+        if (d.kept_version) for (const b of blocks) if (b.t === "askVersions") b.done = true;
+        alone({ t: "versions", key: `e${e.id}`, text: d.text ?? "", task: where.task, note: e.id, get: d.get.map((g: any) => ({ says: String(g.says ?? ""), name: String(g.name ?? "") })) });
       } else if (k === "note" && Array.isArray(d.too_big)) {
         // Only the newest one offers its buttons: it says what is big now.
         for (const b of blocks) if (b.t === "tooBig") b.done = true;
@@ -386,6 +398,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         for (const b of blocks) if (b.t === "setAside") for (const x of b.items) if (x.id === d.put_back) x.gone = true;
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && (d.after_no || d.combine || d.made === "wrote")) {
+        // Asked again, the agent has them now; not while its turn waits, or when it could not start.
+        if (d.combine && d.begun !== false) for (const b of blocks) if (b.t === "askVersions") b.done = true;
         // Workroom started the agent, and why (after the person's no; to combine two versions), or combined two
         // versions itself and wrote the project's made files again: never folded away.
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });

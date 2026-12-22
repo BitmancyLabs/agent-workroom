@@ -1,29 +1,31 @@
 //! Bringing a task's work into a plain folder whose history Workroom keeps ([`history`](super::history)), and taking
-//! it back out. The person never sees git here: where they and the agent both changed a file, they choose for each one
-//! whether their version stays, the agent's comes in, or both stay (the agent's beside theirs, as a file sync
-//! service keeps a conflicted copy); and a keep can be undone, without losing what they changed after it.
+//! it back out. The person never sees git here: where the folder and the task both changed a file, they choose for each
+//! one whether the folder's version stays, the task's comes in, or both stay (the task's beside the other, as a file
+//! sync service keeps a conflicted copy); and a keep can be undone, without losing what they changed after it.
 
 use super::*;
 use std::collections::BTreeMap;
 
-/// What the person chose for a file both they and the agent changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// What the person chose for a file the project and a task both changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// Their version stays as it is; the agent's change to the file does not come in.
+    /// The project's version stays as it is; the task's change to the file does not come in.
     Mine,
-    /// The agent's version takes the place of theirs.
+    /// The task's version takes the place of the project's.
     Agents,
-    /// Theirs stays where it is, and the agent's is put beside it as `NAME (agent's version).EXT`.
-    Both,
+    /// The project's stays where it is, and the task's is put beside it, with these words in its name ([`labelled`]).
+    /// Where one side removed the file there is one version, and it stays.
+    Both(String),
 }
 
 impl Choice {
-    /// The choice by the word the page sends: `mine`, `agent` or `both`.
-    pub fn parse(word: &str) -> Option<Choice> {
+    /// The choice by the word the page sends: `mine`, `agent` or `both`. `label` names the task's version where both
+    /// are kept.
+    pub fn parse(word: &str, label: &str) -> Option<Choice> {
         match word {
             "mine" => Some(Choice::Mine),
             "agent" => Some(Choice::Agents),
-            "both" => Some(Choice::Both),
+            "both" => Some(Choice::Both(label.into())),
             _ => None,
         }
     }
@@ -32,9 +34,9 @@ impl Choice {
 /// Why a task's work did not come into the folder.
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeepRefused {
-    /// The person and the agent both changed these files, and the person has not chosen for every one of them.
-    /// Nothing in the folder changed.
-    BothChanged(Vec<String>),
+    /// The folder and the task both changed these files since they parted, and the person has not chosen for every one
+    /// of them. In each, `here` is the folder's version and `incoming` the task's. Nothing in the folder changed.
+    BothChanged(Vec<Clash>),
     /// Anything else, in words. Nothing in the folder changed.
     Other(String),
 }
@@ -87,18 +89,19 @@ pub fn keep_work(
             let _ = run(folder, &["merge", "--abort"]);
         }
     };
-    let files = unmerged(folder).unwrap_or_default();
-    if files.is_empty() {
+    let settled = settle_alone(folder, true).unwrap_or(false);
+    let files = clashes(folder).unwrap_or_default();
+    if files.is_empty() && !settled {
         take_back();
         return Err(other(format!("the work could not be kept: {why}")));
     }
-    if files.iter().any(|f| !choices.contains_key(f)) {
+    if files.iter().any(|c| !choices.contains_key(&c.file)) {
         take_back();
         return Err(KeepRefused::BothChanged(files));
     }
     let settled = files
         .iter()
-        .try_for_each(|f| settle(folder, f, choices[f]))
+        .try_for_each(|c| settle_as(folder, &c.file, &choices[&c.file], Side::Here).map(|_| ()))
         .and_then(|()| {
             let mut conclude = id.to_vec();
             conclude.extend(["commit", "-q", "--no-verify", "--no-edit"]);
@@ -113,68 +116,8 @@ pub fn keep_work(
     }
 }
 
-/// Settle one file both sides changed, in the merge in progress, as the person chose.
-pub(crate) fn settle(folder: &Path, file: &str, choice: Choice) -> Result<(), String> {
-    let (mine, agents) = (side(folder, file, 2)?, side(folder, file, 3)?);
-    let at = folder.join(file);
-    let mut staged = vec![file.to_string()];
-    let kept = match choice {
-        Choice::Mine => mine,
-        Choice::Agents => agents,
-        Choice::Both => {
-            if let (Some(_), Some(theirs)) = (&mine, &agents) {
-                let copy = beside(folder, file);
-                std::fs::write(folder.join(&copy), theirs)
-                    .map_err(|e| format!("{copy} could not be written: {e}"))?;
-                staged.push(copy);
-            }
-            mine.or(agents)
-        }
-    };
-    match kept {
-        Some(bytes) => {
-            std::fs::write(&at, bytes).map_err(|e| format!("{file} could not be written: {e}"))?
-        }
-        None if at.exists() => {
-            std::fs::remove_file(&at).map_err(|e| format!("{file} could not be removed: {e}"))?
-        }
-        None => {}
-    }
-    let mut add = vec!["add", "-A", "--"];
-    add.extend(staged.iter().map(String::as_str));
-    git(folder, &add).map(|_| ())
-}
-
-/// One side of a file in the merge in progress: 2 for the folder's, 3 for the task's. Nothing when that side removed
-/// it. Only plain files: a link or a folder of another repository is not settled this way.
-fn side(folder: &Path, file: &str, stage: u8) -> Result<Option<Vec<u8>>, String> {
-    let listed = git(folder, &["ls-files", "-u", "-z", "--", file])?;
-    let entry = listed.split('\0').find_map(|e| {
-        let (meta, path) = e.split_once('\t')?;
-        let mut m = meta.split(' ');
-        let (mode, object, n) = (m.next()?, m.next()?, m.next()?);
-        (path == file && n == stage.to_string()).then(|| (mode.to_string(), object.to_string()))
-    });
-    let Some((mode, object)) = entry else {
-        return Ok(None);
-    };
-    if !matches!(mode.as_str(), "100644" | "100755") {
-        return Err(format!(
-            "{file} is not a plain file, so it cannot be chosen for here"
-        ));
-    }
-    let out = command(folder, &["cat-file", "blob", &object])
-        .output()
-        .map_err(|e| format!("git could not be started: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("{file} could not be read from the history"));
-    }
-    Ok(Some(out.stdout))
-}
-
-/// Where the agent's version of `file` goes when both are kept: beside it, as `NAME (agent's version).EXT`, with a
-/// number when that name is taken.
-pub(crate) fn beside(folder: &Path, file: &str) -> String {
+/// `file` with `label` in its name, before its ending: `NAME (LABEL).EXT`, in the same folder.
+pub fn labelled(file: &str, label: &str) -> String {
     let path = Path::new(file);
     let name = path
         .file_name()
@@ -185,25 +128,30 @@ pub(crate) fn beside(folder: &Path, file: &str) -> String {
         Some(at) if at > 0 => (&name[..at], &name[at..]),
         _ => (name.as_str(), ""),
     };
-    let dir = path
-        .parent()
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    // A file's name is at most 255 bytes: a long one gives way to whose it is. Room is left for a number.
+    let mut room = 245usize
+        .saturating_sub(label.len() + ext.len())
+        .min(stem.len());
+    while !stem.is_char_boundary(room) {
+        room -= 1;
+    }
+    let leaf = format!("{} ({label}){ext}", &stem[..room]);
+    match path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        Some(dir) => format!("{}/{leaf}", dir.to_string_lossy()),
+        None => leaf,
+    }
+}
+
+/// Where the second version of `file` goes when both are kept: beside it, with whose it is in the name
+/// ([`labelled`]), and a number when that name is taken.
+pub(crate) fn beside(folder: &Path, file: &str, label: &str) -> String {
     (1..)
-        .map(|n| {
-            let mark = if n == 1 {
-                "agent's version".to_string()
-            } else {
-                format!("agent's version {n}")
-            };
-            let leaf = format!("{stem} ({mark}){ext}");
-            if dir.is_empty() {
-                leaf
-            } else {
-                format!("{dir}/{leaf}")
-            }
+        .map(|n| match n {
+            1 => labelled(file, label),
+            n => labelled(file, &format!("{label} {n}")),
         })
-        .find(|candidate| !folder.join(candidate).exists())
+        // A link that leads nowhere has the name too.
+        .find(|candidate| std::fs::symlink_metadata(folder.join(candidate)).is_err())
         .unwrap_or_default()
 }
 
