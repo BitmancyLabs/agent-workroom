@@ -165,24 +165,46 @@ mod tests {
 
     #[test]
     fn a_wait_for_room_is_none_of_the_time_an_answer_may_take() {
-        // Answers each request three seconds after it came, to a client that gives an answer one and a half.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        // Answers once the client has looked three times, three seconds in, a client that gives an answer one and a half.
+        let looks = Arc::new(AtomicUsize::new(0));
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = Client {
             at: server.local_addr().unwrap(),
             wait: Duration::from_millis(1500),
         };
+        let seen = Arc::clone(&looks);
         std::thread::spawn(move || {
-            for conn in server.incoming().flatten() {
+            for mut conn in server.incoming().flatten() {
+                let seen = Arc::clone(&seen);
                 std::thread::spawn(move || {
-                    let mut conn = conn;
-                    let _ = conn.read(&mut [0; 4096]);
-                    std::thread::sleep(Duration::from_secs(3));
+                    // The whole request, which comes in pieces: closed with some of it unread, the connection is reset.
+                    let (mut got, mut part) = (Vec::new(), [0; 4096]);
+                    while !got.ends_with(b"\r\n\r\nnull") {
+                        match conn.read(&mut part) {
+                            Ok(n) if n > 0 => got.extend_from_slice(&part[..n]),
+                            _ => return,
+                        }
+                    }
+                    while seen.load(Ordering::SeqCst) < 3 {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
                     let _ = conn
                         .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
                 });
             }
         });
-        let ask = |waits: bool| client.post_in_line("/", &Value::Null, || waits);
+        let ask = |waits: bool| {
+            looks.store(0, Ordering::SeqCst);
+            client.post_in_line("/", &Value::Null, || {
+                if waits {
+                    looks.fetch_add(1, Ordering::SeqCst);
+                }
+                waits
+            })
+        };
         assert_eq!(ask(true).unwrap()["ok"], true);
         assert!(matches!(ask(false), Err(Refused::NoAnswer(_))));
     }
