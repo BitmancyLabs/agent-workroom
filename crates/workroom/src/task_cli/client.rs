@@ -3,7 +3,8 @@
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
-use std::time::Duration;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -11,6 +12,10 @@ use crate::settings::{self, Settings};
 
 /// Longer than any request takes: a start makes a sandbox, a finish merges and runs the repository's hooks.
 const ANSWER_WAIT: Duration = Duration::from_secs(15 * 60);
+/// For a request whose end [`Client::post_in_line`] looks after itself: a year.
+const NO_END: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+/// How often it looks.
+const LOOK: Duration = Duration::from_secs(1);
 /// The most of an answer read.
 const MOST: u64 = 64 << 20;
 
@@ -65,6 +70,36 @@ impl Client {
 
     pub fn post(&self, path: &str, body: &Value) -> Result<Value, Refused> {
         self.ask("POST", path, Some(body.to_string()))
+    }
+
+    /// [`Client::post`] of what may have to wait for room on the machine first, for as long as that takes. `waits` is
+    /// asked about every second whether it does; that time is none of the time the answer may take.
+    pub fn post_in_line(
+        &self,
+        path: &str,
+        body: &Value,
+        mut waits: impl FnMut() -> bool,
+    ) -> Result<Value, Refused> {
+        let (tell, told) = mpsc::channel();
+        let asks = Client {
+            at: self.at,
+            wait: NO_END,
+        };
+        let (path, body) = (path.to_string(), body.clone());
+        std::thread::spawn(move || tell.send(asks.post(&path, &body)));
+        let mut since = Instant::now();
+        loop {
+            match told.recv_timeout(LOOK) {
+                Ok(answer) => return answer,
+                Err(mpsc::RecvTimeoutError::Timeout) if waits() => since = Instant::now(),
+                Err(mpsc::RecvTimeoutError::Timeout) if since.elapsed() < self.wait => {}
+                Err(_) => {
+                    return Err(Refused::NoAnswer(
+                        "Workroom has not answered for too long. It may still be at it: look at the task's page".into(),
+                    ))
+                }
+            }
+        }
     }
 
     fn ask(&self, method: &str, path: &str, body: Option<String>) -> Result<Value, Refused> {
@@ -127,6 +162,30 @@ fn read_answer(got: &[u8]) -> Result<Result<Value, Refused>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wait_for_room_is_none_of_the_time_an_answer_may_take() {
+        // Answers each request three seconds after it came, to a client that gives an answer one and a half.
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = Client {
+            at: server.local_addr().unwrap(),
+            wait: Duration::from_millis(1500),
+        };
+        std::thread::spawn(move || {
+            for conn in server.incoming().flatten() {
+                std::thread::spawn(move || {
+                    let mut conn = conn;
+                    let _ = conn.read(&mut [0; 4096]);
+                    std::thread::sleep(Duration::from_secs(3));
+                    let _ = conn
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n{\"ok\":true}");
+                });
+            }
+        });
+        let ask = |waits: bool| client.post_in_line("/", &Value::Null, || waits);
+        assert_eq!(ask(true).unwrap()["ok"], true);
+        assert!(matches!(ask(false), Err(Refused::NoAnswer(_))));
+    }
 
     #[test]
     fn an_answer_is_what_was_done_or_workrooms_own_words_for_why_not() {

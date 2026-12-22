@@ -496,6 +496,10 @@ pub struct Agents {
     pub turns_at_once: Vec<(String, u64)>,
     pub machine_turns: u64,
     pub machine_free_memory: u64,
+    /// The limits heavy commands wait for each other by (`engine::check_line`): `machine.commands`, 0 for no limit, and
+    /// `machine.command_memory` (GB), none for the machine's own.
+    pub machine_commands: u64,
+    pub machine_command_memory: Option<u64>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
@@ -567,6 +571,8 @@ impl Agents {
             turns_at_once: settings.turns_at_once(),
             machine_turns: settings.machine_turns(),
             machine_free_memory: settings.machine_free_memory(),
+            machine_commands: settings.machine_commands(),
+            machine_command_memory: settings.machine_command_memory(),
             orgs,
             every,
             projects,

@@ -65,7 +65,12 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 36 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  // Compared with the settings Workroom itself lists, not with a number, which every new setting would change.
+  const known = execFileSync(bin, ["config", "list"], { env: w.env, encoding: "utf8" }).trim().split("\n").map((l) => l.split(" ")[0]).sort();
+  const onPage = await b.evaluate("[...document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])')].map((e) => e.dataset.key).sort()");
+  ok(known.includes("agent.egress") && known.join() === onPage.join(), "the Settings panel lists every setting, each once",
+    `not on the page: ${known.filter((k) => !onPage.includes(k))}; on the page: ${onPage}`);
+  ok(/given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects,Changes"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));

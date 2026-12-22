@@ -13,6 +13,7 @@ import { Picker } from "@/components/workbench/picker";
 import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
+import { commandWaits } from "../lib/words";
 import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
@@ -98,7 +99,8 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
-  if (flow.busy) status = { tone: "live", text: `In this step ${RUNNING_WORDS[flow.running?.action] ?? "the workflow is acting"}.` };
+  if (flow.busy && commandWaits(task)) status = { tone: "quiet", text: "In this step a command waits for room on this machine." };
+  else if (flow.busy) status = { tone: "live", text: `In this step ${RUNNING_WORDS[flow.running?.action] ?? "the workflow is acting"}.` };
   else if (flow.held) status = { tone: "warn", text: flow.why || "It came from outside and waits for you to let it in." };
   else if (flow.needs_person) status = { tone: "bad", text: flow.why || "The workflow could not go on by itself." };
   else if (asked) status = { tone: "warn", text: flow.why || "The step waits for you: choose an outcome or move it." };

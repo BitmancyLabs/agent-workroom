@@ -1,7 +1,7 @@
 """The flow check's `check_ci` part, in a Workroom of its own: `flow.py WORKROOM --only check_ci` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, re, subprocess
-from flowlib import check, git, idle, new_repo, record_of, Workroom
+from flowlib import check, git, idle, new_repo, record_of, step_yaml, workflow_yaml, Workroom
 
 # A stand-in for gh, for the repository acme/widget only: the checks of a commit pushed to the remote, read from the
 # remote itself (a "page" job that fails while calc.txt says "bug", is cancelled while it says "cancel"). At the first
@@ -77,7 +77,8 @@ def check_ci(base, others):
     (fake / "gh").write_text(FAKE_GH); (fake / "gh").chmod(0o755)
     calls, state = base / "fake-gh-calls", base / "fake-gh-state"; state.mkdir()
     h = Workroom(base / "h-check-ci", extra_env={"PATH": f"{fake}:{os.environ['PATH']}", "FAKE_GH_REMOTE": str(remote),
-                                                  "FAKE_GH_LOG": str(calls), "FAKE_GH_STATE": str(state)}).start(); others.append(h)
+                                                  "FAKE_GH_LOG": str(calls), "FAKE_GH_STATE": str(state),
+                                                  "WORKROOM_MACHINE_COMMANDS": "1"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     status, said = h.call("POST", f"/api/projects/{project}/check-command", {"command": "sh check.sh", "in_ci": "yes"})
     check(status == 400, "in_ci is true or false; anything else is refused", str(said))
@@ -177,6 +178,18 @@ def check_ci(base, others):
     check(end["state"] == "passed" and parent == remote_main and not there,
           "the commit pushed for the check sits on the remote's base: a commit of the local base not on the remote "
           "does not go along", json.dumps([end["state"], parent, remote_main, there]))
+
+    # A check in the project's CI takes no place among this machine's heavy commands: it ends while the only place is taken.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(
+        "long", "one", step_yaml("one", "One", "active", on={"enter": ['run_command: { run: ["sleep", "300"], timeout: 400 }']}, outcomes={"ok": "end", "failed": "end"}),
+        step_yaml("end", "End", "done"))})
+    long = h.new_task(project, "nothing", title="Long", workflow="long")
+    h.wait(long, lambda v: any(e["kind"] == "workflow" and e["data"].get("result") == "running" for e in v["events"]))
+    t6 = h.new_task(project, "writenow calc.txt fine too", title="Beside a long command", mode="accept-edits", start=True)
+    v = h.wait(t6, lambda v: idle(v) and checks(v), secs=60)
+    check(checks(v)[-1]["state"] == "passed" and h.task(long)["workflow"]["busy"],
+          "a check in CI does not wait for this machine's one place for a heavy command", json.dumps(checks(v)[-1])[:500])
+    h.ok("POST", f"/api/tasks/{long}/stop")
 
     # The project's own pre-push check refuses: the check says so in one line, and what it said is below.
     hook = repo / ".git" / "hooks" / "pre-push"

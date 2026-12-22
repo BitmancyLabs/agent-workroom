@@ -349,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 36] = [
+pub const SETTINGS: [Setting; 38] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -631,6 +631,40 @@ pub const SETTINGS: [Setting; 36] = [
         "GB of this machine's memory that must be free for a turn to start. While less is free, turns wait in line, and they start one after another. A turn that runs is not stopped. Turns that only read, quick chats and coordinators do not wait for it. 0: no limit.",
     )
     .empty_is_default(),
+    // The two limits heavy commands wait for each other by (`engine::check_line`).
+    Setting::new(
+        MACHINE_COMMANDS,
+        "WORKROOM_MACHINE_COMMANDS",
+        Shape::Count {
+            most: 1000,
+            unit: "commands",
+            zero: "no limit",
+        },
+        "how many heavy commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent runs with run_check, and a workflow's command; more wait in line, oldest first (default 0: no limit)",
+    )
+    .default("0")
+    .page(
+        "agent",
+        "Heavy commands at once",
+        "How many heavy commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent asks for, and a workflow's command. More wait in line and start by themselves, oldest first; their agents can go on meanwhile. 0: no limit.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        MACHINE_COMMAND_MEMORY,
+        "WORKROOM_MACHINE_COMMAND_MEMORY",
+        Shape::Count {
+            most: 65_536,
+            unit: "GB",
+            zero: "no limit",
+        },
+        "how many GB of this machine's memory must be free for a heavy command to start while another goes; one alone always starts (default: a quarter of the machine's memory, at most 8; 0: no limit)",
+    )
+    .page(
+        "agent",
+        "Memory free for the next heavy command",
+        "GB of this machine's memory that must be free for a heavy command to start while another goes. While less is free it waits in line, and starts by itself; one alone always starts. Empty: a quarter of this machine's memory, at most 8 GB. 0: no limit.",
+    )
+    .empty_is_default(),
     // Long enough by default for a build or a test run that prints nothing; a day at most.
     Setting::new(
         QUIET_MINUTES,
@@ -908,7 +942,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 24] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 26] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

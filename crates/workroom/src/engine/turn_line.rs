@@ -30,8 +30,8 @@ use super::*;
 pub(super) const IN_LINE: i64 = -1;
 /// With a limit on free memory, how long after one turn's start the next one waits: a turn that has just started has
 /// not taken its memory yet, and a whole line would start on what is free only until it has.
-const SETTLE: Duration = Duration::from_secs(15);
-const GB: u64 = 1 << 30;
+pub(super) const SETTLE: Duration = Duration::from_secs(15);
+pub(super) const GB: u64 = 1 << 30;
 /// Between what Workroom asks for itself and the turn that waited already, in one prompt.
 pub(super) const THEN: &str = "\n\nThen go on with this:\n\n";
 
@@ -142,10 +142,18 @@ fn free_memory() -> Option<u64> {
     free_in(&std::fs::read_to_string(meminfo()).ok()?)
 }
 
+/// The machine's memory, in bytes: all of it, and what is free for a new program.
+pub(super) fn memory() -> (Option<u64>, Option<u64>) {
+    let meminfo = std::fs::read_to_string(meminfo()).unwrap_or_default();
+    (bytes_in(&meminfo, "MemTotal:"), free_in(&meminfo))
+}
+
 fn free_in(meminfo: &str) -> Option<u64> {
-    let kb = meminfo
-        .lines()
-        .find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    bytes_in(meminfo, "MemAvailable:")
+}
+
+fn bytes_in(meminfo: &str, name: &str) -> Option<u64> {
+    let kb = meminfo.lines().find_map(|l| l.strip_prefix(name))?;
     kb.split_whitespace()
         .next()?
         .parse::<u64>()
@@ -236,7 +244,7 @@ struct Look {
 }
 
 /// "2 ahead of it", as the page says it too.
-fn place_words(ahead: usize) -> String {
+pub(super) fn place_words(ahead: usize) -> String {
     match ahead {
         0 => "it is next".to_string(),
         n => format!("{n} ahead of it"),
@@ -637,8 +645,8 @@ impl Engine {
         }
     }
 
-    /// The open pages read the line again.
-    fn line_changed(&self) {
+    /// The open pages read the line again, and the task they show: this line, or that of heavy commands (`check_line.rs`).
+    pub(super) fn line_changed(&self) {
         self.emit(0, 0, "state", json!({"line": true}));
     }
 

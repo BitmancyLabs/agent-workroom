@@ -151,6 +151,12 @@ pub const TURNS_AT_ONCE: &str = "agent.turns_at_once";
 pub const MACHINE_TURNS: &str = "machine.turns";
 pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
 
+/// How many heavy commands may go at once on this machine, and how much of its memory must be free for one to start
+/// beside another (`engine::check_line`). 0, the default of the first: no limit. The second is worked out from the
+/// machine when nothing sets it.
+pub const MACHINE_COMMANDS: &str = "machine.commands";
+pub const MACHINE_COMMAND_MEMORY: &str = "machine.command_memory";
+
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
@@ -490,6 +496,19 @@ impl Settings {
     /// How many GB of memory must be free for a turn to start, 0 for no limit ([`MACHINE_FREE_MEMORY`]).
     pub fn machine_free_memory(&self) -> u64 {
         self.count(MACHINE_FREE_MEMORY)
+    }
+
+    /// How many heavy commands may go at once on this machine, 0 for no limit ([`MACHINE_COMMANDS`]).
+    pub fn machine_commands(&self) -> u64 {
+        self.count(MACHINE_COMMANDS)
+    }
+
+    /// How many GB of memory must be free for a heavy command to start beside another, 0 for no limit; none when nothing
+    /// sets it, and the machine's own memory says ([`MACHINE_COMMAND_MEMORY`]).
+    pub fn machine_command_memory(&self) -> Option<u64> {
+        self.get(MACHINE_COMMAND_MEMORY)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_COMMAND_MEMORY))
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never

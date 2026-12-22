@@ -17,7 +17,7 @@ import { queryClient } from "../lib/query";
 import { readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, choiceWaits, choiceWords, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, checkWaits, choiceWaits, choiceWords, commandWaits, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -27,6 +27,7 @@ import { AttachedChip, BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
 import { Details } from "./Details";
 import { FlowBar } from "./FlowBar";
+import { PlaceInLine } from "./PlaceInLine";
 import { RoomLine } from "./RoomLine";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
@@ -42,7 +43,7 @@ import { PanelRightClose, PanelRightOpen } from "lucide-react";
 import { DETAILS_KEY, DETAILS_KEYS_WORDS, isDetailsKeys, useKeptOpen } from "../lib/panels";
 
 // A note that a quick check began or ended: not that one waits, or was dropped, while another runs.
-const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "dropped"].includes(e.data.check_quick);
+const quickRan = (e: { kind: string; data?: any }) => e.kind === "note" && !!e.data?.check_quick && !["waiting", "room", "dropped"].includes(e.data.check_quick);
 
 // The task, and every event of it the page has seen: what /api/tasks/:id said, and what came live since.
 function useTask(id: number) {
@@ -65,6 +66,7 @@ function useTask(id: number) {
     const off = live.listen({
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
+        if (e.kind === "state" && e.data?.line) { soon(); return; } // a line for room moved: it names no task
         if (e.task_id !== id) return;
         if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
         if (e.kind === "quick_check") { setQuickSaid(String(e.data?.output ?? "")); return; }
@@ -258,6 +260,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Its place in the line for room moves with the other tasks', which the app's state follows and this task's view does
   // not: the view says whether it waits, the state how many are ahead now.
   const line = lineOf(task) && (lineOf(st?.tasks?.find((t: any) => t.id === id)) ?? lineOf(task));
+  // A heavy command of its own that waits for the machine: the same, and nothing the person has to do.
+  const heavy = commandWaits(task) && (commandWaits(st?.tasks?.find((t: any) => t.id === id)) ?? commandWaits(task));
   // The last turn was cut by a restart or a Stop: a follow-up goes on, and Finish, still offered, is not the first thing.
   const cut = turnCut(task);
   const check = v.check;
@@ -429,9 +433,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
+        {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
-          <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
+          <CheckPill c={check} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}

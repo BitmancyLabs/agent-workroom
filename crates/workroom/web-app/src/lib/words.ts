@@ -48,6 +48,11 @@ export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!
 // itself, so nothing waits on the person.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
+// A heavy command of the task (its check, its setup, its workflow's command) that waits until the machine has room beside
+// other tasks' (the server's check_line.rs): whose it is, its place, and what it waits for, in words.
+export type CommandWaits = { what: string; ahead: number; words: string; why: string; since: number };
+export const commandWaits = (t: any): CommandWaits | null => t?.command_waits ?? null;
+export const checkWaits = (t: any) => commandWaits(t)?.what === "The project's check";
 // A turn that left two versions of a file for the person to choose from did not fail: the server says it in these words
 // (engine/versions.rs), and no work goes on or in until they chose, unless the agent is to go on with it.
 export const choiceWaits = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line && /^Two versions wait for your choice/.test(t.last_turn.outcome ?? "");

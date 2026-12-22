@@ -269,12 +269,15 @@ impl Engine {
         let mut versions = HashMap::new();
         // The tasks that wait in line for room: what for, and how many are ahead.
         let mut in_line = self.line_view();
+        // And those with a heavy command that waits for the machine (`check_line.rs`).
+        let mut heavy = self.heavy_view();
         for task in tasks.iter_mut() {
             let tid = task["id"].as_i64().unwrap_or(0);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
             say_resumes(task, resumes_by_task.get(&tid));
             task["line"] = in_line.remove(&tid).unwrap_or(Value::Null);
+            task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
             let n = pending_by_task.get(&tid).copied().unwrap_or(0);
             let mine = sessions_by_task.get(&tid).map(Vec::as_slice).unwrap_or(&[]);
             let cost: f64 = mine
@@ -447,6 +450,7 @@ impl Engine {
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
         say_resumes(&mut task, resumes_row.as_ref());
         task["line"] = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row

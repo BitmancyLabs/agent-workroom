@@ -84,6 +84,27 @@ try {
     "the conversation says in one sentence what Workroom did, in sight without opening anything", await b.text("#stream"));
   await w.shot("made-files-finished.png");
 
+  // Another task's check has the machine's only place: Finish says on the task's page what it waits for, then goes.
+  const [five, six] = [await changed("Changes a, waits", "a.txt", "a5"), await changed("Changes b, waits", "b.txt", "b5")];
+  await openTask(five);
+  await b.click("#act-merge"); await w.answer("Add to main");
+  await waitFor(async () => (await get(`/api/tasks/${five}`)).task.state === "merged", "the first of these to be finished", 30000);
+  fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
+  const holds = await changed("Holds the place", "c.txt", "c");
+  await post(`/api/projects/${pid}/check-command`, { command: "sleep 15" });
+  await post(`/api/tasks/${holds}/check`);
+  await waitFor(async () => (await get(`/api/tasks/${holds}`)).check?.state === "running", "the check to take the place", 20000);
+  await openTask(six);
+  await b.click("#act-merge"); await w.answer("Add to main");
+  await b.until("/The command that writes files again waits for room: it is next · this machine runs 1 heavy command at once\\. It starts by itself/.test(document.querySelector('[data-place-in-line]')?.innerText ?? '')",
+    "the page to say what Finish waits for", 15000);
+  await w.shot("made-files-wait.png");
+  await waitFor(async () => (await get(`/api/tasks/${six}`)).task.state === "merged", "the waiting Finish to go by itself", 40000);
+  await b.gone("[data-place-in-line]", 10000);
+  ok(fs.readFileSync(`${w.repo}/both.txt`, "utf8") === "a5 b5 ", "a Finish that waits for room says so on the task's page, and goes by itself");
+  await post(`/api/projects/${pid}/check-command`, { command: "" });
+  fs.writeFileSync(`${w.base}/settings.toml`, "");
+
   // The command does not work: the page says why, and offers the agent.
   await openMade();
   await b.until(`document.querySelector('#ps-made-command').value === ${JSON.stringify(COMMAND)}`, "the saved command in its field");

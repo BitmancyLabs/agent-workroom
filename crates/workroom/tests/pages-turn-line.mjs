@@ -69,5 +69,29 @@ try {
   await waitFor(async () => { const v = await get(`/api/tasks/${one}`); return v.task.state === "idle" && v.turns.length === 1; }, "it to have run", 30000);
   ok((await get(`/api/tasks/${busy}`)).task.state === "working", "one is started now anyway, while the place is taken");
   await b.gone(LINE, 10000);
+
+  // Heavy commands wait for each other in the same words: one place, taken by one task's check, and another's waits.
+  fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
+  await post(`/api/projects/${pid}/check-command`, { command: "sleep 20" });
+  const [first, next] = [await make("Checks the figures", "writenow a.txt a"), await make("Checks the letter", 'writenow b.txt b\nwrs [["run_check", {"command": "echo mine"}]]\nsleep 6')];
+  await post(`/api/tasks/${first}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${first}`)).check?.state === "running", "the first check to run", 30000);
+  await post(`/api/tasks/${next}/start`);
+  await openTask(next);
+  await lineSays("The agent's check waits for room: it is next");
+  ok(/The agent asked for a check: it waits for room on this machine/.test(await b.text("#stream")), "an agent's own check that waits says so in the conversation", await b.text("#stream"));
+  await lineSays("The project's check waits for room: it is next");
+  await b.until("!!document.querySelector('#t-check .pill')", "the check's pill", 10000);
+  ok(/this machine runs 1 heavy command at once\. It starts by itself/.test(await b.text(LINE)) && /check waits for room/.test(await b.text("#t-check"))
+    && !(await b.evaluate(`!!document.querySelector('${LINE} button')`)), "a task whose check waits says so, and what for", `${await b.text(LINE)} | ${await b.text("#t-check")}`);
+  await w.shot("heavy-command-waits.png");
+  await b.gone(LINE, 30000);
+  await b.until("/check running/.test(document.querySelector('#t-check')?.innerText ?? '')", "the check to start by itself", 10000);
+  ok(true, "it starts by itself when the other is done");
+  // Asked for elsewhere (another tab), the wait is no event of the task's own: its open page hears that the line moved.
+  await openTask(first);
+  await post(`/api/tasks/${first}/check`);
+  await lineSays("The project's check waits for room: it is next");
+  ok(/check waits for room/.test(await b.text("#t-check")), "an open task's page follows the line of heavy commands by itself", await b.text("#t-check"));
   await w.done();
 } catch (e) { await w.done(e); }

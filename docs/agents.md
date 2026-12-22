@@ -360,6 +360,34 @@ Quick chats, team chats and a project's coordinator never wait, and do not count
 agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
 project's check are not turns, and are not counted.
 
+### Heavy commands wait for each other
+
+An agent that thinks and writes needs almost nothing of the machine; a command it has run may fill it. So the heavy
+commands have a line of their own, whatever they do: a project's check and its setup (when they run on this machine,
+not in the project's CI), the command that writes its made files again, a check or quick check an agent runs with
+`run_check`, and a workflow's command. While one goes, the next starts only when the machine has room:
+
+- **Memory**, `machine.command_memory`: so many GB must be free. When you set nothing it is a quarter of the machine's
+  memory, at most 8 GB (what one check may take in its sandbox). A command takes its memory only after it has started,
+  so for 15 seconds each one that has just started counts as still needing as much: two never start on the same free
+  memory.
+- **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
+  a big one.
+
+One command alone always starts, whatever is free, so none waits for ever for memory that other programs hold. With
+nothing set and memory free nothing waits. The rest wait oldest first and start by themselves, within a second. A wait
+uses none of the time a command may take. The task says which command waits, its place and what for ("The project's
+check waits for room: 1 ahead of it"). An agent whose `run_check` waits is told at once and can go on with other work;
+a run that still waits when its turn ends is not made. Stop ends the wait of a setup, of a workflow's
+command and of the command that writes files again (the Update or Finish it was for then changes nothing), and finishing
+or discarding a task ends its check's. A restart that waits lets any of these that waits have its turn first; one that
+cuts treats it as one that ran.
+
+What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
+it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
+takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
+for anything heavy whose result it needs and not its files.
+
 ### API keys
 
 An account can have an API key in place of a login: a provider's, or the key of a gateway of your own. The agent

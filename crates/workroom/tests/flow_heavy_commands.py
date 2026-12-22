@@ -1,0 +1,257 @@
+"""The flow check's `heavy_commands` part, in a Workroom of its own: `flow.py WORKROOM --only heavy_commands` runs it alone.
+What the parts share is in flowlib.py."""
+import http.client, json, pathlib, subprocess, threading, time
+from flowlib import check, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
+
+GB = 1024 * 1024  # in the kB of /proc/meminfo
+
+
+def heavy_commands(base, others):
+    """Heavy commands wait for each other, not the agents: a project's check, its setup, an agent's run_check and a
+    workflow's command start one after another where the machine has room for no more, oldest first, and say so. A wait
+    uses none of a command's time. A stop, the end of a turn, Discard and both kinds of restart leave nothing waiting."""
+    cfg, memory = base / "hc-settings" / "config.toml", base / "hc-meminfo"
+    cfg.parent.mkdir(parents=True)
+    free = lambda gb: memory.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {gb * GB} kB\n")
+    free(60)
+    cfg.write_text("")
+    h = Workroom(base / "h-hc", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
+    p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-hc"))})["id"]
+    for name, run in (("long", ["sleep", "300"]), ("short", ["echo", "worked"])):
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml(
+            name, "one", step_yaml("one", "One", "active", on={"enter": [f"run_command: {{ run: {json.dumps(run)}, timeout: 400 }}"]}, outcomes={"ok": "end", "failed": "end"}),
+            step_yaml("end", "End", "done"))})
+    waits = lambda t: h.task(t)["task"]["command_waits"]
+    stop = lambda t: h.ok("POST", f"/api/tasks/{t}/stop")
+    state = lambda t: (h.task(t)["check"] or {}).get("state")
+    started = lambda t: [e for e in h.task(t)["events"] if e["kind"] == "workflow" and e["data"].get("result") == "running"]
+    tries = lambda t: [e["data"]["check_try"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("check_try")]
+
+    def occupy():
+        """A workflow's command that has a place on the machine until it is stopped."""
+        t = h.new_task(p, "nothing", title="Long", workflow="long")
+        until(lambda: started(t), "the long command to run")
+        return t
+
+    def written(title, prompt="writenow a.txt a\nsay wrote"):
+        """A task whose turn commits work, so that the project's check follows it."""
+        return h.new_task(p, prompt, title=title, mode="accept-edits", start=True)
+
+    # Nothing set, and much memory free: commands go side by side at once.
+    long = occupy()
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked"})
+    t = written("Beside")
+    until(lambda: state(t) == "passed", "the check beside a long command")
+    check(record_of(h, t, "check.run")[0]["duration_ms"] < 10000 and not waits(t) and not waits(long),
+          "with nothing set and memory free, a small command does not wait for a long one")
+
+    # Nothing set, and little free: the machine's own memory says how much must be (8 GB of its 64).
+    free(5)
+    t = written("Little memory")
+    until(lambda: waits(t), "the check to wait")
+    w = waits(t)
+    check(w["words"] == "The project's check waits for room: it is next" and state(t) == "running"
+          and w["why"] == "another heavy command is running, and 8 GB of memory must be free for one more: 5 GB is free now",
+          "with little memory free the next waits, and says which command waits and what for", json.dumps(w))
+    check({x["id"]: x["command_waits"] for x in h.ok("GET", "/api/state")["tasks"]}[t] is not None, "the lists are told too")
+    free(40)
+    until(lambda: state(t) == "passed", "the check to start by itself")
+    check(not waits(t) and started(long) and h.task(long)["workflow"]["busy"], "it starts by itself when memory comes free, beside the one that goes on")
+
+    # One at once from here on.
+    cfg.write_text('[machine]\ncommands = "1"\n')
+
+    # A setup waits, and a stop ends the wait: it was not run, and the next turn runs it.
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": "echo set up"})
+    t = h.new_task(p, "say begun", title="Set up", start=True)
+    until(lambda: waits(t), "the setup to wait")
+    w = waits(t)
+    stop(t)
+    h.wait(t, idle)
+    check(w["words"] == "The project's setup waits for room: it is next" and w["why"] == "this machine runs 1 heavy command at once"
+          and not waits(t) and not record_of(h, t, "task.setup"), "a stop ends a setup's wait, and it is not run", json.dumps(w))
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": ""})
+
+    # The agent's own: the call is answered at once, other work goes on, and a turn that ends takes the run with it.
+    steps = [[["run_check", {"command": "echo one"}], ["memory_write", {"name": "n.md", "text": "Kept meanwhile."}]],
+             [["wait_for", {"run": 1, "seconds": 2}]]]
+    t = h.new_task(p, "\n".join("wrs " + json.dumps(s) for s in steps), title="Asks", start=True)
+    v = h.wait(t, idle)
+    asked, later = [json.loads(x.removeprefix("step: ")) for x in says(v) if x.startswith("step: ")][:2]
+    said = "Run 1 waits for room on this machine: this machine runs 1 heavy command at once."
+    check(said in asked[0]["text"] and asked[0]["answered"] - asked[0]["sent"] < 3 and not asked[1]["error"] and said in later[0]["text"],
+          "an agent whose check waits is told so at once, and goes on with other work", json.dumps([asked, later])[:900])
+    until(lambda: not waits(t), "the dropped run to leave the line")
+    check(tries(t) == ["room", "dropped"] and not record_of(h, t, "check.tried"), "a check that still waits when the turn ends is not run", str(tries(t)))
+
+    # The project's quick check waits like any other run, and is never said as a check. A stop ends its wait; one that
+    # gets its place runs, takes no second one (it would wait for itself), and its wait is not its time.
+    h.ok("POST", f"/api/projects/{p}/check-command", {"command": "echo checked", "quick": "echo looked"})
+    quick = lambda t: [e["data"]["check_quick"] for e in h.task(t)["events"] if e["kind"] == "note" and e["data"].get("check_quick")]
+    asks = 'wrs [["run_check", {"quick": true}]]\nwrs [["wait_for", {"run": %d, "seconds": 18}]]'
+    t = h.new_task(p, asks % 1, title="Quick", start=True)
+    until(lambda: waits(t), "the quick check to wait")
+    w = waits(t)
+    until(lambda: any(said in x for x in says(h.task(t))), "the agent to be told that it waits")
+    stop(t)
+    h.wait(t, idle)
+    until(lambda: not waits(t), "the stopped quick check to leave the line")
+    check(w["words"] == "The agent's quick check waits for room: it is next" and quick(t) == ["room", "dropped"] and not tries(t)
+          and not record_of(h, t, "check.quick"), "a quick check waits for room and says so, and a stop ends its wait", json.dumps([w, quick(t), tries(t)]))
+    h.prompt(t, asks % 2)
+    until(lambda: waits(t), "the second quick check to wait")
+    time.sleep(8)
+    stop(long)
+    v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
+    ran = record_of(h, t, "check.quick")
+    check(quick(t)[2:] == ["room", "running", "nothing"] and len(ran) == 1 and ran[0]["duration_ms"] < 8000 and "found nothing" in says(v)[-1] and not waits(t),
+          "it runs by itself when there is room, and its wait is not its time", json.dumps([quick(t), ran, says(v)[-1]])[:900])
+    long = occupy()
+
+    # Oldest first. One stopped and one whose task is discarded leave the line; those behind them move up.
+    a = written("A")
+    until(lambda: waits(a), "A's check to wait")
+    b = h.new_task(p, "nothing", title="B", workflow="short")
+    until(lambda: waits(b), "B's command to wait")
+    c = written("C", "writenow c.txt c\nsay wrote")  # a file of its own: it is finished below, and the later tasks write a.txt
+    until(lambda: waits(c), "C's check to wait")
+    d = written("D")
+    until(lambda: waits(d), "D's check to wait")
+    ahead = [waits(x)["ahead"] for x in (a, b, c, d)]
+    words = waits(b)["words"]
+    stop(b)
+    h.ok("POST", f"/api/tasks/{a}/discard")
+    until(lambda: (waits(c) or {}).get("ahead") == 0 and (waits(d) or {}).get("ahead") == 1, "those behind to move up")
+    check(ahead == [0, 1, 2, 3] and words == "The workflow's command waits for room: 1 ahead of it" and not waits(a) and not waits(b) and not started(b),
+          "they wait in their order; a stop and Discard each take one out, and it is not run", json.dumps([ahead, words]))
+    until(lambda: record_of(h, a, "check.run"), "the discarded task's check to be over")
+    check(record_of(h, a, "check.run")[0]["state"] == "error" and "waited for room" in record_of(h, a, "check.run")[0]["why"], "the discarded task's check says why it was not run")
+    time.sleep(2)
+    stop(long)
+    until(lambda: state(c) == state(d) == "passed", "both checks to run")
+    runs = [e["task"] if "task" in e else e["subject"] for e in h.entries("check.run")][-2:]
+    check(all(record_of(h, x, "check.run")[0]["duration_ms"] < 6000 for x in (c, d)) and str(c) in str(runs[0]) and str(d) in str(runs[1]),
+          "a stop gives the place back, the next go in their order, and the wait is not counted as their time", str(runs))
+
+    # A task that was finished before its check was asked for (its work folder stays for a file that is not committed):
+    # the check waits like any other, and runs.
+    (pathlib.Path(h.task(c)["task"]["worktree"]) / "by-hand.txt").write_text("mine\n")
+    status, said = h.finish(c)
+    long = occupy()
+    h.ok("POST", f"/api/tasks/{c}/check")
+    until(lambda: waits(c), "the finished task's check to wait")
+    stop(long)
+    until(lambda: len(record_of(h, c, "check.run")) == 2, "the finished task's check to run")
+    ran = record_of(h, c, "check.run")[-1]
+    check(status == 200 and h.task(c)["task"]["state"] == "merged" and ran["state"] == "passed" and not waits(c),
+          "a check asked for on a finished task waits and then runs", json.dumps([said, ran])[:600])
+
+    # The command that writes files again, with the project's setup before it, has one place for both: at Finish, and
+    # at the end of the turn in which the agent combined the rest. A stop ends the wait, and nothing has changed.
+    repo = new_repo(base / "repo-hc-made")
+    (repo / "both.txt").write_text("both\n"); (repo / "out.txt").write_text("\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "files")
+    m = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    h.ok("POST", f"/api/projects/{m}/made-files", {"files": "out.txt", "command": "cat a[0-9].txt b[0-9].txt > out.txt"})
+
+    def pair(n, one="", two=""):
+        ts = [h.new_task(m, f"writenow {x}{n}.txt {x}{n}\nwritenow out.txt only {x}{n}{more}", title=f"{x}{n}", mode="accept-edits", start=True)
+              for x, more in (("a", one), ("b", two))]
+        for x in ts:
+            h.wait(x, lambda v: idle(v) and v["turns"])
+        return ts
+
+    one, two = pair(1)
+    other = h.new_task(m, "writenow other.txt other", title="Other", mode="accept-edits", start=True)
+    h.wait(other, lambda v: idle(v) and v["turns"])
+    h.finish(one)
+    tip = lambda: git(repo, "rev-parse", "main").strip()
+    was, long, answer = tip(), occupy(), {}
+    h.ok("POST", f"/api/projects/{m}/setup", {"command": "echo set up"})
+
+    def finishing(key):
+        thread = threading.Thread(target=lambda: answer.update({key: h.finish(two)}), daemon=True)
+        thread.start()
+        until(lambda: waits(two), "the command that writes files to wait")
+        return thread
+
+    thread = finishing("stopped")
+    w = waits(two)
+    stop(two)
+    thread.join(20)
+    check(w["words"] == "The command that writes files again waits for room: it is next" and answer["stopped"][0] == 409 and tip() == was
+          and not waits(two), "a stop ends the wait of the command that writes files, and nothing changed", json.dumps([w, answer])[:900])
+
+    # From a terminal, Finish and Update say what they wait for. Another task's Finish goes in meanwhile, at once.
+    def in_terminal(what):
+        p = subprocess.Popen([WORKROOM, "task", what, str(two)], env={**h.env, "WORKROOM_PORT": h.url.rsplit(":", 1)[1]},
+                             text=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        until(lambda: waits(two), f"the {what} from a terminal to wait")
+        return p
+
+    told = "The command that writes files again waits for room: it is next (this machine runs 1 heavy command at once). It starts by itself.\n"
+    terminal = in_terminal("finish")
+    began = time.time()
+    beside = h.finish(other)
+    took = time.time() - began
+    check(beside[0] == 200 and took < 5 and waits(two) and terminal.poll() is None and tip() != was,
+          "another task of the project is finished at once while a Finish waits for room", f"{took:.1f} s {beside}")
+    time.sleep(8)
+    stop(long)
+    out, err = terminal.communicate(timeout=60)
+    ran = record_of(h, two, "task.made_files")[-1]
+    check(terminal.returncode == 0 and (repo / "out.txt").read_text() == "a1\nb1\n" and ran["ok"] and ran["duration_ms"] < 8000 and not waits(two),
+          "it goes by itself when there is room, and its wait is not its time", json.dumps([out, err, ran])[:900])
+    check(err == told, "`workroom task finish` says what it waits for", err)
+    h.ok("POST", f"/api/projects/{m}/setup", {"command": ""})
+    one, two = pair(3)
+    h.finish(one)
+    long = occupy()
+    terminal = in_terminal("update")
+    time.sleep(3)
+    stop(long)
+    out, err = terminal.communicate(timeout=60)
+    check(terminal.returncode == 0 and err == told and "wrote it again with" in out, "`workroom task update` says it too", json.dumps([out, err]))
+    h.finish(two)
+    one, two = pair(2, "\nwritenow both.txt a-side", "\nwritenow both.txt b-side\nonclash both.txt both-sides")
+    h.finish(one)
+    long = occupy()
+    h.ok("POST", f"/api/tasks/{two}/update")
+    until(lambda: waits(two), "the command after the agent's turn to wait")
+    w = waits(two)
+    stop(long)
+    v = h.wait(two, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
+    out = (pathlib.Path(v["task"]["worktree"]) / "out.txt").read_text()
+    check(w["what"] == "The command that writes files again" and out == "a1\na2\na3\nb1\nb2\nb3\n" and v["task"]["made_due"] == "" and not waits(two),
+          "at the end of a turn it waits too, and then writes them", json.dumps([w, out]))
+
+    # A line that moved is told to every page, and kept in no task's events.
+    check(not [e for x in (c, d, t) for e in h.task(x)["events"] if e["data"].get("line")], "that the line moved is not among a task's events")
+
+    # A restart that waits lets what waits have its turn; one that cuts leaves nothing waiting either.
+    run_of = lambda: h.ok("GET", "/api/restart")["run"]
+
+    def again(before):
+        def up():
+            try:
+                return run_of() != before
+            except (OSError, http.client.HTTPException):  # not up yet, or it closed in the middle of an answer
+                return False
+        until(up, "Workroom to have started again", 60)
+
+    long, t = occupy(), written("Over a restart")
+    until(lambda: waits(t), "the check to wait")
+    before = run_of()
+    at_work = h.ok("POST", "/api/restart")["restart"]["waiting"]["at_work"]
+    stop(long)
+    again(before)
+    check({x["task"] for x in at_work} == {long, t} and state(t) == "passed" and len(record_of(h, t, "check.run")) == 1,
+          "a restart that waits lets a command that waits have its turn first", json.dumps(at_work))
+    long, t = occupy(), written("Cut")
+    until(lambda: waits(t), "the check to wait")
+    before = run_of()
+    h.ok("POST", "/api/restart", {"now": True})
+    again(before)
+    until(lambda: state(t) == "passed", "the check to run after the restart")
+    check(not [x["id"] for x in h.ok("GET", "/api/state")["tasks"] if x["command_waits"]] and not h.task(long)["workflow"]["busy"],
+          "after a restart that cuts, the check that waited runs, and nothing waits")

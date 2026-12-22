@@ -56,6 +56,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 - **Several requests at once:** `answer` asks you to name one with `--request N`; `show` prints the numbers.
 - **`finish` refuses** a task that is not ready, such as one whose check failed. `--anyway` finishes it as it is.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
+- **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
+  ([agents.md](agents.md#heavy-commands-wait-for-each-other)). They say so on standard error, and go on by themselves.
+  With `--json` they say nothing meanwhile; `command_waits` of the task's status does.
 - **The port** is the one of the settings; `--port N` names another.
 
 ## How a command ends
@@ -96,6 +99,7 @@ For one task also:
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed. `null` when none ran |
+| `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |

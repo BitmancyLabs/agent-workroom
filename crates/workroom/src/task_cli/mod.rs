@@ -535,9 +535,31 @@ fn answer(client: &Client, given: &Given) -> Done {
     Ok(0)
 }
 
+/// Ask for an update or a finish, which may first wait for room to run a command of the project's: what it waits for is
+/// said on standard error, again when its place in the line changes. Not with `--json`, where only a refusal goes there.
+fn post_in_line(
+    client: &Client,
+    given: &Given,
+    id: i64,
+    what: &str,
+    body: &Value,
+) -> Result<Value, Refused> {
+    let mut told = String::new();
+    client.post_in_line(&format!("/api/tasks/{id}/{what}"), body, || {
+        let status = status(client, id).unwrap_or_default();
+        let waits = &status["command_waits"];
+        let words = text(waits, "words");
+        if !words.is_empty() && words != told && !given.on("--json") {
+            eprintln!("{words} ({}). It starts by itself.", text(waits, "why"));
+            told = words.to_string();
+        }
+        !words.is_empty()
+    })
+}
+
 fn update(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
-    let said = client.post(&format!("/api/tasks/{id}/update"), &json!({}))?;
+    let said = post_in_line(client, given, id, "update", &json!({}))?;
     // What came of it is a note in the task's conversation: brought in, nothing newer, or the agent combines it.
     let note = said["events"]
         .as_array()
@@ -565,7 +587,7 @@ fn finish(client: &Client, given: &Given) -> Done {
     }
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
     let head = given.value("--head").unwrap_or(text(&diff, "head"));
-    let merged = client.post(&format!("/api/tasks/{id}/merge"), &json!({ "head": head }))?;
+    let merged = post_in_line(client, given, id, "merge", &json!({ "head": head }))?;
     let mut status = status(client, id)?;
     status["merge_commit"] = merged["merge_commit"].clone();
     print(given, &status, || {

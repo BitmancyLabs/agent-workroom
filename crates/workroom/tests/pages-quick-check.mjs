@@ -48,5 +48,18 @@ try {
   ok(await b.evaluate(`document.querySelectorAll("#stream .event.check").length`) === 0 && !(await get(`/api/tasks/${id}`)).events.some((e) => e.kind === "check"),
     "neither shows as the project's check");
   await w.shot("quick-check-ends.png");
+
+  // One place on the machine, taken by another task's run: the quick check says that it waits for room, then goes.
+  writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
+  const busy = (await post("/api/tasks", { project_id: pid, title: "Busy", prompt: 'wrs [["run_check", {"command": "sleep 15"}]]\nsleep 16' })).id;
+  await post(`/api/tasks/${busy}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${busy}`)).events.some((e) => e.data?.check_try === "running"), "the other task's run", 30000);
+  await post(`/api/tasks/${id}/prompt`, { text: 'wr run_check {"quick": true}' });
+  await b.until(`${quick}.at(-1)?.dataset.state === "room"`, "the quick check to wait for room", 30000);
+  const waits = await b.evaluate(`(() => { const e = ${quick}.at(-1); return [e.querySelector("summary").textContent, e.open]; })()`);
+  ok(waits[0] === "Quick check: it waits for room on this machine" && waits[1] === false, "one that waits for room on the machine says so, folded", JSON.stringify(waits));
+  await b.until(`/The agent's quick check waits for room: it is next/.test(document.body.innerText)`, "the task to say what waits", 10000);
+  await b.until(`${quick}.length === 3 && ${quick}.at(-1).dataset.state === "nothing"`, "it to go by itself, in the same line", 40000);
+  ok(true, "it goes by itself when there is room, and its wait and its end are one line");
 } catch (e) { await w.done(e); }
 await w.done();

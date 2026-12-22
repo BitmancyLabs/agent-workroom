@@ -350,7 +350,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
       } else if (k === "note" && d.check_quick) {
         // Its wait, its start and its end make one block, joined by the run's number, as below.
         const open = [...blocks].reverse().find((b): b is Block & { t: "quick" } => b.t === "quick"
-          && (d.run != null ? b.run === Number(d.run) && ["waiting", "running"].includes(b.state) : b.state === "running" && d.check_quick !== "running"));
+          && (d.run != null ? b.run === Number(d.run) && ["waiting", "room", "running"].includes(b.state) : b.state === "running" && d.check_quick !== "running"));
         const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), why: String(d.why ?? ""), output: String(d.output ?? ""),
           secs: d.duration_ms != null ? Number(d.duration_ms) / 1000 : null };
         if (open) Object.assign(open, now);
@@ -359,7 +359,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // The agent's own run of a check: its wait for the one before it, its start and its end make one line. They
         // are joined by the run's number; a run from before runs had one goes alone, so its end is the open one's.
         const same = (b: Block): b is Block & { t: "tried" } => b.t === "tried"
-          && (d.run != null ? b.run === Number(d.run) && ["waiting", "running"].includes(b.state) : b.state === "running" && d.check_try !== "running");
+          && (d.run != null ? b.run === Number(d.run) && ["waiting", "room", "running"].includes(b.state) : b.state === "running" && d.check_try !== "running");
         const open = [...blocks].reverse().find(same);
         if (open) {
           open.state = String(d.check_try); open.secs = d.duration_ms != null ? Number(d.duration_ms) / 1000 : null;

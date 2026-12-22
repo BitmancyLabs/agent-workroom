@@ -6,7 +6,15 @@
 //! back after [`HELD`] at the latest, with the run's number, and `wait_for` gives the result.
 //!
 //! Two runs of one task use the same folders (`checks/aN`, `check-builds/aN`), so they go one after the other, in the
-//! order they were asked for. Runs of different tasks have nothing to do with each other.
+//! order they were asked for. Runs of different tasks share only the machine:
+//!
+//! **Heavy commands wait for each other** ([`Lines::place`]). A run of `run_check` (a quick check too), a project's
+//! check, its setup and the command that writes its made files, and a workflow's command each take a place on the
+//! machine just before their sandbox starts, and give it back when they end. While another has one, the next starts only when the person's limits have room for it (`machine.commands`,
+//! `machine.command_memory`); the rest wait, oldest first, and start by themselves. One alone always goes, so none
+//! waits for ever for memory that other programs hold (make's `--load-average` lets one job go in the same way).
+//! The commands wait, not the agents: turns have a line of their own (`turn_line.rs`), kept in the database, as a turn
+//! that waits has no thread yet and outlives a restart. A command that waits is a thread that waits here.
 //!
 //! All of it is kept in memory: a restart of Workroom ends the runs, and with them the line.
 
@@ -36,6 +44,8 @@ pub(super) struct End {
 #[derive(Debug)]
 enum Stage {
     Waiting,
+    /// It is the first of its task, and waits for a place on the machine.
+    Room,
     /// It goes since then; and since when it has the work copied, so that a change to it no longer reaches the run.
     Going {
         since: Instant,
@@ -65,22 +75,107 @@ pub(super) enum Seen {
     Ended(End),
     /// It goes, for so many seconds.
     Going(u64),
-    /// It waits for run `behind`, which goes for `secs` seconds; `between` more runs are to go first.
+    /// It is the task's next, and waits for a place on the machine.
+    Room,
+    /// It waits for run `behind`, which goes for `secs` seconds, or waits for a place on the machine itself (none);
+    /// `between` more runs are to go first.
     Waiting {
         behind: i64,
         command: String,
-        secs: u64,
+        secs: Option<u64>,
         between: usize,
     },
     /// No such run is known.
     Unknown,
 }
 
-/// The lines of all tasks.
+/// The lines of all tasks, and the machine's heavy commands.
 #[derive(Debug, Default)]
 pub(super) struct Lines {
     lines: Mutex<HashMap<i64, Line>>,
     moved: Condvar,
+    heavy: Mutex<Vec<Heavy>>,
+    freed: Condvar,
+}
+
+/// A heavy command that goes or waits, in the order they were asked for.
+#[derive(Debug)]
+struct Heavy {
+    id: u64,
+    task: i64,
+    /// Whose command it is, as the page names it: "The project's check".
+    what: &'static str,
+    asked: i64,
+    went: Option<Instant>,
+}
+
+/// What the machine has for heavy commands: the person's limits, 0 for none, and the memory that is free now, where
+/// that can be read.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Has {
+    pub most: u64,
+    pub need: u64,
+    pub free: Option<u64>,
+}
+
+/// What there is too little of for one more heavy command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Short {
+    Places,
+    Memory,
+    /// Enough memory is free, but one that has just started has not taken its own yet.
+    Settling,
+}
+
+/// A heavy command that waits, as it is shown: `ahead` wait before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Waits {
+    pub task: i64,
+    pub what: &'static str,
+    pub asked: i64,
+    pub ahead: usize,
+    pub short: Option<Short>,
+}
+
+/// What keeps the next heavy command from starting beside those that go, each since so long. What a command needs shows
+/// in the free memory only after a while, so each one that has just started counts as still needing its part: two never
+/// start on the same free memory.
+fn short(has: &Has, going: &[Duration]) -> Option<Short> {
+    if going.is_empty() {
+        return None;
+    }
+    if has.most > 0 && going.len() as u64 >= has.most {
+        return Some(Short::Places);
+    }
+    let free = has.free.filter(|_| has.need > 0)?;
+    let new = going.iter().filter(|g| **g < turn_line::SETTLE).count() as u64;
+    if free < has.need {
+        Some(Short::Memory)
+    } else if free < has.need.saturating_mul(1 + new) {
+        Some(Short::Settling)
+    } else {
+        None
+    }
+}
+
+fn going(heavy: &[Heavy]) -> Vec<Duration> {
+    heavy
+        .iter()
+        .filter_map(|h| h.went.map(|w| w.elapsed()))
+        .collect()
+}
+
+/// A heavy command's place on the machine, or in the line for one. Dropping it gives it back, however its command ended.
+pub(super) struct Place<'a> {
+    lines: &'a Lines,
+    id: u64,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        lock(&self.lines.heavy).retain(|h| h.id != self.id);
+        self.lines.freed.notify_all();
+    }
 }
 
 impl Line {
@@ -91,6 +186,7 @@ impl Line {
         match &self.runs[at].stage {
             Stage::Ended(end) => Seen::Ended(end.clone()),
             Stage::Going { since, .. } => Seen::Going(since.elapsed().as_secs()),
+            Stage::Room => Seen::Room,
             Stage::Waiting => {
                 let ahead = self.runs.iter().take(at);
                 let between = ahead
@@ -99,14 +195,18 @@ impl Line {
                     .count();
                 let mut ahead = ahead;
                 ahead
-                    .find_map(|r| match r.stage {
-                        Stage::Going { since, .. } => Some(Seen::Waiting {
+                    .find_map(|r| {
+                        let secs = match r.stage {
+                            Stage::Going { since, .. } => Some(since.elapsed().as_secs()),
+                            Stage::Room => None,
+                            _ => return None,
+                        };
+                        Some(Seen::Waiting {
                             behind: r.n,
                             command: r.command.clone(),
-                            secs: since.elapsed().as_secs(),
+                            secs,
                             between,
-                        }),
-                        _ => None,
+                        })
                     })
                     // The first of the line always goes (`next`), so there is one ahead of a run that waits.
                     .unwrap_or(Seen::Unknown)
@@ -119,7 +219,7 @@ impl Line {
         if !self
             .runs
             .iter()
-            .any(|r| matches!(r.stage, Stage::Going { .. }))
+            .any(|r| matches!(r.stage, Stage::Going { .. } | Stage::Room))
         {
             if let Some(r) = self
                 .runs
@@ -191,9 +291,102 @@ impl Lines {
                 Seen::Waiting { .. } => {
                     lines = self.moved.wait(lines).unwrap_or_else(|e| e.into_inner());
                 }
-                Seen::Ended(_) | Seen::Unknown => return false,
+                Seen::Room | Seen::Ended(_) | Seen::Unknown => return false,
             }
         }
+    }
+
+    /// Run `n`, whose turn in its task's line has come, waits for a place on the machine (`waits`), or has it and
+    /// begins. False when it was dropped meanwhile.
+    pub(super) fn room(&self, task: i64, n: i64, waits: bool) -> bool {
+        let mut there = false;
+        if let Some(r) = lock(&self.lines)
+            .get_mut(&task)
+            .and_then(|l| l.runs.iter_mut().find(|r| r.n == n))
+        {
+            there = !matches!(r.stage, Stage::Ended(_));
+            if there {
+                r.stage = if waits {
+                    Stage::Room
+                } else {
+                    Stage::Going {
+                        since: Instant::now(),
+                        copied: None,
+                    }
+                };
+            }
+        }
+        self.moved.notify_all();
+        there
+    }
+
+    /// A place on the machine for a heavy command of `task`, waited for in line: kept until what this gives is dropped.
+    /// None when `gone` says that the command is not to be run any more. `waits` is called once, when it has to wait.
+    pub(super) fn place(
+        &self,
+        task: i64,
+        what: &'static str,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        let place = {
+            let mut heavy = lock(&self.heavy);
+            let id = heavy.last().map_or(1, |h| h.id + 1);
+            heavy.push(Heavy {
+                id,
+                task,
+                what,
+                asked: now(),
+                went: None,
+            });
+            Place { lines: self, id }
+        };
+        let mut told = false;
+        loop {
+            if gone() {
+                return None;
+            }
+            let mut heavy = lock(&self.heavy);
+            // Only the first that waits may go, and what is free is read while no other can start.
+            let first = heavy.iter().position(|h| h.went.is_none());
+            if let Some(at) = first.filter(|at| heavy[*at].id == place.id) {
+                if short(&has(), &going(&heavy)).is_none() {
+                    heavy[at].went = Some(Instant::now());
+                    drop(heavy);
+                    self.freed.notify_all();
+                    return Some(place);
+                }
+            }
+            if !told {
+                drop(heavy);
+                told = true;
+                waits();
+                continue;
+            }
+            drop(self.freed.wait_timeout(heavy, LOOK));
+        }
+    }
+
+    /// The heavy commands that wait, oldest first.
+    pub(super) fn waiting(&self, has: &dyn Fn() -> Has) -> Vec<Waits> {
+        let heavy = lock(&self.heavy);
+        if heavy.iter().all(|h| h.went.is_some()) {
+            return Vec::new();
+        }
+        let short = short(&has(), &going(&heavy));
+        heavy
+            .iter()
+            .filter(|h| h.went.is_none())
+            .enumerate()
+            .map(|(ahead, h)| Waits {
+                task: h.task,
+                what: h.what,
+                asked: h.asked,
+                ahead,
+                short,
+            })
+            .collect()
     }
 
     /// The run has the work copied: from here on a change to the work does not reach it.
@@ -228,7 +421,7 @@ impl Lines {
         let mut dropped = Vec::new();
         if let Some(l) = lock(&self.lines).get_mut(&task) {
             for r in &mut l.runs {
-                if matches!(r.stage, Stage::Waiting) {
+                if matches!(r.stage, Stage::Waiting | Stage::Room) {
                     r.stage = Stage::Ended(End {
                         text: format!("Run {} (`{}`) was not made: your turn ended before it was its turn. Ask for it again if you still need it.", r.n, r.command),
                         state: "dropped",
@@ -294,9 +487,267 @@ impl Lines {
     }
 }
 
+/// The GB that must be free for one more heavy command when the person set none, in bytes: a quarter of the machine's
+/// memory, and no more than a check may take in its sandbox (8 GB). None where the machine's memory cannot be read.
+fn own_need(total: Option<u64>) -> u64 {
+    total.map_or(0, |t| (t / 4).min(8 * turn_line::GB))
+}
+
+fn gb(bytes: u64) -> String {
+    let n = bytes as f64 / turn_line::GB as f64;
+    format!("{n:.1} GB").replace(".0 GB", " GB")
+}
+
+/// What a heavy command waits for, in words.
+fn short_words(short: Option<Short>, has: &Has) -> String {
+    let must = format!(
+        "another heavy command is running, and {} of memory must be free for one more",
+        gb(has.need)
+    );
+    match short {
+        None => "there is room, and it is starting".into(),
+        Some(Short::Places) => format!(
+            "this machine runs {} heavy command{} at once",
+            has.most,
+            if has.most == 1 { "" } else { "s" }
+        ),
+        Some(Short::Memory) => format!("{must}: {} is free now", gb(has.free.unwrap_or(0))),
+        Some(Short::Settling) => {
+            format!("{must}, beside what one that has just started will take")
+        }
+    }
+}
+
+impl Engine {
+    fn has_room(&self) -> Has {
+        let agents = self.agents();
+        let (total, free) = turn_line::memory();
+        Has {
+            most: agents.machine_commands,
+            need: agents
+                .machine_command_memory
+                .map_or_else(|| own_need(total), |n| n * turn_line::GB),
+            free,
+        }
+    }
+
+    /// A place on the machine for a heavy command of the task ([`Lines::place`]), waited for before its own time
+    /// begins. The open pages hear when it has to wait, and when its wait is over.
+    pub(super) fn heavy_place(
+        &self,
+        task_id: i64,
+        what: &'static str,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
+        let waited = std::cell::Cell::new(false);
+        let place = self
+            .check_line
+            .place(task_id, what, &|| self.has_room(), gone, &|| {
+                waited.set(true);
+                waits();
+                self.line_changed();
+            });
+        if waited.get() {
+            self.line_changed();
+        }
+        place
+    }
+
+    /// Every task with a heavy command that waits for the machine: which, its place and what it waits for, in words.
+    pub(super) fn heavy_view(&self) -> HashMap<i64, Value> {
+        let mut view = HashMap::new();
+        let waiting = self.check_line.waiting(&|| self.has_room());
+        if waiting.is_empty() {
+            return view;
+        }
+        let has = self.has_room();
+        for w in waiting {
+            view.entry(w.task).or_insert_with(|| {
+                json!({"words": format!("{} waits for room: {}", w.what, turn_line::place_words(w.ahead)),
+                    "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has), "since": w.asked})
+            });
+        }
+        view
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GB: u64 = turn_line::GB;
+
+    #[test]
+    fn a_heavy_command_starts_beside_another_only_when_there_is_room_for_it() {
+        let old = Duration::from_secs(60);
+        let new = Duration::from_secs(1);
+        let has = |most, free| Has {
+            most,
+            need: 8 * GB,
+            free: Some(free * GB),
+        };
+        // One alone goes whatever is free, so none waits for ever.
+        assert_eq!(short(&has(1, 0), &[]), None);
+        assert_eq!(short(&has(1, 60), &[old]), Some(Short::Places));
+        assert_eq!(short(&has(2, 60), &[old]), None);
+        assert_eq!(short(&has(0, 7), &[old]), Some(Short::Memory));
+        assert_eq!(short(&has(0, 8), &[old]), None);
+        // The 8 GB that let one start are not there for the next until it has had the time to take them.
+        assert_eq!(short(&has(0, 15), &[new]), Some(Short::Settling));
+        assert_eq!(short(&has(0, 16), &[old, new]), None);
+        assert_eq!(short(&has(0, 23), &[new, new]), Some(Short::Settling));
+        // With much free, small ones do not wait; nor by a limit that is off, or memory that cannot be read.
+        assert_eq!(short(&has(0, 60), &[new, new, new]), None);
+        let off = Has {
+            need: 0,
+            ..has(0, 0)
+        };
+        assert_eq!(short(&off, &[new, new]), None);
+        let unread = Has {
+            free: None,
+            ..has(0, 0)
+        };
+        assert_eq!(short(&unread, &[new]), None);
+    }
+
+    #[test]
+    fn with_nothing_set_the_machine_says_how_much_must_be_free() {
+        assert_eq!(own_need(Some(8 * GB)), 2 * GB);
+        assert_eq!(own_need(Some(16 * GB)), 4 * GB);
+        assert_eq!(own_need(Some(64 * GB)), 8 * GB);
+        assert_eq!(own_need(None), 0);
+        let has = Has {
+            most: 1,
+            need: 8 * GB,
+            free: Some(5 * GB + GB / 2),
+        };
+        assert_eq!(short_words(Some(Short::Memory), &has),
+            "another heavy command is running, and 8 GB of memory must be free for one more: 5.5 GB is free now");
+        assert_eq!(
+            short_words(Some(Short::Places), &has),
+            "this machine runs 1 heavy command at once"
+        );
+    }
+
+    #[test]
+    fn of_many_heavy_commands_that_race_one_starts_on_the_same_free_memory() {
+        let lines = Lines::default();
+        // Room for one more beside one, as long as the last to start has not taken its memory.
+        let has = || Has {
+            most: 0,
+            need: 8 * GB,
+            free: Some(12 * GB),
+        };
+        let done = AtomicBool::new(false);
+        let went = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for t in 0..8 {
+                let (lines, done, went, has) = (&lines, &done, &went, &has);
+                s.spawn(move || {
+                    let gone = || done.load(Ordering::SeqCst);
+                    let place = lines.place(t, "The project's check", has, &gone, &|| {});
+                    if place.is_some() {
+                        went.fetch_add(1, Ordering::SeqCst);
+                        while !gone() {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_millis(900));
+            let seen = (went.load(Ordering::SeqCst), lines.waiting(&has).len());
+            // Before it is judged: the threads wait for it, also when it is wrong.
+            done.store(true, Ordering::SeqCst);
+            assert_eq!(seen, (1, 7));
+        });
+        assert_eq!(went.load(Ordering::SeqCst), 1);
+        assert!(lock(&lines.heavy).is_empty(), "nothing is left in the line");
+    }
+
+    #[test]
+    fn heavy_commands_go_in_their_order_and_one_given_up_leaves_the_line() {
+        let lines = Lines::default();
+        let one = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let never = || false;
+        let first = lines
+            .place(1, "The project's check", &one, &never, &|| {
+                panic!("one alone does not wait")
+            })
+            .unwrap();
+        let stop = AtomicBool::new(false);
+        let order = Mutex::new(Vec::new());
+        let until = |n: usize| {
+            let clock = Instant::now();
+            while lines.waiting(&one).len() != n {
+                assert!(clock.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|s| {
+            let stopped = s.spawn(|| {
+                let gone = || stop.load(Ordering::SeqCst);
+                lines
+                    .place(2, "The project's setup", &one, &gone, &|| {})
+                    .is_none()
+            });
+            until(1);
+            for (t, n) in [(3, 2), (4, 3)] {
+                let (lines, order, one, never) = (&lines, &order, &one, &never);
+                s.spawn(move || {
+                    let _place = lines.place(t, "The workflow's command", one, never, &|| {});
+                    lock(order).push(t);
+                });
+                until(n);
+            }
+            let seen = lines.waiting(&one);
+            let places: Vec<_> = seen.iter().map(|w| (w.task, w.ahead, w.short)).collect();
+            let full = Some(Short::Places);
+            assert_eq!(places, [(2, 0, full), (3, 1, full), (4, 2, full)]);
+            stop.store(true, Ordering::SeqCst);
+            assert!(stopped.join().unwrap());
+            until(2);
+            drop(first);
+        });
+        assert_eq!(*lock(&order), [3, 4]);
+        // One that fails gives its place back too.
+        let failed = std::thread::scope(|s| {
+            s.spawn(|| {
+                let _place = lines.place(5, "The project's check", &one, &never, &|| {});
+                panic!("on purpose");
+            })
+            .join()
+        });
+        assert!(failed.is_err() && lock(&lines.heavy).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_waits_for_the_machine_holds_no_call_and_ends_with_the_turn() {
+        let lines = Lines::default();
+        let (a, b) = (lines.join(1, "a").unwrap(), lines.join(1, "b").unwrap());
+        assert!(lines.room(1, a, true));
+        let clock = Instant::now();
+        assert_eq!(lines.held(1, a), Seen::Room);
+        assert!(clock.elapsed() < Duration::from_secs(1));
+        assert!(matches!(
+            lines.seen(1, b),
+            Seen::Waiting {
+                behind: 1,
+                secs: None,
+                ..
+            }
+        ));
+        assert!(lines.busy(1));
+        assert!(lines.room(1, a, false));
+        assert!(matches!(lines.seen(1, a), Seen::Going(0)));
+        lines.end(1, a, passed("a"));
+        assert!(lines.my_turn(1, b) && lines.room(1, b, true));
+        assert_eq!(lines.drop_waiting(1), vec![(b, "b".to_string())]);
+        assert!(!lines.room(1, b, false), "a dropped run is never made");
+    }
 
     impl Lines {
         fn join(&self, task: i64, command: &str) -> Option<i64> {

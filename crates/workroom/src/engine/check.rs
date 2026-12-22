@@ -449,25 +449,45 @@ impl Engine {
         }) else {
             return;
         };
-        self.emit(
-            task_id,
-            0,
-            "check",
-            json!({"check": cid, "state": "running", "command": command, "head": head, "by": by}),
-        );
+        // A place on this machine, which one that runs in the project's CI needs none of. A task that is finished or
+        // discarded meanwhile gives up its wait. Its time begins after it.
+        let was_closed = TaskState::is_closed(&task);
+        let here = !check_ci::in_ci(&project);
+        let why_gone = std::cell::Cell::new("");
+        let gone = || {
+            if !was_closed {
+                why_gone.set(why_no_check(&self.row("tasks", task_id)));
+            }
+            !why_gone.get().is_empty()
+        };
+        let place = here
+            .then(|| self.heavy_place(task_id, "The project's check", &gone, &|| {}))
+            .flatten();
+        let given_up = here && place.is_none();
+        if !given_up {
+            self.emit(
+                task_id,
+                0,
+                "check",
+                json!({"check": cid, "state": "running", "command": command, "head": head, "by": by}),
+            );
+        }
         let clock = std::time::Instant::now();
+        let not_run = |why: String| CheckEnd {
+            state: "error",
+            exit_code: None,
+            output: String::new(),
+            why,
+        };
         // A task whose agent the settings do not offer gets no check: it is not run with the project's agent instead.
         // The check itself runs with the project's tool folders and folders shown, which are the task's agent's too.
         let end = match self.agent_of_task(task_id) {
+            _ if given_up => not_run(why_gone.get().into()),
             Ok(_) => self.check_commit(cid, &project, &worktree, &head, &format!("t{task_id}")),
-            Err(refused) => CheckEnd {
-                state: "error",
-                exit_code: None,
-                output: String::new(),
-                why: refused.text,
-            },
+            Err(refused) => not_run(refused.text),
         };
         let ms = clock.elapsed().as_millis() as i64;
+        drop(place);
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(
@@ -1385,9 +1405,26 @@ fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Pat
     }
 }
 
+/// Why a check that waits for room is not to be run any more, from its task's row as it is now; empty while it is.
+fn why_no_check(task: &R<Value>) -> &'static str {
+    match task {
+        Ok(t) if !TaskState::is_closed(t) => "",
+        Ok(_) => "the task ended while it waited for room",
+        Err(_) => "Workroom could not read the task while it waited for room",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_that_gives_up_its_wait_says_the_true_reason() {
+        let row = |state: &str| Ok(json!({"state": state}));
+        assert_eq!(why_no_check(&row("idle")), "");
+        assert!(why_no_check(&row("discarded")).contains("the task ended"));
+        assert!(why_no_check(&Err(no(500, "the database is busy"))).contains("could not read"));
+    }
 
     #[test]
     fn a_kept_build_goes_even_when_it_took_its_own_permissions_away() {

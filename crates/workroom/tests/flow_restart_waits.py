@@ -1,6 +1,6 @@
 """The flow check's `restart_waits` part, in a Workroom of its own: `flow.py WORKROOM --only restart_waits` runs it alone.
 What the parts share is in flowlib.py."""
-import signal, threading, time
+import http.client, signal, threading, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 # Seconds each minute of restart.wait_minutes lasts in this part's Workroom.
@@ -26,7 +26,7 @@ def restart_waits(base, others):
             def up():
                 try:
                     return view()["run"] != before and not h.cut_work()
-                except OSError:
+                except (OSError, http.client.HTTPException):  # not up yet, or it closed in the middle of an answer
                     return False
             until(up, "Workroom to have started again", secs, 0.1)
 

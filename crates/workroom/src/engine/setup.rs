@@ -142,6 +142,12 @@ impl Engine {
         }
         let agent = self.project_agent(&project);
         let work = lock(&live.fence).work_copy().to_path_buf();
+        // A place on this machine, waited for before its time begins. A turn that is stopped meanwhile needs none.
+        let gone = || live.stop_asked.load(Ordering::SeqCst);
+        let Some(_place) = self.heavy_place(ctx.task_id, "The project's setup", &gone, &|| {})
+        else {
+            return;
+        };
         self.emit(
             ctx.task_id,
             ctx.sid,
@@ -397,7 +403,9 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
         lines.push(format!(
             "- {when}, Workroom runs the project's check on {on}, in a sandbox of its \
              own with no network{may}, and shows the person the result: `{check}`{first}.{back} It is how this \
-             project's work is verified: never ask the person to run tests, builds or checks for you.{run}{own}"
+             project's work is verified: never ask the person to run tests, builds or checks for you.{run} Use it for \
+             anything heavy whose result you need and not the files it writes: there it waits until this machine has \
+             room beside other tasks' heavy commands, which a command in your own shell does not.{own}"
         ));
     } else if !kept {
         lines.push(
@@ -586,6 +594,7 @@ mod tests {
             "say which ones you did not run, and why, in the first lines of your reply",
             "up to 2 times in a row",
             "use Workroom's run_check tool",
+            "Use it for anything heavy whose result you need",
             "never ask the person to run tests, builds or checks",
         ] {
             assert!(all.contains(said), "{said:?} in {all}");

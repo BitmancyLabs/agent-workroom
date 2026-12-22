@@ -221,6 +221,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
    that goes ends by itself, and the next turn can still ask for its result.
+   Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
+   its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
+   time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the

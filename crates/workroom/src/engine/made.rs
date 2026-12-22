@@ -421,13 +421,13 @@ impl Engine {
     /// Join the two sides beside them, run the command there, and commit what it wrote of the made files. Nothing of
     /// the task's branch or the project changes.
     fn make_again(&self, ask: &Ask) -> Made {
-        let started = Instant::now();
+        let mut started = Instant::now();
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let name = format!("{}-t{}-{nanos}", ask.at.word(), ask.task_id);
         let dir = self.home.join("made").join(name);
-        let end = self.make_at(ask, &dir).unwrap_or_else(|no| {
+        let end = self.make_at(ask, &dir, &mut started).unwrap_or_else(|no| {
             if ask.stop.load(Ordering::SeqCst) {
                 Made::Stopped
             } else {
@@ -461,7 +461,8 @@ impl Engine {
         end
     }
 
-    fn make_at(&self, ask: &Ask, dir: &Path) -> Result<Made, Unmade> {
+    /// `started` is set again once the run has its place on the machine: a wait is not its time.
+    fn make_at(&self, ask: &Ask, dir: &Path, started: &mut Instant) -> Result<Made, Unmade> {
         let s = &ask.sides;
         let ready = match worktree::join(s, ask.how, dir, &ask.both, ask.choices).map_err(unmade)? {
             Joined::Clash(files) => return Ok(Made::Others(files)),
@@ -477,6 +478,14 @@ impl Engine {
         if !setup.is_empty() {
             commands.insert(0, setup);
         }
+        // One place on this machine for the setup and the command (`check_line.rs`). No command that has a place waits
+        // for these files, so this cannot wait for itself; a stop ends the wait.
+        let what = "The command that writes files again";
+        let gone = || ask.stop.load(Ordering::SeqCst);
+        let Some(_place) = self.heavy_place(ask.task_id, what, &gone, &|| {}) else {
+            return Ok(Made::Stopped);
+        };
+        *started = Instant::now();
         // Minutes may pass: the conversation says what goes on, and then, on a line of its own, what came of it.
         self.tell(
             ask.task_id,

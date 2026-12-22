@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "15:46",
+  "kind": "improved",
+  "title": "Heavy commands wait for each other",
+  "body": "When memory runs short, these wait for room and start by themselves: checks, also those an agent asks for, a project's setup, a workflow's command, and the command that writes files again. The task says what waits and for what. You can set the limits yourself.",
+  "open": "settings",
+  "moved": []
+}
