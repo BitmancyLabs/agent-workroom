@@ -56,6 +56,13 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     return data;
   };
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
+  // Sends a task a message, and waits for the turn it starts to end.
+  const turn = async (id, text) => {
+    const view = () => get(`/api/tasks/${id}`);
+    const before = (await view()).turns.length;
+    await post(`/api/tasks/${id}/prompt`, { text });
+    await waitFor(async () => { const v = await view(); return v.task.state === "idle" && v.turns.length > before; }, `item ${id}'s turn`);
+  };
   let project;
   if (accept) {
     try {
@@ -64,7 +71,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     } catch (e) { leave(); throw e; }
   }
   return {
-    bin, url, base, repo, env, project, ok, get, post, out: () => out,
+    bin, url, base, repo, env, project, ok, get, post, turn, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
     // `program`: another one in its place from now on, as an update puts it there.
@@ -133,6 +140,16 @@ export function kit(b) {
     dialogText: () => b.text("[data-slot=dialog-content]"),
     noDialog: () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close"),
     fits: () => b.evaluate(FITS),
+    // WCAG's contrast ratio, to one decimal, of the first `css`'s words against what is behind them: the colour of the
+    // nearest thing around them that has one.
+    contrast: (css) => b.evaluate(`(() => {
+      const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const t = document.querySelector(${q(css)});
+      let p = t; while (p && getComputedStyle(p).backgroundColor === 'rgba(0, 0, 0, 0)') p = p.parentElement;
+      const [a, z] = [lum(rgb(getComputedStyle(t).color)), lum(rgb(getComputedStyle(p).backgroundColor))].sort((x, y) => y - x);
+      return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
+    })()`),
     // Puts a picture on the browser's clipboard as a screenshot tool does (Win Shift S, Cmd Ctrl Shift 4): written from
     // the page it is on, which must be a secure one (127.0.0.1 is), with the clipboard allowed for it.
     async copyPicture(width = 120, height = 80) {

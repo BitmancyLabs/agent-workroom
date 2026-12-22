@@ -7,7 +7,7 @@
 use serde_json::{json, Value};
 
 use super::agents_page::SAVING_ORG_FILES;
-use super::org_files::{cannot_remove, inside, FileEntry};
+use super::org_files::{free_id, inside, OrgFile};
 use super::*;
 use crate::goals::{self, Goal};
 
@@ -139,34 +139,18 @@ impl Engine {
         let _one = lock(&SAVING_ORG_FILES);
         let (root, dir) = places(org)?;
         // As a named agent's: the id is made from the name, and a taken one gets `-2`, `-3` and so on.
-        let stem = goals::id_from(body["name"].as_str().unwrap_or(""));
-        let mut id = stem.clone();
-        let mut n = 2;
-        while dir.join(format!("{id}.md")).exists() {
-            id = format!(
-                "{}-{n}",
-                stem.chars()
-                    .take(36)
-                    .collect::<String>()
-                    .trim_end_matches('-')
-            );
-            n += 1;
-        }
+        let id = free_id(&dir, goals::id_from(body["name"].as_str().unwrap_or("")));
         let g = Goal::from_json(&id, body);
         g.check().map_err(|why| no(400, why))?;
         let file = goals::save(&dir, &g).map_err(|why| no(500, why))?;
-        let mut detail = g.json();
-        detail["file"] = json!(inside(&root, &file));
-        detail["org"] = json!(org);
-        self.record_written(
-            &file,
-            None,
-            FileEntry {
-                action: "goal.add",
-                subject: "goals",
-                detail,
-            },
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "goal.add",
+            subject: "goals",
+        };
+        self.record_org_file(at, None, g.json())?;
         self.emit(0, 0, "state", json!({"goals": org}));
         Ok(json!({"ok": true, "goal": g.json()}))
     }
@@ -184,18 +168,14 @@ impl Engine {
             return Ok(json!({"ok": true, "goal": g.json(), "same": true}));
         }
         goals::save(&dir, &g).map_err(|why| no(500, why))?;
-        let mut detail = g.json();
-        detail["file"] = json!(inside(&root, &file));
-        detail["org"] = json!(org);
-        self.record_written(
-            &file,
-            Some(&before),
-            FileEntry {
-                action: "goal.change",
-                subject: "goals",
-                detail,
-            },
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "goal.change",
+            subject: "goals",
+        };
+        self.record_org_file(at, Some(&before), g.json())?;
         self.emit(0, 0, "state", json!({"goals": org}));
         Ok(json!({"ok": true, "goal": g.json()}))
     }
@@ -207,16 +187,14 @@ impl Engine {
         let (root, dir) = places(org)?;
         let file = dir.join(format!("{id}.md"));
         let before = std::fs::read_to_string(&file).map_err(|_| not_found("goal", id))?;
-        let detail = json!({"id": id, "org": org, "file": inside(&root, &file), "text": before});
-        self.remove_recorded(
-            &[&file],
-            FileEntry {
-                action: "goal.remove",
-                subject: "goals",
-                detail,
-            },
-            cannot_remove,
-        )?;
+        let at = OrgFile {
+            org,
+            root: &root,
+            file: &file,
+            action: "goal.remove",
+            subject: "goals",
+        };
+        self.remove_org_file(at, id, &before)?;
         self.emit(0, 0, "state", json!({"goals": org}));
         Ok(json!({"ok": true}))
     }

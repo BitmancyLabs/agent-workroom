@@ -9,15 +9,6 @@ const w = await startWorkroom("pages-team");
 const { b, ok, get, post } = w;
 const room = (id) => get(`/api/rooms/${id}`);
 const settled = (v) => v.answering === null && v.next.length === 0 && v.lines.length && v.lines.at(-1).who === "workroom";
-// Contrast of the room's title against the room: WCAG's ratio of their luminances.
-const CONTRAST = `(() => {
-  const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
-  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  const p = document.querySelector('#room');
-  const t = p.querySelector('#room-title');
-  const [a, z] = [lum(rgb(getComputedStyle(t).color)), lum(rgb(getComputedStyle(p).backgroundColor))].sort((x, y) => y - x);
-  return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
-})()`;
 
 // The ids used more than once on the page: a test, a label's for= and a link's # find only the first.
 const TWICE = `JSON.stringify((() => { const n = {}; for (const e of document.querySelectorAll('[id]')) n[e.id] = (n[e.id] ?? 0) + 1; return Object.keys(n).filter((k) => n[k] > 1); })())`;
@@ -201,7 +192,7 @@ try {
       await b.settle();
       const dark = await b.evaluate("document.documentElement.classList.contains('dark')");
       ok(dark === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
-      const ratio = await b.evaluate(CONTRAST);
+      const ratio = await w.contrast("#room-title");
       ok(ratio >= 7, `${size} ${theme}: the room's title reads against the room (contrast ${ratio}:1)`, String(ratio));
       ok(await b.evaluate(`[...document.querySelectorAll('#room *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)`),
         `${size} ${theme}: nothing in the room is pushed out sideways`);

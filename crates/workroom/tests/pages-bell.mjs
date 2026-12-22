@@ -12,14 +12,6 @@ const notices = () => get("/api/notices");
 const view = (id) => get(`/api/tasks/${id}`);
 const PANEL = "#notices";
 const unreadShown = () => b.evaluate(`document.querySelector('#bell [data-unread]')?.dataset.unread ?? '0'`);
-const CONTRAST = (sel) => `(() => {
-  const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
-  const lum = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
-  const t = document.querySelector('${sel} h2');
-  let p = t; while (p && getComputedStyle(p).backgroundColor === 'rgba(0, 0, 0, 0)') p = p.parentElement;
-  const [a, z] = [lum(rgb(getComputedStyle(t).color)), lum(rgb(getComputedStyle(p).backgroundColor))].sort((x, y) => y - x);
-  return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
-})()`;
 
 try {
   await w.open("overview");
@@ -188,7 +180,7 @@ try {
       await b.wait(`${PANEL} [data-notice]`, 10000);
       await b.settle();
       ok(await b.evaluate("document.documentElement.classList.contains('dark')") === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
-      const ratio = await b.evaluate(CONTRAST(PANEL));
+      const ratio = await w.contrast(`${PANEL} h2`);
       ok(ratio >= 7, `${size} ${theme}: the list's title reads against it (contrast ${ratio}:1)`, String(ratio));
       const box = await b.evaluate(`(() => { const r = document.querySelector('${PANEL}').getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom, innerWidth, innerHeight]; })()`);
       ok(box[0] >= -1 && box[1] <= box[4] + 1 && box[2] >= -1 && box[3] <= box[5] + 1, `${size} ${theme}: the list is inside the screen`, JSON.stringify(box));

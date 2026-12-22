@@ -14,15 +14,10 @@ import { startWorkroom, waitFor } from "./kitpage.mjs";
 // Each answer waits a second after it has gone to the agent before Workroom writes it down: the calls an agent drops on a
 // no then come before the no, as they did by chance on a busy machine.
 const w = await startWorkroom("pages-messages", { env: { WORKROOM_TEST_ANSWER_SENT_PAUSE_MS: "1000" } });
-const { b, ok, get, post, answer, pick } = w;
+const { b, ok, get, post, turn, answer, pick } = w;
 const pid = w.project.id;
 const box = (id) => get(`/api/tasks/${id}/messages`);
 const idle = async (id) => (await get(`/api/tasks/${id}`)).task.state === "idle";
-async function turn(id, text) {
-  const before = (await get(`/api/tasks/${id}`)).turns.length;
-  await post(`/api/tasks/${id}/prompt`, { text });
-  await waitFor(async () => { const v = await get(`/api/tasks/${id}`); return v.task.state === "idle" && v.turns.length > before; }, `item ${id}'s turn`);
-}
 async function started(title) {
   const id = (await post("/api/tasks", { project_id: pid, title, prompt: "say ready" })).id;
   await post(`/api/tasks/${id}/start`);
