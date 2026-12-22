@@ -303,6 +303,7 @@ impl Engine {
                 SETUP_TIMEOUT,
                 MAX_SETUP_OUTPUT,
                 Some(stop),
+                None,
             )));
         }
         fence.stop();
@@ -407,6 +408,20 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
              with the work."
                 .to_string(),
         );
+    }
+    // Beside the check or without one, in words that fit any work: what it looks for is the person's.
+    if let Some(quick) = super::quick_check::command_of(project) {
+        let ask = if tools {
+            "call Workroom's run_check tool with quick true"
+        } else {
+            "run `run-check --quick` in your shell"
+        };
+        lines.push(format!(
+            "- The project has a quick check, `{quick}`, for you to use while you work: {ask}, instead of putting a \
+             command together yourself. Workroom gives it the files this task has changed so far, and you get what it \
+             prints. When it finds nothing, say that it found nothing in what it looked at: it is not the project's \
+             check, and does not say that the work is finished."
+        ));
     }
     if kept {
         let then = if after.is_empty() {
@@ -632,6 +647,23 @@ mod tests {
             heavy.contains("Your own sandbox has the same browsers")
                 && !all.contains("Your own sandbox")
         );
+        // A quick check is told of with or without a check, in words that fit any work, and as a command to an agent
+        // without the tool.
+        let texts = json!({"history": "/h", "quick_check": "sh words.sh"});
+        let quick = work_note(&texts, true).unwrap();
+        assert!(
+            quick.contains("a quick check, `sh words.sh`")
+                && quick.contains("run_check tool with quick true")
+        );
+        assert!(quick.contains("found nothing in what it looked at"));
+        assert!(
+            !quick.contains("test") && !quick.contains("commit"),
+            "{quick}"
+        );
+        assert!(work_note(&texts, false)
+            .unwrap()
+            .contains("run `run-check --quick`"));
+        assert!(!all.contains("quick check"));
         let asked = work_note(
             &json!({"check_command": "make ci", "check_when": "asked"}),
             true,

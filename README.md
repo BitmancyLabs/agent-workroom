@@ -417,6 +417,7 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/workflows.md](docs/workflows.md): writing a workflow, how one runs, and schedules
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
 - [docs/task-command.md](docs/task-command.md): `workroom task`, tasks from a terminal or a script
+- [docs/quick-check.md](docs/quick-check.md): a command of yours the agent can run on what its task changed, while it works
 - [docs/messages.md](docs/messages.md): messages between agents
 - [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
 - [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new

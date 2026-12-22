@@ -31,6 +31,7 @@ export function ownToolWords(name: string | undefined, input: any): { done: stri
   // Antigravity CLI says "MCP Tool run_check".
   const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=(?:run_check|wait_for)$))(\w+)$/)?.[1] ?? "";
   if (tool === "send_message") return { done: `Sent a message to item ${input?.to ?? "?"}${input?.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
+  if (tool === "run_check" && input?.quick === true) return { done: "Ran the project's quick check", doing: "running the project's quick check", cat: "run" };
   const words = Object.hasOwn(WORDS, tool) ? WORDS[tool] : null;
   return words && { done: words[0], doing: words[1], cat: CATS[tool] ?? "other" };
 }

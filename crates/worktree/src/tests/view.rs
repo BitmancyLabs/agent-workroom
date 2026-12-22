@@ -56,8 +56,8 @@ fn writable(dir: &Path) {
 /// A copy of a commit's files, as the sandbox's work copy is one.
 fn copy_of(repo: &Path, head: &str, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
-    let files = git(repo, &["ls-tree", "-r", "--name-only", head]).unwrap();
-    for f in files.lines() {
+    let files = git(repo, &["ls-tree", "-r", "-z", "--name-only", head]).unwrap();
+    for f in files.split('\0').filter(|f| !f.trim().is_empty()) {
         let bytes = command(repo, &["show", &format!("{head}:{f}")])
             .output()
             .unwrap()
@@ -66,6 +66,133 @@ fn copy_of(repo: &Path, head: &str, to: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
+}
+
+/// What a task changed since its base, committed or not, by the files' own bytes whatever their names hold: a renamed
+/// file is there by its new name and gone by its old one. What the project ignores and what a build left are not in it.
+#[test]
+fn the_files_a_task_changed_are_found_whatever_their_names_hold() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+    let (temp, dir, wt) = repo("changed-in-view");
+    std::fs::write(dir.join(".gitignore"), "out/\n").unwrap();
+    for name in [
+        "same.txt",
+        "old name.txt",
+        "taken away.txt",
+        "Überschrift.txt",
+    ] {
+        std::fs::write(dir.join(name), format!("the text of {name}\n")).unwrap();
+    }
+    commit_all(&dir, "second", "test").unwrap().unwrap();
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    // One change the task has committed, the rest not.
+    std::fs::write(wt.join("a.txt"), "one\ntwo\n").unwrap();
+    let head = commit_all(&wt, "task's work", "test").unwrap().unwrap();
+    let work = temp.join("work");
+    copy_of(&wt, &head, &work);
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &head).unwrap();
+    std::fs::rename(work.join("old name.txt"), work.join("new name.txt")).unwrap();
+    std::fs::remove_file(work.join("taken away.txt")).unwrap();
+    std::fs::write(work.join("Überschrift.txt"), "changed\n").unwrap();
+    let odd = OsString::from_vec(b"not text \xff.txt".to_vec());
+    std::fs::write(work.join("two\nlines.txt"), "x").unwrap();
+    std::fs::write(work.join(&odd), "x").unwrap();
+    for built in ["out/x", "web/node_modules/p/i.js", "__pycache__/a.pyc"] {
+        std::fs::create_dir_all(work.join(built).parent().unwrap()).unwrap();
+        std::fs::write(work.join(built), "x").unwrap();
+    }
+    // The program that asks may not be able to write the view.
+    read_only(&made.dir);
+    let found = changed_in_view(&made.dir, &work, &base);
+    writable(&made.dir);
+    let mut there: Vec<OsString> = ["a.txt", "new name.txt", "two\nlines.txt", "Überschrift.txt"]
+        .iter()
+        .map(OsString::from)
+        .collect();
+    there.push(odd);
+    there.sort();
+    assert_eq!(
+        found.unwrap(),
+        ChangedFiles {
+            there,
+            gone: vec!["old name.txt".into(), "taken away.txt".into()],
+        }
+    );
+    // A base that is not known, or would be read as an option, is refused.
+    for no in ["", "--output=x"] {
+        assert!(changed_in_view(&made.dir, &work, no).is_err());
+    }
+}
+
+/// Git says what is there and what is gone, and no path is looked at through a link: a file that became a folder of
+/// the same name is gone and what the folder holds is new, and a folder that became a link out of the work copy has
+/// lost its files, also when the link leads to files of the same names.
+#[test]
+fn a_file_that_became_a_folder_is_gone_and_a_link_is_never_followed_to_a_changed_file() {
+    let (temp, dir, wt) = repo("changed-kinds");
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    std::fs::write(dir.join("d/passwd"), "ours\n").unwrap();
+    std::fs::write(dir.join("notes"), "one file\n").unwrap();
+    std::fs::write(dir.join("plain"), "a file\n").unwrap();
+    commit_all(&dir, "second", "test").unwrap().unwrap();
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let work = temp.join("work");
+    copy_of(&wt, &base, &work);
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base).unwrap();
+    std::fs::remove_file(work.join("notes")).unwrap();
+    std::fs::create_dir_all(work.join("notes")).unwrap();
+    std::fs::write(work.join("notes/monday"), "x").unwrap();
+    std::fs::remove_dir_all(work.join("d")).unwrap();
+    std::os::unix::fs::symlink("/etc", work.join("d")).unwrap();
+    std::fs::remove_file(work.join("plain")).unwrap();
+    std::os::unix::fs::symlink("/no/such/place", work.join("plain")).unwrap();
+    assert_eq!(
+        changed_in_view(&made.dir, &work, &base).unwrap(),
+        ChangedFiles {
+            // The links themselves, wherever they lead.
+            there: vec!["d".into(), "notes/monday".into(), "plain".into()],
+            gone: vec!["d/passwd".into(), "notes".into()],
+        }
+    );
+}
+
+/// The names the agent program's command sandbox covers are left out of `git status`, but a file the agent wrote
+/// under one of them is a change like any other. Only an empty file that cannot be written, which is what the
+/// program puts there itself, is not; nor is one the repository's own exclude file leaves out.
+#[test]
+fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholder_is_not() {
+    use std::os::unix::fs::PermissionsExt;
+    let (temp, dir, wt) = repo("changed-covered");
+    std::fs::create_dir_all(dir.join(".git/info")).unwrap();
+    std::fs::write(dir.join(".git/info/exclude"), ".idea/mine.xml\n").unwrap();
+    let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    let work = temp.join("work");
+    copy_of(&wt, &base, &work);
+    let made = view(&temp.join("view"), &wt, &work, "task/t1", &base).unwrap();
+    for name in [
+        ".claude/skills/a/SKILL.md",
+        ".vscode/tasks.json",
+        ".idea/x.xml",
+        ".idea/mine.xml",
+        ".mcp.json",
+    ] {
+        std::fs::create_dir_all(work.join(name).parent().unwrap()).unwrap();
+        std::fs::write(work.join(name), "x").unwrap();
+    }
+    for name in [".bashrc", ".claude/settings.json"] {
+        std::fs::write(work.join(name), "").unwrap();
+        std::fs::set_permissions(work.join(name), std::fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    assert_eq!(
+        changed_in_view(&made.dir, &work, &base).unwrap().there,
+        [
+            ".claude/skills/a/SKILL.md",
+            ".idea/x.xml",
+            ".mcp.json",
+            ".vscode/tasks.json",
+        ]
+    );
 }
 
 /// In the view, git tells the agent's change from the commit it started on, the history and the base branch are

@@ -249,6 +249,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // where the check runs: empty on this machine, `github` in the project's own CI on GitHub
         // (`engine/check_ci.rs`)
         ("projects", "check_ci"),
+        // a command of the person's that looks at what a task changed, for its agent while it works; never the
+        // project's check; empty is none (`engine/quick_check.rs`)
+        ("projects", "quick_check"),
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),

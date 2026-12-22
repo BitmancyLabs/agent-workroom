@@ -312,6 +312,22 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
   </details>;
 }
 
+// The project's quick check: what it printed shows while it runs and when it found something, and folds when it found
+// nothing. No tick and no green: it is not the check, and finding nothing is not passing.
+function Quick({ b }: { b: Block & { t: "quick" } }) {
+  const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
+    : b.state === "running" ? "Quick check: looking at what this task has changed…"
+    : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
+    : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
+    : b.state === "found" ? "Quick check: it found something"
+    : `Quick check: it could not run to its end${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
+  return <details key={b.state} className={`event tried quick${b.state === "found" || b.state === "error" ? " ask" : ""}`} data-kind="note" data-state={b.state}
+    open={!["waiting", "dropped", "nothing"].includes(b.state)}>
+    <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
+    <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
+  </details>;
+}
+
 export function BlockView({ b }: { b: Block }) {
   switch (b.t) {
     case "msg": {
@@ -346,5 +362,6 @@ export function BlockView({ b }: { b: Block }) {
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check": return <CheckEnd b={b} />;
     case "tried": return <Tried b={b} />;
+    case "quick": return <Quick b={b} />;
   }
 }

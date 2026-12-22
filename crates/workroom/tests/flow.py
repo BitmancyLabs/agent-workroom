@@ -70,6 +70,7 @@ from flow_archive import archive
 from flow_task_setup import task_setup
 from flow_check_fix import check_fix
 from flow_check_ci import check_ci
+from flow_quick_check import quick_check
 from flow_health import health
 from flow_backups import backups
 from flow_live_stream import live_stream
@@ -155,7 +156,7 @@ def main():
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "restart_waits", "cut_work", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "model_chat", "same_tools", "first_install", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "kept", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
-         "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading", "check_fix", "check_ci",
+         "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading", "check_fix", "check_ci", "quick_check",
          "shares", "task_setup", "instructions", "leads", "lead_choices", "memory", "project_controls", "project_files", "stall", "fresh_rounds", "allow_lapse", "guidance", "packages", "venv_links", "combine", "made_files", "documents", "waiting_asks", "task_command", "starts", "repeats", "turn_line", "slow_calls", "big_copy"]
 # How long each part took in CI, so the slowest start first and the shares of --shard take about the same time.
 DURATIONS = json.loads((HERE / "durations.json").read_text())["flow"]

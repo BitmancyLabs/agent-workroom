@@ -1,6 +1,8 @@
 //! What changed in a worktree, read from git: names, files at a commit, the diff, and a path put back.
 
+use super::commit::build_folder;
 use super::*;
+use std::ffi::OsString;
 
 /// Whether two commits hold exactly the same files. False when either cannot be read.
 pub fn same_files(dir: &Path, a: &str, b: &str) -> bool {
@@ -61,6 +63,122 @@ pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
     files.sort();
     files.dedup();
     Ok(files)
+}
+
+/// What a task changed since its base, as [`changed_in_view`] finds it. Names are the files' own bytes, from the top
+/// of the work copy, sorted: a name need not be text.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ChangedFiles {
+    /// Files that are there now: new ones and changed ones. A renamed file is here by its new name.
+    pub there: Vec<OsString>,
+    /// Files the base has and the work copy no longer does. A renamed file is here by its old name.
+    pub gone: Vec<OsString>,
+}
+
+/// The files of the work copy `work` that differ from the commit `base`, committed or not, read through the view of
+/// its repository at `view` ([`view`](super::view)). Left out, as a commit of the work leaves them out: what the
+/// project ignores, and new files in a folder of build output ([`BUILD_OUTPUT`]) that the project tracks nothing in.
+/// Also left out: an empty file that cannot be written under one of [`PLACEHOLDER_NAMES`], which is the agent
+/// program's own. A repository inside the work copy is not looked into.
+pub fn changed_in_view(view: &Path, work: &Path, base: &str) -> Result<ChangedFiles, String> {
+    use std::collections::BTreeSet;
+    use std::os::unix::ffi::{OsStrExt, OsStringExt};
+    use std::os::unix::fs::PermissionsExt;
+    if base.is_empty() || base.starts_with('-') {
+        return Err("the task's base is not known".into());
+    }
+    let ask = |args: &[&str]| -> Result<Vec<OsString>, String> {
+        let out = command(work, args)
+            .env("GIT_DIR", view)
+            .env("GIT_WORK_TREE", work)
+            .output()
+            .map_err(|e| format!("git could not be started: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "git {} failed: {}",
+                verb(args),
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(out
+            .stdout
+            .split(|b| *b == 0)
+            .filter(|n| !n.is_empty())
+            .map(|n| OsString::from_vec(n.to_vec()))
+            .collect())
+    };
+    // A letter for what happened to a file, then its name, one pair after another. Git's word is taken for it, and no
+    // name is looked up on the disk: below a folder that became a link it would lead out of the work copy.
+    let status = ask(&[
+        "diff",
+        "--name-status",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=all",
+        "-z",
+        base,
+        "--",
+    ])?;
+    let (mut there, mut gone) = (BTreeSet::new(), BTreeSet::new());
+    for pair in status.chunks_exact(2) {
+        if pair[0] == "D" {
+            gone.insert(pair[1].clone());
+        } else {
+            there.insert(pair[1].clone());
+        }
+    }
+    let rust = std::fs::symlink_metadata(work.join("Cargo.toml")).is_ok_and(|m| m.is_file());
+    let mut tracked: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for name in ask(&["ls-files", "--others", "--exclude-standard", "-z"])? {
+        if let Some(folder) = build_folder(&name.to_string_lossy(), rust) {
+            let own = match tracked.get(&folder) {
+                Some(own) => *own,
+                None => {
+                    let own = !ask(&["ls-files", "-z", "--", &folder])?.is_empty();
+                    tracked.insert(folder, own);
+                    own
+                }
+            };
+            if !own {
+                continue;
+            }
+        }
+        there.insert(name);
+    }
+    // The view leaves some names out of `git status`, for what the agent program puts there while a command runs
+    // (`PLACEHOLDER_NAMES`). A file the agent wrote under one of them is the task's work all the same.
+    let own = view.join(OWN_EXCLUDE);
+    let mut covered: Vec<String> = [
+        "ls-files",
+        "--others",
+        "--exclude-per-directory=.gitignore",
+        "-z",
+    ]
+    .map(String::from)
+    .to_vec();
+    if own.is_file() {
+        covered.push(format!("--exclude-from={}", own.display()));
+    }
+    covered.push("--".into());
+    covered.extend(PLACEHOLDER_NAMES.map(|n| n.trim_matches('/').to_string()));
+    let covered: Vec<&str> = covered.iter().map(String::as_str).collect();
+    for name in ask(&covered)? {
+        // Git walked to it and enters no link, so its folders are the work copy's own.
+        let placeholder = std::fs::symlink_metadata(work.join(&name))
+            .is_ok_and(|m| m.is_file() && m.len() == 0 && m.permissions().mode() & 0o222 == 0);
+        if !placeholder {
+            there.insert(name);
+        }
+    }
+    // A repository inside the work copy is one name that ends in a slash.
+    there.retain(|n| !n.as_bytes().ends_with(b"/"));
+    // Taken out of git's hands but still in its place, and not ignored: it is there.
+    gone.retain(|n| !there.contains(n));
+    Ok(ChangedFiles {
+        there: there.into_iter().collect(),
+        gone: gone.into_iter().collect(),
+    })
 }
 
 /// The files of a work copy a person can point an agent at: those git tracks and new ones it does not ignore, at most

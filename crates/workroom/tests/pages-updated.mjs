@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-updated");
+// The page the program holds, also where the quick check serves the others from a folder: this test changes that page.
+const w = await startWorkroom("pages-updated", { env: { WORKROOM_TEST_WEB_DIR: undefined } });
 const { b, ok, get, post, answer } = w;
 const LINE = "#page-updated";
 const there = () => b.evaluate(`!!document.querySelector('${LINE}')`);

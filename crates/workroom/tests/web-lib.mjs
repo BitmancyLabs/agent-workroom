@@ -247,6 +247,24 @@ try {
       assert.equal(convo.stepWords(name, {}, kind).doing, "checking its work", name);
     }
   });
+  check("a quick check is a block of its own, in words that fit any work, and never a check", () => {
+    const note = (id, data) => ({ id, kind: "note", ts: id, data: { command: "sh words.sh", ...data } });
+    const started = note(1, { check_quick: "running", output: "letter two.txt:3: a word\n" });
+    const runs = convo.buildConversation([started], {}, undefined, { task: 1, project: 1 });
+    assert.deepEqual(runs.map((b) => [b.t, b.state, b.output]), [["quick", "running", "letter two.txt:3: a word\n"]], "what it printed so far shows while it runs");
+    for (const state of ["nothing", "found", "error"]) {
+      const blocks = convo.buildConversation([started, note(2, { check_quick: state, duration_ms: 1200, output: "all of it" })], {}, undefined, { task: 1, project: 1 });
+      assert.deepEqual(blocks.map((b) => [b.t, b.state, b.output, b.secs]), [["quick", state, "all of it", 1.2]], "its start and its end are one block");
+    }
+    // One that waits for another is one block too, joined by its number, and the other's end is not its own.
+    const steps = [note(1, { check_quick: "running", run: 1 }), note(2, { check_quick: "waiting", run: 2 }), note(3, { check_quick: "found", run: 1 }), note(4, { check_quick: "running", run: 2 })];
+    const states = (events) => convo.buildConversation(events, {}, undefined, { task: 1, project: 1 }).map((b) => [b.t, b.run, b.state]);
+    assert.deepEqual(states(steps), [["quick", 1, "found"], ["quick", 2, "running"]]);
+    assert.deepEqual(states([...steps.slice(0, 2), note(3, { check_quick: "dropped", run: 2 })]), [["quick", 1, "running"], ["quick", 2, "dropped"]]);
+    const called = convo.stepWords("mcp__workroom__run_check", { quick: true }, null);
+    assert.equal(called.doing, "running the project's quick check");
+    assert.ok(!/test/.test(called.doing + called.done));
+  });
   check("a failed check in CI soon after a failed step after Finish is said in that step's block, with who has it", () => {
     const where = { task: 7, project: 1 };
     const ev = (id, kind, ts, data) => ({ id, kind, ts, data });

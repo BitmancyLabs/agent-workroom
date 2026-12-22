@@ -25,7 +25,8 @@ const KEPT: usize = 8;
 /// How often a waiting call looks whether its program still waits.
 const LOOK: Duration = Duration::from_millis(250);
 
-/// How a run ended: what the agent is told, and the word for it (`passed`, `failed`, `error`, `dropped`).
+/// How a run ended: what the agent is told, and the word for it (`passed`, `failed`, `error`, `dropped`; a
+/// quick check's are `nothing`, `found`, `error` and `dropped`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct End {
     pub text: String,
@@ -47,6 +48,8 @@ enum Stage {
 struct Run {
     n: i64,
     command: String,
+    /// The project's quick check (`quick_check.rs`), not a check.
+    quick: bool,
     stage: Stage,
 }
 
@@ -140,8 +143,8 @@ impl Line {
 
 impl Lines {
     /// A run of `task` joins the end of its line, and goes at once when nothing is ahead of it. Its number, or none
-    /// when [`MOST_WAITING`] wait already.
-    pub(super) fn join(&self, task: i64, command: &str) -> Option<i64> {
+    /// when [`MOST_WAITING`] wait already. `quick`: it is the project's quick check.
+    pub(super) fn join_as(&self, task: i64, command: &str, quick: bool) -> Option<i64> {
         let mut lines = lock(&self.lines);
         let line = lines.entry(task).or_default();
         let waiting = |r: &&Run| matches!(r.stage, Stage::Waiting);
@@ -152,10 +155,18 @@ impl Lines {
         line.runs.push_back(Run {
             n: line.last,
             command: command.to_string(),
+            quick,
             stage: Stage::Waiting,
         });
         line.next();
         Some(line.last)
+    }
+
+    /// Is run `n` the project's quick check?
+    pub(super) fn is_quick(&self, task: i64, n: i64) -> bool {
+        lock(&self.lines)
+            .get(&task)
+            .is_some_and(|l| l.runs.iter().any(|r| r.n == n && r.quick))
     }
 
     /// Does a run of `task` go or wait right now?
@@ -286,6 +297,25 @@ impl Lines {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Lines {
+        fn join(&self, task: i64, command: &str) -> Option<i64> {
+            self.join_as(task, command, false)
+        }
+    }
+
+    #[test]
+    fn a_quick_check_stands_in_the_same_line_and_is_known_as_one() {
+        let lines = Lines::default();
+        let check = lines.join(1, "make").unwrap();
+        let quick = lines.join_as(1, "sh words.sh", true).unwrap();
+        assert!(matches!(lines.seen(1, quick), Seen::Waiting { .. }));
+        assert_eq!(
+            lines.drop_waiting(1),
+            vec![(quick, "sh words.sh".to_string())]
+        );
+        assert!(lines.is_quick(1, quick) && !lines.is_quick(1, check));
+    }
 
     fn passed(text: &str) -> End {
         End {

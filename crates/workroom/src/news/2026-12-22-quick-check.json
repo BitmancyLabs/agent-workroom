@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "07:40",
+  "kind": "new",
+  "title": "A quick check for the agent to use while it works",
+  "body": "A project can have a quick check: a command of yours that looks at the files a task has changed so far, such as for a word that should be in no letter. Set it in the project's settings, under Check. It never counts as the check.",
+  "open": "tasks",
+  "moved": []
+}

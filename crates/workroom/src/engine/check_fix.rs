@@ -32,12 +32,16 @@ const TOLD_OUTPUT: usize = 3000;
 /// The longest the agent's own run of a check command may take (`run_check`).
 const RUN_CHECK_LIMIT: Duration = Duration::from_secs(9 * 60);
 /// How much of the end of that run's output the agent gets back.
-const RUN_CHECK_OUTPUT: usize = 12000;
-/// What Workroom's server tells the agent of the tool.
-pub(super) const CHECK_TOOL_INSTRUCTIONS: &str = "run_check runs the project's check, or a command you give (such as \
+pub(super) const RUN_CHECK_OUTPUT: usize = 12000;
+/// What Workroom's server tells the agent of the tool, when the project has a check.
+const CHECK_TOOL_INSTRUCTIONS: &str = "run_check runs the project's check, or a command you give (such as \
 only the tests that failed), on your work copy as it is now, in the check's own sandbox, and gives you its result. \
 Use it instead of asking the person to run tests. A run that takes longer goes on by itself while you do other work; \
 wait_for gives you its result.";
+/// The same of a project's quick check.
+const QUICK_TOOL_INSTRUCTIONS: &str = "run_check with quick true runs the project's quick check on what this task has \
+changed so far: use it while you work, instead of putting a command together yourself. It is not the project's check. \
+One that takes longer goes on by itself, and wait_for gives you its result.";
 
 /// A run of the agent's, ready to be made when its turn in the line comes.
 struct Try {
@@ -51,6 +55,8 @@ struct Try {
     command: String,
     whole: bool,
     needs: Vec<&'static str>,
+    /// The project's quick check (`quick_check.rs`): the task and the project it is run for.
+    quick: Option<(Value, Value)>,
 }
 
 /// Ends a run in the line even when making it panicked: the runs behind it would wait for good otherwise.
@@ -439,8 +445,65 @@ impl BrowserParts {
     }
 }
 
-/// The tool, as `tools/list` gives it.
-pub(super) fn check_tool() -> Value {
+/// The tool, as `tools/list` gives it, for a project with a check, a quick check or both.
+pub(super) fn check_tool(project: &Value) -> Value {
+    let full = has_check(project);
+    let Some(quick) = quick_check::command_of(project) else {
+        return full_tool();
+    };
+    let of_quick = format!(
+        "quick true runs the project's quick check, `{quick}`: a command the person set that looks at the files this \
+         task has changed so far, committed or not. Use it while you work, instead of putting a command together \
+         yourself. You get what it prints. Finding nothing means it found nothing in what it looked at: it is not the \
+         project's check, and does not say that the work is finished."
+    );
+    let mut tool = if full {
+        let mut tool = full_tool();
+        let said = tool["description"].as_str().unwrap_or("").to_string();
+        tool["description"] = json!(format!("{of_quick}\n\n{said}"));
+        tool
+    } else {
+        // No word of tests here: the project may hold none.
+        json!({
+            "name": "run_check",
+            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and each reads your work copy when it begins; one that still waits when your turn ends is not made. It stops a command after {} minutes. Your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string", "description": "one shell command to run there from the top of your work copy, instead of the quick check"},
+                },
+                "additionalProperties": false,
+            },
+        })
+    };
+    tool["inputSchema"]["properties"]["quick"] = json!({"type": "boolean",
+        "description": "true runs the project's quick check on what this task has changed; give no command with it"});
+    tool
+}
+
+/// What Workroom's server says of the tool at `initialize`.
+pub(super) fn check_instructions(project: &Value) -> String {
+    let mut said = Vec::new();
+    if has_check(project) {
+        said.push(CHECK_TOOL_INSTRUCTIONS);
+    }
+    if quick_check::command_of(project).is_some() {
+        said.push(QUICK_TOOL_INSTRUCTIONS);
+    }
+    said.join(" ")
+}
+
+/// Has the project a check of its own, beside any quick one?
+fn has_check(project: &Value) -> bool {
+    !project["check_command"]
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .is_empty()
+}
+
+/// The tool of a project that has a check and no quick one.
+fn full_tool() -> Value {
     json!({
         "name": "run_check",
         "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
@@ -506,24 +569,27 @@ impl Engine {
             })
     }
 
-    /// Is `run_check` offered to the agent of this task: its project has a check?
+    /// Is `run_check` offered to the agent of this task: its project has a check, or a quick one?
     pub(super) fn check_tool_for(&self, task_id: i64) -> bool {
-        self.row("tasks", task_id)
+        self.checked_project(task_id).is_some()
+    }
+
+    /// The project of this task, when `run_check` is offered in it.
+    pub(super) fn checked_project(&self, task_id: i64) -> Option<Value> {
+        let task = self.row("tasks", task_id).ok()?;
+        self.row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok()
-            .and_then(|t| {
-                self.row("projects", t["project_id"].as_i64().unwrap_or(0))
-                    .ok()
-            })
-            .is_some_and(|p| {
+            .filter(|p| {
                 p["kind"].as_str() != Some(chats::CHATS)
-                    && !p["check_command"].as_str().unwrap_or("").trim().is_empty()
+                    && (has_check(p) || quick_check::command_of(p).is_some())
             })
     }
 
     /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is when
     /// the run begins, in the check's sandbox. The run stands in the task's line (`check_line.rs`) and goes on by
     /// itself. Gives what came of it in words when it ends soon, else that it goes or waits; the word for how it
-    /// stands; and its number. Said in the conversation and the record.
+    /// stands; and its number. Said in the conversation and the record. The project's quick check stands in the same
+    /// line, and is made in `quick_check.rs`.
     pub(super) fn check_call(
         self: &Arc<Self>,
         task_id: i64,
@@ -546,15 +612,36 @@ impl Engine {
             Value::String(c) if c.trim().is_empty() => None,
             _ => return Err(no(400, "command: one shell command of at most 2000 bytes")),
         };
+        let quick = match &args["quick"] {
+            Value::Null => false,
+            Value::Bool(q) => *q,
+            _ => return Err(no(400, "quick: true or false")),
+        };
+        if quick && given.is_some() {
+            return Err(no(
+                400,
+                "quick runs the project's own quick check: give no command with it",
+            ));
+        }
         let whole = given.is_none();
-        let command = given.unwrap_or_else(|| {
+        // Asked for by name, or the only check the project has.
+        let quick = match quick_check::command_of(&project) {
+            Some(c) if quick || (whole && !has_check(&project)) => Some(c.to_string()),
+            None if quick => return Err(no(
+                409,
+                "this project has no quick check: give a command, or nothing for its whole check",
+            )),
+            _ => None,
+        };
+        let is_quick = quick.is_some();
+        let command = quick.or(given).unwrap_or_else(|| {
             project["check_command"]
                 .as_str()
                 .unwrap_or("")
                 .trim()
                 .to_string()
         });
-        let prepare = if whole {
+        let prepare = if whole && !is_quick {
             project["check_prepare"]
                 .as_str()
                 .unwrap_or("")
@@ -569,20 +656,22 @@ impl Engine {
             .and_then(|sid| lock(&self.live).get(&sid).cloned())
             .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
         let work = lock(&live.fence).work_copy().to_path_buf();
-        let n = self.check_line.join(task_id, &command).ok_or_else(|| {
+        let joined = self.check_line.join_as(task_id, &command, is_quick);
+        let n = joined.ok_or_else(|| {
             no(
                 429,
                 format!("{MOST_WAITING} of your runs wait in line already: wait for one with wait_for first"),
             )
         })?;
         if matches!(self.check_line.seen(task_id, n), Seen::Waiting { .. }) {
-            self.emit(
-                task_id,
-                0,
-                "note",
+            let note = if is_quick {
+                json!({"text": format!("The agent asked for the project's quick check, `{command}`. It waits until the run before it is done."),
+                    "check_quick": "waiting", "run": n, "command": command})
+            } else {
                 json!({"text": format!("The agent asked for another check, `{command}`. It waits until the one before it is done."),
-                    "check_try": "waiting", "run": n, "command": command}),
-            );
+                    "check_try": "waiting", "run": n, "command": command})
+            };
+            self.emit(task_id, 0, "note", note);
         }
         let run = Try {
             task_id,
@@ -595,6 +684,7 @@ impl Engine {
             command,
             whole,
             needs: check_needs(&project),
+            quick: is_quick.then_some((task, project)),
         };
         let engine = Arc::clone(self);
         std::thread::spawn(move || {
@@ -602,6 +692,10 @@ impl Engine {
             if engine.check_line.my_turn(task_id, n) {
                 let end = engine.make_try(&run);
                 engine.check_line.end(task_id, n, end);
+                // Once the run is over: the folder stays while one goes on.
+                if is_quick {
+                    engine.drop_quick_check_dir_if_over(task_id);
+                }
             }
         });
         let (text, state) = run_words(n, self.check_line.held(task_id, n));
@@ -631,13 +725,14 @@ impl Engine {
     /// The agent's turn ended: its runs that still wait are not made, and the conversation says so.
     pub(super) fn drop_waiting_runs(&self, task_id: i64) {
         for (n, command) in self.check_line.drop_waiting(task_id) {
-            self.emit(
-                task_id,
-                0,
-                "note",
+            let note = if self.check_line.is_quick(task_id, n) {
+                json!({"text": format!("The quick check `{command}` was not run: the agent finished its turn before it could begin."),
+                    "check_quick": "dropped", "run": n, "command": command})
+            } else {
                 json!({"text": format!("The check `{command}` was not run: the agent finished its turn before it could begin."),
-                    "check_try": "dropped", "run": n, "command": command}),
-            );
+                    "check_try": "dropped", "run": n, "command": command})
+            };
+            self.emit(task_id, 0, "note", note);
         }
     }
 
@@ -654,6 +749,20 @@ impl Engine {
         } = run;
         let (task_id, turn_id, n) = (*task_id, *turn_id, *n);
         let head = worktree::head(repo).unwrap_or_default();
+        if let Some((task, project)) = &run.quick {
+            return self
+                .quick_check_call(
+                    (task, project),
+                    (turn_id, n),
+                    command,
+                    (&run.work, repo, &head),
+                    RUN_CHECK_LIMIT,
+                )
+                .unwrap_or_else(|e| End {
+                    text: e.text,
+                    state: "error",
+                });
+        }
         self.emit(
             task_id,
             0,
@@ -668,22 +777,9 @@ impl Engine {
             &run.work,
             (repo, &head),
             (&run.prepare, command, &run.needs),
-            &|| self.check_line.copied(task_id, n),
+            (None, &|| self.check_line.copied(task_id, n)),
         );
-        // Nothing is cleared under an agent that works: it is told what is big, and deletes that itself. Said in the
-        // run's end, so the agent reads it in the answer to run_check and in that to wait_for alike.
-        if end.state == "error" && super::big_copy::too_big(&end.why) {
-            let task = self.row("tasks", task_id).unwrap_or(Value::Null);
-            let tree = worktree::made_again::Tree {
-                worktree: repo,
-                copy: Some(&run.work),
-            };
-            end.why = format!(
-                "your work copy is too big for the check's sandbox: {} Workroom deleted nothing, as your turn is still \
-                 running. Delete what you do not need there yourself, the caches first, then run it again",
-                self.big_words(&task, tree)
-            );
-        }
+        self.say_what_is_big(task_id, &mut end, (repo, &run.work));
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), RUN_CHECK_OUTPUT);
         let f = failures(&output);
@@ -716,6 +812,30 @@ impl Engine {
             ),
             state: end.state,
         }
+    }
+
+    /// Nothing is cleared under an agent that works: when its work copy was too big for a run, it is told what is big,
+    /// and deletes that itself. Said in the run's end, so the agent reads it in the answer to run_check and in that to
+    /// wait_for alike.
+    pub(super) fn say_what_is_big(
+        &self,
+        task_id: i64,
+        end: &mut check::CheckEnd,
+        (repo, work): (&Path, &Path),
+    ) {
+        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+            return;
+        }
+        let task = self.row("tasks", task_id).unwrap_or(Value::Null);
+        let tree = worktree::made_again::Tree {
+            worktree: repo,
+            copy: Some(work),
+        };
+        end.why = format!(
+            "your work copy is too big for the check's sandbox: {} Workroom deleted nothing, as your turn is still \
+             running. Delete what you do not need there yourself, the caches first, then run it again",
+            self.big_words(&task, tree)
+        );
     }
 
     /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).
@@ -1061,6 +1181,30 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quick_check_is_offered_beside_a_check_or_alone_in_words_that_fit_any_work() {
+        let texts = json!({"quick_check": "sh words.sh", "check_command": ""});
+        let alone = check_tool(&texts);
+        let said = alone["description"].as_str().unwrap();
+        assert!(said.contains("`sh words.sh`") && said.contains("no other check"));
+        for of_code in ["test", "build", "commit it", "cargo"] {
+            assert!(!alone.to_string().contains(of_code), "{of_code}: {alone}");
+        }
+        assert!(!check_instructions(&texts).contains("tests"));
+        let both = json!({"quick_check": "sh words.sh", "check_command": "make ci"});
+        let tool = check_tool(&both);
+        assert!(tool["inputSchema"]["properties"]["quick"].is_object());
+        assert!(tool["description"]
+            .as_str()
+            .unwrap()
+            .contains("whole check"));
+        assert!(check_instructions(&both).contains("quick true"));
+        // Without one, nothing is said of it.
+        let full = json!({"check_command": "make ci"});
+        assert!(!check_tool(&full).to_string().contains("quick check"));
+        assert!(!check_instructions(&full).contains("quick"));
+    }
 
     #[test]
     fn the_failed_tests_are_named_as_each_test_program_says_them() {

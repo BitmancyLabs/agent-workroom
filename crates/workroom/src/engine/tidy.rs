@@ -266,6 +266,7 @@ impl Engine {
         let frames = self.forget_old_frames(now);
         let runs = self.forget_old_after_finish(now);
         let views = self.forget_left_git_views();
+        let quick = self.forget_left_quick_checks();
         let rows = self
             .db(|c| {
                 db::rows(
@@ -315,12 +316,13 @@ impl Engine {
             worktree::prune_under(repo, &ours);
         }
         self.delete_left_aside();
-        if !done.is_empty() || frames > 0 || runs > 0 || views > 0 {
+        if !done.is_empty() || frames > 0 || runs > 0 || views > 0 || quick > 0 {
             let _ = self.rec(
                 "workroom",
                 "workroom.tidy",
                 "workroom",
-                json!({"tasks": done, "frames_removed": frames, "after_finish_removed": runs, "git_views_removed": views}),
+                json!({"tasks": done, "frames_removed": frames, "after_finish_removed": runs, "git_views_removed": views,
+                    "quick_checks_removed": quick}),
             );
         }
     }

@@ -102,6 +102,7 @@ row_struct! {
         check_fix: String,
         check_needs: String,
         check_ci: String,
+        quick_check: String,
         after_finish: String,
         task_setup: String,
         made_files: String,

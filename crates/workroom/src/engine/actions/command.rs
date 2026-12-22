@@ -263,6 +263,7 @@ impl Engine {
                 Duration::from_secs(timeout as u64),
                 MAX_COMMAND_OUTPUT,
                 Some(stop),
+                None,
             ),
         };
         fence.stop();

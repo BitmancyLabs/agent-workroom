@@ -36,6 +36,9 @@ export type Block =
   | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
   // The agent's own runs of a check (run_check): one line each, the command and output folded.
   | { t: "tried"; key: string; run: number | null; command: string; state: string; secs: number | null; failing: string[]; output: string }
+  // The project's quick check, run by the agent on what the task changed so far: never shown as a check, whatever it
+  // found. What it prints shows as it comes.
+  | { t: "quick"; key: string; run: number | null; command: string; state: string; why: string; secs: number | null; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
   // Two versions of a file wait for the person: the note, with a button that opens the choice (until it is settled, or
@@ -344,6 +347,14 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         const c = lastCheck();
         if (c) c.who = String(d.text ?? "");
         else alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "" });
+      } else if (k === "note" && d.check_quick) {
+        // Its wait, its start and its end make one block, joined by the run's number, as below.
+        const open = [...blocks].reverse().find((b): b is Block & { t: "quick" } => b.t === "quick"
+          && (d.run != null ? b.run === Number(d.run) && ["waiting", "running"].includes(b.state) : b.state === "running" && d.check_quick !== "running"));
+        const now = { run: d.run != null ? Number(d.run) : null, command: String(d.command ?? ""), state: String(d.check_quick), why: String(d.why ?? ""), output: String(d.output ?? ""),
+          secs: d.duration_ms != null ? Number(d.duration_ms) / 1000 : null };
+        if (open) Object.assign(open, now);
+        else alone({ t: "quick", key: `e${e.id}`, ...now });
       } else if (k === "note" && d.check_try) {
         // The agent's own run of a check: its wait for the one before it, its start and its end make one line. They
         // are joined by the run's number; a run from before runs had one goes alone, so its end is the open one's.
