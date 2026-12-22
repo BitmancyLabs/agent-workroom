@@ -17,7 +17,7 @@ export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
     <div className={`banner ${ver.ok ? "ok" : "bad"}`} id={id}>
       {ver.ok ? `The record checks out: ${ver.entries} entries, each chained to the one before, all ${ver.anchored} matched against the second copy.`
         : `The record does NOT check out: ${(ver.problems ?? []).map((p: any) => p.problem).join("; ")}`}
-      <div className="small mono">{ver.command ?? ""}</div>
+      <div className="small mono wrap-anywhere">{ver.command ?? ""}</div>
     </div>
   );
 }

@@ -12,9 +12,11 @@ import { cn } from "@/lib/utils";
 import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
+import { placeName } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
+import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;
@@ -191,20 +193,20 @@ export function MessagesPane({ id }: { id: number }) {
 }
 
 // A held message in Needs you: what it says, who sent it to whom, why it is held, and the two answers.
-export function HeldCard({ m, confirm, onOpen }: { m: any; confirm: ReturnType<typeof useConfirm>[1]; onOpen: () => void }) {
+// Its words are plain text, exactly as the agent wrote them.
+export function HeldCard({ m, st, confirm, onOpen }: { m: any; st: any; confirm: ReturnType<typeof useConfirm>[1]; onOpen: () => void }) {
   const to = m.to_title ? `the agent on “${m.to_title}”` : `item ${m.to_task}'s agent`;
   return (
-    <div className="need held-msg" data-message={m.id} data-task={m.to_task}>
-      <div className="top"><span>{`Message #${m.id}`}</span><span className="pill warn tag">message held</span><span className="age">{ago(m.created_ts)}</span></div>
-      <h3 className="text-balance">{m.to_title || `Item ${m.to_task}`}</h3>
-      <div className="dim small">{`From ${m.from_name || "an agent"}${m.from_title ? ` on “${m.from_title}”` : ""}${m.needs_reply ? " · asks for an answer" : ""}`}</div>
-      <pre className="msg-text">{m.text}</pre>
-      {m.why ? <div className="dim small">{m.why}</div> : null}
-      <div className="row">
-        <button className="primary need-release" type="button" onClick={() => void releaseMessage(m.id)}>Release</button>
-        <button className="need-drop" type="button" onClick={() => void dropMessage(m.id, confirm, to)}>Drop</button>
-        <button className="need-open-msgs" type="button" onClick={onOpen}>Open its messages</button>
-      </div>
-    </div>
+    <WaitCard className="held-msg" data-message={m.id} data-task={m.to_task} tone="amber" icon={MessagesSquare} kind="Message held"
+      project={placeName(st, st?.tasks?.find((t: any) => t.id === m.to_task)?.project_id)} ts={m.created_ts} title={m.to_title || `Item ${m.to_task}`}
+      from={<><FromTask who={m.from_name || "an agent"} id={m.from_task} title={m.from_title} />{m.needs_reply ? " · asks for an answer" : ""}</>}
+      actions={<>
+        <CardButton main className="need-release" onClick={() => void releaseMessage(m.id)}>Release</CardButton>
+        <CardButton className="need-drop" onClick={() => void dropMessage(m.id, confirm, to)}>Drop</CardButton>
+        <CardButton quiet className="need-open-msgs" onClick={onOpen}>Open its messages</CardButton>
+      </>}>
+      <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{m.text}</div></Fold>
+      {m.why ? <div className="text-xs text-muted-foreground wrap-anywhere">{m.why}</div> : null}
+    </WaitCard>
   );
 }

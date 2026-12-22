@@ -5,16 +5,19 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { FolderOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { FolderPick } from "@/components/app/folder-pick";
+import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { isChatProject } from "../lib/chats";
+import { CHAT_WORDS, isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
-import { ago } from "../lib/time";
 import { toast } from "../shell/toast";
-import { openTask } from "../shell/Shell";
+import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
 
 export const shareAsksOf = (st: any): any[] => st?.shares ?? [];
 
@@ -29,18 +32,23 @@ function FolderField({ id, value, set, st, skip }: { id: string; value: string; 
   const picked = projects.find((p) => p.path === value);
   return (
     <div className="stack">
-      <div className="row">
-        <input id={`${id}-folder`} className="share-folder mono grow" aria-label="The folder to share" placeholder="/path/to/folder or ~/folder" value={value}
+      <div className="flex min-w-0 items-center gap-2">
+        <Input id={`${id}-folder`} className="share-folder h-10 flex-1 border-solid font-mono" aria-label="The folder to share" placeholder="/path/to/folder or ~/folder" value={value}
           spellCheck={false} autoComplete="off" onChange={(e) => set(e.target.value)} />
-        <Button size="sm" variant="outline" className="share-browse wb-press h-8 rounded-full px-3" type="button" onClick={() => setBrowsing(!browsing)}>Browse…</Button>
+        {/* Over the page, not in the card: the list of folders is long and scrolls. */}
+        <Popover open={browsing} onOpenChange={setBrowsing}>
+          <PopoverTrigger render={<Button variant="outline" className="share-browse wb-press h-10 rounded-full px-3.5" type="button" />}>Browse…</PopoverTrigger>
+          <PopoverContent align="end" className="w-[min(26rem,calc(100vw-1.5rem))]" aria-label="Pick a folder">
+            <FolderPick id={`${id}-pick`} words="Share this folder" onCancel={() => setBrowsing(false)} use={(p) => { set(p); setBrowsing(false); }} />
+          </PopoverContent>
+        </Popover>
       </div>
       {projects.length ? (
         <Select value={picked ? String(picked.id) : ""} onValueChange={(v: string | null) => { const p = projects.find((x) => String(x.id) === v); if (p) set(p.path); }}>
-          <SelectTrigger className="share-project max-w-md" aria-label="One of your projects"><SelectValue placeholder="Or pick one of your projects">{picked?.name ?? "Or pick one of your projects"}</SelectValue></SelectTrigger>
+          <SelectTrigger className="share-project max-w-full border-solid data-[size=default]:h-10" aria-label="One of your projects"><SelectValue placeholder="Or pick one of your projects">{picked?.name ?? "Or pick one of your projects"}</SelectValue></SelectTrigger>
           <SelectContent>{projects.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}</SelectContent>
         </Select>
       ) : null}
-      {browsing ? <FolderPick id={`${id}-pick`} words="Share this folder" onCancel={() => setBrowsing(false)} use={(p) => { set(p); setBrowsing(false); }} /> : null}
     </div>
   );
 }
@@ -50,7 +58,6 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
   const chat = isChatProject(st, s.project_id);
-  const from = s.from_title ? `the agent on “${s.from_title}”` : `item ${s.task_id}'s agent`;
   const allow = async (scope: "task" | "project") => {
     setBusy(true); setWhy("");
     try {
@@ -66,22 +73,19 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
     setBusy(false);
   };
   return (
-    <div className="need share-ask" data-share={s.id} data-task={s.task_id}>
-      <div className="top"><span>{here ? "The agent asks" : `Folder ask #${s.id}`}</span><span className="pill warn tag">asks to read a folder</span><span className="age">{ago(s.ts)}</span></div>
-      <h3 className="text-balance">{s.what}</h3>
-      {here ? null : <div className="dim small">{`Asked by ${from}${s.project_name ? ` · ${s.project_name}` : ""}`}</div>}
-      <p className="msg-text">{s.why}</p>
-      {s.guess ? <div className="dim small">{`It thinks it is at ${s.guess}.`}</div> : null}
+    <WaitCard className={cn("share-ask", here && "mt-2 max-w-3xl")} data-share={s.id} data-task={s.task_id} tone="amber" icon={FolderOpen} kind={here ? "The agent asks to read a folder" : "Asks to read a folder"}
+      project={chat ? CHAT_WORDS : s.project_name} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
+      actions={<>
+        <CardButton main className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{chat ? "Allow for this chat" : "Allow for this task"}</CardButton>
+        {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}
+        <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
+      </>}>
+      {s.why ? <Fold><div className="msg-text whitespace-pre-wrap text-sm leading-5 text-muted-foreground wrap-anywhere">{s.why}</div></Fold> : null}
+      {s.guess ? <div className="text-xs text-muted-foreground wrap-anywhere">{`It thinks it is at ${s.guess}.`}</div> : null}
       <FolderField id={`share-${s.id}`} value={folder} set={(v) => { setFolder(v); setWhy(""); }} st={st} skip={s.project_id} />
-      <p className="dim small">The agent sees everything in the folder, read-only, at /opt/ref/… from its next turn, and cannot change anything in it. Its sign-ins and private folders such as ~/.ssh are never shared.</p>
-      {why ? <p className="del small" role="alert">{why}</p> : null}
-      <div className="row">
-        <Button size="sm" className="share-allow-task wb-press h-8 rounded-full px-4" type="button" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{chat ? "Allow for this chat" : "Allow for this task"}</Button>
-        {chat ? null : <Button size="sm" variant="outline" className="share-allow-project wb-press h-8 rounded-full px-4" type="button" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</Button>}
-        <Button size="sm" variant="ghost" className="share-decline wb-press h-8 rounded-full px-3" type="button" disabled={busy} onClick={() => void decline()}>Not now</Button>
-        {here ? null : <Button size="sm" variant="ghost" className="share-open wb-press h-8 rounded-full px-3" type="button" onClick={() => openTask(s.task_id)}>Open the task</Button>}
-      </div>
-    </div>
+      <div className="text-pretty text-xs text-muted-foreground">The agent sees everything in the folder, read-only, at /opt/ref/… from its next turn, and cannot change anything in it. Its sign-ins and private folders such as ~/.ssh are never shared.</div>
+      {why ? <div className="text-xs text-destructive wrap-anywhere" role="alert">{why}</div> : null}
+    </WaitCard>
   );
 }
 

@@ -144,7 +144,7 @@ export function Shell() {
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
-          <section id="view-needs" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
+          <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
           {/* These read afresh each time they are opened, so each opening draws them anew. */}
           <section id="view-record" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("record")}>{isReady && route.view === "record" && <RecordView key={route.n} />}</section>

@@ -27,7 +27,7 @@ export function useAnswer(id: string | number): [boolean, (body: Record<string, 
 }
 
 // What the agent wants, in a few words: the card's title, and what "always allow" lets it do.
-function askTitle(p: any): [string, string] {
+export function askTitle(p: any): [string, string] {
   if (COMMAND_TOOLS.includes(p.tool)) return ["wants to run a command", "run commands"];
   if (p.tool === "Write") return ["wants to write a file", "change files"];
   if (CHANGE_TOOLS.includes(p.tool)) return ["wants to change a file", "change files"];
@@ -70,7 +70,7 @@ export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any)
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
 const WRITES = /<<-?\s*['"]?\w+|\bsed\s+(-\w*\s+)*-i|\btee\b|(^|[^<>&\d=-])>>?(?!\s*\/dev\/)\s*[\w./~-]|\.write(_text|_bytes)?\(|\bwriteFile(Sync)?\(/;
-const commandOf = (p: any) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
+export const commandOf = (p: any) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
 const writesFiles = (p: any) => COMMAND_TOOLS.includes(p.tool) && WRITES.test(commandOf(p));
 function namedFiles(cmd: string) {
   const found = cmd.match(/(?:[\w.~-]+\/)*[\w-]+\.(?:rs|js|mjs|cjs|ts|tsx|jsx|py|rb|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|luau|sh|toml|ya?ml|json|md|txt|html|css|scss|sql|csv|lock|cfg|ini|xml|svg)\b/g) ?? [];

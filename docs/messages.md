@@ -266,7 +266,7 @@ your budgets refuse leaves the message waiting.
 | `GET /api/tasks/N/messages` | The item's messages both ways (`dir`: `in` or `out`), how many wait and are held, the reach, and its peers |
 | `POST /api/messages/N/release` | A held message is let go: given as any message is, and its chain counts from it again |
 | `POST /api/messages/N/drop` | A held or waiting message is dropped: given to nobody |
-| `GET /api/state` | `held_messages`: every message held for you, oldest first, with both items' titles and why; and each task's `messages_held` |
+| `GET /api/state` | `held_messages`: every message held for you, oldest first, whole, with both items' titles and why; and each task's `messages_held` |
 
 The item's live events have a `message` event for each message sent or received, and `message_state` when one is
 given, released or dropped.

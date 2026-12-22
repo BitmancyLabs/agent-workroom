@@ -67,7 +67,7 @@ try {
   await w.open("overview");
   await b.wait(".proposal .proposal-goal", 10000);
   const card = await b.text(".proposal");
-  ok(/request to a goal/.test(card) && /Asks the goal “Design system”, and waits for its answer/.test(card) && (await get("/api/requests")).requests.length === 1,
+  ok(/Request to a goal/.test(card) && /Asks the goal “Design system”, and waits for its answer/.test(card) && (await get("/api/requests")).requests.length === 1,
     "a proposal that names a goal says so on its card, and asks nothing before Start", card);
 } catch (e) { await w.done(e); }
 await w.done();

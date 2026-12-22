@@ -290,7 +290,7 @@ try {
   const notes = await b.evaluate("window.__notes");
   ok(/^Two asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
   await b.evaluate("delete document.hidden");
-  ok(/asks to edit/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Overview says what a waiting agent asks", await b.text("#needs-cards"));
+  ok(/Asks to write a file/.test(await b.text(".need[data-task='2']")) && /a\.txt/.test(await b.text(".need[data-task='2']")), "the Overview says what a waiting agent asks", await b.text("#needs-cards"));
   ok(/One/.test(await b.text("[data-col=new]")) && await b.evaluate("document.querySelector('#needs-count').textContent") === "1", "the board and the left column say where each task stands", await b.text("#board"));
   await shot("overview.png");
   // On a phone the page opens on what needs you, with a tab bar instead of the left column.
@@ -486,7 +486,7 @@ try {
   await b.until("!document.querySelector('#act-retry').hidden && document.querySelector('#act-merge').hidden", "the buttons of a failed turn");
   ok(/ended with code 3/.test(await b.text("#t-note")) && !/ready for you/.test(await b.text("#details")), "a failed turn says so, and offers Retry instead of Finish", await b.text("#details"));
   await b.evaluate("location.hash = 'overview'"); await b.wait(`.need[data-task='${failing}'] .need-retry`, 10000);
-  ok(/turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Finish/.test(await b.text(`.need[data-task='${failing}']`)), "the Overview card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
+  ok(/Turn failed/.test(await b.text(`.need[data-task='${failing}']`)) && !/Finish/.test(await b.text(`.need[data-task='${failing}']`)), "the Overview card of a failed turn says so and offers Retry", await b.text(`.need[data-task='${failing}']`));
   await b.click(`.need[data-task='${failing}'] .need-retry`);
   await b.until(`fetch("/api/tasks/${failing}").then((r) => r.json()).then((v) => v.turns.length === 2 && v.turns[1].prompt === "fail" && v.turns[1].state !== "running")`, "the retried turn", 40000);
   ok(true, "Retry sends the failed turn's prompt again");

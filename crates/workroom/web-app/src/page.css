@@ -12,7 +12,7 @@
   --well:color-mix(in oklab, var(--wb-ink) 3%, var(--wb-ground));
   --info-line:color-mix(in oklab, var(--wb-s-blue) 35%, var(--wb-panel));
   --ok:var(--wb-s-green); --ok-soft:var(--wb-s-green-bg); --ok-ink:color-mix(in oklab, var(--wb-s-green) 65%, var(--wb-ink));
-  --ok-line:color-mix(in oklab, var(--wb-s-green) 35%, var(--wb-panel)); --ok-bg:color-mix(in oklab, var(--wb-s-green) 5%, var(--wb-panel));
+  --ok-line:color-mix(in oklab, var(--wb-s-green) 35%, var(--wb-panel));
   --bad:var(--wb-s-red); --bad-soft:var(--wb-s-red-bg); --bad-ink:color-mix(in oklab, var(--wb-s-red) 65%, var(--wb-ink));
   --bad-line:color-mix(in oklab, var(--wb-s-red) 35%, var(--wb-panel)); --bad-bg:color-mix(in oklab, var(--wb-s-red) 5%, var(--wb-panel));
   --warn:var(--wb-s-amber); --warn-soft:var(--wb-s-amber-bg); --warn-line:color-mix(in oklab, var(--wb-s-amber) 35%, var(--wb-panel));
@@ -96,17 +96,6 @@ button.chip { cursor:pointer; }
 .tiles { display:grid; grid-template-columns:repeat(3, 1fr); gap:12px; margin-bottom:16px; }
 .tile { border:1px solid var(--wb-hairline); background:var(--panel2); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:4px; font-size:13px; }
 
-/* Needs-you cards */
-.needs-cards { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:14px; }
-.needs-cards.column { grid-template-columns:minmax(0, 760px); }
-.need { border:1px solid var(--warn-line); background:var(--warn-bg); border-radius:11px; padding:14px; display:flex; flex-direction:column; gap:8px; min-width:0; }
-.need.changes { border-color:var(--bad-line); background:var(--bad-bg); }
-.need .top { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--wb-muted); }
-.need .top .tag { margin-left:auto; }
-.need h3 { margin:0; font-size:15px; }
-.need .what { font-size:13px; color:var(--wb-secondary); overflow-wrap:anywhere; }
-.need pre { background:var(--well); border:1px solid var(--wb-hairline); border-radius:7px; padding:7px 9px; margin:0; max-height:120px; overflow:auto; }
-.need .row { margin-top:auto; padding-top:4px; }
 .empty-note { color:var(--wb-dim); font-size:13px; padding:4px 0; }
 
 .pill { display:inline-flex; align-items:center; gap:5px; border-radius:999px; padding:1px 9px; font-size:11.5px; background:var(--hover2); color:var(--wb-muted); white-space:nowrap; }
@@ -685,7 +674,6 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }
 .phone-only { display:none !important; }
-.need .age { display:none; }
 .mini-list { display:flex; flex-direction:column; gap:2px; max-width:760px; }
 .mini { display:flex; align-items:center; gap:10px; border:0; background:none; text-align:left; padding:7px 4px; border-radius:6px; font-size:13px; }
 .mini:hover { background:var(--hover); } .mini .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -697,11 +685,6 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   #main.full { padding:0; overflow:hidden; display:flex; flex-direction:column; }
   .task-main { padding:12px; }
   h1 { font-size:20px; } .view-head { margin-bottom:12px; } #overview-mode { display:none; }
-  .needs-cards, .needs-cards.column { grid-template-columns:minmax(0, 1fr); gap:10px; }
-  .need .age { display:inline; margin-left:6px; color:var(--wb-dim); }
-  .need .row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
-  .need .row button { padding:10px; }
-  .need .row .need-always { grid-column:1 / -1; order:3; }
   .board { grid-template-columns:minmax(0, 1fr); }
   .run { grid-template-columns:minmax(0, 1fr) auto; } .run .act { display:none; }
   .happened { grid-template-columns:auto minmax(0, 1fr); } .happened .ts { display:none; }
@@ -850,9 +833,6 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .own-list li { padding:8px 0; border-top:1px solid var(--wb-hairline); } .own-list li:first-child { border-top:0; }
 .cs-rule .pill { white-space:normal; max-width:100%; text-align:right; }
 .sandbox-page > * { min-width:0; }
-/* A held message between agents in Needs you (task/Messages.tsx): its words wrap, as written. */
-.need pre.msg-text { white-space:pre-wrap; overflow-wrap:anywhere; font-family:inherit; font-size:13px; }
-@media (max-width: 640px) { .need .row .need-open-msgs { grid-column:1 / -1; order:3; } }
 /* A turn a message from another item's agent started (task/Conversation.tsx): a quiet line, marked at its edge. */
 .event.wake { border-left:2px solid var(--wb-accent); padding:2px 0 2px 8px; overflow-wrap:anywhere; }
 .event.warn { border-left:2px solid var(--warn); padding:2px 0 2px 8px; color:var(--wb-ink); overflow-wrap:anywhere; }

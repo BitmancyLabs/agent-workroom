@@ -57,5 +57,90 @@ try {
   ok(await shows(card(ends, "#needs-list")), "and so does one whose turn ended after it was archived");
   ok((await get("/api/state")).tasks.filter((t) => [asks, ends].includes(t.id)).every((t) => t.archived_ts > 0), "both are still archived");
   ok((await bell(ends)) === 1, "the bell tells of the turn that ended after the archive", String(await bell(ends)));
+
+  // ------------------------------------------------------------------- the page at every width, and long text
+  // Tool calls to Workroom's own server go ahead by themselves; a long command and a short one ask.
+  const command = `touch ${Array.from({ length: 60 }, (_, i) => `part-${i}`).join(" ")} the-very-end`;
+  const longAsk = await start("A long command", `bash ${command}`);
+  const shortAsk = await start("A short command", "bash cargo test");
+  const code = `cargo test ${"--one-more-flag ".repeat(20)}`.trim();
+  const prompt = `Do **this** first.\n\n## The steps\n\n1. one\n2. two\n3. three\n\n\`\`\`sh\n${code}\n\`\`\`\n\n| a | b |\n|---|---|\n| ${"wide".repeat(30)} | ${"cell".repeat(30)} |\n\nThe last line.`;
+  const from = await start("Where ideas come from", [{ title: "A long idea", prompt }, { title: "A short idea", prompt: "Write a note." }].map((p) => `wr propose_task ${JSON.stringify(p)}`).join("\n"));
+  await waitFor(async () => (await get("/api/state")).proposals.length === 2, "the proposals");
+  await ended(from);
+  const proposals = (await get("/api/state")).proposals;
+  const idea = (title) => `#needs-list .proposal[data-proposal="${proposals.find((p) => p.title === title).id}"]`;
+  await w.open("needs");
+  for (const sel of [`${card(longAsk, "#needs-list")} .need-allow`, `${card(shortAsk, "#needs-list")} .need-allow`, idea("A long idea"), card(from, "#needs-list")]) await b.wait(sel, 20000);
+
+  // What the page shows: each card with its place and buttons, what runs past the page's side, and what scrolls.
+  const look = () => b.evaluate(`(() => {
+    const main = document.querySelector("#main"), view = document.querySelector("#view-needs"), edge = main.getBoundingClientRect().left + main.clientWidth;
+    const cards = [...view.querySelectorAll(".need")];
+    const box = (e) => { const r = e.getBoundingClientRect(); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) }; };
+    const name = (c) => (c.dataset.proposal ? "p" + c.dataset.proposal : "t" + c.dataset.task);
+    return {
+      edge, boxes: cards.map(box), fits: main.scrollWidth <= main.clientWidth,
+      cards: cards.map((c) => name(c) + ": " + [...c.querySelectorAll(".need-actions button")].map((x) => x.innerText.trim()).join(", ")).join(" | "),
+      groups: [...view.querySelectorAll("[data-group]")].map((g) => g.dataset.group + " " + g.querySelector(".need-group-n").innerText + "/" + g.querySelectorAll(".need").length).join(", "),
+      over: [...view.querySelectorAll("*")].filter((e) => e.getClientRects().length && e.getBoundingClientRect().right > edge + 1 && !e.closest("[aria-hidden=true]")).length,
+      running: box(view.querySelector("aside")),
+      scrolls: cards.flatMap((c) => [c, ...c.querySelectorAll("*")]).filter((e) => { const s = getComputedStyle(e); return !e.matches("input")
+        && ((/auto|scroll|hidden/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 1 && !e.closest("[data-slot=select-trigger]")) || (/auto|scroll/.test(s.overflowX) && e.scrollWidth > e.clientWidth + 1)); }).map((e) => e.className),
+      ages: cards.every((c) => /ago$/.test(c.querySelector(".age")?.innerText ?? "")),
+    };
+  })()`);
+  const lefts = (l) => new Set(l.boxes.map((x) => x.left)).size;
+  await b.viewport(2300, 1300, false);
+  const wide = await look();
+  ok(wide.groups === "answer 3/3, turn 3/3, suggested 2/2", "the cards are in three groups, in order, each with its count", wide.groups);
+  ok(lefts(wide) >= 3 && wide.running.left > Math.max(...wide.boxes.map((x) => x.right)) && wide.edge - wide.running.right < 60 && wide.running.left - Math.max(...wide.boxes.map((x) => x.right)) < 60,
+    "at 2300 px the cards fill the page in columns, with Running now at the right", JSON.stringify(wide));
+  await w.shot("needs-2300.png");
+  for (const width of [950, 390]) {
+    await b.viewport(width, 900, width < 641);
+    const at = await look();
+    ok(at.fits && at.over === 0, `at ${width} px nothing runs off the side`, JSON.stringify(at));
+    ok(at.cards === wide.cards && at.groups === wide.groups && at.ages, `at ${width} px the same cards and buttons are there, each with how long ago`, `${at.cards} <> ${wide.cards}`);
+    ok(at.running.top > Math.max(...at.boxes.map((x) => x.top)), `at ${width} px Running now is under the groups`, JSON.stringify(at.running));
+    ok(at.scrolls.length === 0, `at ${width} px nothing inside a card scrolls`, JSON.stringify(at.scrolls));
+    await w.shot(`needs-${width}.png`);
+  }
+
+  // Long text is folded and says so; Show all shows the rest, here at 390 px, and Show less folds it again.
+  // The bottom of the text and of the box that shows it: the text is cut when it goes further down.
+  const cutBy = (sel) => b.evaluate(`(() => { const words = document.querySelector(${JSON.stringify(sel)}).parentElement, box = words.parentElement; return Math.round(words.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom); })()`);
+  for (const [what, at, words, end] of [["a long command", card(longAsk, "#needs-list"), "[data-slot=exactly]", /the-very-end$/], ["a long proposal", idea("A long idea"), ".md", /The last line\.$/]]) {
+    ok((await b.text(`${at} .need-more`)) === "Show all" && (await cutBy(`${at} ${words}`)) > 20, `${what} shows its first lines, with Show all`, String(await cutBy(`${at} ${words}`)));
+    await b.click(`${at} .need-more`);
+    ok((await b.text(`${at} .need-more`)) === "Show less" && (await cutBy(`${at} ${words}`)) <= 0 && end.test((await b.text(`${at} ${words}`)).trim()), `Show all shows the rest of ${what}`, await b.text(at));
+    const opened = await look();
+    ok(opened.scrolls.length === 0 && opened.over === 0, `with all of ${what} shown, nothing scrolls or runs off the side`, JSON.stringify(opened.scrolls));
+    await b.click(`${at} .need-more`);
+    ok((await cutBy(`${at} ${words}`)) > 20, `Show less folds ${what} again`);
+  }
+  ok(!(await shows(`${card(shortAsk, "#needs-list")} .need-more`)) && !(await shows(`${idea("A short idea")} .need-more`)), "short text has no Show all");
+  ok(await b.evaluate(`document.querySelector(${JSON.stringify(`${idea("A long idea")} .md strong`)})?.innerText === "this"`), "a proposal's text is drawn as Markdown");
+  const drawn = await b.evaluate(`(() => { const c = document.querySelector(${JSON.stringify(idea("A long idea"))}), s = (q) => getComputedStyle(c.querySelector(q));
+    return { heading: s(".md h2").color, words: s(".md p").color, title: s("h3").color, code: s(".md-pre").overflowX, table: s(".md-table").overflowX }; })()`);
+  ok(drawn.heading === drawn.title && drawn.heading !== drawn.words, "a heading in a proposal is as dark as the card's title, not grey as its text", JSON.stringify(drawn));
+  ok(drawn.code === "visible" && drawn.table === "visible", "code and tables in a proposal have no scroll box of their own", JSON.stringify(drawn));
+  ok(/^in\s/.test(await b.text(`${idea("A long idea")} .proposal-in`)), "the project menu of a proposal says it is where the task starts", await b.text(`${idea("A long idea")} .proposal-in`));
+
+  // Filled means a decision: Allow and Start are, and Open on a card whose agent only replied is not.
+  const fill = (sel) => b.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(sel)})).backgroundColor`);
+  const [allow, begin, reply] = [await fill(`${card(shortAsk, "#needs-list")} .need-allow`), await fill(`${idea("A long idea")} .proposal-start`), await fill(`${card(from, "#needs-list")} .need-open`)];
+  ok(allow === begin && reply !== allow, "Allow and Start are filled, and Open on a card whose agent only replied is not", JSON.stringify([allow, begin, reply]));
+
+  // The name of the task a proposal came from opens that task.
+  await b.click(`${idea("A short idea")} a.proposal-open`);
+  await b.until(`location.hash === "#task-${from}"`, "the task it came from to open", 10000);
+  ok(true, "the task's name on a proposal opens that task");
+  // The same card on a plain wide window, one wait alone: it does not stretch past 48rem.
+  for (const p of proposals.slice(1)) await post(`/api/proposals/${p.id}/dismiss`);
+  await w.open("needs"); await b.viewport(2300, 1300, false);
+  await b.until(`document.querySelectorAll("#needs-list .proposal").length === 1`, "one proposal to be left", 10000);
+  const alone = await b.evaluate(`document.querySelector("#needs-list .proposal").getBoundingClientRect().width`);
+  ok(alone <= 768.5, "a group's only card is at most 48rem wide", String(alone));
 } catch (e) { await w.done(e); }
 await w.done();

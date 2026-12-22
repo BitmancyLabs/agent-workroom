@@ -158,11 +158,10 @@ impl Engine {
             })
             .collect();
         // Messages between agents that are held for the person (`messages/`), oldest first: Needs you lists them, and
-        // each task counts its own.
+        // each task counts its own. Their text is whole: the person reads all of what they let go or drop.
         let held: Vec<Value> = held_rows
             .into_iter()
             .map(|mut m| {
-                m["text"] = json!(clip(m["text"].as_str().unwrap_or(""), 600));
                 m["needs_reply"] = json!(m["needs_reply"] == json!(1));
                 m
             })

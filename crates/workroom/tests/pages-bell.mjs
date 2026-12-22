@@ -131,7 +131,7 @@ try {
   await w.open("needs");
   const card = `#needs-list [data-task="${fix}"]`;
   await b.wait(`${card}[data-finish-left]`, 15000);
-  ok(/finish it/.test(await b.text(card)) && /Done in its workflow \(Done\): finish it to merge its work into main\./.test(await b.text(card)) && /Finish: add to main/.test(await b.text(`${card} .need-finish`)),
+  ok(/Ready to finish/.test(await b.text(card)) && /Done in its workflow \(Done\): finish it to merge its work into main\./.test(await b.text(card)) && /Finish: add to main/.test(await b.text(`${card} .need-finish`)),
     "Needs you says the item is done in its workflow, what is left, and offers Finish", await b.text(card));
   await w.shot?.("needs-finish.png");
   await b.click("#bell");
