@@ -27,6 +27,7 @@ def wheel(folder):
     return hashlib.sha256((folder / name).read_bytes()).hexdigest()
 
 
+# seconds: 25
 def packages(base, others):
     """A project whose list pins Python packages: the person is told once, when a task starts, that agents cannot
     download them, and where the button is; the button downloads exactly what the list pins, hash-checked, for the

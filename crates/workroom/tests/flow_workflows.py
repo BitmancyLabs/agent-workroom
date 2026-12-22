@@ -51,6 +51,7 @@ steps:
 """
 
 
+# seconds: 7
 def workflows(base, others):
     """Workflows: one YAML file each in an organization's folder. With no file a task is on the built-in one, whose
     steps follow the task as before; a file is checked before it is written and used whole or not at all; a task keeps
@@ -413,6 +414,7 @@ def workflows(base, others):
         check(False, "the workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
 
 
+# seconds: 17
 def blank_endings(base, others):
     """An agent whose last message holds no words, as local models through Claude Code often end a turn: the outcome
     it wrote before is read from the last words it wrote; a turn that wrote none says what the model did instead (only

@@ -1,3 +1,4 @@
+// seconds: 20
 // The project's base behind its remote branch, as a person meets it: a task's conversation says a newer version is
 // online, with a button that gets it; pressed, the project's main moves forward to origin's (a fast-forward, files and
 // all), the task is updated from it, the conversation says so, and the button goes. Where work finished here and the

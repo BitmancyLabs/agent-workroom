@@ -1,3 +1,4 @@
+// seconds: 16
 // What waits on the person, as the Overview and Needs you show it: a card says what the agent said in plain words, with
 // no Markdown marks and no count of bytes; a task the person archives leaves both lists and their counts, as they have
 // put it away, and comes back when its agent asks for something or a turn of it ends after that.

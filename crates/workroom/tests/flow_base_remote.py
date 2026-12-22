@@ -6,6 +6,7 @@ from pathlib import Path
 from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 
+# seconds: 18
 def base_remote(base, others):
     """A task's first turn looks at the remote the project's base branch follows: Workroom fetches that one branch
     into its remote-tracking ref (never into the person's own branch) and, when the base is behind it, says so in the

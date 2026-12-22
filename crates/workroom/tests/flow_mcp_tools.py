@@ -7,6 +7,7 @@ from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, OWN_
 FAKE_MCP = str(pathlib.Path(__file__).resolve().parent / "fake_mcp.py")
 
 
+# seconds: 11
 def mcp_tools(base, others):
     """Tools: MCP servers of the settings file, named by a named agent's file. A task is given exactly its agent's
     servers and no other: not another tool of the settings, and not one a repository brings in a `.mcp.json`. A

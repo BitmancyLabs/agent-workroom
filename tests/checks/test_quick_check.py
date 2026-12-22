@@ -1,6 +1,7 @@
 """Tests for scripts/quick_check.py: the tests that fit are picked for each kind of file, one that nothing leads to is
 never silently left out, and a failure is said before the run ends."""
 import contextlib
+import fnmatch
 import io
 import os
 import pathlib
@@ -29,9 +30,11 @@ def small_tree(top):
         "crates/workroom/Cargo.toml": 'agent = { path = "../agent" }',
         "crates/agent/Cargo.toml": "",
         "crates/workroom/src/engine/goals.rs": "",
-        "crates/workroom/tests/flow.py": "from flow_walk import flow\nfrom flow_goals import goals\nfrom flow_brand_new import brand_new\nLATER = [\"goals\", \"brand_new\"]\n",
-        "crates/workroom/tests/flow_walk.py": "", "crates/workroom/tests/flow_goals.py": "", "crates/workroom/tests/flow_brand_new.py": "",
+        "crates/workroom/tests/flow_walk.py": "", "crates/workroom/tests/flow_goals.py": "def goals(base, others): pass\n",
+        "crates/workroom/tests/flow_brand_new.py": "def brand_new(base, others): pass\n",
         "crates/workroom/tests/flow_forgotten.py": "", "crates/workroom/tests/pages-nobody-knows.mjs": "",
+        "crates/workroom/tests/flow_says_so.py": f"# fits: {ENGINE}goals.rs {ENGINE}new*\ndef says_so(base, others): pass\n",
+        "crates/workroom/tests/pages-says-so.mjs": f"// What it holds.\n// fits: {ENGINE}goals.rs\n",
         "tests/checks/test_of_something_else.py": "", "scripts/none.py": "",
     }
     for name, text in files.items():
@@ -110,7 +113,9 @@ class Picks(unittest.TestCase):
         tests = set(qc.all_tests(ROOT))
         self.assertEqual([(p, n) for p, names in RULES + WIDE for n in names.split() if n != "none" and n not in tests], [])
         got = qc.pick([], [])
-        self.assertEqual((got.orphans, got.lost), ([], []), "add a line to scripts/quick_check_rules.py for each")
+        self.assertEqual((got.orphans, got.lost), ([], {}), "say in each one's own file which files it fits: `# fits: FILE...`")
+        files = qc.sources_of(ROOT)
+        self.assertEqual([said for said in qc.said_in_tests(ROOT) if not (ROOT / said[0]).exists() and not fnmatch.filter(files, said[0])], [], "it fits a file that is not here")
 
     def test_a_new_test_file_no_rule_knows_always_runs_and_is_never_left_out_for_its_time(self):
         with tempfile.TemporaryDirectory() as d:
@@ -120,7 +125,10 @@ class Picks(unittest.TestCase):
             self.assertEqual(set(got.orphans), new)
             run, out = qc.shorten(got, lambda t: 500)
             self.assertLessEqual(new, set(run))
-            self.assertEqual(got.lost, ["flow_forgotten.py"], "a part that flow.py does not run is said")
+            self.assertEqual(list(got.lost), ["flow_forgotten.py"], "a file with no part is said")
+            self.assertLessEqual({"flow:says_so", "page:says-so"}, set(got.why), "a test's own file says which files it fits")
+            got = qc.pick([ENGINE + "newest.rs"], [], root)
+            self.assertEqual((got.unknown, "flow:says_so" in got.why, "page:says-so" in got.why), ([], True, False))
 
     def test_what_is_left_out_for_its_time_is_said_and_the_quickest_test_of_each_file_stays(self):
         got = qc.pick([ENGINE + "goals.rs", APP + "pages/Board.tsx"], [], failed=["flow:links"])

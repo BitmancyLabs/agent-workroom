@@ -1,3 +1,4 @@
+// seconds: 17
 // A project's own page, as a person reaches and uses it: the project's name in the side column opens it; its box starts a
 // task (or, with a coordinator on, tells the coordinator); its tasks are grouped by where they stand, what waits on the
 // person first; beside them are its instructions, shared folders, check and coordinator, each opening the project's

@@ -1,3 +1,4 @@
+// seconds: 18
 // The bell: above Settings at the bottom of the left column, with the count of unread notifications. It lists what
 // happened (an item ready for you, an ask, a failed turn), newest first; a notification opens what it tells of and
 // counts as read; one is cleared alone, or all at once; what the person has open counts as read by itself. On a phone

@@ -6,6 +6,7 @@ from flowlib import check, git, idle, new_repo, record_of, says, step_yaml, unti
 GB = 1024 * 1024  # in the kB of /proc/meminfo
 
 
+# seconds: 45
 def heavy_commands(base, others):
     """Heavy commands wait for each other, not the agents: a project's check, its setup, an agent's run_check and a
     workflow's command start one after another where the machine has room for no more, oldest first, and say so. A wait

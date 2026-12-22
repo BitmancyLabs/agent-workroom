@@ -4,6 +4,7 @@ import pathlib, signal, time
 from flowlib import check, git, idle, new_repo, until, Workroom
 
 
+# seconds: 12
 def after_finish(base, others):
     """A project's command for after Finish: set by the person (too long or for a quick chat refused), run only by a
     Finish, outside Workroom's own process, so one that restarts Workroom is not cut off and the Workroom running when

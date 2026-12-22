@@ -20,6 +20,7 @@ def cargo(at, name="lib", deps=0, incremental=0):
             f"&& head -c {deps * MB} /dev/zero > {at}/deps/{name} && head -c {incremental * MB} /dev/zero > {at}/incremental/app-1/s-a/cache.bin")
 
 
+# seconds: 15
 def big_copy(base, others):
     """An agent's builds make its task's copy of the project bigger than a sandbox takes. The next message, an update
     and the end of a turn each make it smaller in steps and go through: caches first, and nothing else when that is

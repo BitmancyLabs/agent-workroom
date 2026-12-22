@@ -4,6 +4,7 @@ import signal, time
 from flowlib import check, idle, new_repo, says, until, Workroom
 
 
+# seconds: 20
 def cut_work(base, others):
     """The page opens before the work of turns the last stop cut is brought back, and a task whose work takes long
     to bring back holds up no other: seen with one task's made slow on purpose. Meanwhile that task counts as working:

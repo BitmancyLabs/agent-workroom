@@ -1,3 +1,4 @@
+// seconds: 12
 // A task whose copy of the project has grown too big for a sandbox, as a person meets it: a message goes through once
 // Workroom has moved the old build files out of it, and the conversation says which and puts them back. Where that is not enough the message comes
 // back into the box, and the conversation says what is big, with a button for each part that is in no commit; pressed,

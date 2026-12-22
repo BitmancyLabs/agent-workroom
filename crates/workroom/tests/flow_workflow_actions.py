@@ -4,6 +4,7 @@ import json, os, signal, subprocess, time
 from flowlib import check, idle, new_repo, processes_of, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
+# seconds: 13
 def workflow_actions(base, others):
     """Workflows run: a step's triggers and actions are carried out, and only they. An agent starts through the same
     turn as any other; a command runs behind a fence of its own with no network; an outcome is one of the step's own

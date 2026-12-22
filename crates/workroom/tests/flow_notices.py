@@ -4,6 +4,7 @@ import time
 from flowlib import check, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 
+# seconds: 4
 def notices(base, others):
     """The bell's notices: an item that waits for the person after its turn, an ask, a failed turn, a quick chat's
     answer and a team chat's round are each told once, newest first, with where each opens; an ask says whether it

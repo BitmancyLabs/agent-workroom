@@ -4,6 +4,7 @@ import json
 from flowlib import check, new_repo, rested, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 25
 def fresh_rounds(base, others):
     """A step's limit on tries (`max_visits`) counts from the person's last decision. An item that used up its tries
     comes to the person and says why in plain words; "build again" then gives the steps after it their full number of

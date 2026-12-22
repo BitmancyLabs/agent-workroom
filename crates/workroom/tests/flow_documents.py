@@ -120,6 +120,7 @@ def texts(v):
     return [n.get("text", "") for n in notes(v)]
 
 
+# seconds: 33
 def documents(base, others):
     """Two tasks, or a task and the person, change the same file git cannot mark: neither change goes without a word."""
     d = Desk(base, others)

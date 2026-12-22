@@ -4,6 +4,7 @@ import json, pathlib, signal, sqlite3, time
 from flowlib import check, git, idle, new_repo, record_of, until, Workroom
 
 
+# seconds: 16
 def tidy(base, others):
     """A merged task's worktree and branch are cleared away where nothing is lost by it: at the merge, and for tasks
     merged before, at the look Workroom takes after a start and once a day. A message to the task makes them again."""

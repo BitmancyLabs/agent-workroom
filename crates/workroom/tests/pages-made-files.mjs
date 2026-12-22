@@ -1,3 +1,4 @@
+// seconds: 25
 // The files of a project that a command writes, as a person sets them and sees them used: named in the project's
 // settings with their command, and then two tasks that both changed one finished one after the other, with one line in
 // the conversation and no agent asked; and what the page says when the command does not work.

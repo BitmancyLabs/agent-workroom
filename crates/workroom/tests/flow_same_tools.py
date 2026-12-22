@@ -100,6 +100,7 @@ def web_guards(h, web, project, kind):
     to("exa")
 
 
+# seconds: 24
 def same_tools(base, others):
     """Every kind of agent is given the same tools of Workroom's, however its program takes tools: Claude Code and an
     ACP agent that takes remote tools over HTTP; an ACP agent that takes none, Hermes Agent and Model only as a program

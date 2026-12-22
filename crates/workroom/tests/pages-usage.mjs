@@ -1,3 +1,4 @@
+// seconds: 15
 // What a person sees of the use of turns that were cut: a turn stopped from the page keeps its cost, in the task's
 // details, under Usage and budgets and against a budget, also after Workroom was started again; and a turn whose use
 // nobody can say is "not known", never $0, with the budget saying that more was used than it shows.

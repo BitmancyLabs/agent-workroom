@@ -4,6 +4,7 @@ import json
 from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, says, Workroom
 
 
+# seconds: 25
 def guidance(base, others):
     """What every author agent is told beside where it runs, and what the person is told when a task starts: an agent
     looks for why a thing is there before calling it dead, hears of the project's earlier finished tasks, and says

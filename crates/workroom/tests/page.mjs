@@ -1,3 +1,4 @@
+// seconds: 106
 // The page in a real browser, with the stand-in agent: no model, no sign-in. It holds what the page does by itself and
 // flow.py, which talks to the API, cannot see.
 //   node page.mjs WORKROOM [PICTURE-FOLDER]      exit 0 = every check held

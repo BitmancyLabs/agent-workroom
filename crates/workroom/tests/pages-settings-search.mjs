@@ -1,3 +1,4 @@
+// seconds: 16
 // The search in Settings and in a project's settings, as a person who does not know which section holds a setting uses
 // it: a few words show the matching rows of every section, a row found can be changed there, words that match nothing
 // say so with a way back, and Escape takes the words out before it closes the window. The same at every window size.

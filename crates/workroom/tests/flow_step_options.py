@@ -4,6 +4,7 @@ import json, pathlib, signal
 from flowlib import check, git, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 25
 def step_options(base, others):
     """What a step can say about its agent besides who it is. `access: read`: an agent that starts while the item is
     in the step runs with the work read-only, and nothing it does reaches the item's branch."""

@@ -4,6 +4,7 @@ import pathlib
 from flowlib import answer_all, check, idle, new_repo, record_of, until, Workroom
 
 
+# seconds: 4
 def archive(base, others):
     """Archive takes a task out of its project's list in the sidebar and changes nothing else: a turn that runs goes
     on, the work copy stays, the record says who did it. Archive with `archived: false` brings it back, and so does a

@@ -11,6 +11,7 @@ cat src/*.txt | tr '\\n' ' ' > out.txt
 """
 
 
+# seconds: 40
 def made_files(base, others):
     """A project says which files a command writes, and which command. Two tasks that both changed such files go in one
     after the other with no turn of an agent: Workroom combines the rest and runs the command, in a sandbox. Whatever

@@ -4,6 +4,7 @@ import json, signal
 from flowlib import check, idle, ModelServer, new_repo, record_of, rested, says, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 4
 def local_models(base, others):
     """A local-model account: Claude Code pointed at a model server of the person's own. Its task reaches that server
     and no other place, is shown no sign-in, and is given a placeholder for a token and no key; an account with a

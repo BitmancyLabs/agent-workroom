@@ -4,6 +4,7 @@ import os, signal, sqlite3, stat, subprocess, time
 from flowlib import check, new_repo, until, Workroom, WORKROOM
 
 
+# seconds: 14
 def backups(base, others):
     """Workroom backs up its own data once a day: a whole data folder of its own that checks out, readable by its
     owner only, the newest `backup.keep` kept; 0 makes none."""

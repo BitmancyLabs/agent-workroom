@@ -4,6 +4,7 @@ import json, time
 from flowlib import check, new_repo, Workroom
 
 
+# seconds: 20
 def allow_lapse(base, others):
     """`rules.project_allow_days`: an "always allow" given for a project holds that many days, then lapses, the
     record says so, and the agent's next such request asks again. One given before the setting holds until taken

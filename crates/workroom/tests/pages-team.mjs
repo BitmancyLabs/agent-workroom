@@ -1,3 +1,4 @@
+// seconds: 14
 // Team chats on the page: a new one is made from the left column with two agents of the organization; a message to
 // everyone is answered by each agent in turn, and the answers show as Markdown; an @ chip asks one agent; Stop ends a
 // round; the agents' own chats are the room's, not quick chats; the room is in the address. Then the room on a

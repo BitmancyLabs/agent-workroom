@@ -7,6 +7,7 @@ from flowlib import answer_all, check, idle, says, Workroom
 GIT_WORDS = ("git", "commit", "branch", "merge", "repository", "worktree")
 
 
+# seconds: 12
 def kept(base, others):
     """A plain folder of someone who has never heard of git: Workroom keeps its history in its own data folder, writes
     nothing into the folder, starts each task from the person's newest files, keeps their edits when a task's work

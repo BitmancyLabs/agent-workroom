@@ -6,6 +6,7 @@ from flowlib import check, git, new_repo, step_yaml, workflow_yaml, Workroom, WO
 DOCS = pathlib.Path(__file__).resolve().parents[3] / "docs"
 
 
+# seconds: 25
 def task_command(base, others):
     """`workroom task`, as a script calls it: start a task, wait for it, answer what it asks, send it a message, bring
     in newer work, finish it. A wait ends when the task is at rest and says how by its exit code: not between a turn

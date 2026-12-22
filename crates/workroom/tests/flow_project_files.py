@@ -5,6 +5,7 @@ import json
 from flowlib import answer_all, check, idle, new_repo, says, Workroom
 
 
+# seconds: 2
 def project_files(base, others):
     """A project's files, as a Claude project's Context tab holds them: the person adds a file over the API; every
     task of the project is told its name and reads it with `project_file_read`; an agent delivers a file of its work

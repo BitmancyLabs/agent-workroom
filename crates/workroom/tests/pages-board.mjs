@@ -1,3 +1,4 @@
+// seconds: 56
 // A board card opened beside the board: the panel shows the item's step, its agent and what the agent said last; it
 // is in the address, so a reload opens it again and Escape closes it; a move from it with a note reaches the next
 // agent; a message from it goes to the agent, and while a turn runs it waits and can be sent now; the whole item is one

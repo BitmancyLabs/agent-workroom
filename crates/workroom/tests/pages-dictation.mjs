@@ -1,3 +1,4 @@
+// seconds: 15
 // Dictation, as a person uses it: the microphone beside New task's prompt, the reply box of a task, a team chat's box
 // and a board card's message; each press starts listening, what is being heard shows above the button, the words heard
 // go into the box after what is there, and a second press stops. Sending a message stops it too, and nothing heard

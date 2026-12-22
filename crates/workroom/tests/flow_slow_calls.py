@@ -7,6 +7,7 @@ from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 SLOW, SOON = 14, 11
 
 
+# seconds: 60
 def slow_calls(base, others):
     """One slow thing an agent asks Workroom for holds up none of the quick things it asks for at the same time. The
     stand-in sends its calls as Claude Code does: a call of a tool that is not marked as only reading goes alone, and

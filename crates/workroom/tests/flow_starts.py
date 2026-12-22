@@ -8,6 +8,7 @@ from flowlib import check, idle, new_repo, says, until, Workroom
 MANY = 20000
 
 
+# seconds: 40
 def starts(base, others):
     """Starts of different tasks do not wait for each other's copying: while a task with many files gets its sandbox,
     another one starts. The task itself is held meanwhile: a second message waits in line and Discard is refused. A

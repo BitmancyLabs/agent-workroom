@@ -1,3 +1,4 @@
+// seconds: 10
 // An "always allow" given for one task, taken back from the task's details: it is listed there in the words it was
 // offered in, one press takes it back, and the next such request asks again. A task with none shows no such card. The
 // same at every window size.

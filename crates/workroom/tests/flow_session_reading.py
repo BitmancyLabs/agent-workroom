@@ -4,6 +4,7 @@ import json
 from flowlib import check, idle, new_repo, record_of, says, Workroom
 
 
+# seconds: 4
 def session_reading(base, others):
     """Reading other sessions: Workroom serves list_sessions, read_session and search_sessions on its own server,
     through the sandbox's proxy, so the reader is the session's item and not what an agent says it is. An agent reads

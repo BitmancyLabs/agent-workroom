@@ -1,3 +1,4 @@
+// seconds: 36
 // The page's one menu, its confirm, its toasts and its motion: Escape closing a dialog with focus in the left column,
 // a choice in Settings made in the kit's menu and saved, Escape closing a menu and not the dialog under it, a chat's
 // Discard asked in the page's own dialog, a refusal and a note said in the toast strip (and read out) and a note that

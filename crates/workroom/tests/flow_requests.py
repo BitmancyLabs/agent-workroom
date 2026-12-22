@@ -4,6 +4,7 @@ import json, time
 from flowlib import check, idle, new_repo, says, Workroom
 
 
+# seconds: 3
 def requests(base, others):
     """Requests between goals: a task asks another goal for work. The request is a task made in that goal, in the
     project named, and the task that asks waits on it (a link). When the request's task ends, its summary is the

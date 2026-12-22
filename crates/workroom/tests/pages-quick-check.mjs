@@ -1,3 +1,4 @@
+// seconds: 10
 // A project's quick check, as a person sets it up and sees it: written in the project's settings with no other check;
 // what it prints shows in the task's conversation while it still runs; and its end is said as what it is, never as the
 // project's check: no "passed", nothing in the task's head.

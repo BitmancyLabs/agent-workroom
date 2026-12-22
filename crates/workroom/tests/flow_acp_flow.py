@@ -5,6 +5,7 @@ from flowlib import (check, children_of, FAKE_ACP, git, idle, new_repo, record_o
     workflow_yaml, Workroom)
 
 
+# seconds: 34
 def acp_flow(base, others):
     """An agent that speaks the Agent Client Protocol (the stand-in fake_acp.py), in the real sandbox: as the agent every
     project gets, and as one project's own."""

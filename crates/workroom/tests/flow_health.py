@@ -4,6 +4,7 @@ import signal
 from flowlib import check, until, Workroom
 
 
+# seconds: 10
 def health(base, others):
     """`GET /api/health` says whether Workroom can go on with its work, check by check, with 503 when it cannot;
     it is answered to the same callers as the rest of the API."""

@@ -4,6 +4,7 @@ import json, os, pathlib, shutil
 from flowlib import answer_all, check, idle, new_repo, says, until, Workroom
 
 
+# seconds: 3
 def shares(base, others):
     """An agent asks to read a folder it cannot see (`ask_for_folder`); nothing is shown to it until the person picks
     the folder and allows it, on a card, for the task or for every task of the project. Then it is shown read-only at

@@ -4,6 +4,7 @@ import json, sqlite3
 from flowlib import check, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom
 
 
+# seconds: 2
 def goals(base, others):
     """Goals: files of an organization that group work across its projects. A task is put in one when it is made or
     later; its agent is told the goal's notes as they were then; an item another item made is in that item's goal;

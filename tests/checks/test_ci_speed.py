@@ -4,10 +4,10 @@ CI splits the flow and the page tests between runners (`--shard K/N`), and a pul
 CI: the long jobs run once, in the merge queue, on what lands. Both only save time: every part and file runs in exactly
 one share, and nothing reaches main that the queue's run did not test in full.
 """
-import importlib.util
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,32 +17,64 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "crates/workroom/tests"
 
 
-def load(path, name):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+sys.path.insert(0, str(ROOT / "scripts"))
+import side_by_side
+from flowparts import flow_parts
 
 
-side_by_side = load(ROOT / "scripts/side_by_side.py", "side_by_side")
-DURATIONS = json.loads((TESTS / "durations.json").read_text())
+def shared_lists(tests):
+    """What in a folder of tests every new test would have to add a line to: a table beside them, or parts that flow.py
+    names. Until 2026-12 two tasks that each added a test always met there."""
+    parts = set(flow_parts(tests)[0])
+    named = {a or b for a, b in re.findall(r"""["'](\w+)["']|^from flow_(\w+) import""", (tests / "flow.py").read_text(), re.M)}
+    return [p.name for p in sorted(tests.glob("*.json"))] + [f"flow.py: {name}" for name in sorted(parts & named)]
 
 
-def flow_parts():
-    """LATER of flow.py, read as text: importing flow.py would import every part."""
-    text = (TESTS / "flow.py").read_text()
-    block = re.search(r"^LATER = \[(.*?)\]", text, re.M | re.S).group(1)
-    return re.findall(r'"(\w+)"', block)
+class EachTestIsFoundFromItsOwnFileTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.tests = pathlib.Path(folder.name) / "crates/workroom/tests"
+        self.tests.mkdir(parents=True)
 
+    def test_every_flow_file_has_its_parts(self):
+        parts, lost = flow_parts(TESTS)
+        self.assertEqual(lost, {})
+        self.assertEqual((parts["workflows"][0], parts["blank_endings"][0]), ("flow_workflows", "flow_workflows"), "a file may hold two")
 
-def page_files():
-    return ["page.mjs"] + sorted(p.name for p in TESTS.glob("pages-*.mjs"))
+    def test_no_shared_list_of_tests_comes_back(self):
+        self.assertEqual(shared_lists(TESTS), [], "each test says this in its own file: see AGENTS.md")
+        (self.tests / "flow_goals.py").write_text("def goals(base, others): pass\n")
+        for text in ("from flow_goals import goals\n", 'LATER = ["goals"]\n'):
+            (self.tests / "flow.py").write_text("from flow_walk import flow\n" + text)
+            self.assertEqual(shared_lists(self.tests), ["flow.py: goals"])
+        (self.tests / "flow.py").write_text("from flow_walk import flow\n")
+        (self.tests / "durations.json").write_text("{}")
+        self.assertEqual(shared_lists(self.tests), ["durations.json"])
+
+    def test_a_flow_file_whose_part_cannot_be_found_fails_the_run(self):
+        for text, why in {
+            "": "no part new in it",
+            "def newer(base, others): pass\n": "no part new in it",
+            "def new(base, others): pass\nnew(1, 2)\n": "no part new in it",
+            "def new(base, others:\n": "it cannot be read",
+            "# seconds: 9\n\ndef new(base, others): pass\n": "not right above a part",
+            "def new(base, others): pass\n# seconds: 9\ndef more(base, others): pass\nA = more\n": "not right above a part",
+            "def new(base, others): pass\ndef goals(base, others): pass\n": "its part goals is in flow_goals.py too",
+        }.items():
+            with self.subTest(text):
+                shutil.copytree(ROOT / "scripts", self.tests.parents[2] / "scripts", dirs_exist_ok=True)
+                for name in ("flow.py", "flowlib.py", "flow_walk.py", "flow_adding.py", "flow_goals.py"):
+                    shutil.copy(TESTS / name, self.tests)
+                (self.tests / "flow_new.py").write_text(text)
+                r = subprocess.run([sys.executable, str(self.tests / "flow.py"), "no-program", "--shard", "2/3"], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertRegex(r.stdout, f"^FAILED flow_new.py: .*{re.escape(why)}")
 
 
 class SharesTest(unittest.TestCase):
-    def check_split(self, names, table):
-        weight = lambda n: table.get(n, side_by_side.UNLISTED)
-        for n in (1, 2, 3):
+    def check_split(self, names, weight):
+        for n in (1, 2, 3, 4):
             shares = side_by_side.split(names, weight, n)
             self.assertEqual(len(shares), n)
             together = [x for share in shares for x in share]
@@ -53,19 +85,18 @@ class SharesTest(unittest.TestCase):
         self.assertLess(abs(sum(map(weight, a)) - sum(map(weight, b))), max(map(weight, names)) + 1, (total, a, b))
 
     def test_the_flow_parts_split_in_shares_that_hold_each_once(self):
-        self.check_split(flow_parts(), DURATIONS["flow"])
+        parts, _ = flow_parts(TESTS)
+        self.check_split(list(parts), lambda part: parts[part][1])
 
     def test_the_page_files_split_in_shares_that_hold_each_once(self):
-        self.check_split(page_files(), DURATIONS["page"])
+        self.check_split([str(p) for p in [TESTS / "page.mjs", *TESTS.glob("pages-*.mjs")]], side_by_side.seconds_of)
 
-    def test_the_table_names_only_parts_and_files_that_exist(self):
-        self.assertEqual(sorted(set(DURATIONS["flow"]) - set(flow_parts())), [])
-        self.assertEqual(sorted(set(DURATIONS["page"]) - set(page_files())), [])
-
-    def test_a_command_weighs_what_its_test_file_took(self):
-        weight = side_by_side.command_weight(DURATIONS["page"])
-        self.assertEqual(weight("node crates/workroom/tests/pages-layout-narrow.mjs target/debug/workroom"), DURATIONS["page"]["pages-layout-narrow.mjs"])
-        self.assertEqual(weight("node crates/workroom/tests/pages-new-one.mjs target/debug/workroom"), side_by_side.UNLISTED)
+    def test_the_time_of_a_command_comes_from_its_test_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, text, seconds in (("a.mjs", "// seconds: 62\n// What it holds.\n", 62), ("b.mjs", "// It takes long.\n", side_by_side.UNLISTED)):
+                (pathlib.Path(d) / name).write_text(text)
+                self.assertEqual(side_by_side.command_weight(f"node {d}/{name} target/debug/workroom"), seconds)
+        self.assertEqual(side_by_side.command_weight("sh no-test"), side_by_side.UNLISTED)
 
     def test_a_shard_is_one_of_n(self):
         self.assertEqual(side_by_side.parse_shard("2/2"), (2, 2))
