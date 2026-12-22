@@ -230,7 +230,7 @@ impl Engine {
                 p.branch, p.remote, p.base
             )
         };
-        self.emit(task_id, 0, "note", json!({"text": what}));
+        self.tell(task_id, 0, &what);
         let action = action.to_string();
         std::thread::spawn(move || {
             me.publish_now(task_id, &action, &p, &commands);

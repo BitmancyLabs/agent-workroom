@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::{no, Engine, Refusal, R};
 use crate::fsutil::{write_atomic, WriteOpts};
@@ -26,7 +26,62 @@ pub(super) struct FileEntry<'a> {
     pub detail: Value,
 }
 
+/// The first of `ID`, `ID-2`, `ID-3` and so on that names no `.md` file of the folder yet.
+pub(super) fn free_id(dir: &Path, id: String) -> String {
+    let taken = |id: &str| dir.join(format!("{id}.md")).exists();
+    if !taken(&id) {
+        return id;
+    }
+    let short: String = id.chars().take(36).collect();
+    let short = short.trim_end_matches('-');
+    (2..)
+        .map(|n| format!("{short}-{n}"))
+        .find(|id| !taken(id))
+        .unwrap_or(id)
+}
+
+/// One change of a named agent's or a goal's file, in its organization.
+pub(super) struct OrgFile<'a> {
+    pub org: &'a str,
+    pub root: &'a Path,
+    pub file: &'a Path,
+    pub action: &'a str,
+    pub subject: &'a str,
+}
+
 impl Engine {
+    /// Write to the record that a named agent's or a goal's file was just written: all it holds (`all`), with the
+    /// file and the organization. As [`Engine::record_written`] otherwise.
+    pub(super) fn record_org_file(&self, at: OrgFile, before: Option<&str>, all: Value) -> R<()> {
+        let mut detail = all;
+        detail["file"] = json!(inside(at.root, at.file));
+        detail["org"] = json!(at.org);
+        self.record_written(
+            at.file,
+            before,
+            FileEntry {
+                action: at.action,
+                subject: at.subject,
+                detail,
+            },
+        )
+    }
+
+    /// Remove a named agent's or a goal's file; the record keeps what it said (`text`).
+    pub(super) fn remove_org_file(&self, at: OrgFile, id: &str, text: &str) -> R<()> {
+        let detail =
+            json!({"id": id, "org": at.org, "file": inside(at.root, at.file), "text": text});
+        self.remove_recorded(
+            &[at.file],
+            FileEntry {
+                action: at.action,
+                subject: at.subject,
+                detail,
+            },
+            cannot_remove,
+        )
+    }
+
     /// Write to the record, as the person, that `file` was just written. When the record cannot take it, the file
     /// is put back as it was, `before` (`None`: it was not there, and is removed), and the change is refused.
     pub(super) fn record_written(
@@ -107,6 +162,21 @@ pub(super) fn cannot_remove(file: &Path, e: std::io::Error) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_taken_id_gets_a_number_and_stays_short() {
+        let dir = testdir::TestDir::new("wr-org-files", "free");
+        let take = |id: &str| std::fs::write(dir.join(format!("{id}.md")), "").unwrap();
+        assert_eq!(free_id(&dir, "writer".into()), "writer");
+        take("writer");
+        assert_eq!(free_id(&dir, "writer".into()), "writer-2");
+        take("writer-2");
+        assert_eq!(free_id(&dir, "writer".into()), "writer-3");
+        // Cut to leave room for the number, and never at a dash before it.
+        let long = format!("{}-{}", "a".repeat(35), "b".repeat(4));
+        take(&long);
+        assert_eq!(free_id(&dir, long), format!("{}-2", "a".repeat(35)));
+    }
 
     #[test]
     fn a_file_is_named_by_its_place_in_the_folder() {

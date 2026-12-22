@@ -126,17 +126,7 @@ impl Engine {
         if !matches!(self.running_session(task_id), Ok(None)) {
             return false;
         }
-        let listens = self
-            .version(task["workflow_sha"].as_str().unwrap_or(""))
-            .ok()
-            .and_then(|p| step_of(&p, task["step"].as_str().unwrap_or("")).cloned())
-            .is_some_and(|s| {
-                s["final"] != json!(true)
-                    && s["on"]["unblocked"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-            });
-        if !listens {
+        if !self.step_listens(&task, "unblocked") {
             return false;
         }
         let blockers = self.blockers_of(task_id);

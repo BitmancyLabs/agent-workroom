@@ -110,7 +110,7 @@ impl Engine {
             } else {
                 "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
             };
-            self.emit(task_id, sid, "note", json!({"text": text}));
+            self.tell(task_id, sid, text);
             self.note(
                 task_id,
                 "workroom",
@@ -237,11 +237,13 @@ impl Engine {
             .output()
             .ok()?;
         if !done.status.success() {
-            self.emit(
+            self.tell_failed(
                 task_id,
                 sid,
-                "note",
-                json!({"text": format!("What the interrupted turn wrote could not be brought back: {}", clip(String::from_utf8_lossy(&done.stderr).trim(), 600)), "error": true}),
+                &format!(
+                    "What the interrupted turn wrote could not be brought back: {}",
+                    clip(String::from_utf8_lossy(&done.stderr).trim(), 600)
+                ),
             );
             return None;
         }
@@ -254,7 +256,7 @@ impl Engine {
         ) {
             Ok(commit) => commit,
             Err(e) => {
-                self.emit(task_id, sid, "note", json!({"text": format!("What the interrupted turn wrote is in the worktree and was not committed: {}", clip(&e, 600)), "error": true}));
+                self.tell_failed(task_id, sid, &format!("What the interrupted turn wrote is in the worktree and was not committed: {}", clip(&e, 600)));
                 None
             }
         };

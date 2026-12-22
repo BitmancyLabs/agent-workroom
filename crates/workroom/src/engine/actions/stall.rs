@@ -153,7 +153,7 @@ impl Engine {
                     at.step_name(),
                     at.name_of(&to)
                 );
-                self.emit(task_id, 0, "note", json!({"text": said}));
+                self.tell(task_id, 0, &said);
                 chain.came = Some(format!(
                     "The item came to the step {:?} from {:?} because it stayed there {after} with nothing running.",
                     at.name_of(&to),

@@ -7,15 +7,10 @@ import fs from "node:fs";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-shares");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, turn } = w;
 const pid = w.project.id;
 const view = (id) => get(`/api/tasks/${id}`);
 const says = (v) => v.events.filter((e) => e.kind === "say").map((e) => e.data.text ?? "");
-async function turn(id, text) {
-  const before = (await view(id)).turns.length;
-  await post(`/api/tasks/${id}/prompt`, { text });
-  await waitFor(async () => { const v = await view(id); return v.task.state === "idle" && v.turns.length > before; }, `item ${id}'s turn`);
-}
 
 try {
   // Another project of the person's, which the agent asks for by its name.

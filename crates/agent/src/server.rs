@@ -139,9 +139,6 @@ pub fn api_named(word: &str) -> Option<&'static Api> {
     APIS.iter().find(|a| a.word == word)
 }
 
-/// The path of the OpenAI chat API on a gateway of the person's own, which is asked as a local server is.
-pub const GATEWAY_CHAT_PATH: &str = "/v1/chat/completions";
-
 /// The longest name of a header.
 const MAX_HEADER: usize = 64;
 

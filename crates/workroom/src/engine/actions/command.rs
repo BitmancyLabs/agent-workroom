@@ -282,11 +282,10 @@ impl Engine {
             json!({"what": "run_command"}),
         )
         .map_err(|e| no(500, e))?;
-        self.emit(
+        self.tell(
             task_id,
             0,
-            "note",
-            json!({"text": "Stop asked by a person. The workflow's command is ended."}),
+            "Stop asked by a person. The workflow's command is ended.",
         );
         Ok(true)
     }
