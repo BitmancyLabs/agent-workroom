@@ -612,36 +612,52 @@ function ProjectCheck({ p }: { p: any }) {
   );
 }
 
-// A command of the person's that Workroom runs on a task's work copy before its agent starts in a new sandbox (an
-// install of the project's packages), in a sandbox of its own with no network, as the check. Empty: none.
-function ProjectSetup({ p }: { p: any }) {
-  const [command, setCommand] = useState(p.task_setup ?? "");
+// A card for one shell command of a project's: what it is for, its box and its Save (Enter in the box saves too).
+// `id` begins the ids of its parts, `field` is the project's field that holds the command, and `path` is where under
+// the project it is saved. `savedWords` and `emptiedWords` are said after a save, with a command and without one.
+function CommandCard({ p, id, section, field, path, title, about, label, help, placeholder, button, savedWords, emptiedWords }: {
+  p: any; id: string; section: string; field: string; path: string; title: string; about: React.ReactNode; label: string; help: string;
+  placeholder: string; button: string; savedWords: string; emptiedWords: string;
+}) {
+  const saved: string = p[field] ?? "";
+  const [command, setCommand] = useState(saved);
   const [why, setWhy] = useState("");
-  const same = command.trim() === (p.task_setup ?? "");
+  const same = command.trim() === saved;
   const save = async () => {
     setWhy("");
     try {
-      await api("POST", `/api/projects/${p.id}/setup`, { command });
-      toast(command.trim() ? "Saved: it runs before the agent starts in a new sandbox, from the next turn." : "Saved: no setup.");
+      await api("POST", `/api/projects/${p.id}/${path}`, { command });
+      toast(command.trim() ? savedWords : emptiedWords);
       await loadState().catch(() => {});
     } catch (e) { setWhy((e as Error).message); }
   };
   return (
-    <section className="settings-sec" data-section="setup" id="ps-setup"><h3 className="text-balance">Setup before the agent starts</h3>
-      <p className="dim small">Workroom runs this on a task's work copy before the agent starts in a new sandbox (its first turn, and after the sandbox is made again), in a sandbox of its own with no network and no sign-in, as the check. What it installs is there when the agent starts, so the agent need not ask for packages it cannot download. When it fails, the conversation says so and the agent starts without it.</p>
-      <div className="setting" data-key="task_setup">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-setup-command">Setup command</label><div className="setting-help">One shell command, such as an install from the package cache the sandbox is shown. Run by bash, or by sh where the machine has no bash. Empty: none.</div></div>
-        <div className="setting-control"><input id="ps-setup-command" type="text" className="mono" value={command} placeholder="e.g. npm ci (none)" autoComplete="off" spellCheck={false}
+    <section className="settings-sec" data-section={section} id={id}><h3 className="text-balance">{title}</h3>
+      <p className="dim small">{about}</p>
+      <div className="setting" data-key={field}>
+        <div className="setting-text"><label className="setting-label" htmlFor={`${id}-command`}>{label}</label><div className="setting-help">{help}</div></div>
+        <div className="setting-control"><input id={`${id}-command`} type="text" className="mono" value={command} placeholder={placeholder} autoComplete="off" spellCheck={false}
           onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
       </div>
-      <div className="row"><span className="grow" /><button id="ps-setup-save" type="button" disabled={same} onClick={() => void save()}>Save the setup</button></div>
+      <div className="row"><span className="grow" /><button id={`${id}-save`} type="button" disabled={same} onClick={() => void save()}>{button}</button></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
   );
 }
 
-// The Python packages the project's lists pin, downloaded once by Workroom so that agents and checks, which have no
-// network, install them from there (`engine/packages.rs`). Shown only for a project with such a list.
+// A command of the person's that Workroom runs on a task's work copy before its agent starts in a new sandbox (an
+// install of the project's packages), in a sandbox of its own with no network, as the check. Empty: none.
+function ProjectSetup({ p }: { p: any }) {
+  return <CommandCard p={p} id="ps-setup" section="setup" field="task_setup" path="setup" title="Setup before the agent starts"
+    about="Workroom runs this on a task's work copy before the agent starts in a new sandbox (its first turn, and after the sandbox is made again), in a sandbox of its own with no network and no sign-in, as the check. What it installs is there when the agent starts, so the agent need not ask for packages it cannot download. When it fails, the conversation says so and the agent starts without it."
+    label="Setup command" help="One shell command, such as an install from the package cache the sandbox is shown. Run by bash, or by sh where the machine has no bash. Empty: none."
+    placeholder="e.g. npm ci (none)" button="Save the setup"
+    savedWords="Saved: it runs before the agent starts in a new sandbox, from the next turn." emptiedWords="Saved: no setup." />;
+}
+
+// The Python packages the project's lists pin, downloaded once by Workroom so that agents, the setup command, checks and
+// a workflow's commands, which have no network, install them from there (`engine/packages.rs`). Shown only for a project
+// with such a list.
 export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any; onSettings?: (v: any) => void }) {
   const [got, setGot] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -656,7 +672,7 @@ export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any;
     try {
       const r = await api("POST", `/api/projects/${p.id}/packages`, {});
       setGot(r);
-      toast(`Downloaded ${r.downloaded?.count ?? ""} files. Agents and checks use them from their next turn.`);
+      toast(`Downloaded ${r.downloaded?.count ?? ""} files. Agents use them from their next turn; the setup command, checks and a workflow's commands, the next time they run.`);
     } catch { await load(); }
     setBusy(false);
   };
@@ -679,7 +695,7 @@ export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any;
   const count = (n: number) => `${n} ${n === 1 ? "package" : "packages"}`;
   return (
     <section className="settings-sec" data-section="packages" id="ps-packages"><h3 className="text-balance">Python packages</h3>
-      <p className="dim small">Agents and checks have no network to download the packages this project needs, so Workroom can download them once, on this computer: exactly the versions its lists name, as ready-made files, checked against the lists. Nothing of the project runs. Agents and checks then install them from there.</p>
+      <p className="dim small">Agents, the setup command, checks and a workflow's commands have no network to download the packages this project needs, so Workroom can download them once, on this computer: exactly the versions its lists name, as ready-made files, checked against the lists. Nothing of the project runs. All of them then install the packages from there.</p>
       <p className="small" id="ps-packages-what">{`It would download ${named.map((n) => `${count(n.packages.length)} from ${n.list}`).join(" and ")}${got.python && !gap ? `, for Python ${got.python.version}, the one agents have` : ""}.`}</p>
       <details id="ps-packages-list" className="small"><summary>Which packages</summary>
         {named.map((n) => <div key={n.list}><div className="dim">{n.list}</div><ul className="mono">{n.packages.map((x) => <li key={x.name}>{x.version ? `${x.name} ${x.version}` : x.name}</li>)}</ul></div>)}
@@ -690,7 +706,7 @@ export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any;
           <button id="ps-packages-python" type="button" disabled={busy} onClick={() => void showPython()}>{`Show Python ${gap.found.version} to agents`}</button></div>
           : <p>{`Install Python ${gap.needs} or newer, then add its folder to Tool folders below.`}</p>}
       </div> : null}
-      <div className="row spaced"><span className="grow small" id="ps-packages-said">{d ? `Downloaded${d.about?.when ? ` ${rel(d.about.when)}` : ""}: ${d.count} ${d.count === 1 ? "file" : "files"}, ${size}${d.about?.python ? `, for Python ${d.about.python}` : ""}. Agents and checks install from them. Download again only after the lists change.` : "Not downloaded yet."}</span>
+      <div className="row spaced"><span className="grow small" id="ps-packages-said">{d ? `Downloaded${d.about?.when ? ` ${rel(d.about.when)}` : ""}: ${d.count} ${d.count === 1 ? "file" : "files"}, ${size}${d.about?.python ? `, for Python ${d.about.python}` : ""}. Agents, the setup command, checks and a workflow's commands install from them. Download again only after the lists change.` : "Not downloaded yet."}</span>
         <button id="ps-packages-get" type="button" disabled={busy || !!gap} onClick={() => void get()}>{busy ? "Working…" : d ? "Download again" : "Download packages"}</button></div>
       {d?.about?.left_out?.length ? <p className="small" id="ps-packages-left">{`Not downloaded: ${d.about.left_out.join(" ")}`}</p> : null}
       {failed && !busy && !gap ? <div id="ps-packages-failed" role="alert">
@@ -704,29 +720,11 @@ export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any;
 // A command of the person's that Workroom runs once a task of this project is finished (merged): in the project folder,
 // on this machine, outside the sandbox, such as a build and a restart of what the project runs. Empty: none.
 function ProjectAfterFinish({ p }: { p: any }) {
-  const [command, setCommand] = useState(p.after_finish ?? "");
-  const [why, setWhy] = useState("");
-  const same = command.trim() === (p.after_finish ?? "");
-  const save = async () => {
-    setWhy("");
-    try {
-      await api("POST", `/api/projects/${p.id}/after-finish`, { command });
-      toast(command.trim() ? "Saved: Workroom runs it after each Finish of this project's tasks." : "Saved: nothing runs after Finish.");
-      await loadState().catch(() => {});
-    } catch (e) { setWhy((e as Error).message); }
-  };
-  return (
-    <section className="settings-sec" data-section="after-finish" id="ps-after"><h3 className="text-balance">After Finish</h3>
-      <p className="dim small">Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</p>
-      <div className="setting" data-key="after_finish">
-        <div className="setting-text"><label className="setting-label" htmlFor="ps-after-command">Command after Finish</label><div className="setting-help">One shell command, run by bash, or by sh where the machine has no bash. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs.</div></div>
-        <div className="setting-control"><input id="ps-after-command" type="text" className="mono" value={command} placeholder="e.g. make deploy (none)" autoComplete="off" spellCheck={false}
-          onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
-      </div>
-      <div className="row"><span className="grow" /><button id="ps-after-save" type="button" disabled={same} onClick={() => void save()}>Save</button></div>
-      {why && <p className="del small" role="alert">{why}</p>}
-    </section>
-  );
+  return <CommandCard p={p} id="ps-after" section="after-finish" field="after_finish" path="after-finish" title="After Finish"
+    about={<>Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</>}
+    label="Command after Finish" help="One shell command, run by bash, or by sh where the machine has no bash. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs."
+    placeholder="e.g. make deploy (none)" button="Save"
+    savedWords="Saved: Workroom runs it after each Finish of this project's tasks." emptiedWords="Saved: nothing runs after Finish." />;
 }
 
 // The person's standing words for every agent that works on this project, as a Claude project's instructions are. The
