@@ -5,9 +5,11 @@
 //!
 //! - **Pushed as the person, never as the agent.** The commit pushed has the task commit's files and the person's own
 //!   git identity (`git commit-tree`, as Finish's merge is theirs), on the remote's base (never the local one, whose
-//!   commits not on the remote would go along), on the branch `workroom-check/tN`, written over at
-//!   each check and deleted once it is read. The push runs in the project folder with the person's sign-in and their
-//!   own git hooks: a pre-push check (a leak gate) still refuses what it refuses. Nothing asks a question.
+//!   commits not on the remote would go along), on the branch `workroom-check/tN`, made new for each check
+//!   and deleted once it is read. One left there by a check that Workroom's end cut off is read on when it holds the
+//!   same files on the same base (its runs went on), and deleted first when not. It is never written over: a
+//!   person's push check may refuse that for any branch. The push runs in the project folder with the person's sign-in
+//!   and their own git hooks: a pre-push check (a leak gate) still refuses what it refuses. Nothing asks a question.
 //! - **Outside the sandbox.** In CI the agent's code runs with the network and with whatever the CI gives a push to
 //!   the branch, which is why the setting's words say to give it no secret. A commit that changes `.github/` (the
 //!   workflows that decide what a run is given) is never pushed: the check ends with an error that says so.
@@ -380,26 +382,27 @@ impl Engine {
                 }
             }
         };
-        let refspec = format!("{commit}:refs/heads/{branch}");
-        let pushed = crate::ask::ask(
-            Path::new("git"),
-            &["push", "--force", "--quiet", &remote, &refspec],
-            CI_CALL,
-            &[
-                ("GIT_TERMINAL_PROMPT", "0".to_string()),
-                ("GCM_INTERACTIVE", "never".to_string()),
-                (
-                    "GIT_SSH_COMMAND",
-                    "ssh -o BatchMode=yes -o ConnectTimeout=10".to_string(),
-                ),
-            ],
-            Some(&dir),
-        );
-        let refused = match pushed {
-            Ok(out) if out.status.success() => None,
-            Ok(out) => Some(redact(format!("{}{}", out.stdout, out.stderr).trim()).into_owned()),
-            Err(e) => Some(e),
+        // A check that Workroom's end cut off (an update restarts it) left its branch there, and its runs went on. The
+        // same files on the same base: those runs are this check's, and are read. Anything else goes first.
+        let there = format!("refs/heads/{branch}");
+        let left = git(&["ls-remote", &remote, &there])
+            .ok()
+            .and_then(|said| said.split_whitespace().next().map(str::to_string));
+        let what = |c: &str| {
+            git(&["rev-parse", "--verify", "--quiet", &format!("{c}^{{tree}}")])
+                .and_then(|tree| Ok(tree + &git(&["rev-parse", &format!("{c}^@")])?))
+                .ok()
         };
+        let made = what(&commit);
+        let goes_on = left.clone().filter(|c| made.is_some() && what(c) == made);
+        if left.is_some() && goes_on.is_none() {
+            let _ = git(&["push", "--quiet", &remote, &format!(":{there}")]);
+        }
+        let refused = match &goes_on {
+            Some(_) => None,
+            None => self.ci_push(&dir, &remote, &format!("{commit}:{there}")),
+        };
+        let commit = goes_on.unwrap_or(commit);
         if let Some(said) = refused {
             // One line for the person; all of what git and the hooks said below it.
             return CheckEnd {
@@ -435,8 +438,31 @@ impl Engine {
             }
         }
         // Read: the branch goes, so a task's last commit is not left on the remote. Its checks keep their pages.
-        let _ = git(&["push", "--quiet", &remote, &format!(":refs/heads/{branch}")]);
+        let _ = git(&["push", "--quiet", &remote, &format!(":{there}")]);
         end
+    }
+
+    /// Pushes `refspec` as the person, asking nothing: what git and the person's hooks said when it was refused.
+    fn ci_push(&self, dir: &Path, remote: &str, refspec: &str) -> Option<String> {
+        let pushed = crate::ask::ask(
+            Path::new("git"),
+            &["push", "--quiet", remote, refspec],
+            CI_CALL,
+            &[
+                ("GIT_TERMINAL_PROMPT", "0".to_string()),
+                ("GCM_INTERACTIVE", "never".to_string()),
+                (
+                    "GIT_SSH_COMMAND",
+                    "ssh -o BatchMode=yes -o ConnectTimeout=10".to_string(),
+                ),
+            ],
+            Some(dir),
+        );
+        match pushed {
+            Ok(out) if out.status.success() => None,
+            Ok(out) => Some(redact(format!("{}{}", out.stdout, out.stderr).trim()).into_owned()),
+            Err(e) => Some(e),
+        }
     }
 
     /// How the CI's checks of the pushed `commit` ended, read from `owner/repo` with gh; `pushed` says where it went.

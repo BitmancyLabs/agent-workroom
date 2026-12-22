@@ -193,3 +193,28 @@ def check_ci(base, others):
           and end["output"].count("[identity]") == 30,
           "a push the person's own push check refuses is one short plain line, with all its words below", json.dumps(end)[:600])
     hook.unlink()
+
+    # Workroom ended while a check was in CI (an update), which left the check's branch on the remote. The next check of
+    # that task takes it away and pushes a new one: a push check that refuses to rewrite any branch has nothing to refuse.
+    hook.write_text("#!/bin/sh\nwhile read -r _ new ref old; do\n  case $new in *[!0]*) ;; *) continue;; esac\n  case $old in *[!0]*) ;; *) continue;; esac\n"
+                    "  git merge-base --is-ancestor $old $new || { echo \"push-check: this would rewrite $ref\" >&2; exit 1; }\ndone\n")
+    hook.chmod(0o755)
+    t6 = h.new_task(project, "writenow calc.txt fine once more", title="Left over", mode="accept-edits")
+    left = git(repo, "commit-tree", "HEAD^{tree}", "-p", remote_main, "-m", "a check cut off").strip()
+    git(repo, "push", "-q", "origin", f"{left}:refs/heads/workroom-check/t{t6}")
+    h.ok("POST", f"/api/tasks/{t6}/start")
+    v = h.wait(t6, lambda v: idle(v) and checks(v), secs=90)
+    end = checks(v)[-1]
+    check(end["state"] == "passed" and branches() == "",
+          "a branch that a cut-off check left on the remote is taken away first, never written over",
+          json.dumps([end["state"], end["why"], end["output"][-600:], branches()]))
+    # One left there with the very files to check is that check, still going: it is read, and nothing is pushed again.
+    left = git(repo, "commit-tree", f"{v['task']['branch']}^{{tree}}", "-p", remote_main, "-m", "a check cut off").strip()
+    git(repo, "push", "-q", "origin", f"{left}:refs/heads/workroom-check/t{t6}")
+    before = len(checks(v)); h.ok("POST", f"/api/tasks/{t6}/check")
+    v = h.wait(t6, lambda v: idle(v) and len(checks(v)) > before, secs=90)
+    end = checks(v)[-1]
+    check(end["state"] == "passed" and f"pushed as {left[:10]}" in end["output"] and branches() == "",
+          "the runs of a cut-off check of the same files are read on, not started again",
+          json.dumps([end["state"], end["why"], left, end["output"][:300], branches()]))
+    hook.unlink()
