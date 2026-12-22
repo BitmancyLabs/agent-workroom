@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-22",
+  "time": "02:43",
+  "title": "Workflow commands can install Python packages",
+  "body": "A command in a workflow can now install the Python packages you downloaded for its project, as the project's check already could. Before, a pip install in a workflow failed because commands have no network.",
+  "open": "workflows",
+  "moved": []
+}

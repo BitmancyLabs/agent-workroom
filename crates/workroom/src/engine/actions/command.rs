@@ -55,8 +55,9 @@ impl Engine {
             .map_err(|r| refused(r.text))?;
         let worktree = PathBuf::from(&task.worktree);
         let head = worktree::head(&worktree).unwrap_or_default();
-        // The project's tool folders and folders shown are there, as they are for its agent and its check.
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        // The project's tool folders, folders shown and downloaded packages are there, as they are for its agent and
+        // its check.
+        let agent = self.project_agent(&project);
         let stop = Arc::new(AtomicBool::new(false));
         lock(&self.commands).insert(task_id, stop.clone());
         let step_id = at.step_id().to_string();
@@ -178,9 +179,9 @@ impl Engine {
     }
 
     /// The sandbox a workflow's command runs in, made for this one run: the files of the task's commit as its
-    /// working folder, the project's tool folders read-only, no login folder, no sign-in and no way to the
-    /// network (no relay socket is made, so the fence has none at all). The environment is the fence's own short
-    /// list and what is named here; nothing of Workroom's own environment is passed.
+    /// working folder, the project's tool folders and downloaded packages read-only, no login folder, no sign-in and
+    /// no way to the network (no relay socket is made, so the fence has none at all). The environment is the fence's
+    /// own short list and what is named here; nothing of Workroom's own environment is passed.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn command_in_sandbox(
         &self,
@@ -229,6 +230,12 @@ impl Engine {
         start.env = env;
         if let Some(path) = agent.fenced_path() {
             start.env.insert("PATH".into(), path);
+        }
+        // Where the project's downloaded Python packages are (`packages.rs`). A value the command came with stays.
+        if let Some(dir) = self.packages_shown(agent) {
+            for (name, value) in crate::engine::packages::env_for(&dir, true) {
+                start.env.entry(name.into()).or_insert(value);
+            }
         }
         if std::env::var_os("XDG_RUNTIME_DIR").is_some()
             && Path::new(fence::bwrap::SYSTEMD_RUN).exists()

@@ -12,9 +12,9 @@
 //! - **For the Python the sandbox runs**: the project's tool folders first, then the system's, as an agent's
 //!   commands find it, so the files fit it.
 //! - **Into a folder of Workroom's own** beside its data folder (`workroom-packages/pN/python`), replaced whole by
-//!   the next download, and shown to the project's agents, checks and setups read-only at its own path. pip and uv are told it (`PIP_FIND_LINKS`,
-//!   `UV_FIND_LINKS`), and where the sandbox has no way to the package index, not to ask it (`PIP_NO_INDEX`,
-//!   `UV_OFFLINE`). So the project's own install (`make venv`, `pip install -r ...`) works in the sandbox as written,
+//!   the next download, and shown to the project's agents, checks, setups and workflows' commands read-only at its
+//!   own path. pip and uv are told it (`PIP_FIND_LINKS`, `UV_FIND_LINKS`), and where the sandbox has no way to the
+//!   package index, not to ask it (`PIP_NO_INDEX`, `UV_OFFLINE`). So the project's own install (`make venv`, `pip install -r ...`) works in the sandbox as written,
 //!   in the folder it runs in.
 //!
 //! It is written to the record (`project.packages`). The person is told once a project, when a task starts, that its
@@ -444,8 +444,8 @@ impl Engine {
             .join("python")
     }
 
-    /// The agent a project's checks and setups run as: the one its folder's settings give, with its downloaded
-    /// packages shown.
+    /// The agent a project's checks, setups and workflows' commands run as: the one its folder's settings give, with
+    /// its downloaded packages shown.
     pub(super) fn project_agent(&self, project: &Value) -> AgentEntry {
         let mut agent = self.agent_for(project["path"].as_str().unwrap_or(""));
         if let Some(id) = project["id"].as_i64() {
