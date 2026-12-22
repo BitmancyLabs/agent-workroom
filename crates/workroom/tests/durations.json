@@ -65,6 +65,7 @@
   "pages-bell.mjs": 18,
   "pages-needs.mjs": 16,
   "pages-updated.mjs": 12,
+  "pages-sign-in.mjs": 25,
   "pages-triggers.mjs": 18,
   "pages-project.mjs": 17,
   "pages-setup.mjs": 17,

@@ -250,7 +250,7 @@ fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_c
     );
     assert!(
         !gate.signed_in(&with, &hash, t0 + SESSION_SECS),
-        "a session lasts a week"
+        "a session not used lasts a week"
     );
     gate.sign_out(&with);
     assert!(!gate.signed_in(&with, &hash, t0), "signed out");
@@ -316,6 +316,195 @@ fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
     .unwrap();
     assert!(!Gate::new(Some(settings_file)).signed_in(&with, &hash, now));
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_sign_in_ends_after_a_week_without_use_and_never_later_than_90_days() {
+    let day = 24 * 3600;
+    let gate = Gate::new(None);
+    let hash = password::hash("the page password").unwrap();
+    let t0 = 1_000_000;
+    let sign_in = || {
+        let token = gate.sign_in("the page password", &hash, "192.0.2.1", t0);
+        Request::with_cookie(&token.unwrap())
+    };
+    let (daily, once) = (sign_in(), sign_in());
+    gate.used(&once, t0 + day);
+    assert!(gate.signed_in(&once, &hash, t0 + 8 * day - 1));
+    assert!(
+        !gate.signed_in(&once, &hash, t0 + 8 * day),
+        "a week after its last use"
+    );
+    gate.used(&once, t0 + 8 * day);
+    assert!(
+        !gate.signed_in(&once, &hash, t0 + 8 * day),
+        "one that ended is not brought back by a request"
+    );
+    for d in 1..90 {
+        assert!(gate.signed_in(&daily, &hash, t0 + d * day), "day {d}");
+        gate.used(&daily, t0 + d * day);
+    }
+    assert!(gate.signed_in(&daily, &hash, t0 + 90 * day - 1));
+    assert!(
+        !gate.signed_in(&daily, &hash, t0 + 90 * day),
+        "used every day, it still ends 90 days after signing in"
+    );
+}
+
+/// The browser keeps the cookie 7 days at most, and gets it again at each use, but not once the sign-in has ended.
+#[test]
+fn the_cookie_lasts_a_week_and_is_sent_again_at_each_use() {
+    let gate = Gate::new(None);
+    let hash = password::hash("the page password").unwrap();
+    let t0 = 1_000_000;
+    let token = gate
+        .sign_in("the page password", &hash, "192.0.2.1", t0)
+        .unwrap();
+    let with = Request::with_cookie(&token);
+    let again = gate.used(&with, t0 + 3600).unwrap();
+    assert_eq!(again, session_cookie(&with, &token));
+    assert!(again.contains(&format!("{COOKIE}={token};")), "{again}");
+    assert!(again.contains("; Max-Age=604800"), "{again}");
+    assert_eq!(gate.used(&with, t0 + 3600 + SESSION_SECS), None);
+    assert_eq!(gate.used(&req("GET", &[]), t0), None);
+}
+
+/// What an open page asks by itself is no use by a person, however often it asks.
+#[test]
+fn only_loading_the_page_and_its_word_that_a_person_did_something_are_use() {
+    let asks = |method: &str, path: &str| {
+        let mut r = req(method, &[]);
+        r.path = path.into();
+        is_use(&r)
+    };
+    assert!(asks("GET", "/") && asks("GET", "/index.html") && asks("POST", "/api/used"));
+    for path in [
+        "/api/state",
+        "/api/events",
+        "/api/signin",
+        "/api/used",
+        "/ui.js",
+    ] {
+        assert!(!asks("GET", path), "{path}");
+    }
+    assert!(!asks("POST", "/api/tasks/1/config"));
+}
+
+/// Use moves a sign-in's end in the kept file too, but not at every request; and a file of the version before use
+/// counted (three words a line) is read as it was meant.
+#[test]
+fn use_is_kept_now_and_then_and_older_kept_sessions_still_hold() {
+    let dir = std::env::temp_dir().join(format!("workroom-gate-use-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings_file = dir.join("config.toml");
+    let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
+    let hash = password::hash("the page password").unwrap();
+    let day = 24 * 3600;
+    let t0 = now();
+    // Signed in 5 days ago, as the older version wrote it.
+    let token = "ab".repeat(32);
+    let hex = ledger::hex::hex;
+    let line = format!(
+        "{} {} {}\n",
+        hex(&password::fingerprint(&token)),
+        t0 + 2 * day,
+        hex(&password::fingerprint(&hash))
+    );
+    std::fs::write(&kept, &line).unwrap();
+    let with = Request::with_cookie(&token);
+    let gate = Gate::new(Some(settings_file.clone()));
+    assert!(
+        gate.signed_in(&with, &hash, t0),
+        "it holds after the update"
+    );
+    assert!(!gate.signed_in(&with, &hash, t0 + 2 * day));
+
+    gate.used(&with, t0);
+    let written = std::fs::read_to_string(&kept).unwrap();
+    assert_ne!(written, line, "use is kept");
+    gate.used(&with, t0 + SESSION_KEEP_SECS - 1);
+    assert_eq!(
+        std::fs::read_to_string(&kept).unwrap(),
+        written,
+        "but not written at every use"
+    );
+    gate.used(&with, t0 + SESSION_KEEP_SECS);
+    assert_ne!(std::fs::read_to_string(&kept).unwrap(), written);
+
+    // After a restart: its new end, and still 90 days from the sign-in, which was 5 days ago.
+    let gate = Gate::new(Some(settings_file));
+    assert!(gate.signed_in(&with, &hash, t0 + 7 * day));
+    for d in 1..85 {
+        gate.used(&with, t0 + d * day);
+    }
+    assert!(gate.signed_in(&with, &hash, t0 + 85 * day - 1));
+    assert!(!gate.signed_in(&with, &hash, t0 + 85 * day));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A live stream in a thread of its own, as `handle` runs one: where its events are put in, and the browser's end.
+fn a_stream(
+    still: Option<Box<dyn Fn() -> bool + Send>>,
+) -> (std::sync::mpsc::Sender<(i64, String)>, TcpStream) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let browser = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    browser
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let (server_side, _) = listener.accept().unwrap();
+    let (put, live) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let still = still.as_ref().map(|f| f.as_ref() as &dyn Fn() -> bool);
+        follow(&live, &mut Conn::plain(server_side), 0, still);
+    });
+    (put, browser)
+}
+
+/// The next event the browser gets, or "" when the stream has ended.
+fn next_event(browser: &mut TcpStream) -> String {
+    let mut buf = [0u8; 256];
+    let n = browser.read(&mut buf).expect("the stream says nothing");
+    String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+/// A stream asks for its sign-in while it runs, not only when it opens: it ends, with no event after, whichever way
+/// the sign-in ended. This user's own, which has none, goes on.
+#[test]
+fn a_live_stream_ends_with_its_sign_in_and_this_users_own_goes_on() {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    for way in ["signed out", "password changed", "time ran out"] {
+        let gate = Arc::new(Gate::new(None));
+        let hash = Arc::new(Mutex::new(password::hash("the page password").unwrap()));
+        let clock = Arc::new(AtomicI64::new(1_000_000));
+        let given = lock(&hash).clone();
+        let token = gate
+            .sign_in("the page password", &given, "192.0.2.1", 1_000_000)
+            .unwrap();
+        let (g, h, c, t) = (gate.clone(), hash.clone(), clock.clone(), token.clone());
+        let still = move || {
+            let hash = lock(&h).clone();
+            g.signed_in(&Request::with_cookie(&t), &hash, c.load(Ordering::SeqCst))
+        };
+        let (put, mut browser) = a_stream(Some(Box::new(still)));
+        put.send((1, "first".into())).unwrap();
+        assert!(next_event(&mut browser).contains("first"), "{way}");
+        match way {
+            "signed out" => gate.sign_out(&Request::with_cookie(&token)),
+            "password changed" => *lock(&hash) = password::hash("another password").unwrap(),
+            _ => clock.store(1_000_000 + SESSION_SECS, Ordering::SeqCst),
+        }
+        // With an event at once, or with none at all.
+        if way != "signed out" {
+            let _ = put.send((2, "second".into()));
+        }
+        assert_eq!(next_event(&mut browser), "", "{way}");
+    }
+    let (put, mut browser) = a_stream(None);
+    for text in ["first", "second"] {
+        put.send((0, text.into())).unwrap();
+        assert!(next_event(&mut browser).contains(text));
+    }
 }
 
 #[test]

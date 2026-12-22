@@ -30,8 +30,9 @@ async function post(path, body, error, button) {
       // The page offers Sign out in a browser that signed in here: its session cookie is out of the page's reach, and
       // this user's own browser on the machine never signs in. The mark is this browser's, for this address alone.
       try { localStorage.setItem("workroom.signed-in", "1"); } catch { /* private mode: no Sign out offered */ }
-      // The code is used up: keep it out of the address bar and the history.
-      history.replaceState(null, "", "/");
+      // The code is used up: keep it out of the address bar and the history. Any other address is the place on the page
+      // the person asked for, and stays.
+      if (code) history.replaceState(null, "", "/");
       location.reload();
       return;
     }

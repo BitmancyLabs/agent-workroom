@@ -345,8 +345,20 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     }
 }
 
-/// The live stream: every event after `after`, then each new one as it happens, as server-sent events.
-pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
+/// How long a stream says nothing before a keep-alive is sent.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+/// How long a stream of a signed-in browser waits for an event before its sign-in is asked for again.
+const STILL_EVERY: Duration = Duration::from_secs(1);
+
+/// The live stream: every event after `after`, then each new one as it happens, as server-sent events. `still` says
+/// whether the sign-in that opened it holds (None: this user's own browser, which needs none); the stream ends when
+/// it does not.
+pub(super) fn events(
+    engine: &Arc<Engine>,
+    req: &Request,
+    stream: &mut Conn,
+    still: Option<&dyn Fn() -> bool>,
+) {
     // Subscribe first, then read what is stored: an event that lands in between arrives twice and is dropped
     // by its number; none is missed.
     let live = engine.subscribe();
@@ -364,26 +376,16 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
         return;
     }
     let mut last = after;
-    let put = |stream: &mut Conn, id: i64, text: &str| -> bool {
-        // An event that is not kept (numbered 0: what is under way now, such as a sandbox being made) carries no
-        // number, so the browser's place in the stream stays at the last kept one.
-        let line = if id == 0 {
-            format!("data: {text}\n\n")
-        } else {
-            format!("id: {id}\ndata: {text}\n\n")
-        };
-        stream
-            .write_all(line.as_bytes())
-            .and_then(|_| stream.flush())
-            .is_ok()
-    };
     // What is stored comes in batches; every one of them is sent, not the first alone.
     loop {
+        if still.is_some_and(|holds| !holds()) {
+            return;
+        }
         let batch = engine.events_after(last);
         let n = batch.len();
         for e in batch {
             let id = e["id"].as_i64().unwrap_or(0);
-            if !put(stream, id, &e.to_string()) {
+            if !put_event(stream, id, &e.to_string()) {
                 return;
             }
             last = last.max(id);
@@ -392,18 +394,54 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
             break;
         }
     }
+    follow(&live, stream, last, still)
+}
+
+fn put_event(stream: &mut Conn, id: i64, text: &str) -> bool {
+    // An event that is not kept (numbered 0: what is under way now, such as a sandbox being made) carries no
+    // number, so the browser's place in the stream stays at the last kept one.
+    let line = if id == 0 {
+        format!("data: {text}\n\n")
+    } else {
+        format!("id: {id}\ndata: {text}\n\n")
+    };
+    stream
+        .write_all(line.as_bytes())
+        .and_then(|_| stream.flush())
+        .is_ok()
+}
+
+/// The part of [`events`] that waits for new ones, after event `last`. The sign-in is asked for before every event
+/// and at least every [`STILL_EVERY`], so none is sent once it ended.
+pub(super) fn follow(
+    live: &Receiver<(i64, String)>,
+    stream: &mut Conn,
+    mut last: i64,
+    still: Option<&dyn Fn() -> bool>,
+) {
+    let wait = if still.is_some() {
+        STILL_EVERY
+    } else {
+        KEEP_ALIVE
+    };
+    let mut wrote = Instant::now();
     loop {
-        match live.recv_timeout(Duration::from_secs(15)) {
+        let got = live.recv_timeout(wait);
+        if still.is_some_and(|holds| !holds()) {
+            return;
+        }
+        match got {
             Ok((id, text)) => {
                 if id != 0 && id <= last {
                     continue;
                 }
-                if !put(stream, id, &text) {
+                if !put_event(stream, id, &text) {
                     return;
                 }
                 last = last.max(id);
+                wrote = Instant::now();
             }
-            Err(RecvTimeoutError::Timeout) => {
+            Err(RecvTimeoutError::Timeout) if wrote.elapsed() >= KEEP_ALIVE => {
                 if stream
                     .write_all(b": keep-alive\n\n")
                     .and_then(|_| stream.flush())
@@ -411,7 +449,9 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
                 {
                     return;
                 }
+                wrote = Instant::now();
             }
+            Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }

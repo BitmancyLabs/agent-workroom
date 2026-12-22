@@ -1,5 +1,7 @@
 // The page's one live connection to Workroom (/api/events, server-sent events). Everything on the page that follows
 // what agents do listens here, so there is one connection however many parts of the page are open.
+import { signInEnded } from "./lib/signin";
+
 export type LiveEvent = {
   id: number;
   kind: string;
@@ -85,10 +87,16 @@ class Live {
       this.source = null;
       this.hadError = true;
       this.setStatus("offline");
-      const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(this.retries++, 5));
-      const delay = Math.round(base * (0.8 + Math.random() * 0.4));
-      setTimeout(() => this.open(), delay);
+      void this.again();
     };
+  }
+
+  /** Open it again: at once after a sign-in that had ended, else later and later while the server is out of reach. */
+  private async again() {
+    if (await signInEnded()) { this.retries = 0; this.open(); return; }
+    const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(this.retries++, 5));
+    const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+    setTimeout(() => this.open(), delay);
   }
 }
 

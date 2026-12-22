@@ -364,10 +364,27 @@ in with the page password, or is refused when there is none. What holds the door
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
   has no way to know which proxy to believe. Tests in `api/tests.rs` hold it.
+- **A sign-in ends after 7 days without use, and at the latest 90 days after it was made** (`api/gate.rs`), also when
+  the browser signs out or the password is set or cleared. Use is what a person does: opening or reloading the page,
+  and a press, a key or a scroll in it, which the page tells the server (`POST /api/used`) at most once an hour. The
+  requests an open page makes by itself, and its live stream, are not use, so a tab forgotten on a device is signed
+  out after 7 days. What this does not hold: the page's word is taken for it, so a program that has the cookie can say
+  it too, until the 90 days are over. Use is written to `page-sessions` at most once an hour for each sign-in. A
+  sign-in may so end up to an hour early, or two after a restart, never late. Tests in `api/tests.rs` and
+  `tests/pages-sign-in.mjs` hold it.
+- **A live stream ends with the sign-in that opened it.** `/api/events` asks whether it still holds before each event
+  and at least every second. This user's own browser has no sign-in, and its stream is not asked. Tests in
+  `api/tests.rs` and `tests/pages-sign-in.mjs` hold it.
+- **An open page whose sign-in ended is covered by the sign-in form**, and goes on as it was once the person signed in,
+  with what they had typed; a change it had sent is refused and not sent again. Only the server's own answer to
+  `GET /api/signin` counts as an end, so a restart does not look like one. What this does not hold: what the page had
+  read before stays in that tab's memory, under the form, where someone at that browser with its developer tools can
+  find it. Close the tab, or sign out in it, on a device you leave.
 - **A signed-in browser holds its key in a cookie the page's scripts cannot read** (`HttpOnly`, `SameSite=Strict`,
-  for 7 days). What this does not hold: browsers keep cookies by host, not by port, so the browser also sends that
-  cookie to any other web server on the same host name or address, at any port, and one run by someone else could
-  keep it and use the page as the person until it ends. Reach the page from other devices only at a name or address
+  for 7 days, sent again whenever use is counted, so a browser left alone loses it). What this does not hold: browsers
+  keep cookies by host, not by port, so the browser also sends that cookie to any other web server on the same host
+  name or address, at any port, and one run by someone else could keep it and use the page as the person until the
+  sign-in ends. Reach the page from other devices only at a name or address
   that serves nothing else you do not trust, or through HTTPS on a name of its own.
 - **The page is served over HTTPS when it listens beyond this machine** (`https.serve = auto`; `crate::https`,
   `api/conn.rs`). The same port takes both: a connection whose first byte starts a TLS handshake is answered over TLS
