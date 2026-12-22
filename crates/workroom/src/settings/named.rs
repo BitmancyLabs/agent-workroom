@@ -5,29 +5,13 @@ use super::*;
 impl Settings {
     /// The ids of the accounts in the file, in the file's order.
     pub fn account_ids(&self) -> Vec<String> {
-        self.doc
-            .get(ACCOUNTS)
-            .and_then(Item::as_table_like)
-            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
-            .unwrap_or_default()
+        entries::names(&self.doc, ACCOUNTS)
     }
 
     /// An account's table, as written.
     pub fn account_text(&self, id: &str) -> Option<AccountText> {
-        let table = self
-            .doc
-            .get(ACCOUNTS)?
-            .as_table_like()?
-            .get(id)?
-            .as_table_like()?;
-        let s = |key: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let table = entries::entry(&self.doc, ACCOUNTS, id)?;
+        let s = |key: &str| entries::trimmed(table, key);
         Some(AccountText {
             kind: s("kind"),
             label: s("label"),
@@ -51,63 +35,24 @@ impl Settings {
     /// Write an account's table, or take it out. Values that are empty are left out; the last account takes the
     /// table of accounts with it.
     pub(crate) fn put_account(&mut self, id: &str, new: Option<&AccountText>) {
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(ACCOUNTS) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(ACCOUNTS, Item::Table(t));
-        }
-        let Some(accounts) = root.get_mut(ACCOUNTS).and_then(Item::as_table_like_mut) else {
-            return;
+        // The context size is written as a number when it is one; what is not is refused when the accounts are
+        // checked, before the file is saved.
+        let item = |key: &str, v: &str| match v.parse::<i64>() {
+            Ok(n) if key == CONTEXT_TOKENS => value(n),
+            _ => entries::text(v),
         };
-        match new {
-            Some(text) => {
-                if !accounts.contains_key(id) {
-                    accounts.insert(id, Item::Table(Table::new()));
-                }
-                if let Some(table) = accounts.get_mut(id).and_then(Item::as_table_like_mut) {
-                    for (key, v) in text.pairs() {
-                        // The context size is written as a number when it is one; what is not is refused when
-                        // the accounts are checked, before the file is saved.
-                        let number = (key == CONTEXT_TOKENS)
-                            .then(|| v.parse::<i64>().ok())
-                            .flatten();
-                        if v.is_empty() {
-                            table.remove(key);
-                        } else if let Some(n) = number {
-                            table.insert(key, value(n));
-                        } else {
-                            table.insert(key, value(v));
-                        }
-                    }
-                }
-            }
-            None => {
-                accounts.remove(id);
-            }
-        }
-        if accounts.is_empty() {
-            root.remove(ACCOUNTS);
-        }
+        let keys = new.map(|a| a.pairs().map(|(key, v)| (key, item(key, v))));
+        entries::put(&mut self.doc, ACCOUNTS, id, keys);
     }
 
     /// The ids of the budgets in the file, in the file's order.
     pub fn budget_ids(&self) -> Vec<String> {
-        self.doc
-            .get(BUDGETS)
-            .and_then(Item::as_table_like)
-            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
-            .unwrap_or_default()
+        entries::names(&self.doc, BUDGETS)
     }
 
     /// A budget's table, as written.
     pub fn budget_text(&self, id: &str) -> Option<BudgetText> {
-        self.doc
-            .get(BUDGETS)?
-            .as_table_like()?
-            .get(id)?
-            .as_table_like()
-            .map(budget_text_of)
+        entries::entry(&self.doc, BUDGETS, id).map(budget_text_of)
     }
 
     /// Every budget of the file, read and checked.
@@ -124,74 +69,27 @@ impl Settings {
     /// Write a budget's table, or take it out. Values that are empty are left out, numbers are written as
     /// numbers, and the last budget takes the table of budgets with it.
     pub(crate) fn put_budget(&mut self, id: &str, new: Option<&BudgetText>) {
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(BUDGETS) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(BUDGETS, Item::Table(t));
-        }
-        let Some(budgets) = root.get_mut(BUDGETS).and_then(Item::as_table_like_mut) else {
-            return;
+        let number = |v: &str| {
+            let whole = v.parse::<i64>().map(value);
+            whole.or_else(|_| v.parse::<f64>().map(value))
         };
-        match new {
-            Some(text) => {
-                if !budgets.contains_key(id) {
-                    budgets.insert(id, Item::Table(Table::new()));
-                }
-                if let Some(table) = budgets.get_mut(id).and_then(Item::as_table_like_mut) {
-                    for (key, v) in text.pairs() {
-                        let number = ["limit", "warn_at"].contains(&key);
-                        match (v.is_empty(), number, v.parse::<i64>(), v.parse::<f64>()) {
-                            (true, ..) => {
-                                table.remove(key);
-                            }
-                            (false, true, Ok(n), _) => {
-                                table.insert(key, value(n));
-                            }
-                            (false, true, _, Ok(n)) => {
-                                table.insert(key, value(n));
-                            }
-                            _ => {
-                                table.insert(key, value(v));
-                            }
-                        }
-                    }
-                }
-            }
-            None => {
-                budgets.remove(id);
-            }
-        }
-        if budgets.is_empty() {
-            root.remove(BUDGETS);
-        }
+        let item = |key: &str, v: &str| match key {
+            "limit" | "warn_at" => number(v).unwrap_or_else(|_| entries::text(v)),
+            _ => entries::text(v),
+        };
+        let keys = new.map(|b| b.pairs().map(|(key, v)| (key, item(key, v))));
+        entries::put(&mut self.doc, BUDGETS, id, keys);
     }
 
     /// The ids of the hooks in the file, in the file's order.
     pub fn hook_ids(&self) -> Vec<String> {
-        self.doc
-            .get(HOOKS)
-            .and_then(Item::as_table_like)
-            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
-            .unwrap_or_default()
+        entries::names(&self.doc, HOOKS)
     }
 
     /// A hook's table, as written.
     pub fn hook_text(&self, id: &str) -> Option<HookText> {
-        let table = self
-            .doc
-            .get(HOOKS)?
-            .as_table_like()?
-            .get(id)?
-            .as_table_like()?;
-        let s = |key: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let table = entries::entry(&self.doc, HOOKS, id)?;
+        let s = |key: &str| entries::trimmed(table, key);
         Some(HookText {
             project: s("project"),
             workflow: s("workflow"),
@@ -211,67 +109,21 @@ impl Settings {
     /// Write a hook's table, or take it out. Values that are empty are left out; the last hook takes the table of
     /// hooks with it.
     pub(crate) fn put_hook(&mut self, id: &str, new: Option<&HookText>) {
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(HOOKS) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(HOOKS, Item::Table(t));
-        }
-        let Some(hooks) = root.get_mut(HOOKS).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        match new {
-            Some(text) => {
-                if !hooks.contains_key(id) {
-                    hooks.insert(id, Item::Table(Table::new()));
-                }
-                if let Some(table) = hooks.get_mut(id).and_then(Item::as_table_like_mut) {
-                    for (key, v) in text.pairs() {
-                        if v.is_empty() {
-                            table.remove(key);
-                        } else {
-                            table.insert(key, value(v));
-                        }
-                    }
-                }
-            }
-            None => {
-                hooks.remove(id);
-            }
-        }
-        if hooks.is_empty() {
-            root.remove(HOOKS);
-        }
+        let keys = new.map(|h| h.pairs().map(|(key, v)| (key, entries::text(v))));
+        entries::put(&mut self.doc, HOOKS, id, keys);
     }
 
     /// The ids of the tools (MCP servers) in the file, in the file's order.
     pub fn mcp_ids(&self) -> Vec<String> {
-        self.doc
-            .get(MCP)
-            .and_then(Item::as_table_like)
-            .map(|t| t.iter().map(|(k, _)| k.to_string()).collect())
-            .unwrap_or_default()
+        entries::names(&self.doc, MCP)
     }
 
     /// A tool's table, as written.
     pub fn mcp_text(&self, id: &str) -> Option<McpText> {
-        let table = self
-            .doc
-            .get(MCP)?
-            .as_table_like()?
-            .get(id)?
-            .as_table_like()?;
-        let s = |key: &str| {
-            table
-                .get(key)
-                .and_then(Item::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let table = entries::entry(&self.doc, MCP, id)?;
         Some(McpText {
-            command: s("command"),
-            url: s("url"),
+            command: entries::trimmed(table, "command"),
+            url: entries::trimmed(table, "url"),
             args: table
                 .get("args")
                 .and_then(Item::as_array)
@@ -296,51 +148,29 @@ impl Settings {
     /// Write a tool's table, or take it out. What is empty is left out; the last tool takes the table of tools
     /// with it.
     pub(crate) fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(MCP) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(MCP, Item::Table(t));
-        }
-        let Some(tools) = root.get_mut(MCP).and_then(Item::as_table_like_mut) else {
-            return;
+        let list = |args: &[String]| match args {
+            [] => Item::None,
+            _ => value(args.iter().map(String::as_str).collect::<Array>()),
         };
-        match new {
-            Some(text) => {
-                if !tools.contains_key(id) {
-                    tools.insert(id, Item::Table(Table::new()));
-                }
-                if let Some(table) = tools.get_mut(id).and_then(Item::as_table_like_mut) {
-                    for (key, v) in [("command", &text.command), ("url", &text.url)] {
-                        if v.is_empty() {
-                            table.remove(key);
-                        } else {
-                            table.insert(key, value(v.as_str()));
-                        }
-                    }
-                    if text.args.is_empty() {
-                        table.remove("args");
-                    } else {
-                        let args: Array = text.args.iter().map(String::as_str).collect();
-                        table.insert("args", value(args));
-                    }
-                    if text.env.is_empty() {
-                        table.remove("env");
-                    } else {
-                        let mut env = InlineTable::new();
-                        for (name, v) in &text.env {
-                            env.insert(name, v.as_str().into());
-                        }
-                        table.insert("env", value(env));
-                    }
-                }
+        let variables = |env: &[(String, String)]| {
+            let mut table = InlineTable::new();
+            for (name, v) in env {
+                table.insert(name, v.as_str().into());
             }
-            None => {
-                tools.remove(id);
+            if table.is_empty() {
+                Item::None
+            } else {
+                value(table)
             }
-        }
-        if tools.is_empty() {
-            root.remove(MCP);
-        }
+        };
+        let keys = new.map(|tool| {
+            [
+                ("command", entries::text(&tool.command)),
+                ("url", entries::text(&tool.url)),
+                ("args", list(&tool.args)),
+                ("env", variables(&tool.env)),
+            ]
+        });
+        entries::put(&mut self.doc, MCP, id, keys);
     }
 }
