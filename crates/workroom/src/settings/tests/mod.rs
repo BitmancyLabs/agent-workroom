@@ -2,6 +2,7 @@ use super::*;
 
 mod accounts;
 mod agents;
+mod entries;
 mod named;
 mod table;
 

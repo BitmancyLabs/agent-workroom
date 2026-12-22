@@ -8,11 +8,7 @@ impl Settings {
         self.project_tables()
             .into_iter()
             .filter_map(|(dir, _)| {
-                let word = project_table(&self.doc, &dir)?
-                    .get(PROJECT_INTAKE)?
-                    .as_str()
-                    .filter(|w| !w.is_empty())?
-                    .to_string();
+                let word = self.project_word(&dir, PROJECT_INTAKE)?;
                 Some((dir, word))
             })
             .collect()
@@ -37,23 +33,23 @@ impl Settings {
     /// Every project folder with a table in the file, and whether the table holds nothing but its organization
     /// and its workflow.
     fn project_tables(&self) -> Vec<(String, bool)> {
-        self.doc
-            .get(PROJECTS)
-            .and_then(Item::as_table_like)
-            .map(|t| {
-                t.iter()
-                    .map(|(dir, item)| {
-                        let only_org = item.as_table_like().is_some_and(|p| {
-                            !p.is_empty()
-                                && p.iter().all(|(k, _)| {
-                                    [PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_INTAKE].contains(&k)
-                                })
-                        });
-                        (dir.to_string(), only_org)
-                    })
-                    .collect()
+        entries::names(&self.doc, PROJECTS)
+            .into_iter()
+            .map(|dir| {
+                let only_org = entries::entry(&self.doc, PROJECTS, &dir).is_some_and(|p| {
+                    !p.is_empty()
+                        && p.iter().all(|(k, _)| {
+                            [PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_INTAKE].contains(&k)
+                        })
+                });
+                (dir, only_org)
             })
-            .unwrap_or_default()
+            .collect()
+    }
+
+    /// One of the words of the project's own table, when it has one.
+    fn project_word(&self, dir: &str, key: &str) -> Option<String> {
+        entries::word(entries::entry(&self.doc, PROJECTS, dir)?, key).map(str::to_string)
     }
 
     /// The organization of each project that is not in the built-in one, by the project's folder.
@@ -72,7 +68,7 @@ impl Settings {
     /// is no value of its own.
     pub fn project_value(&self, dir: &str, key: &str) -> Option<String> {
         let (group, name) = key.split_once('.')?;
-        project_table(&self.doc, dir)?
+        entries::entry(&self.doc, PROJECTS, dir)?
             .get(group)?
             .as_table_like()?
             .get(name)
@@ -82,21 +78,13 @@ impl Settings {
 
     /// The organization the project in `dir` belongs to: what its table says, else the built-in one.
     pub fn project_org(&self, dir: &str) -> String {
-        project_table(&self.doc, dir)
-            .and_then(|t| t.get(PROJECT_ORG))
-            .and_then(Item::as_str)
-            .filter(|id| !id.is_empty())
-            .unwrap_or(crate::names::DEFAULT_ORG)
-            .to_string()
+        self.project_word(dir, PROJECT_ORG)
+            .unwrap_or_else(|| crate::names::DEFAULT_ORG.to_string())
     }
 
     /// The workflow the project in `dir` names for its new tasks, when it names one.
     pub fn project_workflow(&self, dir: &str) -> Option<String> {
-        project_table(&self.doc, dir)
-            .and_then(|t| t.get(PROJECT_WORKFLOW))
-            .and_then(Item::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_string)
+        self.project_word(dir, PROJECT_WORKFLOW)
     }
 
     /// The workflow each project names, by the project's folder.
@@ -122,34 +110,22 @@ impl Settings {
 
     /// One of the keys of a project's table that are a word of their own and no setting of its agents.
     fn put_project_word(&mut self, dir: &str, key: &str, new: Option<&str>) {
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(PROJECTS) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(PROJECTS, Item::Table(t));
-        }
-        let Some(projects) = root.get_mut(PROJECTS).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        if new.is_some() && !projects.contains_key(dir) {
-            projects.insert(dir, Item::Table(Table::new()));
-        }
-        let Some(project) = projects.get_mut(dir).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        match new {
-            Some(id) => {
-                project.insert(key, value(id));
-            }
-            None => {
-                project.remove(key);
-            }
-        }
-        if project.is_empty() {
-            projects.remove(dir);
-        }
-        if projects.is_empty() {
-            root.remove(PROJECTS);
+        self.change_project(dir, new.is_some(), |project| {
+            entries::set(project, key, new.map_or(Item::None, value));
+        });
+    }
+
+    /// Change a project's table with `write`; with `make`, a missing one is made first. One left with nothing in it
+    /// is taken out of the file. (A project that has no table is left as it is, and an empty `[projects]` with it.)
+    fn change_project(
+        &mut self,
+        dir: &str,
+        make: bool,
+        write: impl FnOnce(&mut dyn toml_edit::TableLike),
+    ) {
+        entries::change(&mut self.doc, PROJECTS, dir, make, write);
+        if entries::entry(&self.doc, PROJECTS, dir).is_some_and(|p| p.is_empty()) {
+            entries::take_out(&mut self.doc, PROJECTS, dir);
         }
     }
 
@@ -204,45 +180,17 @@ impl Settings {
         let Some((group, name)) = key.split_once('.') else {
             return;
         };
-        let root = self.doc.as_table_mut();
-        if new.is_some() && !root.contains_key(PROJECTS) {
-            let mut t = Table::new();
-            t.set_implicit(true);
-            root.insert(PROJECTS, Item::Table(t));
-        }
-        let Some(projects) = root.get_mut(PROJECTS).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        if new.is_some() && !projects.contains_key(dir) {
-            projects.insert(dir, Item::Table(Table::new()));
-        }
-        let Some(project) = projects.get_mut(dir).and_then(Item::as_table_like_mut) else {
-            return;
-        };
-        if new.is_some() && !project.contains_key(group) {
-            // Written as `agent.egress = ...` under the project's header, as the same key reads at the top.
+        // Written as `agent.egress = ...` under the project's header, as the same key reads at the top.
+        let dotted = || {
             let mut t = Table::new();
             t.set_dotted(true);
-            project.insert(group, Item::Table(t));
-        }
-        if let Some(inner) = project.get_mut(group).and_then(Item::as_table_like_mut) {
-            match new {
-                Some(v) => {
-                    inner.insert(name, value(v));
-                }
-                None => {
-                    inner.remove(name);
-                }
+            t
+        };
+        self.change_project(dir, new.is_some(), |project| {
+            if let Some(inner) = entries::open(project, group, new.is_some().then(dotted)) {
+                entries::set(inner, name, new.map_or(Item::None, value));
             }
-            if inner.is_empty() {
-                project.remove(group);
-            }
-        }
-        if project.is_empty() {
-            projects.remove(dir);
-        }
-        if projects.is_empty() {
-            root.remove(PROJECTS);
-        }
+            entries::drop_empty(project, group);
+        });
     }
 }

@@ -114,6 +114,7 @@ use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 // The parts of the module, whose items are named as the module's own.
 mod agents;
 pub use agents::*;
+mod entries;
 mod named;
 mod projects;
 
@@ -365,13 +366,6 @@ fn item_at<'a>(doc: &'a DocumentMut, key: &str) -> Option<&'a Item> {
         Some((table, name)) => doc.get(table)?.as_table_like()?.get(name),
         None => doc.get(key),
     }
-}
-
-fn project_table<'a>(doc: &'a DocumentMut, dir: &str) -> Option<&'a dyn toml_edit::TableLike> {
-    doc.get(PROJECTS)?
-        .as_table_like()?
-        .get(dir)?
-        .as_table_like()
 }
 
 impl Settings {
