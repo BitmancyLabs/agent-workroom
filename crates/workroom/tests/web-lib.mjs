@@ -357,6 +357,65 @@ try {
     assert.equal(ids(news.newsOrder(of("fixed", 12)).few), "fixed1,fixed2,fixed3,fixed4,fixed5,fixed6");
     assert.equal(news.newsOrder(of("fixed", 9)).few.length, 8, "a few more than that all show");
   });
+  // `said`: each event as [kind, data, ts]. An event of an odd shape is written to the console, which is caught here.
+  const build = (said, where = { project: 3, task: 7 }) => {
+    const odd = [], error = console.error;
+    console.error = (_, e) => odd.push(e.id);
+    try { return { odd, blocks: convo.buildConversation(said.map(([kind, data, ts = 100], i) => ({ id: i + 1, kind, ts, session_id: "s", data })), {}, "Ann", where) }; } finally { console.error = error; }
+  };
+  const kindsOf = (said, where) => build(said, where).blocks.map((b) => b.t);
+  const tool = (id, name = "Bash") => ["tool", { id, name, input: { command: `do-${id}` } }];
+  const asks = (id) => ["ask", { permission_id: `p-${id}`, call: id, tool: "Bash" }];
+  const answers = (id, decision, by = "person") => ["answer", { permission_id: `p-${id}`, tool: "Bash", decision, by }];
+  const blank = (id) => ["tool_result", { id, is_error: true, text: " " }];
+  const states = (said) => build(said).blocks.flatMap((b) => (b.items ?? []).flatMap((i) => (i.steps ?? []).map((s) => `${s.id}:${s.state}`))).join(" ");
+  check("the conversation: an event of an odd shape is left out, and what stands around it is as it was", () => {
+    const bad = { toString: 1, valueOf: 1 };
+    for (const odd of [["say", { text: bad }], ["note", { text: bad }], ["note", { check_quick: "running", output: bad }], ["note", { too_big: [null] }], ["note", { get: [null] }], ["note", { cleared: [], set_aside: [null] }], ["result", { num_turns: bad }], ["check", { state: "failed", head: 5 }]]) {
+      const { blocks, odd: left } = build([["prompt", { by: "person", text: "go" }], ["say", { text: "one" }], odd, ["say", { text: "two" }]]);
+      assert.deepEqual(left, [3], JSON.stringify(odd));
+      assert.deepEqual(blocks.map((b) => b.items.map((i) => i.text)), [["go"], ["one", "two"]], JSON.stringify(odd));
+    }
+    assert.deepEqual(kindsOf([["constructor", {}], ["say", null], ["say"], ["status", { thinking: true }]]), []);
+  });
+  check("the conversation: a no reaches the calls that failed with nothing to say while it was waited for, and no others", () => {
+    assert.equal(states([tool("a"), tool("b"), asks("a"), blank("b"), answers("a", "deny")]), "a:refused b:stopped", "failed before the no was written down");
+    assert.equal(states([tool("a"), tool("b"), asks("a"), answers("a", "deny"), blank("b")]), "a:refused b:stopped", "failed after it");
+    assert.equal(states([tool("a"), tool("b"), asks("a"), blank("b"), ["result", {}], answers("a", "deny")]), "a:refused b:stopped", "the turn ended before it");
+    assert.equal(states([tool("a"), tool("b"), asks("a"), blank("b"), answers("a", "deny", "rules")]), "a:refused b:failed", "a rule's no is not the person's");
+    assert.equal(states([tool("a"), tool("b"), asks("a"), blank("b"), answers("a", "allow")]), "a:allowed b:failed");
+    assert.equal(states([tool("a"), tool("b"), asks("a"), blank("b"), answers("a", "allow"), tool("c"), asks("c"), answers("c", "deny")]), "a:allowed b:failed c:refused", "a later no is not about it");
+    assert.equal(states([tool("a"), asks("a"), answers("a", "deny"), ["result", {}], tool("b"), blank("b")]), "a:refused b:failed", "the next turn starts afresh");
+    assert.equal(states([tool("a"), asks("a"), blank("a"), tool("b"), asks("b"), answers("b", "deny")]), "a:failed b:refused", "a call does not wait for its own answer");
+  });
+  check("the conversation: a note that fits two kinds goes to the upper one, and a warning is one only when no kind takes it", () => {
+    const behind = "This project's main is 2 changes behind origin/main.";
+    assert.deepEqual(kindsOf([["note", { warn: true, text: behind, base_behind: { project: 3 } }]]), ["behind"]);
+    assert.deepEqual(kindsOf([["note", { warn: true, text: behind }]]), ["behind"], "a note from before it carried its project");
+    assert.deepEqual(kindsOf([["note", { warn: true, text: behind }]], { project: 0, task: 7 }), ["event"], "in a quick chat it has no button");
+    assert.deepEqual(kindsOf([["note", { warn: true, after_finish: "failed", summary: "It stopped" }]]), ["afterEnd"]);
+    assert.deepEqual(kindsOf([["note", { warn: true, after_finish: "failed" }]]), ["afterAgain"]);
+    assert.deepEqual(kindsOf([["note", { check_quick: "running", check_try: "running" }]]), ["quick"]);
+    assert.deepEqual(kindsOf([["note", { get: [], ask_versions: [] }]]), ["askVersions"]);
+    assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
+    assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
+  });
+  check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {
+    const step = ["note", { after_finish: "failed", summary: "It stopped" }, 1000];
+    const ci = (ts, more = {}) => ["check", { state: "failed", why: "in the project's CI: a test failed", ...more }, ts];
+    assert.deepEqual(kindsOf([step, ci(2200)]), ["afterEnd"]);
+    assert.deepEqual(kindsOf([step, ci(2201)]), ["afterEnd", "check"]);
+    assert.deepEqual(kindsOf([step, ci(1100), ci(1200)]), ["afterEnd", "check"], "only the first one");
+    assert.deepEqual(kindsOf([step, ci(1100, { why: "it ended with 1" }), ci(1200)]), ["afterEnd", "check", "check"], "not past another check");
+    assert.deepEqual(kindsOf([["note", { after_finish: "done", summary: "Done" }, 1000], ci(1100)]), ["afterEnd", "check"]);
+    const { blocks } = build([step, ci(1100), ["note", { check_fix: 1, of: 2 }]]);
+    assert.equal(blocks[0].check.sent, true);
+    assert.equal(blocks[0].check.who, "The agent has it: Workroom sent it to fix (1 of 2 in a row).");
+  });
+  check("the conversation: a run of a check from before its note carried the command has it from the note's words", () => {
+    const { blocks } = build([["note", { check_try: "running", text: "The agent runs `make a` in the check's sandbox." }], ["note", { check_try: "passed" }]]);
+    assert.deepEqual(blocks.map((b) => `${b.command}:${b.state}`), ["make a:passed"]);
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
