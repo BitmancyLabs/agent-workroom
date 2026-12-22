@@ -396,7 +396,7 @@ it never names. At the bottom are parts that need nothing of Workroom's: `names.
 (`orgs.rs`, `workflows/`, `agent_files.rs`) on the settings; the engine on all of them; the page's server (`api/`) on
 the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`), apart from
 the module whose data it shows.
-`tests/checks/test_module_loops.py` refuses a new loop, and names the one that is there still.
+`tests/checks/test_module_loops.py` refuses any loop.
 
 ### The HTTP API's answers
 

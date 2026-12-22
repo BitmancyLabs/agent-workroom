@@ -22,6 +22,7 @@ mod fsutil;
 mod goals;
 mod hooks;
 mod https;
+mod installed;
 mod keys;
 mod keys_cli;
 mod names;
