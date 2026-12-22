@@ -211,7 +211,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),
-        ("POST", ["api", "restart"]) => restart(engine),
+        // Start Workroom again once running work has ended (`restart.rs`), what waits for that, and call it off.
+        ("GET", ["api", "restart"]) => Ok(engine.restart_view()),
+        ("POST", ["api", "restart"]) => restart::ask(engine, &body),
+        ("POST", ["api", "restart", "cancel"]) => engine.restart_call_off(),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
         ("GET", ["api", "agent-programs"]) => {
             engine.agents_view(req.query.get("fresh").is_some_and(|v| v == "1"))

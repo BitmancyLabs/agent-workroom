@@ -158,6 +158,10 @@ impl Engine {
     /// one. An item that waits for the person (its step asked, or the workflow stopped) keeps it in the line, shown,
     /// until the person sends it.
     pub(in crate::engine) fn send_queued(self: &Arc<Self>, task_id: i64) {
+        // Workroom waits to restart: the message keeps its place in the line, and the next start sends it.
+        if self.starts_no_turns() {
+            return;
+        }
         // An update from the base asked for while the turn ran goes first: the message goes to the updated files.
         self.update_waiting(task_id);
         let Ok(task) = self.row("tasks", task_id) else {
@@ -211,7 +215,7 @@ impl Engine {
             return;
         }
         let id = next["id"].as_i64().unwrap_or(0);
-        let mut extra = Extra::stored_in(&next);
+        let mut extra = Extra::whole_in(&next);
         let text = next["text"].as_str().unwrap_or("").to_string();
         if self.takes_comment(&task).unwrap_or(false) {
             // The step's list is what happens with the message. The item is held for it before the message leaves
@@ -224,7 +228,7 @@ impl Engine {
                 return;
             };
             let text = taken["text"].as_str().unwrap_or("").to_string();
-            let extra = Extra::stored_in(&taken);
+            let extra = Extra::whole_in(&taken);
             if let Err(e) = self.flow_comment_held(claim, &task, &text, &extra) {
                 self.emit(task_id, 0, "note", json!({"text": format!("A waiting message could not be sent: {}. It is back in the box.", e.text), "error": true, "text_back": text}));
             }

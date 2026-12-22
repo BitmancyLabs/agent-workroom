@@ -646,7 +646,8 @@ impl Engine {
                     "start_agent",
                     "started",
                     &format!(
-                        "started {}",
+                        "{} {}",
+                        if turn == restart::HELD { "starts, once Workroom has restarted," } else { "started" },
                         if get("agent_name").is_empty() { "the task's agent".to_string() } else { get("agent_name") }
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),

@@ -283,6 +283,15 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // Workroom waits for running work to end, to restart: no turn starts until it has. This one is kept and starts
+        // then. Asked under the lock, before anything is put on the item, so nothing of it is half done. From here on
+        // the turn counts as one that runs, for a Stop and for a restart asked for while its files are copied.
+        // Marked before the restart is asked about: one asked for at the same moment either holds the turn back or
+        // waits for it, and never misses it.
+        let mut start = self.starting.start(task_id, one_at_a_time);
+        if self.starts_no_turns() {
+            return self.hold_turn(sid, &task, text, by, &extra);
+        }
         // A waiting message this turn is to send must wait still: one the person took back meanwhile starts nothing,
         // and nothing is changed for it. Asked here, before anything is put on the item; the message leaves the line
         // with the turn's own step, below.
@@ -367,7 +376,8 @@ impl Engine {
         // The sandbox, with the work copied in, which can take a minute: the lock is let go meanwhile, so that other
         // tasks go on. Whatever is about this task (another start, Finish, Discard, a move) and a restart wait for it
         // still (`starting.rs`).
-        let (_one_at_a_time, made) = self.starting.apart(task_id, one_at_a_time, || {
+        let made = start.apart(|| {
+            Self::test_slow_start(&task);
             let live = self.live_for(sid, &task, read_only)?;
             live.stop_asked.store(false, Ordering::SeqCst);
             live.lingered.store(false, Ordering::SeqCst);
@@ -426,6 +436,10 @@ impl Engine {
         else {
             return Err(give_back(no(404, "that message is not waiting any more")));
         };
+        // Stopped before it was there: its thread reads this before it would start the program.
+        if start.written() {
+            live.stop_asked.store(true, Ordering::SeqCst);
+        }
         // The turn is there. It takes over from one its account's limit cut, which then does not start again.
         self.drop_resume(task_id);
         if answered {

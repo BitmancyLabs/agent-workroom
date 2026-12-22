@@ -142,7 +142,7 @@ def task_command(base, others):
     # Workroom starts again while the wait is on: the cut turn goes on, and so does the wait.
     waiting = begin("wait", slow, "--json")
     time.sleep(1)
-    h.ok("POST", "/api/restart")
+    h.ok("POST", "/api/restart", {"now": True})
     out, err = waiting.communicate(timeout=90)
     check(waiting.returncode == 0 and "slept" in json.loads(out)["last_reply"]["text"], "a wait outlives a restart of Workroom", out[:300] + err)
 

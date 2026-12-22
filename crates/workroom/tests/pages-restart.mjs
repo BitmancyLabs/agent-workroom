@@ -1,0 +1,84 @@
+// A restart of Workroom that waits for running work: with an agent at work, the page says under its top bar that an
+// update is waiting, for which tasks (one of them for the person's answer), and until when at most; a task started
+// meanwhile says that it starts after the restart. The person calls it off, or has it now, asked first, and the page
+// comes back by itself with the cut turn going on and its conversation saying why it was cut.
+//   node pages-restart.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
+import path from "node:path";
+import { startWorkroom, waitFor } from "./kitpage.mjs";
+
+const w = await startWorkroom("pages-restart");
+const { b, ok, get, post, answer } = w;
+const LINE = "#restart-waiting";
+const waits = () => b.wait(LINE, 10000);
+const gone = () => b.until(`!document.querySelector('${LINE}')`, "the line to go", 10000);
+const working = (t) => waitFor(async () => (await get(`/api/tasks/${t}`)).turns.some((x) => x.state === "running"), `item ${t}'s turn`);
+const start = async (title, prompt) => {
+  const t = (await post("/api/tasks", { project_id: w.project.id, title, prompt })).id;
+  await post(`/api/tasks/${t}/start`);
+  return t;
+};
+
+// The program in a folder of its own, so that an update can replace the file under the running one.
+const dir = path.join(w.base, "program"), from = path.dirname(path.resolve(w.bin));
+fs.mkdirSync(dir);
+for (const f of ["workroom", "workroom-fence"]) fs.copyFileSync(path.join(from, f), path.join(dir, f));
+const bin = path.join(dir, "workroom");
+function replaced() { fs.copyFileSync(path.join(from, "workroom"), `${bin}.new`); fs.chmodSync(`${bin}.new`, 0o755); fs.renameSync(`${bin}.new`, bin); }
+
+try {
+  await w.restart(undefined, bin);
+  await b.goto(`${w.url}#overview`); await b.wait("#view-overview:not([hidden])", 20000); await b.settle();
+  ok(!(await b.evaluate(`!!document.querySelector('${LINE}')`)), "with no restart asked for, the page says nothing of one");
+
+  // ------------------------------------------------------------------------------------- it waits, and says for what
+  const long = await start("Long work", "sleepfirst 90\nsay went on after it");
+  const asks = await start("Asks something", "ask Which one?|This|That\nsay thanks");
+  await working(long);
+  await waitFor(async () => (await get(`/api/tasks/${asks}`)).permissions.length, "the question");
+  replaced();
+  await post("/api/restart");
+  await waits();
+  const words = await b.text(LINE);
+  ok(/An update of Workroom is waiting for running work to end/.test(words), "the page says that an update is waiting", words);
+  ok(/Long work \(its agent works\)/.test(words) && /Asks something \(waits for your answer\)/.test(words), "and for which tasks, and that one waits for the person's answer", words);
+  ok(/No new turn starts until then\. At .+ at the latest it restarts/.test(words), "and that no turn starts until then, and when it restarts at the latest", words);
+  for (const [width, height] of [[1280, 800], [950, 865], [390, 844]]) {
+    await b.viewport(width, height, width < 641); await b.settle();
+    ok(await w.fits() && await b.evaluate(`['#restart-now', '#restart-off'].every((s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.width > 40 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })`),
+      `the line and its two buttons fit at ${width} px`);
+    await w.shot(`restart-${width}.png`);
+  }
+  await b.viewport(1280, 800, false); await b.settle();
+  await b.evaluate(`[...document.querySelectorAll('${LINE} a')].find((a) => a.textContent === "Asks something").click()`);
+  await b.until(`location.hash === "#task-${asks}"`, "the task that asks", 5000);
+  ok(true, "a task it waits for is one press away");
+
+  const late = await start("Comes late", "say started after all");
+  await b.goto(`${w.url}#task-${late}`); await b.wait("#stream", 20000); await waits(); await b.settle();
+  ok(/starts by itself once Workroom is up again/.test(await b.text("#stream")), "a task started meanwhile says that it starts after the restart", await b.text("#stream"));
+
+  // ------------------------------------------------------------------------------------- called off
+  await b.click("#restart-off"); await gone();
+  await waitFor(async () => (await get(`/api/tasks/${late}`)).turns.length === 1, "the task that was kept", 10000);
+  ok((await get("/api/restart")).waiting === null && (await get(`/api/tasks/${long}`)).turns.length === 1, "Don't restart calls it off: the kept task starts, and nothing was cut");
+
+  // ------------------------------------------------------------------------------------- now
+  await b.goto(`${w.url}#task-${long}`); await b.wait("#stream", 20000);
+  await post("/api/restart"); await waits();
+  await b.evaluate("window.__same = 1");
+  await b.click("#restart-now"); await b.wait("[data-slot=alert-dialog-content]", 5000);
+  const asked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/2 turns still run and are cut/.test(asked), "Restart now says first what it cuts", asked);
+  await answer("Keep waiting");
+  ok(await b.evaluate(`!!document.querySelector('${LINE}')`) && (await get(`/api/tasks/${long}`)).turns[0].state === "running", "Keep waiting cuts nothing");
+  await b.click("#restart-now"); await answer("Restart now");
+  await b.until("window.__same === undefined && document.readyState === 'complete'", "the page to come back by itself", 40000);
+  await b.wait("#stream", 20000);
+  await waitFor(async () => { const v = await get(`/api/tasks/${long}`); return v.task.state === "idle" && v.turns.length === 2; }, "the cut turn to go on");
+  await b.until("/went on after it/.test(document.querySelector('#stream').innerText)", "its words", 10000);
+  const said = await b.text("#stream");
+  ok(/Workroom was restarted to update it, without waiting for running turns\. This turn had not ended, so it was cut here\./.test(said), "the conversation says that the turn was cut, and why", said.slice(-900));
+  ok(!(await b.evaluate(`!!document.querySelector('${LINE}')`)), "and nothing waits any more");
+} catch (e) { await w.done(e); }
+await w.done();

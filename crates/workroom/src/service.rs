@@ -2,8 +2,12 @@
 //! back by itself when the program ends with a fault.
 //!
 //!   workroom service install [--name NAME] [--dry-run]
-//!   workroom service uninstall | status | start | stop | restart [--name NAME]
+//!   workroom service restart [--now | --wait MINUTES] [--name NAME]
+//!   workroom service uninstall | status | start | stop [--name NAME]
 //!   workroom service logs [-f] [--name NAME]
+//!
+//! `restart`, and `install` over a service that runs, wait for running agents (`service/restart.rs`) unless `--now` is
+//! given; `stop` does not.
 //!
 //! It writes one unit file, `~/.config/systemd/user/NAME.service` (NAME is `workroom` unless given), that runs this
 //! very program with `start`, and asks this user's systemd to start it at login. Nothing runs as root and no system
@@ -23,6 +27,9 @@ use fence::session::SYSTEMCTL;
 
 use crate::doctor::{self, Status};
 use crate::settings::{self, Settings};
+use crate::task_cli::client::Client;
+
+mod restart;
 
 const JOURNALCTL: &str = "/usr/bin/journalctl";
 const LOGINCTL: &str = "/usr/bin/loginctl";
@@ -210,6 +217,76 @@ fn state_of(verb: &str, unit: &str) -> String {
     .unwrap_or_default()
 }
 
+/// Is this very process the main one of the user service `name`? Asked before a restart is left to systemd: a Workroom
+/// started in a terminal, or another service's, would go on running beside the one systemd restarts.
+pub fn runs_this_process(name: &str) -> bool {
+    let unit = format!("{name}.service");
+    let in_unit = std::fs::read_to_string("/proc/self/cgroup").is_ok_and(|t| in_unit(&t, &unit));
+    if check_name(name).is_err() || !in_unit {
+        return false;
+    }
+    crate::ask::ask(
+        Path::new(SYSTEMCTL),
+        &["--user", "show", "-p", "MainPID", "--value", "--", &unit],
+        Duration::from_secs(10),
+        &[],
+        None,
+    )
+    .is_ok_and(|p| p.stdout.trim() == std::process::id().to_string())
+}
+
+/// Does `/proc/PID/cgroup` say that the process is directly in the unit?
+fn in_unit(cgroup: &str, unit: &str) -> bool {
+    cgroup
+        .lines()
+        .filter_map(|l| l.rsplit('/').next())
+        .any(|last| last == unit)
+}
+
+/// Have systemd restart the user service `name`. It does not wait for it: asked from the service itself, the answer
+/// would be this process's end.
+pub fn restart_unit(name: &str) -> Result<(), String> {
+    systemctl(&["restart", "--no-block", "--", &format!("{name}.service")])
+}
+
+/// Restart the service that runs, once running work has ended (`service/restart.rs`). False: called off meanwhile.
+fn restart_kindly(w: &Words, unit: &str) -> Result<bool, String> {
+    let default = Settings::load().map_or(0, |s| s.restart_wait_secs()) / 60;
+    // A settings file that cannot be read names no page to ask; `--now` works all the same.
+    let next = match Client::new(None) {
+        Ok(page) => {
+            let page = page.answered_within(Duration::from_secs(10));
+            restart::ask(&page, &w.name, w.now, w.wait, default)?
+        }
+        Err(_) if w.now => restart::Next::Systemd,
+        Err(why) => return Err(why),
+    };
+    match next {
+        restart::Next::Done => Ok(true),
+        restart::Next::Systemd => systemctl(&["restart", "--", unit]).map(|()| true),
+        restart::Next::CalledOff => {
+            eprintln!("The restart was called off on the page. Workroom runs on as it was.");
+            Ok(false)
+        }
+    }
+}
+
+fn restart(w: &Words) -> Result<bool, String> {
+    let unit = format!("{}.service", w.name);
+    if !unit_file(&w.name)?.exists() || manager_answers().is_err() {
+        // Refused there, in its words.
+        return pass_on("restart", w);
+    }
+    if state_of("is-active", &unit) != "active" {
+        return pass_on("restart", w);
+    }
+    let done = restart_kindly(w, &unit)?;
+    if done {
+        println!("{unit} was restarted.");
+    }
+    Ok(done)
+}
+
 /// Is lingering on for this user, so that the user's systemd, and the service, runs while nobody is logged in?
 /// logind keeps a file of that name for each user it is on for.
 pub fn lingers(user: &str) -> bool {
@@ -310,6 +387,10 @@ struct Words {
     name: String,
     dry_run: bool,
     follow: bool,
+    /// Restart without waiting for running agents.
+    now: bool,
+    /// The most minutes a restart waits for them, in place of the setting.
+    wait: Option<u64>,
 }
 
 fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
@@ -317,7 +398,10 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
         name: "workroom".into(),
         dry_run: false,
         follow: false,
+        now: false,
+        wait: None,
     };
+    let restarts = matches!(verb, "install" | "restart");
     let mut words = crate::cmdline::Words::new(args);
     while let Some(a) = words.next() {
         match a {
@@ -327,13 +411,28 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
             }
             "--dry-run" if verb == "install" => w.dry_run = true,
             "-f" | "--follow" if verb == "logs" => w.follow = true,
+            "--now" if restarts => w.now = true,
+            "--wait" if restarts => {
+                let minutes = words.value_or("--wait needs a number of minutes")?;
+                w.wait = Some(
+                    minutes
+                        .parse()
+                        .ok()
+                        .filter(|m| *m <= 24 * 60)
+                        .ok_or("--wait needs a whole number of minutes, at most 1440")?,
+                );
+            }
             other => return Err(format!("unknown word {other}")),
         }
+    }
+    if w.now && w.wait.is_some() {
+        return Err("--now does not wait: give it or --wait MINUTES, not both".into());
     }
     Ok(w)
 }
 
-const USAGE: &str = "usage: workroom service install [--name NAME] [--dry-run] | uninstall | status | start | stop | restart | logs [-f]  (each takes --name NAME)";
+const USAGE: &str = "usage: workroom service install [--dry-run] [--now | --wait MINUTES] | restart [--now | --wait MINUTES] | uninstall | status | start | stop | logs [-f]  (each takes --name NAME)
+  restart, and install over a service that runs, wait for running agents to end their turns; --now does not wait";
 
 /// `workroom service`.
 pub fn main(args: &[String]) -> ExitCode {
@@ -348,7 +447,8 @@ pub fn main(args: &[String]) -> ExitCode {
         "install" => install(&words),
         "uninstall" => uninstall(&words),
         "status" => status(&words),
-        "start" | "stop" | "restart" => pass_on(verb, &words),
+        "restart" => restart(&words),
+        "start" | "stop" => pass_on(verb, &words),
         "logs" => logs(&words),
         _ => return crate::cmdline::usage(USAGE),
     };
@@ -454,7 +554,11 @@ fn install(w: &Words) -> Result<bool, String> {
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--quiet", "--", &unit])?;
     // A restart, not a start: one that already runs then takes the program and unit as they are now.
-    systemctl(&["restart", "--", &unit])?;
+    if !ours_running {
+        systemctl(&["restart", "--", &unit])?;
+    } else if !restart_kindly(w, &unit)? {
+        return Ok(false);
+    }
     let started = Instant::now();
     let mut answer = None;
     while started.elapsed() < READY_WAIT {
@@ -489,7 +593,7 @@ fn install(w: &Words) -> Result<bool, String> {
         }
     }
     println!(
-        "\n  workroom service status   whether it runs\n  workroom service logs -f  what it prints\n  workroom service restart  after an update (it ends any agent at work)\n  workroom service uninstall"
+        "\n  workroom service status   whether it runs\n  workroom service logs -f  what it prints\n  workroom service restart  after an update (it waits for running agents; --now does not)\n  workroom service uninstall"
     );
     Ok(true)
 }
@@ -654,6 +758,40 @@ mod tests {
             "unknown word --dry-run"
         );
         assert_eq!(read("install", &["-f"]).err().unwrap(), "unknown word -f");
+        let w = read("restart", &[]).unwrap();
+        assert_eq!(
+            (w.now, w.wait),
+            (false, None),
+            "it waits unless told not to"
+        );
+        assert!(read("restart", &["--now"]).unwrap().now);
+        assert_eq!(read("install", &["--wait", "40"]).unwrap().wait, Some(40));
+        for (verb, words) in [
+            ("restart", vec!["--now", "--wait", "5"]),
+            ("restart", vec!["--wait"]),
+            ("restart", vec!["--wait", "soon"]),
+            ("restart", vec!["--wait", "1441"]),
+            ("stop", vec!["--now"]),
+        ] {
+            assert!(read(verb, &words).is_err(), "{verb} {words:?}");
+        }
+    }
+
+    #[test]
+    fn a_process_is_told_to_be_a_services_own_by_its_cgroup() {
+        let own = "0::/user.slice/user-1000.slice/user@1000.service/app.slice/workroom.service\n";
+        assert!(in_unit(own, "workroom.service"));
+        assert!(!in_unit(own, "room.service"));
+        // Another service, a terminal, and a sandbox's scope below the service.
+        assert!(!in_unit(own, "workroom-2.service"));
+        assert!(!in_unit(
+            "0::/user.slice/user-1000.slice/session-3.scope\n",
+            "workroom.service"
+        ));
+        assert!(!in_unit(
+            "0::/app.slice/workroom.service/agent\n",
+            "workroom.service"
+        ));
     }
 
     #[test]

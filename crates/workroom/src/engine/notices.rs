@@ -131,7 +131,8 @@ impl Engine {
         if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
             return;
         }
-        if matches!(self.running_session(task_id), Ok(Some(_))) {
+        // Its next turn runs, or is kept until Workroom has restarted: it does not wait for the person.
+        if matches!(self.running_session(task_id), Ok(Some(_))) || self.turn_held(task_id) {
             return;
         }
         let turn = self.turn(turn_id).ok();

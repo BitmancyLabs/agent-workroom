@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "02:46",
+  "kind": "improved",
+  "title": "An update waits for running agents",
+  "body": "Before it restarts, Workroom lets running turns and checks end and starts no new ones. A line at the top of the page says what it waits for, with Restart now and Don't restart. How long it waits at most is in Settings, General.",
+  "open": "",
+  "moved": []
+}

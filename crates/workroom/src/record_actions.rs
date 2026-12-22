@@ -69,6 +69,8 @@ const fn old(name: &'static str, words: &'static str) -> Action {
 pub const ACTIONS: &[Action] = &[
     // Workroom itself, and the record.
     a("workroom.start", "Workroom started"),
+    a("workroom.restart_asked", "asked for a restart of Workroom"),
+    a("workroom.restart_off", "called off the restart of Workroom"),
     a("workroom.restart", "restarted Workroom"),
     a("workroom.recover", "picked up after a restart"),
     a("workroom.backup", "made the backup {name}"),

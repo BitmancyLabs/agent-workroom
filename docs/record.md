@@ -18,6 +18,8 @@ prints it as it is. Another document that names an action names one of these.
 | Action | In words | Written by |
 | --- | --- | --- |
 | `workroom.start` | Workroom started | Workroom |
+| `workroom.restart_asked` | asked for a restart of Workroom | Workroom |
+| `workroom.restart_off` | called off the restart of Workroom | Workroom |
 | `workroom.restart` | restarted Workroom | Workroom |
 | `workroom.recover` | picked up after a restart | Workroom |
 | `workroom.backup` | made the backup {name} | Workroom |

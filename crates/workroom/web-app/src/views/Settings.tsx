@@ -13,6 +13,7 @@ import { act, api } from "../lib/api";
 import { loadConsent } from "../lib/consent";
 import { getAppState, loadState, useAppState } from "../lib/appState";
 import { byId, hide } from "../lib/overlay";
+import { GONE_WORDS, restartWorkroom } from "../lib/restart";
 import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
@@ -217,32 +218,30 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
   );
 }
 
-// Start Workroom again from the page. The server refuses while an agent or a check is at work, and says why. The
-// page waits for the new start to answer, then loads again.
+// Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
+// under the page's top bar says for which (shell/Restarting.tsx); with none, the page loads again on the new start.
 let restarting = false;
 function RestartBar({ id, waiting }: { id: string; waiting: number }) {
+  const planned = !!useAppState()?.restart?.waiting;
   const [busy, setBusy] = useState(restarting);
   const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
   const restart = async () => {
     setBusy(true); restarting = true; setSaid({ text: "Restarting…", bad: false });
-    let r: any;
-    try { r = await api("POST", "/api/restart", {}); }
-    catch (e) { restarting = false; setBusy(false); setSaid({ text: (e as Error).message, bad: true }); return; }
-    const next = new URL(location.href);
-    if (r.port && String(r.port) !== (next.port || (next.protocol === "https:" ? "443" : "80"))) { next.port = String(r.port); setTimeout(() => (location.href = next.href), 4000); return; }
-    await new Promise((ok) => setTimeout(ok, 1200));
-    for (let i = 0; i < 120; i++) {
-      const up = await fetch("/api/state").then((x) => x.ok || x.status === 401).catch(() => false);
-      if (up) { location.reload(); return; }
-      await new Promise((ok) => setTimeout(ok, 500));
-    }
-    restarting = false; setSaid({ text: "Workroom did not come back. Look where it runs (its terminal or its service).", bad: false });
+    let bad = "";
+    try {
+      const how = await restartWorkroom();
+      if (how === "loading") return;
+      if (how === "gone") bad = GONE_WORDS;
+      else await loadState().catch(() => {});
+    } catch (e) { bad = (e as Error).message; }
+    restarting = false; setBusy(false); setSaid(bad ? { text: bad, bad: true } : null);
   };
-  const words = said?.text ?? `Where the page is served from changed. ${waiting === 1 ? "It is" : "These are"} used from the next start of Workroom; everything else is used without one.`;
+  const words = said?.text ?? (planned ? "Workroom restarts once running work has ended. The line at the top of the page says what it waits for."
+    : `Where the page is served from changed. ${waiting === 1 ? "It is" : "These are"} used from the next start of Workroom; everything else is used without one.`);
   return (
     <div id={id} className="restart-bar" hidden={!waiting && !busy}>
       <span className={`rb-text${said?.bad ? " bad-text" : ""}`}>{words}</span>
-      <button className="rb-go primary" type="button" disabled={busy} onClick={() => void restart()}>Restart Workroom</button>
+      <button className="rb-go primary" type="button" disabled={busy || planned} onClick={() => void restart()}>Restart Workroom</button>
     </div>
   );
 }

@@ -322,7 +322,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 30] = [
+pub const SETTINGS: [Setting; 31] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -412,6 +412,25 @@ pub const SETTINGS: [Setting; 30] = [
     )
     .at_start()
     .terminal_only(),
+    // Long enough for a turn on a model of this machine's own (8 to 12 minutes) and for a project's check that runs
+    // up to its limit; a day at most.
+    Setting::new(
+        RESTART_WAIT_MINUTES,
+        "WORKROOM_RESTART_WAIT_MINUTES",
+        Shape::Count {
+            most: 24 * 60,
+            unit: "minutes",
+            zero: "do not wait",
+        },
+        "how many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end before it cuts them; no new turn starts meanwhile (default 15; 0: do not wait)",
+    )
+    .default("15")
+    .page(
+        "general",
+        "A restart waits for running work",
+        "How many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end. No new turn starts meanwhile, and what still runs then is cut and goes on after the restart. 0: it does not wait.",
+    )
+    .empty_is_default(),
     Setting::new(
         "agent.kind",
         "WORKROOM_AGENT_KIND",
@@ -789,7 +808,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 20] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 21] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

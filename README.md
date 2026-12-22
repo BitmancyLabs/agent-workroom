@@ -139,10 +139,19 @@ sudo loginctl enable-linger $USER
 |---|---|
 | `workroom service status` | Whether it runs, is started at login, lingers, and whether the page answers |
 | `workroom service logs [-f]` | What it printed (from the journal) |
-| `workroom service restart` | After an update. It ends any agent at work, as a stop would |
-| `workroom service stop` / `start` | Stop it or start it, until the next login |
+| `workroom service restart` | After an update. It waits for running agents and checks first (below) |
+| `workroom service restart --now` | Restart at once and cut what runs, for when something is broken |
+| `workroom service stop` / `start` | Stop it or start it, until the next login. A stop does not wait for agents |
 | `workroom service uninstall` | Stop it and remove the unit; your data and settings stay |
 | `workroom service install --dry-run` | Print the unit it would write, and do nothing |
+
+**A restart waits for running work.** After `workroom service restart` (or `service install` over a service that runs,
+or **Restart Workroom** on the page) no new turn starts, running turns and checks come to their end, and Workroom
+restarts as soon as nothing is left, or after 15 minutes at most (`restart.wait_minutes`, or `--wait MINUTES` for one
+restart). What would have started meanwhile is kept and starts after it. The command and the page say what is waited
+for; the page also has **Restart now** and **Don't restart**. A turn still running when the time is up is cut: the task
+and its agent are told so, its work so far is kept, and it goes on by itself after the restart. `systemctl --user
+restart workroom` does not wait: use the command above.
 
 With `host` set to an address other machines reach, choose the page password first (`workroom password set`):
 `service install` refuses until there is one, since a service would print the one-time setup link into the journal,
@@ -242,6 +251,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
 | `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
 | `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
+| `restart.wait_minutes` | `WORKROOM_RESTART_WAIT_MINUTES` | How many minutes a restart of Workroom, such as for an update, waits at most for running turns and checks to end before it cuts them; no new turn starts meanwhile (default 15; 0: do not wait) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default: the first of claude, copilot and antigravity found on PATH, one signed in first) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

@@ -40,17 +40,23 @@ export type TaskState = (typeof TASK_STATES)[number];
 export const READY_STATE: TaskState = "idle";
 export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
 // A turn its account's usage limit cut is not a failure: the account rests and Workroom starts the turn again by itself
-// at `resumes_at`. Nothing waits on the person meanwhile.
-export const isResting = (t: any) => t.state === "idle" && !!t.resumes_at;
-export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !t.resumes_at;
-export const restWords = (t: any) => `resting until ${restEnds(t.resumes_at)}`;
+// at `resumes_at`. Nor is one kept while Workroom waits to restart: it starts by itself once it has
+// (`starts_after_restart`). Nothing waits on the person meanwhile.
+export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!t.starts_after_restart);
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t);
+export const restWords = (t: any) => (t.starts_after_restart ? "starts after the restart" : `resting until ${restEnds(t.resumes_at)}`);
+/** What a resting item waits for, as a sentence. */
+export const restWhy = (t: any) => (t.starts_after_restart ? "Workroom waits to restart and starts no turn until then. This item's next turn starts by itself after it."
+  : `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${restEnds(t.resumes_at)}; a message takes it over sooner.`);
 // A turn cut before it ended, its work so far kept: by a restart of Workroom (`interrupted`, the server's recover.rs)
 // or by a Stop (`stopped`). The item waits for a follow-up to go on, not as one whose turn ended, and a Finish would
 // take half-done work.
 export const turnCut = (t: any): "interrupted" | "stopped" | null =>
-  t?.state === "idle" && !t.resumes_at && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
+  t?.state === "idle" && !isResting(t) && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
 export const INTERRUPTED: [string, string] = ["interrupted by a restart", "warn"];
-export const cutWords = (t: any) => (turnCut(t) === "interrupted" ? "Interrupted by a restart of Workroom: send a follow-up to go on."
+// A turn cut on purpose says why (`cut_why`: for an update, after so long a wait); any other end of Workroom has no reason to give.
+export const cutWords = (t: any) => (turnCut(t) === "interrupted"
+  ? `${t.last_turn.cut_why ? `${t.last_turn.cut_why}, and the turn was cut` : "Interrupted by a restart of Workroom"}: send a follow-up to go on.`
   : "Stopped by you: send a follow-up to go on.");
 export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.

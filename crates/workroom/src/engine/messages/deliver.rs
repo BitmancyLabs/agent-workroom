@@ -75,6 +75,12 @@ impl Engine {
         if self.ended(&task) {
             return Err(format!("item {task_id} has ended"));
         }
+        // The next start wakes it (`flow_recover_waiting`).
+        if self.starts_no_turns() {
+            return Err(
+                "Workroom is about to restart, and starts no agent until it has".to_string(),
+            );
+        }
         if !actions::Flow::of(&task).waiting_for_person().is_empty() {
             return Err(format!("item {task_id} waits for the person"));
         }

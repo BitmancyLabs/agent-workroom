@@ -331,11 +331,16 @@ impl Engine {
     }
 
     pub fn stop(&self, task_id: i64) -> R<Value> {
-        let Some(s) = self.running_session(task_id)? else {
-            // A command of the task's workflow is stopped as a turn is.
-            if self.stop_command(task_id)? {
+        let mut running = self.running_session(task_id)?;
+        if running.is_none() {
+            // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
+            if self.stop_starting(task_id)? || self.stop_command(task_id)? {
                 return Ok(json!({"ok": true}));
             }
+            // It may have been written between the two looks.
+            running = self.running_session(task_id)?;
+        }
+        let Some(s) = running else {
             return Err(no(409, "nothing is running for this task"));
         };
         let sid = s["id"].as_i64().unwrap_or(0);

@@ -622,8 +622,21 @@ it was before. What is promised of them:
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
   `starts_again`). The third turn in a row of one conversation that a restart cuts is left to the person instead,
-  with a notification. A check a restart cuts runs again, for whoever asked for it. So an update never waits for
-  agents or checks to finish.
+  with a notification. A check a restart cuts runs again, for whoever asked for it.
+- **A restart waits for running work, up to a limit.** This reverses an earlier choice, that an update never waits
+  because a cut turn goes on by itself: it does, but each cut costs a fresh start and a half-done test run, and
+  updates close together cut a slow turn again and again. A restart asked for (`POST /api/restart`: the page, or
+  `workroom service restart`) starts no new turn from then on, and happens when no turn, check or workflow command
+  runs any more, or after `restart.wait_minutes` (15 unless changed; `{"now": true}` does not wait). What would have
+  started is kept: a message in its line, any other turn in the store (`resume_after_limit`, `held`), and starts after
+  the restart, or at once when the person calls it off (`POST /api/restart/cancel`). `GET /api/restart` says what is
+  waited for. A turn whose files are still being copied into its sandbox counts as running and is waited for even past
+  the limit, since nothing in the store says yet that it is there; a Stop finds it too. A turn cut in the end stays marked as running, so the start treats it as any cut turn; that it was cut on
+  purpose is in a field of its own (`turns.cut_why`), which its agent, the task's conversation and the page say. For a
+  service, systemd restarts it once the wait is over, so a new unit file is used. A plain `systemctl restart` or
+  `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own stop has 30 seconds, and
+  a longer one would hold up a shutdown.
+- **Work that a restart cut comes back beside the page.**
   The page does not wait for that work either: it opens first, and each task's work comes back beside it, four tasks
   at once, so one with gigabytes of build output holds up no other. Until its own work is back a task counts as
   working: a message to it waits in line, nothing merges or discards it, and Stop keeps it from going on by itself.
