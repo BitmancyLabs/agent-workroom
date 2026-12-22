@@ -395,7 +395,7 @@ impl Engine {
             ));
         };
         // The same lock a turn starts under: no turn of this task starts while it is being merged.
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
         if state != TaskState::Idle {
@@ -549,7 +549,7 @@ impl Engine {
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
         let (base, files, again) = {
-            let _one_at_a_time = lock(&self.starting);
+            let _one_at_a_time = self.starting.of(task_id);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
             // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
@@ -682,7 +682,7 @@ impl Engine {
     /// `message` is what the person wrote: a merged task's later commits are named after it, as the new work it is.
     /// Gives what the agent is told about it, or nothing when the task was not closed.
     pub(super) fn reopen(self: &Arc<Self>, task_id: i64, message: &str) -> R<Option<String>> {
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("").to_string();
         if !TaskState::parse(&state).is_some_and(TaskState::closed) {
@@ -831,7 +831,7 @@ impl Engine {
     /// Give a task up: its sandboxes and its worktree go, its branch stays in the project. For a task that
     /// cannot be started, or whose work is not wanted.
     pub fn discard(&self, task_id: i64) -> R<Value> {
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         match TaskState::of(&task) {
             Some(TaskState::Merged) => {

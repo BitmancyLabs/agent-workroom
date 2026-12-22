@@ -11,9 +11,9 @@ use super::*;
 impl Engine {
     /// Write the restart to the record and end every idle sandbox, under the lock a turn starts under, which is then
     /// never let go: no turn starts between this and the new start. Gives the lock's guard to the caller, which
-    /// replaces the process while holding it.
-    pub fn prepare_restart(&self, why: &str) -> R<MutexGuard<'_, ()>> {
-        let guard = lock(&self.starting);
+    /// replaces the process while holding it. A sandbox being made now is waited for, with the turn it is for.
+    pub fn prepare_restart(&self, why: &str) -> R<MutexGuard<'_, starting::Making>> {
+        let guard = self.starting.all();
         let running = self
             .db(|c| {
                 db::rows(

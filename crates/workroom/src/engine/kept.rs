@@ -85,7 +85,7 @@ impl Engine {
     /// Refused, with nothing changed, where the person changed since a file the agent's work brought.
     pub fn unkeep(self: &Arc<Self>, task_id: i64) -> R<Value> {
         self.not_for_a_chat(task_id, "undo the keep of")?;
-        let _one_at_a_time = lock(&self.starting);
+        let _one_at_a_time = self.starting.of(task_id);
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let keep = task["merge_sha"].as_str().unwrap_or("").to_string();

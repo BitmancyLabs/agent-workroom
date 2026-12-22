@@ -275,7 +275,7 @@ impl Engine {
                 continue;
             }
             repos.insert(repo.clone());
-            let _one_at_a_time = lock(&self.starting);
+            let _one_at_a_time = self.starting.of(task_id);
             // Looked at again under the lock: a message may have reopened it meanwhile.
             let Ok(task) = self.row("tasks", task_id) else {
                 continue;
@@ -355,23 +355,22 @@ impl Engine {
             else {
                 continue;
             };
-            // Under the lock a task's start holds: a message may reopen a discarded task, and its new sandbox would
-            // be handed this folder.
-            let _one_at_a_time = lock(&self.starting);
+            // Under the gate a task's start goes through: a message may reopen a discarded task, and its new sandbox
+            // would be handed this folder. A sandbox being made now is of a task that is open again, so its view stays.
+            let _one_at_a_time = self.starting.any();
             if !dir.is_dir() || lock(&self.live).contains_key(&sid) {
                 continue;
             }
-            let state = self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT t.state FROM sessions s JOIN tasks t ON t.id = s.task_id WHERE s.id = ?1",
-                        params![sid],
-                    )
-                })
-                .ok()
-                .flatten()
-                .map(|r| r["state"].as_str().unwrap_or("").to_string());
+            let Ok(state) = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT t.state FROM sessions s JOIN tasks t ON t.id = s.task_id WHERE s.id = ?1",
+                    params![sid],
+                )
+            }) else {
+                continue;
+            };
+            let state = state.map(|r| r["state"].as_str().unwrap_or("").to_string());
             let left = match state.as_deref() {
                 None => true,
                 Some(s) => s == TaskState::Merged || s == TaskState::Discarded,
