@@ -143,6 +143,21 @@ fn quotas_or(quotas: Vec<Value>, why: &str) -> Plan {
     }
 }
 
+/// A field's name with its case and its `_` and `-` taken out, so `resetTime`, `reset_time` and `RESET-TIME` are one.
+fn plain(key: &str) -> String {
+    key.chars()
+        .filter(|c| *c != '_' && *c != '-')
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// The field of an object whose [`plain`] name is `name`; null when there is none.
+fn field<'a>(v: &'a Value, name: &str) -> &'a Value {
+    v.as_object()
+        .and_then(|map| map.iter().find(|(key, _)| plain(key) == name))
+        .map_or(&Value::Null, |(_, v)| v)
+}
+
 /// A number a plan may have: 0 or more.
 fn amount(v: &Value) -> Option<f64> {
     v.as_f64().filter(|n| n.is_finite() && *n >= 0.0)

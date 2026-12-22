@@ -65,21 +65,6 @@ fn parse(text: &str) -> Plan {
     )
 }
 
-/// A field's name with its case and its `_` and `-` taken out, so `resetTime`, `reset_time` and `RESET-TIME` are one.
-fn plain(key: &str) -> String {
-    key.chars()
-        .filter(|c| *c != '_' && *c != '-')
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-/// The field of an object whose [`plain`] name is `name`; null when there is none.
-fn field<'a>(v: &'a Value, name: &str) -> &'a Value {
-    v.as_object()
-        .and_then(|map| map.iter().find(|(key, _)| plain(key) == name))
-        .map_or(&Value::Null, |(_, v)| v)
-}
-
 /// The quotas of an answer in groups of models, each with its buckets, one for a window; None when the answer has no
 /// groups. A bucket switched off, or that does not say how much is left, is left out.
 fn grouped(v: &Value) -> Option<Vec<Value>> {

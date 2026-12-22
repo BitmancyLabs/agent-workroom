@@ -342,7 +342,11 @@ while True:
             out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"], "response": {
                  "session": {"total_cost_usd": 0}, "subscription_type": "max" if plan else None, "rate_limits_available": plan,
                  "rate_limits": {"five_hour": {"utilization": 37, "resets_at": "2031-01-01T05:00:00Z"},
-                                 "seven_day": {"utilization": 85, "resets_at": "2031-01-08T00:00:00Z"}, "seven_day_opus": None} if plan else None,
+                                 "seven_day": {"utilization": 85, "resets_at": "2031-01-08T00:00:00Z"}, "seven_day_opus": None,
+                                 "limits": [{"kind": "session", "group": "session", "percent": 37, "resets_at": "2031-01-01T05:00:00Z", "scope": None},
+                                            {"kind": "weekly_all", "group": "weekly", "percent": 85, "resets_at": "2031-01-08T00:00:00Z", "scope": None},
+                                            {"kind": "weekly_scoped", "group": "weekly", "percent": 3, "resets_at": "2031-01-08T00:00:00Z",
+                                             "scope": {"model": {"id": None, "display_name": "Fable"}, "surface": None}}]} if plan else None,
                  "behaviors": None}}})
             first = None
     content = first["message"]["content"]

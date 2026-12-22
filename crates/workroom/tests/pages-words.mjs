@@ -10,8 +10,10 @@ import { git, startWorkroom, sleep } from "./kitpage.mjs";
 
 // A stand-in for Antigravity CLI that says its usage with a reset time written as a date, as the real one does.
 const bin = fs.mkdtempSync("/var/tmp/workroom-words-bin-");
+const agySays = JSON.stringify({ quotas: [{ model: "gemini-3-pro", used: 120, limit: 500, resetTime: "2031-01-01T07:23:36Z" },
+  ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ model: `model-${n}`, used: n, limit: 500 }))] });
 fs.writeFileSync(`${bin}/agy`, "#!/bin/sh\ncase \"$*\" in\n  --version) echo 'agy 1.5.22 (stand-in)';;\n  'login --status') exit 0;;\n"
-  + "  'usage --json') echo '{\"quotas\": [{\"model\": \"gemini-3-pro\", \"used\": 120, \"limit\": 500, \"resetTime\": \"2031-01-01T07:23:36Z\"}]}';;\n  *) exit 2;;\nesac\n");
+  + `  'usage --json') echo '${agySays}';;\n  *) exit 2;;\nesac\n`);
 fs.chmodSync(`${bin}/agy`, 0o755);
 process.env.PATH = `${bin}:${process.env.PATH}`;
 
@@ -101,6 +103,7 @@ try {
   await until("/Starts again/.test(document.querySelector('#account-list li[data-account=antigravity]')?.innerText ?? '')", "Antigravity's quota", 20000);
   const resets = await b.text("#account-list li[data-account=antigravity]");
   ok(/Starts again \w{3} \d+, 2031/.test(resets) && !/T07:23:36Z/.test(resets), "a reset time a program gave as a date is written as the page writes times", resets);
+  ok([2, 3, 4, 5, 6, 7, 8].every((n) => resets.includes(`model-${n}`)) && !/and \d+ more/.test(resets), "a row shows every limit its account reports, however many", resets);
 
   // ---------------------------------------------------------------------------------------------- a new agent, a note
   await w.open("agents");
