@@ -70,7 +70,10 @@ Nothing is made and nothing starts by itself. The proposal waits in Needs you (a
 the item it came from: **Start it** makes the task as the New task form does, by you, in the project shown (you can
 pick another), and starts it; **Dismiss** drops it. Over the API: `POST /api/proposals/ID/accept` with
 `{"project_id": N}` (optional; `"start": false` makes it without starting it) and `POST /api/proposals/ID/dismiss`.
-Each is decided once.
+Each is decided once. A proposal of a project's coordinator can also carry the agent, workflow, goal and other tasks'
+summaries it chose ([coordinator.md](coordinator.md#what-it-can-do)): the card says so, and Start makes the task with
+them. A summary is of a task of the coordinator's own project, so with one, Start works only there; with an agent, a
+workflow or a goal, in any project of the same organization.
 
 ### The newest version: `bring_in_newest`
 

@@ -791,9 +791,13 @@ followed at its last part, the kernel's name for it inside the work copy), so no
 - **A project's coordinator starts only what the person let it.** It is off until the person turns it on in the
   project's settings, and starts tasks without asking only when they chose "Starts tasks itself"; otherwise,
   and by default, `start_task` is a proposal. A task it starts is made in its own project alone, as the New task form makes one,
-  with that project's agent, rules, workflow and budgets, at most 3 a turn and 10 open (`engine/leads.rs`). It has
+  with that project's rules and budgets, on an agent, workflow and goal of the project's organization, at most 3 a turn
+  and 10 open (`engine/leads.rs`). The summaries it hands on are of its own project's tasks alone, built by Workroom,
+  and what it chose for a proposal is on the person's card before Start (`engine/lead_choices.rs`); a proposal with
+  summaries starts in no other project (`engine/proposals.rs`). It has
   no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
-  day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` holds it.
+  day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
+  `flow_lead_choices.py` hold it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

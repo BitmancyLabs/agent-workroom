@@ -56,9 +56,9 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 
 | Tool | What it does |
 |---|---|
-| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, who made it, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Never a whole conversation |
-| `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), at most 8 KB. Only a task of its project |
-| `start_task` | `title`, `prompt` and optionally `agent` (a named agent of the organization): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. When it may only propose, this proposes the task to you instead |
+| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, whether its check is running, passed, failed or could not run, who made it, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
+| `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
+| `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`) and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries, only in the coordinator's own project) |
 
 It reaches the agent of each of the project's tasks with `list_peers` and `send_message`, whatever
 `messages.reach` says but `off`, and each of those agents can message it ("your project's coordinator"). A message is
@@ -74,13 +74,15 @@ When you write to it, and when news of the project starts it; never on a timer. 
 
 - a task it started or messaged ending a turn, failing, being cut by a restart, or waiting for you (a permission
   request, a question, its workflow asking you);
+- the check of such a task that failed and that Workroom did not send back to its agent, or that could not run. A
+  check that passed is not news, nor is one its agent was sent to fix, nor one you asked for;
 - any task of the project ending (finished, discarded, or in a final step of its workflow), and an item a schedule or
   a hook made.
 
 A turn of a task it neither started nor messaged is not news. News that comes together is told together, as one
 message from Workroom, 20 seconds after the last of it. Before that message starts the coordinator, Workroom looks,
 with no model, whether the project has changed since the coordinator last looked (where each task stands: its state,
-step, waiting requests and last turn; `project_status` and each start by news count as a look). When it has not, as
+step, waiting requests, last turn and a last check that did not pass; `project_status` and each start by news count as a look). When it has not, as
 when a task asked you and you answered before the news was told, the news is dropped. Past the day's limit, news
 waits for its next turn. A message from a task's agent that asks for an answer starts it as any message does. Each
 start is a turn like any other: a budget that refuses it refuses it.
@@ -99,4 +101,6 @@ the coordinator's conversation `lead_of`, its project.
 `lead.set` by you (on or off, what it runs as, what it may do, news a day, a new conversation); `lead.wake` when news
 starts it (with the news' SHA-256; the news itself is a message, in the record as messages are), `lead.skip` when it
 was dropped because nothing changed, and `lead.capped` when it waits past the day's limit, by Workroom. A task it
-makes is `task.create` by the coordinator's agent, with its turn as the principal and `lead:N` as the task's source.
+makes is `task.create` by the coordinator's agent, with its turn as the principal and `lead:N` as the task's source;
+each summary it hands on is `task.referred` in the new task, by the coordinator's agent (by you, for a proposal you
+start). What it chose for a proposal is in `proposal.make` (`chosen`).

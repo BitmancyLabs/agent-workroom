@@ -530,3 +530,61 @@ fn a_note_said_in_one_task_counts_as_said_for_its_project_only() {
     assert!(eng.told_in_project(one, "\"runtime\":\"Python\""));
     assert!(!eng.told_in_project(one, "\"runtime\":\"Node.js\""));
 }
+
+#[test]
+fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
+    let dir = testdir::TestDir::new("wr", "check-error-wakes-lead");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    // The project's coordinator, on, and a task the coordinator started.
+    let lead = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, lead_of, created_ts) \
+                 VALUES (?1, 'lead', 'p', 'idle', ?1, 1)",
+                params![one],
+            )
+        })
+        .unwrap();
+    eng.db(|c| {
+        db::exec(
+            c,
+            "UPDATE projects SET lead_on = 1, lead_task = ?1 WHERE id = ?2",
+            params![lead, one],
+        )
+    })
+    .unwrap();
+    let task = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, source, created_ts) \
+                 VALUES (?1, 'build', 'p', 'idle', ?2, 1)",
+                params![one, format!("lead:{lead}")],
+            )
+        })
+        .unwrap();
+    // A check that could not run (state `error`) is news for the coordinator, as a failed one left to it is.
+    eng.after_failed_check(
+        task,
+        ("workroom", "abc"),
+        ("error", "the sandbox would not build"),
+        "make test",
+        "",
+    );
+    let news: Vec<Value> = eng
+        .db(|c| {
+            db::rows(
+                c,
+                "SELECT text FROM messages WHERE to_task = ?1 AND from_actor = ?2",
+                params![lead, leads::NEWS],
+            )
+        })
+        .unwrap();
+    assert_eq!(news.len(), 1, "the coordinator hears of it once");
+    let text = news[0]["text"].as_str().unwrap_or("");
+    assert!(
+        text.contains(&format!("Task {task} \u{201c}build\u{201d}: its check could not run: the sandbox would not build")),
+        "the news says which task and why: {text}"
+    );
+}

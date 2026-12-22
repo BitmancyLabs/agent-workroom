@@ -160,8 +160,9 @@ impl Engine {
             return Err(no(400, "a task needs a title and what the agent should do"));
         }
         // Files and images the person attached to the prompt, checked as a message's are. They are kept with the
-        // task and go with its prompt (`task_attached`). Work made by a schedule, a hook or another item has none.
-        let attached = if made.is_none() {
+        // task and go with its prompt (`task_attached`). Work made by a schedule, a hook or another item has none; a
+        // coordinator's has the summaries Workroom built for it (`with_chosen`).
+        let attached = if made.is_none_or(|m| m.by == "lead") {
             composer::attachments_of(asked.body)?
         } else {
             composer::Extra::default()

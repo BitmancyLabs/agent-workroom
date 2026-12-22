@@ -694,22 +694,36 @@ impl Engine {
         command: &str,
         output: &str,
     ) {
-        // A check that could not run says nothing of the work, and the person's own ask is theirs to act on.
-        if state != "failed" || by != "workroom" {
+        // The person's own ask is theirs to act on.
+        if by != "workroom" {
             return;
         }
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        // The project's coordinator hears of a check only when it is left to someone: one that failed and that the
+        // agent was not given, or that could not run. Not of one that passed, nor of one its agent works on.
+        let lead_hears = |how: &str| self.lead_news(task_id, "check", how);
+        // A check that could not run says nothing of the work.
+        if state != "failed" {
+            if state == "error" && !TaskState::is_closed(&task) {
+                lead_hears(&format!("its check could not run: {}", clip(why, 300)));
+            }
+            return;
+        }
         // Why a failed check was not sent, said under the check (`check_held`), so the person knows the agent does
         // not have it, and whether pressing Send it to the agent makes sense (`send`).
-        let held = |why: &str, text: &str, send: bool| {
+        let held = |held: &str, text: &str, send: bool| {
             self.emit(
                 task_id,
                 0,
                 "note",
-                json!({"text": text, "check_held": why, "send": send}),
+                json!({"text": text, "check_held": held, "send": send}),
             );
+            // At work on something else: the end of that turn is news, and project_status then says the check failed.
+            if send && held != "busy" {
+                lead_hears(&format!("its check failed: {}. {text}", clip(why, 300)));
+            }
         };
         if TaskState::is_closed(&task) {
             return held(
@@ -795,6 +809,10 @@ impl Engine {
                 json!({"text": format!("The check failed again. Workroom sent it back to the agent {} in a row, and stops there: tell the agent what to do next, or press Send it to the agent.", if rounds == 1 { "1 time".to_string() } else { format!("{rounds} times") }),
                     "check_fix_done": rounds}),
             );
+            lead_hears(&format!(
+                "its check failed again: {}. Its agent was sent it {rounds} times in a row and is sent it no more.",
+                clip(why, 300)
+            ));
             return;
         }
         let round = used + 1;
@@ -822,6 +840,11 @@ impl Engine {
                         e.text
                     ),
                 );
+                lead_hears(&format!(
+                    "its check failed: {}. It could not be sent to its agent: {}",
+                    clip(why, 300),
+                    e.text
+                ));
             }
         }
     }

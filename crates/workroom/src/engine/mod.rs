@@ -74,6 +74,7 @@ mod instructions;
 mod intake;
 mod kept;
 mod lapses;
+mod lead_choices;
 mod leads;
 mod levels;
 mod links;

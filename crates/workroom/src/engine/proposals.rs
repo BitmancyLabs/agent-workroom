@@ -57,9 +57,29 @@ fn words_of(args: &Value) -> Result<(String, String, String), String> {
     Ok((title, prompt, project))
 }
 
+/// What a coordinator chose for the task it proposed, from the proposal's row; null for nothing.
+fn chosen_of(p: &Value) -> Value {
+    p["chosen"]
+        .as_str()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or(Value::Null)
+}
+
 impl Engine {
     /// `propose_task`: kept for the person, never made or started here.
     pub(super) fn propose_task(&self, task_id: i64, turn_id: i64, args: &Value) -> R<String> {
+        self.propose(task_id, turn_id, args, None)
+    }
+
+    /// The same, for a project's coordinator (`of`): in its project, with what it chose for the task
+    /// (`lead_choices.rs`), which the person's card shows and their Start puts into the task.
+    pub(super) fn propose(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        args: &Value,
+        of: Option<(i64, &Value)>,
+    ) -> R<String> {
         let (title, prompt, named) = words_of(args).map_err(|e| no(400, e))?;
         // A goal it asks: kept as the agent named it; the person's Start finds it among the organization's goals.
         let goal = args["goal"].as_str().unwrap_or("").trim().to_string();
@@ -102,7 +122,9 @@ impl Engine {
         } else {
             task.project_id
         };
-        let project = if named.is_empty() {
+        let project = if let Some((id, _)) = of {
+            id
+        } else if named.is_empty() {
             own
         } else {
             self.db(|c| {
@@ -115,11 +137,16 @@ impl Engine {
             .and_then(|r| r["id"].as_i64())
             .unwrap_or(own)
         };
+        let chosen = of.map_or(Value::Null, |(_, chosen)| chosen.clone());
+        let kept = match chosen.as_object() {
+            Some(o) if !o.is_empty() => chosen.to_string(),
+            _ => String::new(),
+        };
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts, goal, wait) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-                params![task_id, turn_id, project, named, title, prompt, now(), goal, if wait { "1" } else { "" }],
+                "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts, goal, wait, chosen) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                params![task_id, turn_id, project, named, title, prompt, now(), goal, if wait { "1" } else { "" }, kept],
             )
         })?;
         let sha = ledger::hex::sha256_hex(&prompt);
@@ -128,7 +155,7 @@ impl Engine {
             &self.agent_actor(task_id),
             "proposal.make",
             json!({"proposal": id, "turn": turn_id, "title": title, "prompt": prompt, "sha256": sha,
-                "project_named": named, "project": project, "goal": goal}),
+                "project_named": named, "project": project, "goal": goal, "chosen": chosen}),
         );
         self.emit(
             task_id,
@@ -143,17 +170,23 @@ impl Engine {
         ))
     }
 
-    /// The proposals that wait for the person, oldest first, each with the title of the item it came from.
+    /// The proposals that wait for the person, oldest first, each with the title of the item it came from, and what a
+    /// coordinator chose for the task (`chosen`; null for nothing).
     pub(super) fn open_proposals(&self) -> Vec<Value> {
-        self.db(|c| {
-            db::rows(
-                c,
-                "SELECT p.id, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, p.goal, p.wait, t.title AS from_title \
-                 FROM proposals p LEFT JOIN tasks t ON t.id = p.from_task WHERE p.state = 'open' ORDER BY p.id",
-                params![],
-            )
-        })
-        .unwrap_or_default()
+        let mut rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT p.id, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, p.goal, p.wait, p.chosen, t.title AS from_title \
+                     FROM proposals p LEFT JOIN tasks t ON t.id = p.from_task WHERE p.state = 'open' ORDER BY p.id",
+                    params![],
+                )
+            })
+            .unwrap_or_default();
+        for p in &mut rows {
+            p["chosen"] = chosen_of(p);
+        }
+        rows
     }
 
     /// The person starts a proposed task: made as the New task form makes one (in `project_id` when the body names
@@ -177,6 +210,36 @@ impl Engine {
             .ok_or_else(|| no(400, "choose the project the task belongs in"))?;
         let from = p["from_task"].as_i64().unwrap_or(0);
         let asked = p["goal"].as_str().unwrap_or("").trim().to_string();
+        // An agent, workflow or goal is its organization's: in another one the same id is another, or none.
+        let chosen = chosen_of(&p);
+        let proposed_in = p["project_id"].as_i64().unwrap_or(0);
+        // A coordinator hands a summary on within its project alone, whatever project the person picks on the card.
+        if project != proposed_in && !chosen["summaries"].is_null() {
+            let was = self.row("projects", proposed_in)?;
+            return Err(no(
+                409,
+                format!(
+                    "the summaries that go with it are of tasks of {}, and stay in that project: start it there",
+                    was["name"].as_str().unwrap_or("its project")
+                ),
+            ));
+        }
+        if project != proposed_in
+            && ["agent", "workflow", "goal"]
+                .iter()
+                .any(|k| chosen[*k].is_string())
+        {
+            let was = self.row("projects", proposed_in)?;
+            if self.org_of_project(&was) != self.org_of_project(&self.row("projects", project)?) {
+                return Err(no(
+                    409,
+                    format!(
+                        "the agent, workflow or goal it names is of the organization of {}: start it in a project of that organization",
+                        was["name"].as_str().unwrap_or("its project")
+                    ),
+                ));
+            }
+        }
         // Taken first, then made: of two Starts at once (two tabs, a retry after a timeout) only the one that takes it
         // makes a task. Made the other way round, the loser was told "decided already" and left a task behind that
         // nobody asked for, its workflow's first actions run. A task that cannot be made gives the proposal back.
@@ -202,14 +265,14 @@ impl Engine {
         };
         // A proposal that names a goal is a request to it: made by the person's Start, answered back to the item.
         let (task_id, request) = if asked.is_empty() {
-            let made = self
-                .create_task(&json!({
-                    "project_id": project,
-                    "title": p["title"],
-                    "prompt": p["prompt"],
-                }))
+            let words = json!({"project_id": project, "title": p["title"], "prompt": p["prompt"]});
+            let (made, referred) = self
+                .with_chosen(words, &chosen)
+                .and_then(|(body, referred)| Ok((self.create_task(&body)?, referred)))
                 .map_err(give_back)?;
-            (made["id"].as_i64().unwrap_or(0), Value::Null)
+            let made = made["id"].as_i64().unwrap_or(0);
+            self.note_referred(made, "person", &referred);
+            (made, Value::Null)
         } else {
             let goal = body["goal"]
                 .as_str()
