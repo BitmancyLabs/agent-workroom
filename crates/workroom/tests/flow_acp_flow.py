@@ -266,10 +266,13 @@ def acp_flow(base, others):
         w.ok("POST", "/api/accounts/second/offer", {"offer": True})
         w.ok("POST", "/api/consent", {"hash": w.ok("GET", "/api/consent")["hash"]})
         spent = "spent Error: You have exceeded your monthly quota (Request ID: 0000-test)"
-        # The work the check fails on: a task with no change of its own is not checked.
-        t = w.new_task(pid, "writenow part.txt x\nsay first ask", title="Spent", start=True)
-        w.wait(t, idle)
         w.ok("POST", f"/api/projects/{pid}/check-command", {"command": "echo broken; exit 1"})
+        # A task with no change of its own is not checked, so the first turn sets off no check that could still run in the
+        # second. The work the check fails on is an edit of the person's in the task's copy, which the second turn commits:
+        # an agent whose account is used up writes nothing.
+        t = w.new_task(pid, "say first ask", title="Spent", start=True)
+        v = w.wait(t, idle)
+        (pathlib.Path(v["task"]["worktree"]) / "part.txt").write_text("x\n")
         w.prompt(t, f"{spent}\nasked\nsay next ask")
         checked = lambda v: idle(v) and [e for e in v["events"] if e["kind"] == "note" and e["data"].get("check_held")]
         v = w.wait(t, checked)
