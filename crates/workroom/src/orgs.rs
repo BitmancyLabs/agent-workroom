@@ -46,9 +46,8 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::agent_files;
+pub use crate::names::{file_id_ok as id_ok, DEFAULT_ORG as DEFAULT};
 
-/// The built-in organization: the settings folder itself.
-pub const DEFAULT: &str = "default";
 /// The keys an `org.md` header may have, in the order they are written.
 pub const KEYS: [&str; 9] = [
     "schema_version",
@@ -124,11 +123,6 @@ pub struct Org {
 /// The settings folder, which holds the organizations.
 pub fn root() -> Option<PathBuf> {
     crate::settings::file_path().and_then(|p| p.parent().map(Path::to_path_buf))
-}
-
-/// A word that can name an organization: a short slug, as a named agent's file name.
-pub fn id_ok(id: &str) -> bool {
-    agent_files::id_ok(id)
 }
 
 /// The organization's folder: the settings folder for `default`, `orgs/ID` in it for another.

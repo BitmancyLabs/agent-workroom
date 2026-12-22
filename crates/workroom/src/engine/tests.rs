@@ -59,6 +59,7 @@ fn state_omits_task_agent_report_and_uses_grouped_queries() {
             agents,
             flags: Vec::new(),
             settings_at_start: Vec::new(),
+            page_port: None,
         },
     )
     .unwrap();
@@ -404,6 +405,7 @@ fn drop_task_copies_keeps_copy_while_check_runs() {
             agents,
             flags: Vec::new(),
             settings_at_start: Vec::new(),
+            page_port: None,
         },
     )
     .unwrap();

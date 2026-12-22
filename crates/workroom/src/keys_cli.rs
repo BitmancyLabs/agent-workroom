@@ -21,7 +21,7 @@ pub const SUBJECT: &str = "settings";
 
 /// Write that a key was set or removed to the record of the data folder, as the person.
 fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
-    crate::paths::append_as_person(home, action, SUBJECT, detail)
+    crate::record_entry::append_as_person(home, action, SUBJECT, detail)
 }
 
 /// The data folder, and the place and header the account's key is for. An account that is not a key account has
@@ -66,7 +66,7 @@ pub fn set_recorded(
     record: impl FnOnce(Value) -> Result<(), String>,
 ) -> Result<keys::Held, String> {
     let was = keys::kept_bytes(data, id);
-    let held = keys::set(data, id, key, bound, crate::engine::now())?;
+    let held = keys::set(data, id, key, bound, crate::clock::now())?;
     if let Err(e) = record(detail(id, bound, &held.last4, via)) {
         let back = keys::put_back(data, id, was.as_deref()).is_ok();
         return Err(format!(

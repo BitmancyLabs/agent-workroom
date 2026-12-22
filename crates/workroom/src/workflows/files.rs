@@ -260,6 +260,26 @@ pub fn named_usable(root: &Path, org: &str, id: &str) -> Result<(), String> {
     }
 }
 
+/// Whether the workflow the project in `dir` names for its new tasks, when it names one, is one the organization
+/// `org` has and can use: a project is not put in an organization where no task of it could be made.
+pub fn workflow_goes_with(
+    settings: &crate::settings::Settings,
+    dir: &str,
+    org: &str,
+) -> Result<(), String> {
+    let Some(id) = settings.project_workflow(dir) else {
+        return Ok(());
+    };
+    let Some(root) = orgs::root() else {
+        return Ok(());
+    };
+    named_usable(&root, org, &id).map_err(|why| {
+        format!(
+            "the project names the workflow {id:?} for its new tasks, and {why}. Name one of that organization's workflows first (workroom config project DIR set workflow ID), or none (unset workflow)"
+        )
+    })
+}
+
 /// The workflow a new task of an organization gets where its project names none: the organization's
 /// `default.yaml` when it is there, else the built-in one.
 pub fn default_of(root: &Path, org: &str) -> &'static str {

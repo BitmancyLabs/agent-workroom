@@ -4,10 +4,13 @@ mod agent_files;
 mod api;
 mod ask;
 mod backup;
+mod budget_table;
 mod budgets;
 mod chat_agent;
 mod checks;
+mod clock;
 mod cmdline;
+mod config_cli;
 mod consent;
 mod cron;
 mod db;
@@ -21,12 +24,14 @@ mod hooks;
 mod https;
 mod keys;
 mod keys_cli;
+mod names;
 mod orgs;
 mod password;
 mod paths;
 mod pinned;
 mod record;
 mod record_actions;
+mod record_entry;
 mod rows;
 mod run_check_cli;
 mod runtimes;
@@ -38,6 +43,7 @@ mod task_state;
 #[cfg(test)]
 mod test_script;
 mod tools_bridge;
+mod usage_cli;
 mod words;
 mod workflows;
 mod yaml;
@@ -67,8 +73,8 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("doctor", Some("doctor"), doctor::main),
     ("service", Some("service COMMAND"), service::main),
     ("consent", Some("consent COMMAND"), consent::main),
-    ("config", Some("config COMMAND"), settings::main),
-    ("usage", Some("usage"), budgets::main),
+    ("config", Some("config COMMAND"), config_cli::main),
+    ("usage", Some("usage"), usage_cli::main),
     ("password", Some("password COMMAND"), password::main), // leak-gate: allow subcommand name
     ("record", Some("record COMMAND"), record_main),
     (
