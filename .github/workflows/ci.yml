@@ -151,7 +151,7 @@ jobs:
           save-if: false
       - name: make test-flow
         env:
-          # A third of the flow's later parts each, split by time (crates/workroom/tests/durations.json).
+          # A third of the flow's later parts each, split by the time each says in its own file (scripts/flowparts.py).
           FLOW_SHARD: ${{ matrix.share }}/3
         run: make test-flow
 
