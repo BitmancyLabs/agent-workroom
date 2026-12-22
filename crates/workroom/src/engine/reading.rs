@@ -13,138 +13,279 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
     task["starts_after_restart"] = json!(kept);
 }
 
+/// The rows of the state's projects, tasks, requests and held messages. They are read in one go
+/// ([`StateRows::read`]), so that these fit each other: what they need of a new table is read there too, not by a
+/// query of its own later.
+struct StateRows {
+    projects: Vec<Value>,
+    tasks: Vec<Value>,
+    /// The latest event, by its `id`.
+    last: Option<Value>,
+    /// The requests and questions that wait for the person.
+    waiting: Vec<Value>,
+    /// The messages between agents that are held for the person.
+    held: Vec<Value>,
+    /// What a person allowed for every task of a project.
+    granted: Vec<Value>,
+    beside: BesideTasks,
+}
+
+/// The rows that say more of the tasks, each with its `task_id`. All but `sessions` have one row a task at most.
+struct BesideTasks {
+    /// How many requests wait (`n`).
+    pending: Vec<Value>,
+    sessions: Vec<Value>,
+    /// The latest check.
+    checks: Vec<Value>,
+    /// When the task came to its state.
+    state_events: Vec<Value>,
+    /// The last thing its agent did.
+    act_events: Vec<Value>,
+    /// Its agent's last turn, when that has ended.
+    ended: Vec<Value>,
+    /// The turn that starts again by itself.
+    resumes: Vec<Value>,
+}
+
+impl StateRows {
+    /// Every row of the state, in one call of `Engine::db`: it holds the database's lock throughout, so no other
+    /// thread of this program writes between two of these queries.
+    fn read(c: &Connection) -> Result<StateRows, String> {
+        let projects = db::rows(c, "SELECT * FROM projects ORDER BY id", [])?;
+        let tasks = db::rows(
+            c,
+            "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
+            [],
+        )?;
+        let pending = db::rows(
+            c,
+            "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
+            [],
+        )?;
+        let sessions = db::rows(
+            c,
+            "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id",
+            [],
+        )?;
+        let last = db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?;
+        let waiting = db::rows(
+            c,
+            "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
+             JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
+            [],
+        )?;
+        let checks = db::rows(
+            c,
+            "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
+            [],
+        )?;
+        let granted = db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?;
+        let state_events = db::rows(
+            c,
+            "SELECT task_id, ts FROM events \
+             WHERE id IN (SELECT MAX(id) FROM events WHERE kind = 'state' GROUP BY task_id)",
+            [],
+        )?;
+        let act_events = db::rows(
+            c,
+            "SELECT task_id, ts, kind, data FROM events \
+             WHERE id IN (SELECT MAX(id) FROM events WHERE kind IN ('tool', 'say', 'ask') GROUP BY task_id)",
+            [],
+        )?;
+        let ended = db::rows(
+            c,
+            "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
+             WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
+             WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
+            [],
+        )?;
+        let held = db::rows(
+            c,
+            "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+             t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
+             LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
+            [],
+        )?;
+        let resumes = db::rows(
+            c,
+            "SELECT task_id, MAX(at) AS at, MAX(held) AS held FROM resume_after_limit GROUP BY task_id",
+            [],
+        )?;
+        Ok(StateRows {
+            projects,
+            tasks,
+            last,
+            waiting,
+            held,
+            granted,
+            beside: BesideTasks {
+                pending,
+                sessions,
+                checks,
+                state_events,
+                act_events,
+                ended,
+                resumes,
+            },
+        })
+    }
+}
+
+/// What the rows beside the tasks add to each, by the task's id.
+struct TaskFacts {
+    pending: HashMap<i64, Value>,
+    sessions: HashMap<i64, Vec<Value>>,
+    checks: HashMap<i64, Value>,
+    state_events: HashMap<i64, Value>,
+    act_events: HashMap<i64, Value>,
+    ended: HashMap<i64, Value>,
+    resumes: HashMap<i64, Value>,
+    /// How many messages to the task are held for the person.
+    held: HashMap<i64, usize>,
+}
+
+impl TaskFacts {
+    fn of(rows: BesideTasks, held_messages: &[Value]) -> TaskFacts {
+        let mut sessions: HashMap<i64, Vec<Value>> = HashMap::new();
+        for s in rows.sessions {
+            sessions
+                .entry(s["task_id"].as_i64().unwrap_or(0))
+                .or_default()
+                .push(s);
+        }
+        let mut held: HashMap<i64, usize> = HashMap::new();
+        for m in held_messages {
+            *held.entry(m["to_task"].as_i64().unwrap_or(0)).or_default() += 1;
+        }
+        TaskFacts {
+            pending: by_task(rows.pending),
+            sessions,
+            checks: by_task(rows.checks),
+            state_events: by_task(rows.state_events),
+            act_events: by_task(rows.act_events),
+            ended: by_task(rows.ended),
+            resumes: by_task(rows.resumes),
+            held,
+        }
+    }
+
+    /// Put on a task what its own rows say.
+    fn add_to(&self, task: &mut Value) {
+        let tid = task["id"].as_i64().unwrap_or(0);
+        task["last_turn"] = self.ended.get(&tid).map_or(Value::Null, last_turn_of);
+        // For the Overview: when it came to its state, and the last thing its agent did.
+        task["state_ts"] = match self.state_events.get(&tid) {
+            Some(e) => e["ts"].clone(),
+            None => task["created_ts"].clone(),
+        };
+        task["activity"] = self.act_events.get(&tid).map_or(Value::Null, activity_of);
+        // One whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
+        say_resumes(task, self.resumes.get(&tid));
+        let waiting = self.pending.get(&tid).and_then(|p| p["n"].as_i64());
+        task["pending"] = json!(waiting.unwrap_or(0));
+        task["messages_held"] = json!(self.held.get(&tid).copied().unwrap_or(0));
+        let (cost, no_cost) = cost_of(self.sessions.get(&tid).map_or(&[], Vec::as_slice));
+        task["cost_usd"] = cost;
+        task["no_cost"] = json!(no_cost);
+        // The task's latest check, and whether it ran on the commit the task is at.
+        task["check"] = self.checks.get(&tid).map_or(Value::Null, |c| {
+            json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
+        });
+    }
+}
+
+fn by_task(rows: Vec<Value>) -> HashMap<i64, Value> {
+    rows.into_iter()
+        .map(|r| (r["task_id"].as_i64().unwrap_or(0), r))
+        .collect()
+}
+
+/// How a task's last turn ended, from its row.
+fn last_turn_of(r: &Value) -> Value {
+    let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
+    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"], "cut_why": r["cut_why"]})
+}
+
+/// The last thing a task's agent did, from its event, cut short.
+fn activity_of(event: &Value) -> Value {
+    let data = event["data"]
+        .as_str()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+    let mut data = data.unwrap_or(Value::Null);
+    // What it said, as one plain line: a card has no room to render Markdown.
+    if let Some(said) = data.get_mut("text").filter(|_| event["kind"] == "say") {
+        *said = json!(glance::line(said.as_str().unwrap_or(""), 240));
+    }
+    let data = each_text(&data, &|s| glance::shorten(s, 240));
+    json!({"ts": event["ts"], "kind": event["kind"], "data": data})
+}
+
+/// What a task's turns reported they cost, added up from its sessions, and why there is none (empty for no reason).
+/// Where none reported a cost and one said why not, the total is unknown (null) with that reason: a turn on a model
+/// server of the person's own has no cost to show.
+fn cost_of(sessions: &[Value]) -> (Value, &str) {
+    let cost: f64 = sessions
+        .iter()
+        .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
+        .sum();
+    let no_cost = sessions
+        .iter()
+        .rev()
+        .find_map(|s| s["no_cost"].as_str().filter(|w| !w.is_empty()));
+    match no_cost {
+        Some(why) if cost == 0.0 => (Value::Null, why),
+        _ => (json!(cost), no_cost.unwrap_or("")),
+    }
+}
+
+/// The messages between agents that are held for the person (`messages/`), oldest first: Needs you lists them, and
+/// each task counts its own. Their text is whole: the person reads all of what they let go or drop.
+fn held_messages(mut rows: Vec<Value>) -> Vec<Value> {
+    for m in rows.iter_mut() {
+        m["needs_reply"] = json!(m["needs_reply"] == json!(1));
+    }
+    rows
+}
+
+/// The agents a new task of a project can run as (`kinds_offered`). The project's own choice for new tasks, when it is
+/// offered, is the one a task runs when nobody chooses: it goes first, as the default (`project_controls`).
+fn kinds_of_project(agents: &crate::settings::Agents, dir: &str, chosen: &str) -> Vec<Value> {
+    // `word` is what a task names: a kind's word, or an account's id.
+    let mut kinds = kinds_offered(agents, dir);
+    if let Some(i) = kinds
+        .iter()
+        .position(|k| !chosen.is_empty() && k["word"] == chosen)
+    {
+        for k in kinds.iter_mut() {
+            k["default"] = json!(false);
+        }
+        let mut first = kinds.remove(i);
+        first["default"] = json!(true);
+        first["project"] = json!(true);
+        kinds.insert(0, first);
+    }
+    kinds
+}
+
+/// An agent's rules, in the settings' words.
+fn rules_words(rules: &rules::Rules) -> Value {
+    json!({
+        "edits": rules.edits.word(),
+        "commands": rules.commands.word(),
+        "other_tools": rules.other_tools.word(),
+        "read_commands": if rules.read_commands { "allow" } else { "ask" },
+    })
+}
+
 impl Engine {
     // ------------------------------------------------------------------ reading
 
-    pub fn state(&self) -> R<Value> {
-        let agents = self.agents();
-        let agent = &agents.every;
-        let (
-            mut projects,
-            mut tasks,
-            pending,
-            sessions,
-            last,
-            waiting,
-            checks,
-            granted,
-            state_events,
-            act_events,
-            ended_rows,
-            held_rows,
-            resumes_rows,
-        ) = self.db(|c| {
-            Ok((
-                db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
-                db::rows(
-                    c,
-                    "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id",
-                    [],
-                )?,
-                db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
-                db::rows(
-                    c,
-                    "SELECT p.id AS permission_id, p.task_id, p.tool, p.input, p.asked_ts, t.title FROM permissions p \
-                     JOIN tasks t ON t.id = p.task_id WHERE p.state = 'pending' AND t.state != 'discarded' ORDER BY p.id",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT task_id, state, head FROM checks WHERE id IN (SELECT MAX(id) FROM checks GROUP BY task_id)",
-                    [],
-                )?,
-                db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?,
-                db::rows(
-                    c,
-                    "SELECT task_id, ts FROM events \
-                     WHERE id IN (SELECT MAX(id) FROM events WHERE kind = 'state' GROUP BY task_id)",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT task_id, ts, kind, data FROM events \
-                     WHERE id IN (SELECT MAX(id) FROM events WHERE kind IN ('tool', 'say', 'ask') GROUP BY task_id)",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
-                     WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
-                     WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
-                     t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
-                     LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
-                    [],
-                )?,
-                db::rows(
-                    c,
-                    "SELECT task_id, MAX(at) AS at, MAX(held) AS held FROM resume_after_limit GROUP BY task_id",
-                    [],
-                )?,
-            ))
-        })?;
-        // For the Overview: when each task came to its state, and the last thing its agent did, cut short. Fetched in
-        // the same DB snapshot above instead of separate queries per task.
-        let state_ts_by_task: HashMap<i64, Value> = state_events
-            .into_iter()
-            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r["ts"].clone()))
-            .collect();
-        let act_by_task: HashMap<i64, Value> = act_events
-            .into_iter()
-            .map(|a| {
-                let id = a["task_id"].as_i64().unwrap_or(0);
-                let data = a["data"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
-                let mut data = data.unwrap_or(Value::Null);
-                // What it said, as one plain line: a card has no room to render Markdown.
-                if let Some(said) = data.get_mut("text").filter(|_| a["kind"] == "say") {
-                    *said = json!(glance::line(said.as_str().unwrap_or(""), 240));
-                }
-                let data = each_text(&data, &|s| glance::shorten(s, 240));
-                (id, json!({"ts": a["ts"], "kind": a["kind"], "data": data}))
-            })
-            .collect();
-        let ended: HashMap<i64, Value> = ended_rows
-            .into_iter()
-            .map(|r| {
-                let id = r["task_id"].as_i64().unwrap_or(0);
-                let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
-                (
-                    id,
-                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"], "cut_why": r["cut_why"]}),
-                )
-            })
-            .collect();
-        for task in tasks.iter_mut() {
-            let tid = task["id"].as_i64().unwrap_or(0);
-            task["last_turn"] = ended.get(&tid).cloned().unwrap_or(Value::Null);
-            task["state_ts"] = state_ts_by_task
-                .get(&tid)
-                .cloned()
-                .unwrap_or_else(|| task["created_ts"].clone());
-            task["activity"] = act_by_task.get(&tid).cloned().unwrap_or(Value::Null);
-        }
-        // Every request and question that waits on the person, oldest first, with one line on what it is about, and
-        // the words offered for "always allow" under its task's rules.
+    /// Every request and question that waits on the person, oldest first, with one line on what it is about, and the
+    /// words offered for "always allow" under its task's rules.
+    fn requests_waiting(&self, rows: Vec<Value>) -> Vec<Value> {
         let mut allowed_of: HashMap<i64, (Vec<rules::Grant>, rules::Rules)> = HashMap::new();
         let allow_days = self.agents().project_allow_secs / 86_400;
-        let waiting: Vec<Value> = waiting
-            .into_iter()
+        rows.into_iter()
             .map(|mut w| {
                 let input = w["input"]
                     .as_str()
@@ -166,148 +307,98 @@ impl Engine {
                 }
                 w
             })
-            .collect();
-        // Messages between agents that are held for the person (`messages/`), oldest first: Needs you lists them, and
-        // each task counts its own. Their text is whole: the person reads all of what they let go or drop.
-        let held: Vec<Value> = held_rows
-            .into_iter()
-            .map(|mut m| {
-                m["needs_reply"] = json!(m["needs_reply"] == json!(1));
-                m
-            })
-            .collect();
-        // The quick chats' project is Workroom's own, not one of the person's: its tasks say they are chats.
-        let chats_id = projects
-            .iter()
-            .find(|p| p["kind"] == chats::CHATS)
-            .map(|p| p["id"].clone());
-        projects.retain(|p| p["kind"] != chats::CHATS);
-        // What each project's agents run with, where the project has settings of its own.
-        for project in projects.iter_mut() {
-            let dir = project["path"].as_str().unwrap_or("").to_string();
-            let own: Vec<&str> = agents
-                .own
-                .get(&dir)
-                .map(|v| v.iter().map(|(k, _)| *k).collect())
-                .unwrap_or_default();
-            let a = agents.for_dir(&dir);
-            project["own_settings"] = json!(own);
-            project["org"] = json!(agents.org_of(&dir));
-            // What a person allowed for every task of this project, in answer to a request.
-            project["allowed"] = allowed_rows(
-                granted
-                    .iter()
-                    .filter(|r| r["project_id"] == project["id"])
-                    .cloned()
-                    .collect(),
-            );
-            // `word` is what a task names: a kind's word, or an account's id.
-            // The project's own choice for new tasks, when it is offered, is the one a task runs when nobody chooses:
-            // it goes first, as the default (`project_controls`).
-            let mut kinds = kinds_offered(&agents, &dir);
-            let chosen = project["task_kind"].as_str().unwrap_or("").to_string();
-            if let Some(i) = kinds
+            .collect()
+    }
+
+    /// Put on a project what its agents run with, where it has settings of its own, and what a person allowed for
+    /// every task of it (`granted`: the rows of every project).
+    fn add_to_project(
+        &self,
+        project: &mut Value,
+        agents: &crate::settings::Agents,
+        granted: &[Value],
+    ) {
+        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let own: Vec<&str> = agents
+            .own
+            .get(&dir)
+            .map(|v| v.iter().map(|(k, _)| *k).collect())
+            .unwrap_or_default();
+        project["own_settings"] = json!(own);
+        project["org"] = json!(agents.org_of(&dir));
+        project["allowed"] = allowed_rows(
+            granted
                 .iter()
-                .position(|k| !chosen.is_empty() && k["word"] == chosen)
-            {
-                for k in kinds.iter_mut() {
-                    k["default"] = json!(false);
-                }
-                let mut first = kinds.remove(i);
-                first["default"] = json!(true);
-                first["project"] = json!(true);
-                kinds.insert(0, first);
-            }
-            project["kinds"] = json!(kinds);
-            // As its organization holds them: what the project's agents run with.
-            let rules = a
-                .rules
-                .stricter(&self.org_limits(agents.org_of(&dir)).rules_cap());
-            project["agent"] = json!({
-                "id": a.id,
-                "kind": a.kind.name(),
-                "network": a.reaches(),
-                "rules": {
-                    "edits": rules.edits.word(),
-                    "commands": rules.commands.word(),
-                    "other_tools": rules.other_tools.word(),
-                    "read_commands": if rules.read_commands { "allow" } else { "ask" },
-                },
-            });
-        }
-        // Items whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
-        let resumes_by_task: HashMap<i64, Value> = resumes_rows
-            .into_iter()
-            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r))
-            .collect();
-        let pending_by_task: HashMap<i64, i64> = pending
-            .into_iter()
-            .map(|p| {
-                (
-                    p["task_id"].as_i64().unwrap_or(0),
-                    p["n"].as_i64().unwrap_or(0),
-                )
-            })
-            .collect();
-        let mut sessions_by_task: HashMap<i64, Vec<Value>> = HashMap::new();
-        for s in sessions {
-            sessions_by_task
-                .entry(s["task_id"].as_i64().unwrap_or(0))
-                .or_default()
-                .push(s);
-        }
-        let mut held_by_task: HashMap<i64, usize> = HashMap::new();
-        for m in &held {
-            *held_by_task
-                .entry(m["to_task"].as_i64().unwrap_or(0))
-                .or_default() += 1;
-        }
-        let checks_by_task: HashMap<i64, Value> = checks
-            .into_iter()
-            .map(|c| (c["task_id"].as_i64().unwrap_or(0), c))
-            .collect();
+                .filter(|r| r["project_id"] == project["id"])
+                .cloned()
+                .collect(),
+        );
+        let chosen = project["task_kind"].as_str().unwrap_or("");
+        project["kinds"] = json!(kinds_of_project(agents, &dir, chosen));
+        // As its organization holds them: what the project's agents run with.
+        let a = agents.for_dir(&dir);
+        let rules = a
+            .rules
+            .stricter(&self.org_limits(agents.org_of(&dir)).rules_cap());
+        project["agent"] = json!({
+            "id": a.id,
+            "kind": a.kind.name(),
+            "network": a.reaches(),
+            "rules": rules_words(&rules),
+        });
+    }
+
+    /// Put on every task what its own rows say (`facts`), its place in the line for room and in its workflow, and
+    /// whether it is a quick chat.
+    fn add_to_tasks(&self, tasks: &mut [Value], facts: &TaskFacts, chats_id: Option<&Value>) {
         let mut versions = HashMap::new();
         // The tasks that wait in line for room: what for, and how many are ahead.
         let mut in_line = self.line_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
         for task in tasks.iter_mut() {
-            let tid = task["id"].as_i64().unwrap_or(0);
+            facts.add_to(task);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
-            say_resumes(task, resumes_by_task.get(&tid));
+            let tid = task["id"].as_i64().unwrap_or(0);
             task["line"] = in_line.remove(&tid).unwrap_or(Value::Null);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
-            let n = pending_by_task.get(&tid).copied().unwrap_or(0);
-            let mine = sessions_by_task.get(&tid).map(Vec::as_slice).unwrap_or(&[]);
-            let cost: f64 = mine
-                .iter()
-                .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
-                .sum();
             actions::show_own_agent(task);
-            task["pending"] = json!(n);
-            task["messages_held"] = json!(held_by_task.get(&tid).copied().unwrap_or(0));
-            task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
-            // What its turns reported, added up. Where none reported a cost and one said why not, the total is
-            // unknown (null) with that reason: a turn on a model server of the person's own has no cost to show.
-            let no_cost = mine
-                .iter()
-                .rev()
-                .find_map(|s| s["no_cost"].as_str().filter(|w| !w.is_empty()));
-            task["cost_usd"] = match no_cost {
-                Some(_) if cost == 0.0 => Value::Null,
-                _ => json!(cost),
-            };
-            task["no_cost"] = json!(no_cost.unwrap_or(""));
-            // The task's latest check, and whether it ran on the commit the task is at.
-            task["check"] = checks_by_task.get(&tid).map_or(Value::Null, |c| {
-                json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
-            });
+            task["chat"] = json!(chats_id == Some(&task["project_id"]));
             // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
             if let Some(o) = task.as_object_mut() {
                 o.remove("agent_report");
             }
         }
+    }
+
+    /// Everything the page shows of all there is (`GET /api/state`). What it says of projects, tasks and requests is
+    /// from rows read in one go ([`StateRows::read`]).
+    pub fn state(&self) -> R<Value> {
+        let agents = self.agents();
+        let agent = &agents.every;
+        let StateRows {
+            mut projects,
+            mut tasks,
+            last,
+            waiting,
+            held,
+            granted,
+            beside,
+        } = self.db(StateRows::read)?;
+        let waiting = self.requests_waiting(waiting);
+        let held = held_messages(held);
+        // The quick chats' project is Workroom's own, not one of the person's: its tasks say they are chats.
+        let chats_id = projects
+            .iter()
+            .find(|p| p["kind"] == chats::CHATS)
+            .map(|p| p["id"].clone());
+        projects.retain(|p| p["kind"] != chats::CHATS);
+        for project in projects.iter_mut() {
+            self.add_to_project(project, &agents, &granted);
+        }
+        let facts = TaskFacts::of(beside, &held);
+        self.add_to_tasks(&mut tasks, &facts, chats_id.as_ref());
         Ok(json!({
             "product": "Workroom",
             "version": env!("CARGO_PKG_VERSION"),
@@ -319,12 +410,7 @@ impl Engine {
                 "sign_in": if agent.login_file.is_some() { "the program's own sign-in, shown to it read-only" } else { "none" },
                 "network": agent.reaches(),
                 "sandbox": Backend::Bwrap.label(),
-                "rules": {
-                    "edits": agent.rules.edits.word(),
-                    "commands": agent.rules.commands.word(),
-                    "other_tools": agent.rules.other_tools.word(),
-                    "read_commands": if agent.rules.read_commands { "allow" } else { "ask" },
-                },
+                "rules": rules_words(&agent.rules),
             },
             "projects": projects,
             // The project that holds the quick chats, once there is one; its tasks are marked `chat`.

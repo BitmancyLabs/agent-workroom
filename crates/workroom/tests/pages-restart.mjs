@@ -62,6 +62,8 @@ try {
   await b.click("#restart-off"); await gone();
   await waitFor(async () => (await get(`/api/tasks/${late}`)).turns.length === 1, "the task that was kept", 10000);
   ok((await get("/api/restart")).waiting === null && (await get(`/api/tasks/${long}`)).turns.length === 1, "Don't restart calls it off: the kept task starts, and nothing was cut");
+  // Its turn ends before the next restart is asked for: else that one would cut three turns, not two.
+  await waitFor(async () => (await get(`/api/tasks/${late}`)).task.state === "idle", "the kept task's turn to end", 20000);
 
   // ------------------------------------------------------------------------------------- now
   await b.goto(`${w.url}#task-${long}`); await b.wait("#stream", 20000);
