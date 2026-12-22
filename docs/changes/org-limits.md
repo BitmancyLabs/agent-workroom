@@ -1,1 +1,0 @@
-- An organization can hold its projects' rules and reach stricter, never looser: `rules.commands: ask` in its `org.md` (or `limits` on `POST /api/orgs/ID`) makes every project of it ask before commands, whatever the project's own rule says.

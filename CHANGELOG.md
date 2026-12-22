@@ -4,6 +4,514 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+## 0.0.1 - 2026-12-22
+
+- Workroom has version numbers (docs/versioning.md): it called itself 0.0.0 since the start, and this is 0.0.1. Until
+  0.1.0 each version raises only the last number. `python3 scripts/version.py next` makes one from the notes waiting
+  in `docs/changes/`, under a dated heading in `CHANGELOG.md`; `version.py check`, run by `make test-checks`, fails
+  when the places that hold the number disagree. No release is published with it.
+- `workroom task` starts, lists, shows, waits for, answers, updates and finishes tasks from a terminal or a script,
+  with `--json` for programs and an exit code that says how a wait ended
+  ([docs/task-command.md](docs/task-command.md)). Behind it, `GET /api/tasks` and `GET /api/tasks/N/status?wait=S` say
+  where tasks stand. The answer to making a task says which agent will run it (`runs_as`, `runs_as_name`), and a change
+  refused because it is not sent as JSON is told what to send.
+- The daily backup no longer holds what is secret in the settings folder: Workroom's own https keys (the `https`
+  folder), the page's password, its kept sign-ins, the key `https.key` names, agents' sign-in files and account login
+  folders, and any other file that is a private key or a sign-in by its name or by what it holds. The backup's
+  `README.txt` says what to do without them, and the `workroom.backup` entry names them under `never_in_a_backup`,
+  apart from what was left out for a fault. Backups made before this still hold them until newer ones take their place
+  (`backup.keep`): treat a copy of one kept elsewhere as you would the keys, or delete it.
+- Needs you uses the page's whole width, in three groups: "Waiting for your answer", "Your turn" and "Suggested tasks",
+  each with its count, and "Running now" beside them on a wide page. Its cards are redrawn, and are the same on the
+  Overview and in a task: what it is, its project and how long ago, where it came from (the task's name opens it), and
+  the buttons in one row at the bottom. Long text shows its first lines with Show all, and nothing scrolls inside a card.
+  A proposal's text is drawn as Markdown. A held message is shown whole: `held_messages` in `GET /api/state` no longer
+  cuts its text at 600 bytes, and a request for a tool no longer shows only its first 300 characters.
+- On a phone, the Record no longer runs off the side when Workroom's program is in a folder with a long path: the
+  command that checks the record, under its banner, wraps.
+- After a restart or an update the page opens at once. The work of agents the restart cut is brought back beside it,
+  four tasks at a time, and each goes on as soon as its own work is back; before, the page answered nothing until all
+  of it was copied, which took over a minute with a large build folder in one task. A message to such a task waits in
+  line meanwhile, and Stop keeps it from going on by itself. `GET /api/health` has a new item, `cut-work:left`. What a
+  copy that a stop cut had left beside the worktrees is removed at the next start.
+- For contributors: a pull request now runs only the quick part of CI (the text and secret checks, lint, the unit
+  tests, licences: one job, about three minutes), and the merge queue runs every check once, on the pull request
+  merged with `main`. Until now a pull request ran everything on every push and the queue ran it again whenever `main`
+  had moved, so one change was tested in full three times and more, and with many pull requests open every job waited
+  for a free runner. `gh workflow run ci.yml --ref BRANCH` starts a full run on a branch by hand; a repository
+  without a merge queue sets the Actions variable `CI_PULL_REQUESTS` to `full` (docs/publishing.md). The queue no
+  longer leaves out a tree its pull request's run had passed (`scripts/ci_tested_tree.py` is gone): no pull request
+  run tests in full any more, so none can vouch.
+- A project's check in its own CI goes on after Workroom was restarted in the middle of one. The cut-off check left its
+  branch on the remote, and the next one wrote over it, which a push check that refuses to rewrite branches stopped:
+  the task was left with no result. The runs of the same files are now read on instead of started again; a left-over
+  branch with other files is deleted first, and nothing is ever written over.
+- What's new entries are files now: a change someone would notice on the page adds
+  `crates/workroom/src/news/YYYY-MM-DD-SHORT-NAME.json` instead of an entry at the top of one `news.json`, so two
+  pull requests no longer conflict over it. Each says its date and time, which give the order. The window shows the
+  same entries in the same order as before.
+- The workflow editor's boxes no longer vanish for a moment, and miss a press or a drag made just then, each time
+  something in the workflow is changed.
+- Every kind of agent gets the same Workroom tools: Pi, Hermes Agent, Model only and any agent that takes no remote
+  tools can now ask you a question, ask for a folder, send messages, keep notes and suggest tasks, as Claude Code
+  could. Pi and Model only also get the tools you added that are programs. An agent on your own model server is kept
+  to the one model you chose for its account: a request for another model, or to load one, is refused, so it no longer
+  fills your server's memory. It is no longer told an address that does not work inside its sandbox either.
+- A tab left open while Workroom is updated says so: a line under the top bar tells that it still shows the version from
+  before, with a Reload button, which asks first when a box holds words you have not sent. Until now such a tab went on
+  with the old page, and could count things as the old version did.
+- Needs you holds what you have not dealt with: a task you archive leaves it, on the Overview and on its own page, and
+  its unread notice is marked read. It comes back when its agent asks for something, or when a turn of it ends after
+  that. The cards there, the running rows and the notices say what an agent said in plain words, without Markdown marks
+  or a count of bytes that were left out.
+- Accounts shows how much of its plan a signed-in Claude Code (5-hour and weekly limits) or Copilot CLI (monthly
+  allowance, chat, completions) has used and when it starts again, as it did for Antigravity CLI, whose quotas now name
+  their group of models ("Gemini, weekly"). When a program cannot be asked, its last numbers stay and say when they are
+  from. Workroom asks the program itself, outside the sandbox, with no prompt sent; `GET /api/accounts` has it under
+  `usage.quotas`.
+- Finish no longer sends you to another button when newer work in your project changed the same files as the task. It
+  says so in plain words and offers "Let the agent combine them"; when the agent is done, Finish goes through. Agents
+  can bring the newest version into their task themselves (`bring_in_newest`) instead of telling you to press Update,
+  and Update pressed again asks the agent again where it was refused before. "Always allow" now also answers the
+  requests that were already waiting and that it covers, in the task or the project you chose it for. The project's
+  check no longer runs after a turn of a task that has changed nothing, and it does run after an update.
+- The line under the conversation no longer says the model is "reading the conversation so far" from the start of an
+  ordinary wait: a model with the conversation in its cache answers in seconds. It says the turn waits for the model,
+  and only on a model server of the person's own, after half a minute on a long conversation, adds that one no longer
+  in its cache takes a while. When the model thinks with its words hidden (Claude Code says only how much it has
+  thought), the line says "thinking" as soon as it starts, so a long think no longer looks like a stalled wait. An
+  agent kept ready from the last turn no longer shows "Agent started … resumed" with every message: nothing started.
+- While a turn waits for the model's first word, the line under the conversation says so ("reading the conversation
+  so far (113K) before it answers", "summarising the conversation") instead of "getting started", also for an agent
+  kept ready from the last turn. After an agent summarises its conversation and gives no new count, the meter says
+  "summarised" instead of the count from before. A `/compact` that a restart or a usage limit cut goes again as the
+  command, not as a message about it. A one-line note no longer opens to say the same line again.
+- Every task has an Agent menu beside the model in its reply box: switch it to another agent or account whenever no turn
+  runs. When a turn fails because the account is used up or not signed in, the task says so above the reply box and
+  offers the switch there; "Switch and go on" hands the new agent the request at once. An agent that takes a task over
+  is now told what the task is, also after a move by `agent.fallback`. A failed check is no longer sent to an agent whose
+  account can do no more. A model an agent lists twice (GitHub Copilot's "Auto") is offered once.
+- A project whose copy here has finished work that clashes with the newest version online is no longer stuck. The note
+  in the task says a newer version is online, in plain words, with the button "Get the newest version" (it was "Update
+  main"). Where the two changed the same files, Workroom names the finished work and asks: take the newest version, and
+  the finished work is set aside whole on a branch `kept/...`, or leave everything as it is. Work that is online already
+  under another commit, as after a squashed pull request, no longer holds the copy back. A task that started from the
+  older copy is brought along with its own changes only.
+- A turn in which an agent stopped at the most steps it takes in one turn (ACP's `max_turn_requests`) is no longer
+  shown as finished: it says the work may not be done and that a follow-up lets the agent go on, and no next step of
+  a workflow starts from it.
+- Settings and a project's settings window have a search box: a few words show the matching settings of every section,
+  under their section's name, to change right there. Escape takes the words out first, then closes the window.
+- An "always allow" given for one task can be taken back: the task's details list what was allowed for it alone, each
+  with Take back, and the next such request asks again (`POST /api/tasks/ID/rules/RULE/remove`, `task_rules` in the
+  task's view, `task.rule_removed` in the record).
+- An agent's `run_check` works again after Workroom restarted in the middle of one: the folder the cut-off run left
+  behind no longer makes every later run of that task fail with "the session folder ... must be empty".
+- Finish puts a task on the project's base branch as one commit, with the person's name on it and each agent
+  named in a `Co-Authored-By` line, rather than merge in a commit for each of the agent's turns. What one turn
+  wrote and a later one took away (a scratch folder, a file with a secret in it) no longer stays in the project's
+  history. The task's own commits stay readable in Workroom and are never on a branch, so no push takes them.
+- A tool call that an agent names before it knows what it does (Pi's adapter sends `bash` or `read` first and the
+  command or the file in updates) is shown with the command or the file, once, and a command's answer is what it
+  printed, where the agent sends that only as terminal output. Such steps read as "Ran python3" or "Read
+  src/app.py", not "Bash" or "Read".
+- A folder an agent makes that holds a repository's own records under another name (a copy of `.git`, say) is left
+  out when its work comes back, so the project never gets a second repository, or records that name this
+  machine's folders.
+- A reply cut off at the model's length limit is no longer shown as finished: the conversation says so, and
+  Workroom asks the agent to go on from where it stopped, up to twice in a row; then the turn stops with a plain
+  reason and the person decides.
+- Fixed: hiding a task's panel (or closing it over a narrow window) while on Changes, Record or Messages left an empty
+  column where the panel had been; the conversation now takes the whole width again.
+- A project's "Where these settings come from" is redesigned as one card, first on its Settings tab: who new work runs
+  as, then one quiet row per changed setting with a pill saying where it comes from; open a row to see every level.
+- A Python `.venv` (or `node_modules/.bin`) an agent made now still works after Workroom restarts or the task's
+  sandbox is made again. Its links (to each other, and to the system's or a tool folder's Python) come back with the
+  work; a link that leads anywhere else is still left out and named.
+- A project's own tests that make a git repository of their own (a `git init` in a temporary folder) now work in an
+  agent's sandbox. The read-only view of the task's history is named by a `.git` file at the top of the work copy,
+  as a check's already was, instead of a setting that sent every git command in the sandbox to it.
+- Push branch and Open draft PR send the agent's commits in your own git name and address (author and committer),
+  with the agent named in an `Assisted-by:` line of each message; files, messages, dates and shape stay the same, and
+  the task's branch on this machine is not changed. A pre-push check that allows only your own addresses no longer
+  refuses them. The confirm says whose name they go out in.
+- When an agent's own permission check stops waiting for your answer (Pi's gives up after about a minute and goes
+  on as if you said no), Workroom takes its question away as soon as the call it held ends, and says why in the
+  conversation, instead of leaving a card that no longer reaches the agent. It is in the record as `permission.gone`.
+- Why something went wrong is one short plain line everywhere it shows (the task's head, the check in the
+  conversation, notes such as a refused Push branch, a workflow's stop): what a program printed is folded under
+  Details, never in the line, and the line wraps instead of running over the conversation at any window width. Old
+  records read the same. A push stopped by the person's own pre-push check says so in plain words, with what the check
+  found (an address not on its list, a private name, a secret), and its words under Details.
+- A project's "Where these settings come from" is now short: which agent new work runs as and why, then only the settings changed from Workroom's defaults, each with a badge saying where it comes from. Every level of one setting shows on demand (Show levels); the rest is counted and folded.
+- "Before you start" (version 10) no longer names git up front: the list says agents may look back through a project's
+  saved history without changing it, and the git detail (status, diff and log work read-only; nothing can be changed)
+  moves to the folded details. The same page test now checks the first screens carry no git words.
+- Model only can now use basic tools, not only chat: over the OpenAI chat API it gives the model tools to read,
+  search and change the task's files and run commands, inside the task's sandbox, asking first for a change or a
+  command as any agent does. A person with only a local model server, or only a key for OpenAI, Gemini or another
+  provider, can have simple work done with nothing to install; it stays the bare model, not an agent program. A
+  server that does not take tools (llama.cpp without `--jinja`) gets the conversation alone, and the task says so.
+- A first run's Overview shows "Get started in about 5 minutes": add an agent, add a project, run a first task, each with about how long it takes and ticked from what is there. It goes once a task has run, or with Hide.
+- A task looks the same at every window size: the conversation fills the main column, and the panel holds Overview,
+  Changes, Record and Messages. On a narrow window or a phone the panel opens over the conversation from the same
+  button in the task's head (it opens by itself when Review changes, a slash command or a link asks for a tab). The
+  tabs above the conversation, the phone's Info button and its row of next steps under the title are gone: the next
+  steps are at the top of the panel's Overview, as on a computer.
+- Items an item makes (`create_items`) work as their maker: its named agent or agent, its model, thinking level and mode, unless a step names its own agent. Where the maker's agent is gone, they run as any new task of the project.
+- API keys work for more than Anthropic. Add account > API key lists OpenAI, Google Gemini, OpenRouter, Groq,
+  Mistral and DeepSeek beside the Claude API, each with a link to the page where a key is made; their keys run
+  Model only, Workroom's own agent, so nothing needs installing. A gateway of your own can be asked in the OpenAI chat
+  API as well as in Anthropic's. The key stays where it was: in Workroom's data folder, added by the proxy outside
+  the sandbox, never seen by the agent.
+- A model saved for a named agent or for a project's new tasks that its agent program no longer offers is said in amber where it is chosen, so a refused task does not come as a surprise.
+- Every list a project can set says, on Settings too, that a project's own list takes its place rather than adding to it; a project's Instructions say they add to the organization's notes.
+- An account can be kept for some organizations: on Accounts, Edit, "Which organizations may use it" (settings key `orgs`). Other organizations' projects are not offered it and cannot start a task as it. The form also says what uses the account now.
+- Setup's accounts step signs a program in and installs a missing one from the page, as Accounts does (Workroom runs
+  the program's own sign-in or installer and shows its link and code), so a first-time person needs no terminal for
+  it. The first words a new person meets lose their git words: the Overview's welcome says each task works on a copy
+  of its own, Add a project says "code projects" and, when none is found, that any folder can be a project with a
+  Show my folders button, and a task's first note says which agent started without naming its protocol.
+- Python packages in a project's settings now say what would be downloaded (how many packages from which list, for
+  which Python) with the list of names and versions behind Which packages. A project that asks for a newer Python than
+  agents have is told so before anything downloads, with a button that shows a new-enough Python already on this
+  computer to agents. A failed download says what went wrong in one plain sentence; what pip printed is behind Details.
+  A build tool that `pyproject.toml` names with a comma inside its version (`"flit_core >=3.12,<5"`) is read as one
+  tool, and one the lists already pin is not downloaded twice. What could not be downloaded is said in plain words, and
+  the section says when the packages were downloaded and that Download again is only needed after the lists change.
+- A project's page has a Settings tab beside Tasks and Files: every part of its settings in one list (each opens the project's settings there), Download packages for a project that lists Python packages, and where each value comes from. The page's button now says "Project settings".
+- Settings and a project's settings show the order of levels as a picture with worked examples; each setting has a chip saying where its value comes from; a rule choice an organization's limit blocks is locked and says why; each list says that a project's list takes the place of this computer's; and each level in "Where each value comes from" opens where it is changed.
+- A task's panel has "Why it works this way": who it runs as, its model, thinking and mode, each rule and its internet, with the level each comes from (`GET /api/tasks/N/levels`). The panel's "Goes ahead" now reads the task's own project's rules, as its organization holds them, not every project's.
+- The panel beside a task has tabs, as Claude Code's panes do: Overview (the cards), Changes (Review & finish, or
+  Files in a quick chat), Record and Messages. The conversation and its reply box stay in view while another tab is
+  read beside it; a tab other than Overview widens the panel (up to 720 px, leaving the conversation at least 400 px),
+  and Review & finish lays itself out by the panel's width. Where the panel is hidden (its button or Ctrl Alt B), the
+  page is narrow or on a phone, the tabs sit above the conversation and take its place, as before.
+- A project's settings start with "Where each value comes from": each setting at each level (Workroom's default, this computer, the organization, the project) with the one in use marked and any value the organization held back crossed out. A guide is in docs/settings-levels.md.
+- An organization can hold its projects' rules and reach stricter, never looser: `rules.commands: ask` in its `org.md` (or `limits` on `POST /api/orgs/ID`) makes every project of it ask before commands, whatever the project's own rule says.
+- A machine without Claude Code is no longer refused. With no `agent.kind`, the default login is the agent program
+  that is installed (Claude Code, Copilot CLI or Antigravity CLI, one signed in first), so a person with only Copilot
+  CLI starts with no setting, and doctor's sign-in fix names that program's own command instead of `claude`. With no
+  agent program at all, `workroom start` and `workroom setup` go on: doctor warns and names each program's install,
+  setup's accounts step says nothing can run yet, Add account opens on a model server with the programs that are not
+  here marked, "Before you start" and the network step no longer name a Claude Code that is not there, and a task is
+  refused in plain words until an account is added; new work then runs as that account.
+- The panel beside a task is a set of cards: where the task stands and its next step first (Finish, Start or Retry
+  above the fold, with Review changes; Update, Archive and Discard as plain links under them), then Changes (with the
+  check), the task and its agent, Safety (sandbox, internet, what it sees, what was blocked) and connected work (links,
+  requests, shared folders, with one-line empty states). The branch, base and work copy's folder are folded under
+  Details for developers. The panel is 320 px wide (280 below 845 px).
+- A task whose agent was turned off, or whose account was removed, offers the fix where it says so: "Run this task as"
+  lists the agents its project offers, and "Run it as this" moves the task there. Its next turn starts a new
+  conversation in the same work, and the agent is told so first. Before, the task only sent you to Settings to add the
+  account back. `POST /api/tasks/N/runs-as` with `{"runs_as": WORD}` does the same, recorded as `task.runs_as`.
+- Accounts shows a model server that several programs run on once, with each program's account under it, so two
+  accounts on one server no longer look like a copy and a leftover. Removing an account that named agents or open
+  items run as lists them first and moves them to another login (the other program on the same server by default)
+  before it goes; a turn still running as a removed account is stopped instead of left hanging. A named agent whose
+  login is gone says so on its card, and one pick of another login on its panel mends it. `GET
+  /api/accounts/ID/users` lists what uses an account; `POST /api/accounts/ID/remove` takes `{"move_to": LOGIN}`.
+- An agent on the Agents page is set to run as one of your logins in one menu, "Runs as", which lists every login,
+  API key and model server Accounts lists, by the name you gave it, under its program's name. The program comes with
+  the login. Before, the page asked for a program first and then for an account of it, so an account of a program
+  that runs only on a model server (a launcher built on Pi, say) was hard to find, and that program could be picked
+  with no server to run on.
+- A model server of your own (llama.cpp's) is asked how many requests it answers at once and the room each gets
+  (`GET /props`: `total_slots`, `n_ctx`). Accounts says so on its row, and warns when an account's `context_tokens` is
+  more than that room. An agent on it is told whether helpers it starts run beside it or take turns, and a task that
+  starts while other tasks' turns already use all of it tells its person it will be slower, naming them (once a task).
+  The server is now asked with `autoload=false`, so a llama.cpp router answers only of a model it has loaded instead of
+  loading one to answer.
+- A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) gets a Download packages button in its
+  settings. Workroom downloads exactly the pinned packages once, as ready-made files with their hashes checked, and
+  the project's agents, checks and setups, which have no network, install them from there with the project's own
+  commands. When a task starts in such a project before they are downloaded, you are told once.
+- The side column hides and shows from a button at the top bar's left or Ctrl B (Cmd B), and a task's details from a
+  button in the task's head or Ctrl Alt B (Cmd Option B); the browser remembers both. Where the page is too narrow for
+  the details beside the conversation, they open over it from the right instead of going under it, and close with
+  Close, Escape or a click beside them. A hidden side column takes no Tab.
+- Agents are told which parts of a project look kept unchanged on purpose (folders whose files a checksum list pins,
+  git submodules, `vendor` or `third_party` folders) and to leave them as they are. When nothing says how much agents
+  decide on their own, you are told once, when a task starts, with where to say it. The Python version said to be in
+  the sandbox now has its last number (3.10.12, not 3.10.0).
+- A project's check settings say right under the command what a failure leads to ("Agent tries up to 2 more times
+  (the default)"), that each try uses your agent's usage, and the project page's check card says it too.
+- A new agent, and an example workflow's agents, run as your default login when it is signed in (or is the account you
+  named for new work), else as the first login you are signed in to; Claude Code is no longer picked only because it
+  is Workroom's starting kind.
+- A plain folder kept by Workroom never looks at a remote: `base.check_remote` applies to git projects only, and
+  Update from the base is refused for a plain folder in plain words.
+- Reading other sessions (`sessions.reach`) now defaults to `project`: agents read their own project's tasks only.
+  Reading across a goal's projects (`goal`) is something you turn on. Narrowing from `goal` to `project`, for messages
+  or for reading, does not ask "Before you start" again.
+- An agent program that takes no remote tools, such as Pi through its ACP adapter, can run the project's check or one test itself
+  too: `run-check COMMAND` in its shell runs it in the check's sandbox and says how it ended, as `run_check` does for
+  the others, and the agent is told of it.
+- A task whose agent was turned off is named as that agent in its details, "(turned off in Settings)", not as the
+  default login, which it never runs as.
+- Review & finish previews Word (.docx) and Excel (.xlsx) files: a document's paragraphs with those added marked and
+  those taken out struck through, and a workbook's sheets as tables with each changed cell saying what it was, an
+  added row marked and the rows below it left plain. Read on the server from the zip's XML with no new package; the
+  file list no longer shows +0 −0 for a file git counts no lines in.
+- An agent working in a plain folder (one whose history Workroom keeps) is no longer told about git worktrees,
+  branches, merges, pull requests or the project's tests. It is told it works on a copy of the person's folder, that
+  Keep the work puts its changes into that folder, and to talk to the person about files and what changed in them.
+- When a project asks for a newer Python or Node.js than agents have (its `requires-python`, `.python-version`,
+  `.nvmrc`, `.node-version` or `engines.node`), Workroom says so: when you check the folder before adding it, with the
+  setting that shows the newest one on this machine (uv's or pyenv's Pythons, nvm's Node.js); once, when the project's
+  first task starts, naming that folder; and to the agent, which says first that those tests cannot run instead of
+  trying to install one.
+- A task whose agent was turned off in Settings says so above its box: who turned it off and when, as the record has
+  it, and where to turn it back on; sending it work is refused in the same words. Settings has a Changes section:
+  each change of the settings made on the page or with `workroom config`, newest first, from the record.
+- A plain folder's task no longer shows git words where they were left: before it starts it says the agent gets its
+  own copy of your folder, each turn ends with "Saved this turn's work in the task's copy of your folder" instead of
+  a commit on a branch, the projects table says "kept by Workroom" in place of a base branch, and Push branch / Open
+  draft PR are refused for it (Keep the work is how its work lands). The details panel's "diff" row is now "changes"
+  for every task.
+- Workroom makes fewer choices for you. A project's coordinator only proposes tasks until you choose "Starts tasks
+  itself" (coordinators already set to start tasks keep doing so). An example workflow added with no login chosen runs
+  its agents as your default login, not always Claude Code, and the examples for any kind of work are listed first. A
+  project with no check is no longer shown with a warning, and setup's first-task ideas no longer assume code.
+- How much agents decide on their own is yours to say, never Workroom's: setup's rules step asks it once ("Finish
+  the work, then tell me" or "Check with me first", or not set), and writes your answer as a paragraph of your
+  organization's notes that you can reword (`POST /api/orgs/ID/initiative`). Workroom's own notes no longer tell an
+  agent to stop and ask, or to list unrun checks only before it ends: what it could not test goes at the top of its
+  reply. Every agent of a project is told to find out why something is there before calling it unused, to name every
+  difference before calling two things the same, and which of the project's tasks were finished before. A git project
+  with no check says so once, when its first task starts. An agent that cannot use Workroom's own tools is no longer
+  told to use them.
+- "Before you start" (version 9) says the same things in plainer words: what a sandbox is, the project's saved
+  history before git's own words, "Put a task's work into your project: only when you press Finish or Keep the work",
+  and the sandbox as "a strong fence inside this computer, not a separate virtual computer". Nothing it promises
+  changed, but the new version is accepted once more.
+- New organization can start from an example: Household, Small business or Research desk. The example fills in the
+  name, what it is for and plain standing notes ("never send, pay for or sign anything: draft it and ask first"), and
+  adds the Draft and approve and Research and decide workflows with their agents. All of it is ordinary files you can
+  change or remove. Over the API: `POST /api/orgs` with `example`; `GET /api/workflow-examples` lists them as `orgs`.
+- In a plain folder Workroom keeps, keeping a task's work where you and the agent both changed a file asks which
+  version to keep of each: yours, the agent's, or both (the agent's is saved beside yours as
+  `NAME (agent's version).EXT`). "Undo keeping" on the task's page takes its work back out of the folder, keeps what
+  you changed since, and gives the task its work back to keep again later. Over the API: the merge takes `choices`
+  and refuses with `api.both_changed`; `POST /api/tasks/N/unkeep`. The page no longer carries the Markdown writer it
+  never ran (about 20 KB).
+- The page a browser fetches on its first visit is lighter (about 636 KB gzipped, from 720): the workflow graph is a
+  file of its own that the page fetches the first time it shows a graph. A page left open across an update offers a
+  reload if the graph cannot load.
+- A check that runs in GitHub's CI now reports as soon as one check fails, instead of waiting for every other
+  check to finish. Workroom stops the CI runs that still go (they are named "stopped" in the result), so the
+  agent gets the failure and its log minutes sooner.
+- The agent's run_check keeps what a run built in a folder the project ignores (`target/`, `dist/`) for its next
+  run, so a build where nothing changed no longer starts again from nothing.
+- A restart of Workroom no longer loses work under way, so an update can go out at any time instead of waiting for
+  agents to be done. An agent's turn that a restart cuts (an update, a crash, Restart Workroom on the page) has its
+  work brought back and committed as before, and now goes on by itself as soon as Workroom is up, in the same
+  conversation, with what was asked; a turn a workflow started goes on as the workflow's, and what follows its end
+  follows. A check a restart cuts runs again. The third turn in a row that restarts cut is left to you, with a
+  notification, in case it is what stops Workroom. Restart Workroom is no longer refused while agents or checks run.
+- The check in the project's CI pushes the task's files on the remote's base branch, not the local one, so commits
+  of the local base that are not on the remote (a Finish not yet pushed) no longer go along; a push that is refused
+  says why in one plain line, with what git and the project's pre-push check said below it.
+- A plain folder can be a project without git ever touching it: Workroom keeps its history in its own data folder
+  (`history/`) and writes nothing into the folder. Your own edits are saved for you before a task starts and before
+  its work is kept, so a task starts from your newest files and keeping its work never overwrites yours. Such a
+  project's page says "Keep the work" and "Bring in my newest files", with no branch, commit or merge words. A new
+  folder made on the page is plain too. Over the API: `POST /api/projects` with `keep_history`; the check says `keep`.
+- A failed check says in its own block who has it now: "The agent has it: Workroom sent it to fix", or "Not sent to
+  the agent" and why, and offers Send it to the agent only when that makes sense. A failed step after Finish says it
+  in plain words, says the agent does not know about it, and offers to send it; a failed check in CI of the same work
+  soon after is shown in that block, not in one of its own. The agent's runs of tests in the check's sandbox are one
+  folded line each.
+- The line that says what the agent does now also says how long the step still running has taken, beside the
+  turn's time, so a long turn is not read as one step's time; Workroom's run_check reads as running tests in the
+  check's sandbox, and a tool name in capitals (MCP) keeps them. A test that prints a lint's finding (`FAIL
+  docs/a.md:1: ...`) no longer has it named as a failed test.
+- A `workroom` command run while the page's server was writing (`workroom usage`, `workroom doctor`, any command that
+  opens the database) could fail at once with "database: database is locked". Opening the database read its tables
+  and then wrote in one deferred transaction, which SQLite refuses without waiting when another connection wrote in
+  between. It now takes the write lock first and waits its turn; so do the two other transactions that read and then
+  write (a new task, a turn's start).
+- A message shows in the conversation the moment you press Enter, marked "Sending…", instead of only after Workroom has
+  started the agent's turn (seconds, when the sandbox is made again after a restart). While the sandbox is being made
+  it says so under the message. A message sent while a turn runs shows at once in the line of waiting messages, and a
+  refused one goes back into the box. A task's page now reads only the new part of a long conversation, and the
+  server sends its answers gzipped and its live events without delay, so following a busy task on Wi-Fi or a phone
+  reads kilobytes instead of megabytes each time.
+- When a project's check uses a browser, the task's agent gets this machine's Playwright browsers in its own sandbox
+  too, so it can drive a page as the check does, and an agent working in an older conversation is told what changed
+  in how the project's work is checked (such as the run_check tool). The page tests pass over Ubuntu's stand-in for
+  the chromium snap, which cannot start in a sandbox, and say what to install instead.
+- CI checks the private-name list in a job of its own, "private names", which runs main's copy of the text check on a
+  pull request's files, commits, title and body and runs none of the pull request's code. No other job gets the list
+  or any other secret, so code an agent or a contributor wrote cannot read it. A test fails when a job that holds a
+  secret runs a file that is not main's.
+- A project's check can run in its own CI on GitHub instead of on this machine: turn on *Run it in the project's CI
+  on GitHub* in the project's check settings. Workroom pushes each commit to check, as you, to `workroom-check/TASK`,
+  waits for its GitHub checks, reads a failed job's log and deletes the branch; a failure goes back to the agent as a
+  local one does. There the agent's code runs outside the sandbox, with the network, so give those branches no
+  secret; a commit that changes `.github/` is not pushed. The project's CI must run on pushes to `workroom-check/*`
+  branches.
+- An agent can run the project's check, or only the tests it is fixing, itself with Workroom's `run_check` tool:
+  on its work copy as it is, in the check's sandbox (with the browsers and sandboxes you let the check use), and gets
+  the result in the time those tests take. A failed check sends it the tests that failed, the errors and the last 30
+  lines, not the whole output, and a long run's failures are named even when only its end is kept.
+- A Pi launcher's own question before a command or a write outside the work folder is now answered by your rules
+  for commands and edits, as if the agent had made that call itself, so you are no longer asked twice; its other
+  questions are still asked of you.
+- A failed check goes back to the agent by itself: Workroom sends it the command, the tests the output names as
+  failed (cargo, pytest, Go, Jest and Vitest, TAP, RSpec, or a compiler's errors) and the end of what it printed, and
+  the agent fixes the work; the check runs again on its next commit. Up to the project's number of times in a row (2
+  unless set; 0 never); your message starts the count again. A failed check's line names the failed tests, says where
+  the check is set, and has Send it to the agent to fix when Workroom did not send it. A project's check may also use
+  sandboxes of its own and this machine's Playwright browsers, each when you turn it on in the project's settings; it
+  still has no network and no sign-in. Agents are told the check verifies the work and not to ask you to run tests.
+- A named agent's instructions can say what it decides alone, what it asks you about and what it never does, under
+  three headings; the Agents page offers to add them, and the templates' agents have them.
+- A new setting, `rules.project_allow_days`, gives an "always allow" for a whole project an end: after that many
+  days it lapses, the record says so (`project.rule_lapsed`), and the agent's next such request asks again. The
+  answer card says "for N days", and the project's list shows when each one lapses. 0, the default: until taken back.
+- A card on the board says how long its item has been in its step ("3h in step") while it is not running and not
+  done; on a step with `stall_after`, its words say where the item goes after that time.
+- A workflow step can say `stall_after: 2h` and `on_stall: STEP`: an item that stays in the step that long with
+  nothing running (no turn, no action) is moved to that step by the workflow, in the record as
+  `workflow.stalled`. A running turn is never cut; the time counts from its end.
+- New workflow lists Templates to start from: the built-in board, now named Basic board, and five examples. Plan,
+  build and review (a plan with a done-when list you approve, then the work, then another agent checks it against
+  the list), Build and review, Bug review, Draft and approve (writing that is not code) and Research and decide (a
+  recommendation with sources, then a second look by another agent). Choosing one writes ordinary files you can
+  change; nothing of them is built in.
+- A workflow step can say `show: [notes]`: its agent is told the last note kept in each step the item has been in,
+  oldest first, each with its step and agent. A step that comes after planning, building and checking reads what
+  each of them said last, not only the agent just before it.
+- A workflow step can say `independent_of: [build]`: the agent that takes a turn in it must be another named agent
+  than the one whose turn last ended in `build`, on another model where both are known, so one agent or one model
+  does not check its own work. A refused start leaves the item waiting for you with why. Nothing is checked in a
+  workflow that does not say it.
+- An edit is no longer refused as "names the agent's sign-in file" because the text it changes mentions a sign-in's
+  name (editing Workroom's own docs or settings table did): file tools are checked by the paths they read or change,
+  tidied and with links followed, and commands by their whole text as before. An agent that stops without a word
+  after a rule refused one of its requests (Antigravity CLI does) is told what was refused and why in a turn Workroom
+  starts for it, once, instead of the turn failing with "ended its turn without a reply".
+- A no said to an ACP agent (Antigravity CLI) that ends its turn the moment it reads it is no longer shown as a turn
+  that ended without a reply: the answer is kept before it goes to the agent, so the end of the turn knows the person
+  said no and their words go to the agent next.
+- Pull requests are merged by GitHub's own auto-merge and merge queue; the Auto-merge workflow is gone. An entry it
+  added to the queue with the workflow's token started no CI run, so it sat until the queue's 60-minute timeout.
+  Contributors now turn on auto-merge for their own ready pull requests (AGENTS.md, Merging).
+- Model only: a new kind of account (`kind = "model"`) that is the model on a server of your own with no agent program around it. Each message goes to the server, in the OpenAI chat API or else Anthropic's Messages API, with the conversation so far, and the answer streams back; it has no tools, so it reads and changes no files. For trying a model and for building a loop of your own (docs/agents.md, Model only).
+- A workflow step may say what it is for in one line (`about:`), set from its panel ("What it is for") or in the
+  text; the graph shows it in the step's box and the board under the column's name. Each step also says who has the
+  next move (its agent, you, Workroom, or nobody), worked out from what the step does when an item comes in and never
+  written in the file; the API gives it as each step's `next_move`.
+- An account that items or named agents use can now be switched to another program (Claude Code to Pi, say): the
+  edit dialog says in plain words what uses it, and offers Switch anyway, which starts a new conversation in each of
+  those items, or Add a new account for the other program beside it.
+- A message that waited for an account's usage limit to reset no longer goes at the reset itself when a look of
+  Workroom's began the second before it: it waits the 15 seconds after the reset, as it was said to.
+- CI is faster for contributors: the flow checks run in two shares and the page checks in three, on
+  runners of their own, longest first (`FLOW_SHARD`/`PAGE_SHARD`, timed in `crates/workroom/tests/durations.json`), and CI no longer reads
+  packages.microsoft.com, whose refusals failed jobs. AGENTS.md now asks for the checks a change touches before a push,
+  not the whole of `make ci`, which CI runs anyway.
+- Fixes for what stopped an agent from finishing real work: a folder the person shares while a turn runs is said to
+  the agent when that turn ends and starts the next one, never into the running turn whose sandbox does not hold it;
+  Claude Code is given `/opt/ref` as a working folder, so its file tools read shared folders; every sandbox has
+  an empty `/var/tmp` of its own, as `/tmp`; and the agent is told what the project's setup, check and Finish do, that it
+  does not push or open pull requests itself, and that a command or test that makes a git repository of its own runs
+  without `GIT_DIR`.
+- A project can have a setup: one command of the person's (`npm ci`, `pnpm install --offline`) that Workroom runs on a
+  task's work copy before the agent starts in a new sandbox, in a sandbox of its own with the project's tools and
+  read-only folders, no network and no sign-in. What it installs is in the agent's work copy from its first turn. One
+  that fails is said in the conversation and the record, and the agent starts without it. Adding a project with a lock
+  file names the setup to use. Set it in the project's settings, or `POST /api/projects/N/setup`.
+- Pi, or a launcher of your own built on it, runs as an agent on a model server of your own (`kind = "pi"` on an
+  account with `base_url` and `model`), through the pi-acp adapter. Only its install is shown to the sandbox, and its
+  model list for each turn is written by Workroom. See "Pi" in docs/agents.md.
+- Project files: a project's page has a Files tab, as a Claude project's Context tab, for files every task of it can
+  read and files its tasks deliver. Add them with Add files or a drop, download them, take them away. Agents of the
+  project are told the names each turn, read text files with `project_file_read` and deliver a file of their work copy
+  with `project_file_save`; the files are never in a work copy (docs/files.md).
+- Projects: a project's New tasks card sets the agent, model and thinking level its new tasks run with when nobody
+  chooses (one started from its page, its coordinator, a schedule or a hook); choosing in New task still wins. A
+  project can be paused (its running turns stop and nothing starts or is made in it until you resume it) or archived
+  (it also leaves the side column, with its tasks; unarchive brings the project back). docs/coordinator.md.
+- A project can be renamed, and given one line on what it is for (its goal), from the pencil beside its name on its
+  page or `POST /api/projects/N/about`; its folder stays, and every agent of the project is told the goal before the
+  instructions (`project.describe` in the record).
+- Project memory: a project's agents keep notes for its later tasks (`memory_list`, `memory_read`, `memory_write`,
+  `memory_delete` on Workroom's own server), and every agent of the project, its coordinator too, is told the index
+  `MEMORY.md` and the other files' names each turn. The files are in Workroom's data folder, never in a work copy;
+  the project's page lists them, and there you read, change, add and remove them (docs/memory.md).
+- A project has a page of its own (`#project/ID`), opened from its name in the side column or the jump box: a box
+  that starts a task of the project (or, with its coordinator on, tells the coordinator), its tasks grouped by where
+  they stand with what waits on you first, a find box and archived tasks on request, and beside them its
+  coordinator, instructions, shared folders and check, each opening the project's settings where it is changed. A
+  coordinator's conversation lists its project's open tasks in its details.
+- Archiving the task that is open takes it out of its project's list in the side column at once, as the note says
+  ("It left the list"); before, the open task stayed listed until you left it. It stays open where it is.
+- The daily tidy takes away the folders of runs of a command for after Finish whose end was said more than 30 days
+  ago (the end of what each printed stays in the record and the conversation), and the read-only views of the
+  repository of sessions whose task was merged or discarded. A session's view also goes when its sandbox ends; it is
+  made again before its next turn.
+- Two Starts of one proposal at once (two tabs, or a retry after a timeout) make one task: the proposal is taken
+  before the task is made, where the losing Start was told "decided already" and left behind a second task nobody had
+  asked for.
+- Contributors' agents may open an issue themselves again, after the checks in `docs/finding-bugs.md`: the bug is
+  still there on the newest `main`, no open or closed issue already has it, and the agent is sure of it. At most five
+  new issues a session, labelled `found-by-agent`; the rest go in one sorted list for a person, as before.
+- A task can be archived, as a session can in Claude Code: the Archive button on its line in the side column (shown on
+  hover) or in the task takes it out of its project's list, and nothing else changes. Its work copy, branch and
+  conversation stay, a turn that runs goes on, Needs you, the Board and the search still show it. "Archived (N)"
+  under the project lists the archived tasks, Unarchive (or Undo on the note) puts one back, and a message you send
+  it brings it back too. `POST /api/tasks/ID/archive` with `{"archived": true}` or `false` does the same; each is a
+  `task.archive` or `task.unarchive` entry of the record.
+- The "Agent started" line of work on a local-model account names the account and its model first and the program that
+  runs it apart ("Qwen 4 on this machine, model …, run by the program Claude Code 2.1.353"), where it read as if the
+  local model ran on Claude.
+- When GitHub refuses a push or a pull request because the token in use has no write access to the repository (or
+  does not accept the sign-in at all), the task's conversation now says so in plain words under what git or gh
+  printed: which repository, which account the token signed in as, what token to make and the button to press again.
+  This covers the command for after Finish, Push branch and Open draft PR.
+- Project coordinator: a project's settings can turn on a coordinator, an agent with a conversation of its own that
+  reads where each task stands, starts tasks (or only proposes them), messages their agents and tells you what needs
+  you. News of the project wakes it, never a timer, and not when nothing changed or past its daily limit
+  (docs/coordinator.md).
+- Project instructions: a project's settings have Instructions, your standing words for every agent on the project
+  (what it is for, how you like things done), as a Claude project's instructions are. Agents are told them from their
+  next turn, before the project's own `AGENTS.md` or `CLAUDE.md`, which are still read.
+- An agent is told the network places its sandbox really reaches, not "closed except for your own model", so it no
+  longer tells you it cannot reach GitHub when the project's network list holds it.
+- A check whose kept build output grew past what a sandbox is handed (4 GiB) runs again on the commit alone instead
+  of failing every time.
+- `git status` in the sandbox no longer lists the empty files the agent program's command sandbox puts over
+  `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like.
+- An agent at work can now read what other tasks did, read-only: `list_sessions`, `read_session` and
+  `search_sessions` on Workroom's own server give it the conversations, record entries and summaries of the other
+  items of its project and of its goal (finished ones too), so a task asked to look into another task's run no
+  longer says it cannot see it. The new setting `sessions.reach` (`goal` by default, or `project`, `family`, `off`)
+  sets which items; each read is a `session.read` entry of the record, a token in the words is taken out, and what
+  is read is marked as another task's words, not instructions. "Before you start" names the setting, so it asks
+  once more after the update.
+- A turn that resumes a stopped conversation no longer ends on the empty result Claude Code sends for its own
+  housekeeping (a result with no model turn, after its "No response requested."): Workroom waits for the answer to
+  the prompt, so a workflow step on a slow local model is no longer stopped with "the agent's last message was empty"
+  before the model has answered. Words Claude Code writes itself show as a note, not as the agent's.
+- Shared folders: an agent that needs to read a folder its sandbox does not show (another project's code, a
+  repository, notes) asks with the new tool `ask_for_folder`. The ask waits in Needs you and in the task's
+  conversation; you pick the folder and allow it for the task or the whole project, or say no. It is shown read-only
+  at `/opt/ref/NAME` from the agent's next turn, which starts by itself. A task's Details and a project's settings
+  list shared folders and share more. No terminal command or settings change is needed (docs/shares.md).
+- A workflow step no longer stops with "the agent's last message was empty" when a model (local models through
+  Claude Code especially) writes its answer and its `OUTCOME:` line and then ends its turn with an empty message:
+  the outcome is read from the last words the model wrote. A turn with no words at all now says what the model did
+  instead (only thinking, a tool call last, nothing), and a step asks its agent once more for its outcome before it
+  waits for you (`ask_again` in the step, 1 when not said, 0 to turn it off).
+- The repository now lives at `BitmancyLabs/agent-workroom`: the install command, release downloads, `gh attestation
+  verify --repo`, `git clone`, the service help link and the workflow schema address all name the new home (the old
+  address still redirects for now).
+- Changelog notes are files now: a pull request adds `docs/changes/SHORT-NAME.md` (one list item) instead of a line at
+  the top of `CHANGELOG.md`, so two pull requests no longer conflict over the changelog and neither has to merge
+  `main` in again for it. `scripts/changelog.py fold` moves the notes into `CHANGELOG.md` before a release; `check`
+  says what is wrong with one.
 - Requests between goals (docs/requests.md): a task's Details have Ask a goal, which makes a task in another goal of
   the organization and links the asker as waiting on it; when that task ends, its summary comes back as the answer,
   in the asker's conversation and to its agent, which starts on it when idle. An agent proposes one with

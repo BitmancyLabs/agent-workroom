@@ -111,6 +111,9 @@ def model_chat(base, others):
         sent = first.get("body", {})
         check(said[-1:] == ["echo: hello there"] and "think" in kinds,
               "the model's answer and its thinking are shown", json.dumps(v["events"][-8:])[:1200])
+        started = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started")]
+        check(started == ["Agent started: Model only."],
+              "it starts as Model only, with no version: it is a part of Workroom, not a program of its own", str(started))
         # It takes 8192 tokens: Workroom's own tools would fill a third of it and more (the `same_tools` part has them).
         check("too few for Workroom's own tools" in " ".join(e["data"].get("text", "") for e in v["events"] if e["kind"] == "think"),
               "a model that takes few tokens is given the tools for files and commands alone, and the person reads so")

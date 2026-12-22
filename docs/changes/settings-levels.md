@@ -1,1 +1,0 @@
-- A project's settings start with "Where each value comes from": each setting at each level (Workroom's default, this computer, the organization, the project) with the one in use marked and any value the organization held back crossed out. A guide is in docs/settings-levels.md.

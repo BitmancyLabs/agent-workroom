@@ -1,1 +1,0 @@
-- An account can be kept for some organizations: on Accounts, Edit, "Which organizations may use it" (settings key `orgs`). Other organizations' projects are not offered it and cannot start a task as it. The form also says what uses the account now.

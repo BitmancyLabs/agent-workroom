@@ -1,1 +1,0 @@
-- A project's page has a Settings tab beside Tasks and Files: every part of its settings in one list (each opens the project's settings there), Download packages for a project that lists Python packages, and where each value comes from. The page's button now says "Project settings".

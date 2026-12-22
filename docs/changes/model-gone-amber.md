@@ -1,1 +1,0 @@
-- A model saved for a named agent or for a project's new tasks that its agent program no longer offers is said in amber where it is chosen, so a refused task does not come as a surprise.

@@ -1,1 +1,0 @@
-- A first run's Overview shows "Get started in about 5 minutes": add an agent, add a project, run a first task, each with about how long it takes and ticked from what is there. It goes once a task has run, or with Hide.
