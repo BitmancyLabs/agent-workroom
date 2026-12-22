@@ -235,6 +235,7 @@ impl Engine {
             "check": check,
             "errors": self.errors_now(id)?,
             "note": task["note"],
+            "command_waits": self.heavy_view().remove(&id),
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],

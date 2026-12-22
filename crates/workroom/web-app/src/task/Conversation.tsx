@@ -299,12 +299,13 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
 // below. In words for any project: a check may be a program's tests, or that a summary's numbers match the sheet.
 function Tried({ b }: { b: Block & { t: "tried" } }) {
   const how = b.state === "waiting" ? "asked for another check: it waits until the one before it is done"
+    : b.state === "room" ? "asked for a check: it waits for room on this machine"
     : b.state === "running" ? "is checking its work…"
     : b.state === "passed" ? "checked its work: all good"
     : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
     : b.state === "dropped" ? "finished before its last check could begin, so that check was not run"
     : "tried to check its work, and the check could not run";
-  const plain = ["waiting", "running", "dropped"].includes(b.state);
+  const plain = ["waiting", "room", "running", "dropped"].includes(b.state);
   return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : "bad"}`} data-kind="note">
     <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {b.failing.length ? <ul className="check-failing small">{b.failing.slice(0, 8).map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
@@ -316,13 +317,14 @@ function Tried({ b }: { b: Block & { t: "tried" } }) {
 // nothing. No tick and no green: it is not the check, and finding nothing is not passing.
 function Quick({ b }: { b: Block & { t: "quick" } }) {
   const how = b.state === "waiting" ? "Quick check: it waits until the run before it is done"
+    : b.state === "room" ? "Quick check: it waits for room on this machine"
     : b.state === "running" ? "Quick check: looking at what this task has changed…"
     : b.state === "dropped" ? "Quick check: not run, as the agent finished before it could begin"
     : b.state === "nothing" ? "Quick check: it found nothing in what it looked at"
     : b.state === "found" ? "Quick check: it found something"
     : `Quick check: it could not run to its end${b.why ? `: ${plainWhy(b.why).head}` : ""}`;
   return <details key={b.state} className={`event tried quick${b.state === "found" || b.state === "error" ? " ask" : ""}`} data-kind="note" data-state={b.state}
-    open={!["waiting", "dropped", "nothing"].includes(b.state)}>
+    open={!["waiting", "room", "dropped", "nothing"].includes(b.state)}>
     <summary>{`${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>
   </details>;

@@ -466,7 +466,7 @@ pub(super) fn check_tool(project: &Value) -> Value {
         // No word of tests here: the project may hold none.
         json!({
             "name": "run_check",
-            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and each reads your work copy when it begins; one that still waits when your turn ends is not made. It stops a command after {} minutes. Your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
+            "description": format!("Run the project's quick check, or one shell command of yours, on your work copy as it is now, in a sandbox with no network and no sign-in. {of_quick} With neither quick nor a command it runs the quick check: this project has no other check. A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other, and one may wait until this machine has room beside other tasks' heavy commands: the call says so at once. Each reads your work copy when it begins; one that still waits when your turn ends is not made. It stops a command after {} minutes. Your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -506,7 +506,7 @@ fn has_check(project: &Value) -> bool {
 fn full_tool() -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which; so does one that waits until this machine has room beside other tasks' heavy commands. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -517,9 +517,19 @@ fn full_tool() -> Value {
     })
 }
 
-/// How run `n` stands, in words for the agent, and the word for it a program goes by.
-fn run_words(n: i64, seen: Seen) -> (String, &'static str) {
+/// How run `n` stands, in words for the agent, and the word for it a program goes by. `why`: what it waits for on the
+/// machine, for one that does.
+fn run_words(n: i64, seen: Seen, why: &str) -> (String, &'static str) {
     match seen {
+        Seen::Room => (
+            format!(
+                "Run {n} waits for room on this machine: {why}. It begins by itself when there is room, and the wait \
+                 takes nothing of the time it may run. It will read your work copy as it is when it begins. Do other \
+                 work if you have any. Its result: wait_for with {{\"run\": {n}}}. If your turn ends before it begins, \
+                 it is not made."
+            ),
+            "waiting",
+        ),
         Seen::Ended(end) => (end.text, end.state),
         Seen::Going(secs) => (
             format!(
@@ -540,10 +550,14 @@ fn run_words(n: i64, seen: Seen) -> (String, &'static str) {
                 1 => ", and 1 more goes before it".to_string(),
                 m => format!(", and {m} more go before it"),
             };
+            let stands = secs.map_or_else(
+                || "waits for room on this machine itself".to_string(),
+                |s| format!("has gone on for {s} s"),
+            );
             (
                 format!(
-                    "Run {n} waits in line: it begins by itself once run {behind} (`{command}`) is over, which has \
-                     gone on for {secs} s{more}. Two runs of yours at once would write over each other's files. It \
+                    "Run {n} waits in line: it begins by itself once run {behind} (`{command}`) is over, which \
+                     {stands}{more}. Two runs of yours at once would write over each other's files. It \
                      will read your work copy as it is when it begins. Do other work if you have any. Its result: \
                      wait_for with {{\"run\": {n}}}. If your turn ends before it begins, it is not made."
                 ),
@@ -689,8 +703,34 @@ impl Engine {
         let engine = Arc::clone(self);
         std::thread::spawn(move || {
             let _leaves = Leaves(&engine, task_id, n);
-            if engine.check_line.my_turn(task_id, n) {
+            if !engine.check_line.my_turn(task_id, n) {
+                return;
+            }
+            // Its turn in the task's line has come; now a place on the machine, which the end of the turn ends too.
+            let gone = || matches!(engine.check_line.seen(task_id, n), Seen::Ended(_));
+            let waits = || {
+                if engine.check_line.room(task_id, n, true) {
+                    let note = if is_quick {
+                        json!({"text": format!("The agent asked for the project's quick check, `{}`. It waits for room on this machine.", run.command),
+                            "check_quick": "room", "run": n, "command": run.command})
+                    } else {
+                        json!({"text": format!("The agent asked for a check, `{}`. It waits for room on this machine.", run.command),
+                            "check_try": "room", "run": n, "command": run.command})
+                    };
+                    engine.emit(task_id, 0, "note", note);
+                }
+            };
+            let what = if is_quick {
+                "The agent's quick check"
+            } else {
+                "The agent's check"
+            };
+            // Of a quick check too: `quick_check_call` takes none of its own, or it would wait for this one.
+            let place = engine.heavy_place(task_id, what, &gone, &waits);
+            if place.is_some() && engine.check_line.room(task_id, n, false) {
                 let end = engine.make_try(&run);
+                // Before the result is told: whoever acts on it finds the place free.
+                drop(place);
                 engine.check_line.end(task_id, n, end);
                 // Once the run is over: the folder stays while one goes on.
                 if is_quick {
@@ -698,8 +738,20 @@ impl Engine {
                 }
             }
         });
-        let (text, state) = run_words(n, self.check_line.held(task_id, n));
+        let (text, state) = self.run_words(task_id, n, self.check_line.held(task_id, n));
         Ok((text, state, n))
+    }
+
+    fn run_words(&self, task_id: i64, n: i64, seen: Seen) -> (String, &'static str) {
+        let why = match seen {
+            Seen::Room => self
+                .heavy_view()
+                .remove(&task_id)
+                .and_then(|w| w["why"].as_str().map(str::to_string))
+                .unwrap_or_else(|| "it is starting".into()),
+            _ => String::new(),
+        };
+        run_words(n, seen, &why)
     }
 
     /// `wait_for` with a run's number: its result, once it ended, or how it stands after `most`.
@@ -718,7 +770,7 @@ impl Engine {
                 404,
                 format!("there is no run {n} of yours: it ended long ago, or Workroom was started again since. Ask for the check again with run_check"),
             )),
-            seen => Ok(run_words(n, seen)),
+            seen => Ok(self.run_words(task_id, n, seen)),
         }
     }
 

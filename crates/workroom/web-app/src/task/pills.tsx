@@ -16,8 +16,9 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
     : task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }
-export function CheckPill({ c, title }: { c: any; title?: string }) {
+export function CheckPill({ c, title, waits }: { c: any; title?: string; waits?: boolean }) {
   if (!c) return null;
+  if (waits && c.state === "running") return <span className="pill info" title={title}>check waits for room</span>;
   const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
   return <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={title ?? (c.current ? "on the commit the task is at" : "on an earlier commit")}>{c.current || c.state === "running" ? text : `${text} (earlier commit)`}</span>;
 }

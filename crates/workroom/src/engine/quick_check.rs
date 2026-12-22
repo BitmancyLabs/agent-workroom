@@ -340,7 +340,7 @@ impl Engine {
 
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
-    /// its turn there has come (`check_line.rs`).
+    /// its turn there has come, and it has its place on the machine (`check_line.rs`), so its time begins here.
     pub(super) fn quick_check_call(
         &self,
         (task, project): (&Value, &Value),

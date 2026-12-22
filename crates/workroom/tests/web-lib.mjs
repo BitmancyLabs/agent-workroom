@@ -231,6 +231,9 @@ try {
     ];
     const lines = (list) => convo.buildConversation(list, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "tried").map((b) => [b.command, b.state, b.output]);
     assert.deepEqual(lines(events), [["a", "passed", "one"], ["b", "running", ""], ["c", "dropped", ""]]);
+    // One that waits for the one before it, then for the machine, then goes.
+    const room = ["waiting", "room", "running", "passed"].map((s, i) => ev(i + 1, { check_try: s, run: 1, command: "a" }));
+    assert.deepEqual([1, 2, 3, 4].map((n) => lines(room.slice(0, n)).map((l) => l[1]).join()), ["waiting", "room", "running", "passed"]);
     // As conversations from before runs had a number keep them.
     const old = [ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
     assert.deepEqual(lines(old), [["a", "failed", ""], ["b", "running", ""]]);
@@ -261,6 +264,8 @@ try {
     const states = (events) => convo.buildConversation(events, {}, undefined, { task: 1, project: 1 }).map((b) => [b.t, b.run, b.state]);
     assert.deepEqual(states(steps), [["quick", 1, "found"], ["quick", 2, "running"]]);
     assert.deepEqual(states([...steps.slice(0, 2), note(3, { check_quick: "dropped", run: 2 })]), [["quick", 1, "running"], ["quick", 2, "dropped"]]);
+    const room = ["waiting", "room", "running", "nothing"].map((s, i) => note(i + 1, { check_quick: s, run: 1 }));
+    assert.deepEqual([1, 2, 3, 4].map((n) => states(room.slice(0, n))), ["waiting", "room", "running", "nothing"].map((s) => [["quick", 1, s]]));
     const called = convo.stepWords("mcp__workroom__run_check", { quick: true }, null);
     assert.equal(called.doing, "running the project's quick check");
     assert.ok(!/test/.test(called.doing + called.done));

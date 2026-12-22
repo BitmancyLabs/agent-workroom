@@ -68,21 +68,33 @@ impl Engine {
             f["running"] =
                 json!({"action": "run_command", "step": step_id, "run": run, "since": now()});
         });
-        self.emit(
-            task_id,
-            0,
-            "workflow",
-            json!({"step": at.step_id(), "trigger": at.trigger, "action": "run_command", "result": "running",
-                "text": format!("running {shown}"), "run": run, "head": head}),
-        );
+        // A place on this machine, waited for before its time begins. A stop ends the wait as it ends the command.
+        let gone = || stop.load(Ordering::SeqCst);
+        let place = self.heavy_place(task_id, "The workflow's command", &gone, &|| {});
+        if place.is_some() {
+            self.emit(
+                task_id,
+                0,
+                "workflow",
+                json!({"step": at.step_id(), "trigger": at.trigger, "action": "run_command", "result": "running",
+                    "text": format!("running {shown}"), "run": run, "head": head}),
+            );
+        }
         let clock = std::time::Instant::now();
         let env = BTreeMap::from([
             ("WORKROOM_ITEM_ID".to_string(), task_id.to_string()),
             ("WORKROOM_STEP".to_string(), at.step_id().to_string()),
             ("WORKROOM_WORKFLOW".to_string(), at.workflow.clone()),
         ]);
-        let ran =
-            self.command_in_sandbox(task_id, &agent, &worktree, &head, &run, timeout, &stop, env);
+        let ran = match &place {
+            Some(_) => self
+                .command_in_sandbox(task_id, &agent, &worktree, &head, &run, timeout, &stop, env),
+            None => Fenced {
+                end: FencedEnd::Stopped,
+                output: String::new(),
+            },
+        };
+        drop(place);
         lock(&self.commands).remove(&task_id);
         self.flow_put(task_id, |f| f["running"] = Value::Null);
         let ms = clock.elapsed().as_millis() as i64;

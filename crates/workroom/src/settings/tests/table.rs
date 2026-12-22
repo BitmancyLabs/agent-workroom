@@ -90,6 +90,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "https.serve",
             "intake.hooks_start",
             "intake.schedules",
+            "machine.command_memory",
+            "machine.commands",
             "machine.free_memory",
             "machine.turns",
             "messages.reach",
@@ -314,6 +316,30 @@ fn every_setting_with_words_to_choose_refuses_another_when_saved() {
         let why = check_all(&s, Some(one.key)).unwrap_err();
         assert!(why.contains("whole number"), "{}: {why}", one.key);
     }
+}
+
+#[test]
+fn the_memory_heavy_commands_wait_for_is_the_machines_own_until_it_is_set() {
+    if [
+        "WORKROOM_MACHINE_COMMANDS",
+        "WORKROOM_MACHINE_COMMAND_MEMORY",
+    ]
+    .iter()
+    .any(|v| std::env::var_os(v).is_some())
+    {
+        return;
+    }
+    let read = |text: &str| {
+        let s = from(text).unwrap();
+        (s.machine_commands(), s.machine_command_memory())
+    };
+    assert_eq!(read(""), (0, None));
+    assert_eq!(read("[machine]\ncommand_memory = \"\"\n"), (0, None));
+    assert_eq!(
+        read("[machine]\ncommands = \"2\"\ncommand_memory = \"0\"\n"),
+        (2, Some(0))
+    );
+    assert_eq!(read("[machine]\ncommand_memory = \"6\"\n"), (0, Some(6)));
 }
 
 #[test]
