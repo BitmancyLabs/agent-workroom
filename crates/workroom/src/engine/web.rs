@@ -249,12 +249,16 @@ fn own_tools(kind: AgentKind, server: Option<&str>, reaches: &[String]) -> Own {
     }
 }
 
+/// [`own_tools`] of an agent as the settings have it.
+pub(super) fn own_tools_of(agent: &agent::entry::AgentEntry) -> Own {
+    let server = agent.server.as_ref().map(|s| s.host.as_str());
+    own_tools(agent.kind, server, &agent.told_reaches())
+}
+
 impl Engine {
     /// The web tools the agent at work on this task is given; none only when its agent cannot be read.
     pub(super) fn web_for(&self, task_id: i64) -> Option<WebTools> {
-        let agent = self.agent_of_task(task_id).ok()?;
-        let server = agent.server.as_ref().map(|s| s.host.as_str());
-        let own = own_tools(agent.kind, server, &agent.told_reaches());
+        let own = own_tools_of(&self.agent_of_task(task_id).ok()?);
         Some(WebTools {
             searches: (own == Own::Nothing)
                 .then(|| self.agents().searches.clone())

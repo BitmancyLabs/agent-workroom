@@ -1,21 +1,90 @@
 import { useMemo, useState } from "react";
-import { CircleAlert, CircleCheck, Globe, Pencil, Plus, Terminal, Trash2, Wrench } from "lucide-react";
+import {
+  BookOpen, ChevronDown, CircleAlert, CircleCheck, FileText, FolderOpen, Globe, History, ListPlus, ListTodo, MessageCircleQuestion, MessagesSquare,
+  NotebookPen, Pencil, Plus, RefreshCw, Search, Terminal, Trash2, Wrench, type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Textarea } from "@/components/ui/textarea";
-import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
+import { AgentAvatar, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { loadConsent } from "@/lib/consent";
-import { useTools, type Tool } from "@/lib/queries";
+import { openSettings } from "@/lib/openSettings";
+import { useAbilities, useTools, type Ability, type LedTo, type Tool } from "@/lib/queries";
+import { go, place } from "@/lib/route";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { ConsentNote } from "@/components/app/consent";
-import { Pill } from "@/components/app/pill";
+import { Pill, type Tone } from "@/components/app/pill";
 import { Field, FormDialog, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { send } from "@/lib/api";
 
-// Tools: the MCP servers of this machine (GET /api/mcp). A named agent's file lists the ids it uses; a task is given
-// exactly those. A tool has no place for a key, and a value that looks like one is refused by the server.
+// Tools: first what every agent can already do with Workroom's own tools (GET /api/abilities: the rows and their words
+// are the server's, so they are what agents are given), then the MCP servers a person added (GET /api/mcp). A named
+// agent uses those switched on for it on its page; a task is given exactly those. A tool has no place for a key, and a
+// value that looks like one is refused by the server.
 
 const KEYS = [["mcp"]];
+const LINK = "rounded text-left font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+// A link that stands on a line of its own is as tall as a finger needs.
+const LINK_ROW = `${LINK} inline-flex min-h-10 items-center text-xs`;
+
+const ICONS: Record<string, LucideIcon> = {
+  search: Search, page: BookOpen, question: MessageCircleQuestion, messages: MessagesSquare, conversations: History, notes: NotebookPen,
+  files: FileText, check: CircleCheck, newest: RefreshCw, suggest: ListPlus, folder: FolderOpen, coordinate: ListTodo,
+};
+const TONES: Record<Ability["state"], Tone> = { on: "green", ask: "amber", off: "muted", some: "muted" };
+
+const SettingLinks = ({ to }: { to: LedTo[] }) => <>{to.map((s) => (
+  <button key={s.key} type="button" data-setting={s.key} className={LINK_ROW} onClick={() => void openSettings(s.section, s.key)}>Setting: {s.label}</button>
+))}</>;
+
+function Abilities() {
+  const q = useAbilities({ refetchOnMount: "always" });
+  return (
+    <ListCard id="abilities" title="Every agent can already">
+      {q.isError ? <ErrorState name="abilities" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
+        : q.isPending ? <LoadingRows rows={6} label="Loading what agents can do" />
+        : <>
+          <ul className="divide-y border-t">{q.data.abilities.map((a) => <AbilityRow key={a.id} a={a} />)}</ul>
+          <div className="border-t px-5 py-3 text-xs text-muted-foreground">
+            <p>This is how this computer is set. A project, an organization or an agent can be set differently.</p>
+            {q.data.note && <div id="abilities-note"><p className="mt-1">{q.data.note.text}</p><SettingLinks to={q.data.note.settings} /></div>}
+          </div>
+        </>}
+    </ListCard>
+  );
+}
+
+function AbilityRow({ a }: { a: Ability }) {
+  const Icon = ICONS[a.id] ?? Wrench;
+  return (
+    <li data-ability={a.id} data-state={a.state}>
+      <Collapsible>
+        <CollapsibleTrigger className="group flex w-full items-start gap-3 px-5 pb-2 pt-3 text-left hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon className="size-4" /></span>
+          <span className="flex min-w-0 flex-1 flex-col gap-1 @min-[48rem]/main:flex-row @min-[48rem]/main:items-start @min-[48rem]/main:gap-4">
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">{a.name}</span>
+              <span className="block text-pretty text-sm text-muted-foreground">{a.about}</span>
+            </span>
+            <Pill tone={TONES[a.state]} className="self-start">{a.said}</Pill>
+          </span>
+          <ChevronDown className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-data-[panel-open]:rotate-180" aria-hidden />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="pb-2 pl-[4.5rem] pr-5">
+          <p className="text-xs text-muted-foreground">The calls it is made of:</p>
+          <ul className="mt-1 space-y-1 text-sm">
+            {a.calls.map((c) => <li key={c.name} className="flex flex-wrap gap-x-2"><span>{c.words}</span><span className="font-mono text-xs leading-5 text-muted-foreground">{c.name}</span></li>)}
+          </ul>
+        </CollapsibleContent>
+      </Collapsible>
+      <div className="flex flex-wrap items-center gap-x-4 pb-2 pl-[4.5rem] pr-5">
+        {a.differs && <p className="w-full text-pretty text-xs text-muted-foreground">{a.differs}</p>}
+        <SettingLinks to={a.settings} />
+      </div>
+    </li>
+  );
+}
 
 export default function ToolsPage() {
   const q = useTools({ refetchOnMount: "always" });
@@ -26,7 +95,7 @@ export default function ToolsPage() {
     const yes = await confirm({
       name: "tool-remove", danger: true, yes: "Remove tool", title: `Remove the tool ${t.id}?`,
       body: t.agents.length
-        ? `${t.agents.map((a) => a.name).join(", ")} still ${t.agents.length === 1 ? "names" : "name"} it, so Workroom will refuse: take it out of ${t.agents.length === 1 ? "that agent" : "those agents"} first.`
+        ? `${t.agents.map((a) => a.name).join(", ")} still ${t.agents.length === 1 ? "uses" : "use"} it, so Workroom will refuse: switch it off on ${t.agents.length === 1 ? "that agent’s page" : "those agents’ pages"} first.`
         : "It is taken out of the settings file. No named agent uses it.",
     });
     if (yes) await send(`/api/mcp/${encodeURIComponent(t.id)}/remove`, {}, KEYS);
@@ -34,8 +103,7 @@ export default function ToolsPage() {
   return (
     <Page
       title="Tools"
-      purpose="Programs your agents may call (MCP servers), and which agents may use each."
-      actions={<Button id="tool-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ tool: null })}><Plus className="size-4" /> Add tool</Button>}
+      purpose="What your agents can do besides working on files, and the tools you added for them."
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
@@ -43,18 +111,20 @@ export default function ToolsPage() {
         <div role="alert" className="rounded-2xl bg-wb-s-red/10 px-4 py-3 text-sm">
           <p className="flex items-center gap-2 font-semibold"><CircleAlert className="size-4 text-wb-s-red" /> An agent names a tool this machine does not have, so that agent is not used</p>
           <ul className="mt-1.5 space-y-1 pl-6 text-muted-foreground">
-            {q.data!.problems.map((p) => <li key={p.file} className="break-words"><span className="font-mono text-foreground">{p.org}/{p.agent}</span>: {p.problem}</li>)}
+            {q.data!.problems.map((p) => <li key={p.file} className="break-words"><button type="button" className={`${LINK} font-mono`} onClick={() => go(place("agents", [p.org, p.agent]))}>{p.org}/{p.agent}</button>: {p.problem}</li>)}
           </ul>
         </div>
       )}
-      <ListCard id="tool-list" title="Tools on this machine" count={q.data ? tools.length : undefined}>
+      <Abilities />
+      <ListCard id="tool-list" title="Added by you" count={tools.length || undefined}
+        actions={<Button id="tool-add" className="wb-glow wb-press h-10 rounded-full px-5" onClick={() => setEditing({ tool: null })}><Plus className="size-4" /> Add tool</Button>}>
+        <p className="max-w-prose text-pretty px-5 pb-4 text-sm text-muted-foreground">
+          A tool you add lets agents reach something else, such as your documents or a tracker (an MCP server). Which agents may use it is set on each{" "}
+          <button type="button" id="tools-agents" className={LINK} onClick={() => go("agents")}>agent’s page</button>.
+        </p>
         {q.isError ? <ErrorState name="tools" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
-          : q.isPending ? <LoadingRows rows={3} label="Loading tools" />
-          : tools.length === 0 ? (
-            <EmptyState icon={<Wrench className="size-5" />} title="No tool yet"
-              body="Add a program or a remote MCP server. An agent gets it once its file lists the tool’s id under tools."
-              action={<Button variant="outline" className="h-10 rounded-full" onClick={() => setEditing({ tool: null })}><Plus className="size-4" /> Add tool</Button>} />
-          ) : (
+          : q.isPending ? <LoadingRows rows={1} label="Loading tools" />
+          : tools.length === 0 ? <p id="tools-none" className="border-t px-5 py-4 text-sm">You have added none.</p> : (
             <>
             <div className="hidden grid-cols-[minmax(0,1fr)_9rem_minmax(0,13rem)_2.5rem] gap-4 border-b px-5 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground @min-[48rem]/main:grid">
               <span>Tool</span><span>State</span><span>Agents that may use it</span><span className="sr-only">Actions</span>
@@ -62,11 +132,11 @@ export default function ToolsPage() {
             <ul className="divide-y">
               {tools.map((t) => <ToolRow key={t.id} t={t} onEdit={() => setEditing({ tool: t })} onRemove={() => void remove(t)} />)}
             </ul>
+            <p className="border-t px-5 py-3 text-xs text-muted-foreground">
+              A tool that is a program runs inside the agent’s sandbox; a remote one adds its address to the network of the tasks whose agent uses it. Every call goes by your rule for other tools, which asks you first unless you changed it.
+            </p>
             </>
           )}
-        <p className="border-t px-5 py-3 text-xs text-muted-foreground">
-          A tool that is a program runs inside the agent’s sandbox; a remote one adds its address to the network of the tasks whose agent names it. Every call of a tool asks you first, as any other tool does.
-        </p>
       </ListCard>
       {editing && <ToolDialog tool={editing.tool} onClose={() => setEditing(null)} />}
       {dialog}
@@ -99,12 +169,15 @@ function ToolRow({ t, onEdit, onRemove }: { t: Tool; onEdit: () => void; onRemov
       </div>
       <div>{t.ok ? <Pill tone="green" icon={CircleCheck} title={t.in_sandbox ? `In the sandbox: ${t.in_sandbox}` : undefined}>Ready</Pill> : <Pill tone="red" icon={CircleAlert}>Not usable</Pill>}</div>
       <div className="min-w-0">
-        {t.agents.length === 0 ? <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[48rem]/main:hidden">Used by: </span>No agent names it yet</span> : (
+        {t.agents.length === 0 ? <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[48rem]/main:hidden">Used by: </span>No agent yet. <button type="button" className={LINK} onClick={() => go("agents")}>Choose agents</button></span> : (
           <ul className="flex flex-wrap gap-1.5" aria-label="Agents that may use it">
             {t.agents.map((a) => (
-              <li key={`${a.org}/${a.id}`} className="flex max-w-full items-center gap-1.5 rounded-full bg-muted py-0.5 pl-0.5 pr-2.5 text-xs">
-                <AgentAvatar name={a.name} className="size-6 text-[10px]" />
-                <span className="truncate">{a.name}{a.org !== "default" && <span className="text-muted-foreground"> · {a.org}</span>}</span>
+              <li key={`${a.org}/${a.id}`} className="max-w-full">
+                <button type="button" title={`Open ${a.name}’s page`} onClick={() => go(place("agents", [a.org, a.id]))}
+                  className="flex max-w-full items-center gap-1.5 rounded-full bg-muted py-0.5 pl-0.5 pr-2.5 text-xs hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <AgentAvatar name={a.name} className="size-6 text-[10px]" />
+                  <span className="truncate">{a.name}{a.org !== "default" && <span className="text-muted-foreground"> · {a.org}</span>}</span>
+                </button>
               </li>
             ))}
           </ul>
@@ -182,7 +255,7 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
       title={editing ? `Edit the tool ${tool.id}` : "Add tool"} submit={editing ? "Save" : "Add tool"}
       description="No key, token or password goes here: there is no place for one, and a value that looks like one is refused. Saving asks “Before you start” again.">
       {!editing && (
-        <Field label="Id" error={missing.id} hint="Lower-case letters, digits and dashes. An agent’s file names it by this, as tools: [docs].">
+        <Field label="Id" error={missing.id} hint="Lower-case letters, digits and dashes. It is switched on by this name on an agent’s page.">
           {(p) => <TextInput {...p} name="id" mono autoComplete="off" spellCheck={false} placeholder="docs" value={f.id} onChange={(e) => set("id", e.target.value)} />}
         </Field>
       )}
@@ -206,7 +279,7 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
           </div>
         </>
       ) : (
-        <Field label="Address" error={missing.url} hint="https://HOST[:PORT][/PATH]. Its host joins the network of the tasks whose agent names it, and no other.">
+        <Field label="Address" error={missing.url} hint="https://HOST[:PORT][/PATH]. Its host joins the network of the tasks whose agent uses it, and no other.">
           {(p) => <TextInput {...p} name="url" mono autoComplete="off" spellCheck={false} placeholder="https://mcp.example.com/mcp" value={f.url} onChange={(e) => set("url", e.target.value)} />}
         </Field>
       )}

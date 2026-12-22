@@ -334,7 +334,7 @@ impl Engine {
         Ok(json!({
             "ok": true, "tool": shown,
             "said": format!(
-                "Tool {id} saved to {}. A task is given it when its named agent's file lists it (tools: [{id}]); \
+                "Tool {id} saved to {}. Switch it on for an agent on that agent's page, under Agents; \
                  \"Before you start\" asks you again first.",
                 file.display()
             ),
@@ -395,14 +395,18 @@ impl Engine {
             return Err(no(
                 409,
                 format!(
-                    "the tool {id} is named by {} {}: take it out of {} tools first",
+                    "the tool {id} is named by {} {}: switch it off on {} first, under Agents",
                     if named.len() == 1 {
                         "the named agent"
                     } else {
                         "the named agents"
                     },
                     named.join(", "),
-                    if named.len() == 1 { "its" } else { "their" },
+                    if named.len() == 1 {
+                        "its page"
+                    } else {
+                        "their pages"
+                    },
                 ),
             ));
         }

@@ -9,14 +9,24 @@ export let settingsN = 0;
 export let queueSettings: any = null;
 export let queueSection = "rules";
 export const settingsFns = new Set<() => void>();
-export async function openSettings(section?: string) {
+// `key`: one setting's row in that section, brought into view with the focus in it; else the focus is on Done.
+export async function openSettings(section?: string, key?: string) {
   try {
     queueSettings = await api("GET", "/api/settings");
     if (section) queueSection = section;
     settingsN++;
     for (const fn of settingsFns) fn();
     show("settings");
-    setTimeout(() => byId("settings-close")?.focus());
+    // The dialog draws on the next render, and a row is there but hidden until its section shows: wait a few frames.
+    let tries = 0;
+    const place = () => {
+      const row = key ? document.querySelector<HTMLElement>(`#settings-body .setting[data-key="${key}"]`) : null;
+      if (key && !row?.offsetParent && tries++ < 30) { requestAnimationFrame(place); return; }
+      if (!row) { byId("settings-close")?.focus(); return; }
+      row.scrollIntoView({ block: "center" });
+      row.querySelector<HTMLElement>(".setting-control button, .setting-control input")?.focus({ preventScroll: true });
+    };
+    setTimeout(place);
   } catch (e) { toast((e as Error).message, true); }
 }
 

@@ -343,7 +343,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("since").map(String::as_str),
             req.query.get("tz").map(String::as_str),
         ),
-        // Tools: the MCP servers of this machine, which a named agent's file names by their ids.
+        // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
+        ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
         ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
