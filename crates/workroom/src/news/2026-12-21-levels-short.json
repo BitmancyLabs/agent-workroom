@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "17:28",
+  "kind": "improved",
   "title": "A shorter view of where settings come from",
   "body": "A project's settings now say which agent new work runs as and why, then list only what is changed from Workroom's defaults, each with where it comes from. Show levels opens the full chain for one setting.",
   "open": "",

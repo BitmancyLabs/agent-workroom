@@ -1,6 +1,8 @@
 {
   "date": "2026-12-22",
   "time": "00:48",
+  "kind": "improved",
+  "highlight": true,
   "title": "Needs you, redesigned",
   "body": "Needs you now fills the page, in three groups: what waits for your answer, what is your turn, and the tasks agents suggest. Each card says what it is, where it came from and how long ago, with its buttons at the bottom. Long text shows its first lines: press Show all to read the rest.",
   "open": "needs",

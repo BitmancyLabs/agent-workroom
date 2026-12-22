@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "08:00",
+  "kind": "new",
   "title": "See a changed document as it is",
   "body": "In Review & finish, pick a changed Markdown file and it is drawn; a CSV file shows as a table with its new rows marked; a picture shows as it was and as it is. Changes, beside Preview, shows the lines added and taken out.",
   "open": "",

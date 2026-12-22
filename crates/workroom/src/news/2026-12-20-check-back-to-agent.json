@@ -1,6 +1,8 @@
 {
   "date": "2026-12-20",
   "time": "23:49",
+  "kind": "new",
+  "highlight": true,
   "title": "A failed check goes back to the agent",
   "body": "When a project's check fails after a turn, Workroom sends the agent the tests that failed and the end of the output, and the agent fixes them; the check runs again. Twice in a row unless you set it. A check may also use sandboxes of its own and the machine's browsers.",
   "open": "",

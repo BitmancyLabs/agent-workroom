@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "18:11",
+  "kind": "improved",
   "title": "Pushes go out in your name",
   "body": "Push branch and Open draft PR now send the agent's work under your own git name and email, with the agent named in each commit's message. A push check that only allows your own addresses no longer stops them.",
   "open": "",

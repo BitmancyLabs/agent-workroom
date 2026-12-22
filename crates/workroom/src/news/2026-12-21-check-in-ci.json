@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "02:20",
+  "kind": "new",
   "title": "The check can run in your CI",
   "body": "A project's check can run in its own CI on GitHub: Workroom pushes the commit to a workroom-check branch, waits for its checks, and sends a failure back to the agent. Turn it on in the project's check settings.",
   "open": "",

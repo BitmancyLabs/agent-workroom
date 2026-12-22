@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "21:17",
+  "kind": "new",
   "title": "Sign in, update and install from Accounts",
   "body": "Sign in here runs a program's own sign-in and shows its link and code; type back what it asks. A login's menu has Update, a missing program has Install, and Check again asks every program now.",
   "open": "accounts",

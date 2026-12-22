@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "17:11",
+  "kind": "improved",
   "title": "Sign in and install from setup",
   "body": "Setup's accounts step now has a Sign in button for a program that is installed but not signed in, and an Install button for one that is missing: no terminal needed. The first screens speak plainer too, and any folder can be a project.",
   "open": "",

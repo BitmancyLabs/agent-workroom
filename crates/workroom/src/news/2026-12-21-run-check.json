@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "01:57",
+  "kind": "new",
   "title": "Agents run the failing tests themselves",
   "body": "An agent fixing a failed check can now run only the tests that failed, in the check's own sandbox with its browsers, and see the result in seconds, instead of waiting for the whole check after each try.",
   "open": "",

@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "15:11",
+  "kind": "improved",
   "title": "Accounts that share a model server, and removing one safely",
   "body": "Programs that run on the same model server are shown under that server once. Removing an account now lists the agents and tasks that use it and moves them to another login first. An agent whose login is gone can be fixed from its panel with one pick.",
   "open": "accounts",

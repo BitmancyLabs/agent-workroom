@@ -1,6 +1,8 @@
 {
   "date": "2026-12-19",
   "time": "20:41",
+  "kind": "new",
+  "highlight": true,
   "title": "A coordinator for a project",
   "body": "A project's settings now have Coordinator: an agent with its own conversation that reads where each task stands, starts tasks or proposes them, and messages their agents. News of the project wakes it, never a timer. It is listed as Coordinator at the top of its project.",
   "open": "",

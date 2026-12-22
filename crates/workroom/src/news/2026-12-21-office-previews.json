@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "07:12",
+  "kind": "new",
   "title": "Read what changed in Word and Excel files",
   "body": "On Review & finish, a Word document the agent changed shows its text with the added paragraphs marked and the removed ones struck through. An Excel workbook shows each sheet as a table, and every changed cell shows what it was before.",
   "open": "",

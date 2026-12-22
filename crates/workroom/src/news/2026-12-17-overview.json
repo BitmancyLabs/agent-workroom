@@ -1,6 +1,7 @@
 {
   "date": "2026-12-17",
   "time": "15:36",
+  "kind": "improved",
   "title": "The Cockpit is now the Overview",
   "body": "The home view that shows what runs, what waits on you and what just happened is called the Overview. Nothing in it moved; old #cockpit links still open it.",
   "open": "overview",

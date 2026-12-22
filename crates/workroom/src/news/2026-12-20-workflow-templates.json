@@ -1,6 +1,7 @@
 {
   "date": "2026-12-20",
   "time": "21:49",
+  "kind": "improved",
   "title": "Templates to start a workflow from",
   "body": "New workflow lists Templates: Basic board (the built-in), Plan, build and review, Build and review, Bug review, Draft and approve, and Research and decide. Steps can now say what they are for, show who moves next, and require another agent than an earlier step's.",
   "open": "workflows",

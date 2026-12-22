@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "14:09",
+  "kind": "new",
   "title": "Hide the side column and a task's details",
   "body": "The button at the top left, or Ctrl B, hides the side column. The button beside a task's title, or Ctrl Alt B, hides its details. Workroom remembers both. In a narrow window the details open over the conversation instead of under it.",
   "open": "",

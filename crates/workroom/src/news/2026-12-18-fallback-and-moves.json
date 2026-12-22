@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "04:05",
+  "kind": "improved",
   "title": "Fallback accounts one at a time, and moving projects",
   "body": "Settings, Agent: add the accounts to go on with at a usage limit one at a time. Moving a project to another organization now asks which of its workflows the project uses there. Drag a board card by its title too.",
   "open": "",

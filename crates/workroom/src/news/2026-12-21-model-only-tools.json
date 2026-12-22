@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "17:10",
+  "kind": "improved",
   "title": "Model only can now use basic tools",
   "body": "Model only now gives the model a few basic tools: it can read, search and change the task's files and run commands, in the task's sandbox, asking you first for a change or a command. It is still the bare model, not an agent program like Claude Code.",
   "open": "accounts",

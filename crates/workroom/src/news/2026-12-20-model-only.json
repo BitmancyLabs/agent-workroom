@@ -1,6 +1,7 @@
 {
   "date": "2026-12-20",
   "time": "21:40",
+  "kind": "new",
   "title": "Talk to a model with no agent around it",
   "body": "Accounts can now add Model only: a model server of your own (llama.cpp, vLLM, Ollama, or any server with the OpenAI or Anthropic API) asked as a plain chat, with no agent program, tools or file changes. Good for trying a model, or for building a loop of your own.",
   "open": "",

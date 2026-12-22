@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "18:12",
+  "kind": "fixed",
   "title": "Tests that make their own git repository work in a task",
   "body": "An agent running a project's tests that set up a git repository of their own (in a temporary folder) no longer gets the task's history in its place. Git in the task's folder still reads that history, as before.",
   "open": "",

@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "19:09",
+  "kind": "improved",
   "title": "Update a task from main while its agent works",
   "body": "Update from main is offered while a turn runs: it waits for the turn to end and is made then, before anything else goes to the agent, so its next turn starts on the newest files. No need to stop it or start a new task. A note that main is behind now always has its Update main button.",
   "open": "",

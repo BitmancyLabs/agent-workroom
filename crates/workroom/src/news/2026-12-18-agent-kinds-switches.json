@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "08:02",
+  "kind": "improved",
   "title": "Choose the agents a task may run with switches",
   "body": "Settings, More agents to choose for a task, now has a switch for each agent program and account, and says whether each program is installed here. A project can also run an ACP program of its own (agent.program and agent.args of the project).",
   "open": "settings",

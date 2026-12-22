@@ -8,11 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
-// Each entry is a file whose name is its id; newest first is by the date and time each says, then by id.
+// Each entry is a file whose name is its id, at the top or in its version's folder; newest first is by the date and
+// time each says, then by id.
 const FOLDER = path.join(import.meta.dirname, "..", "src", "news");
 const when = (e) => `${e.date} ${e.time} ${e.id}`;
-const NEWS = fs.readdirSync(FOLDER).filter((f) => f.endsWith(".json"))
-  .map((f) => ({ id: f.slice(0, -".json".length), ...JSON.parse(fs.readFileSync(path.join(FOLDER, f), "utf8")) }))
+const NEWS = fs.readdirSync(FOLDER, { recursive: true }).filter((f) => f.endsWith(".json") && path.basename(f) !== "release.json")
+  .map((f) => ({ id: path.basename(f, ".json"), ...JSON.parse(fs.readFileSync(path.join(FOLDER, f), "utf8")) }))
   .sort((a, z) => (when(a) < when(z) ? 1 : -1));
 const w = await startWorkroom("pages-whatsnew");
 const { b, ok, get, post } = w;
