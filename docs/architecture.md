@@ -1129,7 +1129,8 @@ numbers for up to a day when it cannot be asked again. Workroom reads no sign-in
 task to another account because one is used up.
 
 What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
-program itself reported at the turn's end, with the item, organization, workflow, step and account. Workroom has no
+program itself reports, with the item, organization, workflow, step and account. It is written as the turn's calls go by
+(`engine/turn/count.rs`), so a turn that is cut has it too. Workroom has no
 price list; a number a program did not report is stored as unknown with the reason, not as 0. A person's budgets
 (`[budgets.ID]` in the settings file, [budgets.md](budgets.md)) are checked against it in the one place every turn
 starts (`engine/budgets.rs`): a budget at its limit refuses the turn, and a turn that is running is never ended for

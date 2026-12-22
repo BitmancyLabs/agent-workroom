@@ -4,7 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
 import { CHECK_WORDS, local, restWords, short, stageOf } from "../lib/words";
-import { cost } from "../lib/figures";
+import { NOT_KNOWN, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
 import { taskAgentName } from "./chatView";
@@ -70,9 +70,9 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const rules = st?.projects?.find((p: any) => p.id === task.project_id)?.agent?.rules ?? st?.agent?.rules ?? {};
   // The same clock and the same count as the working line under the conversation.
   const spent = timeSpent(v, now).total;
-  const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
-  // A cost no program reported (a model server of your own, an agent that names none) is unknown, not $0: the
-  // reason is the server's words.
+  // A cost no program reported (a model server of your own, an agent that names none, a turn cut before it said any) is
+  // not known, and not $0: the reason is the server's words.
+  const spend = taskCost(v);
   const replyTo = v.workflow?.reply_to;
   const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
@@ -141,8 +141,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
           replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
           ["Model", task.model || "agent's default"],
           ["Goes ahead", goesAhead(task, rules, v.rules)],
-          ["Runtime", <span id="d-runtime">{`${spentWords(spent)}${usd ? ` · ${cost(usd)}` : ""}`}</span>],
-          !usd && noCost ? ["Cost", <span id="d-no-cost" title={noCost}>not known</span>] : null]} />
+          ["Runtime", <span id="d-runtime">{spentWords(spent)}</span>],
+          spend ? ["Cost", <span id="d-cost" className="wb-num" title={spend.includes(NOT_KNOWN) ? noCost : undefined}>{spend}</span>] : null]} />
       </section>
 
       {task.lead_of ? <section className="d-card"><h4 className="d-card-h">Its project's tasks</h4><LeadOverview st={st} projectId={Number(task.lead_of)} /></section> : null}

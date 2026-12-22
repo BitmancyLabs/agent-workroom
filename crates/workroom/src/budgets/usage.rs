@@ -47,12 +47,12 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
         let sum = sums.entry(key).or_default();
         sum.turns += 1;
         sum.title = text("title");
-        if r["state"] == "running" {
-            sum.running += 1;
-            continue;
-        }
+        // A turn that still runs is counted by what its calls have used so far; what it has not said yet is not missing.
+        let running = r["state"] == "running";
+        sum.running += i64::from(running);
         match r["cost_usd"].as_f64() {
             Some(c) => sum.cost = Some(sum.cost.unwrap_or(0.0) + c),
+            None if running => {}
             None => sum.no_cost += 1,
         }
         match r["input_tokens"].as_i64() {
@@ -65,6 +65,7 @@ pub fn usage(conn: &Connection, by: &str, since: i64, tz: &TimeZone) -> Result<V
                     cache_write: n("cache_write_tokens"),
                 }));
             }
+            None if running => {}
             None => sum.no_tokens += 1,
         }
     }
@@ -99,10 +100,13 @@ pub fn org_of(task: &Value) -> String {
 
 // ---------------------------------------------------------------------------------------------- workroom usage
 
+/// What stands in the table for a number no program said.
+const NOT_KNOWN: &str = "not known";
+
 fn number(v: &Value) -> String {
     match v.as_i64() {
         Some(n) => n.to_string(),
-        None => "unknown".into(),
+        None => NOT_KNOWN.into(),
     }
 }
 
@@ -122,7 +126,7 @@ pub fn usage_table(by: &str, rows: &[Value]) -> String {
         "out".into(),
         "cache read".into(),
         "cache written".into(),
-        "not reported".into(),
+        "turns not known".into(),
     ]];
     for r in rows {
         let name = match (&r[by], r["title"].as_str()) {
@@ -137,16 +141,16 @@ pub fn usage_table(by: &str, rows: &[Value]) -> String {
         );
         let missing = match (no_cost, no_tokens) {
             (0, 0) => "-".to_string(),
-            (c, 0) => format!("cost: {c} turns"),
-            (0, t) => format!("tokens: {t} turns"),
-            (c, t) => format!("cost: {c}, tokens: {t} turns"),
+            (c, 0) => format!("cost: {c}"),
+            (0, t) => format!("tokens: {t}"),
+            (c, t) => format!("cost: {c}, tokens: {t}"),
         };
         lines.push([
             name,
             number(&r["turns"]),
             r["cost_usd"]
                 .as_f64()
-                .map_or("unknown".into(), |c| format!("{c:.4}")),
+                .map_or(NOT_KNOWN.into(), |c| format!("{c:.4}")),
             number(&r["input_tokens"]),
             number(&r["output_tokens"]),
             number(&r["cache_read_tokens"]),
@@ -189,11 +193,11 @@ pub fn budget_line(v: &Value) -> String {
             .first()
             .map(|i| {
                 format!(
-                    "; the most used is item {} at {}%",
+                    "; the most used is item {}: {}",
                     i["item"],
                     i["percent"]
                         .as_f64()
-                        .map_or("unknown ".into(), |p| format!("{p:.0}"))
+                        .map_or(NOT_KNOWN.into(), |p| format!("{p:.0}%"))
                 )
             })
             .unwrap_or_default();
@@ -216,7 +220,7 @@ pub fn budget_line(v: &Value) -> String {
         .map(|u| u["turns"].as_i64().unwrap_or(0))
         .sum();
     let missing = if unmeasured > 0 {
-        format!("; {unmeasured} turns it counts reported nothing to measure")
+        format!("; what {unmeasured} of its turns used is not known, so more was used than it says")
     } else {
         String::new()
     };

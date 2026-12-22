@@ -42,6 +42,7 @@ from flow_workflow_actions import workflow_actions
 from flow_restart_sweeps import restart_sweeps
 from flow_restart_waits import restart_waits
 from flow_cut_work import cut_work
+from flow_cut_use import cut_use
 from flow_intake import intake
 from flow_step_options import step_options
 from flow_review_example import review_example
@@ -154,7 +155,7 @@ def main():
 
 
 # The parts after the first walk. Each starts a Workroom of its own, so each can also run alone (`--only NAME`).
-LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "restart_waits", "cut_work", "intake", "step_options", "review_example",
+LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "blank_endings", "workflow_actions", "restart_sweeps", "restart_waits", "cut_work", "cut_use", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "model_chat", "same_tools", "first_install", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "kept", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading", "check_fix", "check_ci", "quick_check",

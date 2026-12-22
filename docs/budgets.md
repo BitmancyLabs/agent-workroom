@@ -17,10 +17,11 @@ organization's own files.
 
 ## The meter
 
-Every turn of an agent gets a row when it starts, and the row is filled when the turn ends: the item, its project,
-organization, workflow and step, the account the turn ran as, who started it, the model, tokens in and out, tokens
-read from and written to the cache, and a cost in US dollars. The same numbers are in the record, in the `usage`
-of the turn's `turn.end` entry.
+Every turn of an agent gets a row when it starts: the item, its project, organization, workflow and step, the account
+the turn ran as, and who started it. What the turn uses is filled in **while it runs**, as its calls to the model go
+by: the model, tokens in and out, tokens read from and written to the cache, and a cost in US dollars. So a turn
+counts what it used however it ends: by itself, by your stop, by a restart of Workroom, or by a crash. The same numbers
+are in the record, in the `usage` of the turn's `turn.end` entry, and of `workroom.recover` for a turn a restart cut.
 
 **Workroom has no price list and works out no price.** A number is in the meter only when the program reported
 it. What a program did not report is stored as unknown, with the reason in words, and is never counted as 0.
@@ -28,18 +29,48 @@ it. What a program did not report is stored as unknown, with the reason in words
 The same rule holds wherever a cost is shown, not only in the meter: a turn's row in an item's view (`turns`), its
 session, the `result` event of the conversation, `cost_usd` of the record's `turn.end` and the item's total in
 `GET /api/state` are `null` when the program reported no cost that Workroom keeps, with `no_cost` beside it saying
-why. The page then shows no amount: the item's details say "Cost: not known". Tokens are kept as reported.
+why. The page then shows no amount: the item's details say "Cost: not known", or "$1.23, and 2 turns not known" when
+only some of its turns have one. Tokens are kept as reported.
 
-What each program reports (read from their documentation on 2026-12-15):
+What each program reports (read from their documentation on 2026-12-15; Claude Code's measured with version 2.1.354 on
+2026-12-22):
 
 | Program | Tokens | Cost in US dollars |
 |---|---|---|
-| Claude Code, signed in | The `usage` of its `result` message: `input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`. It is of that one answer, and of the main conversation only: tokens its subagents used are not in it. A turn with several answers is added up | `total_cost_usd` of the `result` message. It is the conversation's total so far, so the turn's share is what was added since the turn before. **It is Claude Code's own estimate**, worked out on your machine from the price list built into the program; on a subscription it is what the same use would cost at list prices, not what you are billed |
+| Claude Code, signed in | Its running total: `modelUsage` of its `result` message, and while the turn runs its answer to `get_session_cost` ([below](#how-a-turn-is-counted-as-it-goes)). Its subagents' tokens and those of its own summarising of a long conversation are in it. Where that says less than the turn's messages and answers do (`usage`), the larger number stands | Its running total: `total_cost_usd` of the `result` message, and `get_session_cost` before that. The turn's share is what was added since the turn began. **It is Claude Code's own estimate**, worked out on your machine from the price list built into the program; on a subscription it is what the same use would cost at list prices, not what you are billed |
 | Claude Code on a [model server of your own](agents.md#local-models) | As above | Unknown. Claude Code's estimate is from Anthropic's price list, which says nothing about your server, so it is not kept |
 | Antigravity CLI, Copilot CLI, another ACP agent | Unknown. The settled part of the Agent Client Protocol says how full the conversation is (`usage_update`: `used` of `size`), not what a turn used. Token counts for a turn are a draft of the protocol that Workroom does not ask for | Only when the agent sends one: `cost` in a `usage_update` is optional (`amount` and `currency`, the conversation's total so far). A cost in `USD` is metered like Claude Code's total. A cost in another unit, such as credits, is unknown: Workroom converts nothing. Neither program's documentation says it sends one; Copilot's own accounting is in AI credits, and Antigravity's is a plan quota ([what each account says of its own use](agents.md#accounts)) |
-| Any program, in a turn that failed before its result, or that was running when Workroom was stopped | Unknown | Unknown |
+| Workroom's own program for a model alone ("Model only") | What the model server says of each request | As for any ACP agent: none is sent |
+| Any program, in a turn cut before the program had said anything it used | Unknown | Unknown |
 
-A turn that ran before this version is not in the meter: the meter starts empty.
+A turn that ran before the meter was built is not in it: the meter starts empty.
+
+### How a turn is counted as it goes
+
+Claude Code says a running total for the whole conversation, not what one turn used, and says it by itself only at a
+turn's end. So Workroom asks it: once before the turn's prompt, to know where the total stands, and again while messages
+go by, at most once a second, and a second after the last of them. The question (`get_session_cost`, what `/cost` shows)
+calls no model and asks your account nothing.
+
+Where the total stands has to be asked, because a program started anew does not always go on from where the last one
+was. Claude Code writes its total down only when it ends by itself. After one that was ended for it (a stop, a restart,
+one that was kept ready between turns), the next begins from an older total or from nothing. Taking the last total seen
+off the new one would then count the turn too low.
+
+What is still not exact:
+
+- A turn that is cut does not have the call that was under way, and may lack the last second before the cut.
+- While a turn runs, and in one that is cut, the cost is as exact as the words the program says it in: to a hundredth
+  of a cent for a conversation of up to $0.50, to a cent above that. A turn that ends has the exact number.
+- An ACP agent that sends a cost only at the end of a turn has none for a turn that is cut before it.
+- With a version of Claude Code that does not know the question, a turn that is cut has the tokens its messages said
+  (of what the model wrote, only the first few), and no cost.
+
+**Earlier versions counted too low.** Until 2026-12-22 a turn that was cut, by a restart or by your stop, was in the meter
+with nothing; a turn after the program was started anew could have too low a cost; and the tokens of subagents were left
+out. Those rows stay as they are: what Workroom kept of a cut turn has neither its cost nor the tokens the model wrote,
+so they cannot be worked out again, and the record holds the same numbers. Do not compare a month before that with one
+after it: use will look as if it had grown.
 
 `GET /api/usage?by=account|org|item|model|day&since=DAY&tz=ZONE` adds the meter up (`since` is a day as `2026-12-01`
 or seconds since 1970; without it, this month). `tz` is the time zone whose calendar the day of `since` and the days
@@ -48,11 +79,10 @@ and the machine's own too for a name this machine's database does not have (an o
 names as `tz_unknown`. The page sends the browser's, so its days are the person's own; the answer says the zone it
 counted in (`tz`). By `model` is by the last model: the model of the turn's last answer, as
 the program said it, with the whole turn's cost and tokens under it. A turn whose answers used more than one model (a
-fallback, a subagent's) is not split between them: Claude Code's result does name each model's share (`modelUsage`),
-but as totals of the whole conversation and with its subagents in them, while the meter's tokens are of each answer of
-the main conversation, so the two would not add up. The page and `workroom usage` call this grouping the last model. A
-turn that said none (one still running, or one that failed first) is under an empty name. Each row has `turns`, `cost_usd`, the four token sums, and beside them
-`turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
+fallback, a subagent's) is not split between them: Claude Code does name each model's share, but the meter has one row
+for a turn. The page and `workroom usage` call this grouping the last model. A
+turn that said none yet is under an empty name. A turn that still runs is in the sums with what it has used so far.
+Each row has `turns`, `cost_usd`, the four token sums, and beside them `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
 reported has `null`, not 0. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
 short table, with your budgets under it; it reads the data folder and needs no running Workroom.
 
@@ -106,10 +136,12 @@ Workroom's own second try after a lost sign-in. There, each budget whose scope c
   (`budget.unmeasured`), and `GET /api/budgets` lists such turns under `unmeasured`. What *was* reported still
   counts: an organization's budget that is past its limit by its Claude Code turns alone refuses every turn it
   counts. To limit an agent that reports nothing, use `measure = "turns"`, which can always be counted.
+- **A turn that was cut counts with what it had used.** One that was cut before its program had said anything is under
+  `unmeasured`, and the page says beside the budget that more was used than it shows.
 
-**A running turn is never ended for a budget.** The check is at the start only. Ending a turn in the middle
-throws away work that is already paid for and can leave files half written, and what a turn costs is only known
-when its program reports it at the end. So a budget can be passed: by the turn that takes it over its limit, and by
+**A running turn is never ended for a budget.** The check is at the start only, and counts what the turns that run at
+that moment have used so far. Ending a turn in the middle throws away work that is already paid for and can leave files
+half written. So a budget can be passed: by the turn that takes it over its limit, and by
 turns of other items that were running at that moment. The next turn is the one that is refused.
 
 A command of a workflow (`run_command`) is not a turn: it calls no model. No budget counts it, not one in `turns`
@@ -168,5 +200,8 @@ report that.
 With stand-ins for the agent programs (`make test-flow`, the part `budgets`): the meter's rows, the warning once
 in a period, the stop for a person's message and for a workflow's `start_agent`, allowed turns, a raised limit, a
 budget for each item, and an ACP agent that reports no cost, a cost in another unit, and a cost in dollars. Period
-arithmetic (month ends, time zones, days in which the clocks change) is in the unit tests. Not checked: any of it
-against a real agent program's numbers.
+arithmetic (month ends, time zones, days in which the clocks change) is in the unit tests. The part `cut_use`: a turn cut
+by a stop and one cut by a restart keep their use and count against a budget, one that said nothing is not known, and a
+turn after the program was started anew is counted in full. The stand-in for Claude Code counts as the real one does:
+where its total begins, when it writes it down and how it answers `get_session_cost` were measured with version 2.1.354
+against a stand-in for the model. Not checked: any of it with a real sign-in.

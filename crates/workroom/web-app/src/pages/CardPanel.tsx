@@ -18,7 +18,7 @@ import { readTask } from "../lib/queries";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finishWords, lineOf, turnFailed } from "../lib/words";
-import { cost } from "../lib/figures";
+import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
@@ -148,7 +148,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               <SheetDescription render={<div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" />}>
                 <span className="inline-flex items-center gap-1.5"><AgentAvatar name={agent} className="size-5 text-[9px]" /><span className="text-foreground">{agent}</span></span>
                 {v?.task?.created_ts ? <span>made {ago(v.task.created_ts)}</span> : null}
-                {v ? <span className="wb-num">{cost((v.sessions ?? []).reduce((n: number, s: { cost_usd?: number }) => n + (s.cost_usd ?? 0), 0)) || "no cost yet"}</span> : null}
+                {v ? <span className="wb-num" id="cp-cost">{((c) => (c === NOT_KNOWN ? `cost ${c}` : c || "no cost yet"))(taskCost(v))}</span> : null}
               </SheetDescription>
               {(card.status.needs_person || card.status.held || card.status.waiting) && card.status.why && (
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>

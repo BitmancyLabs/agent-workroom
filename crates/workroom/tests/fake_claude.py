@@ -81,6 +81,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
                            1M window that compacts at 400K; silent: do not answer get_context_usage after the result
   cost USD                 this turn costs so much, in place of 0.001 (the result reports the conversation's total)
+  call USD                 make a call to the model that costs so much, beside what the turn's answer costs: 100 tokens in,
+                           500 out, 10000 read from the cache and 1000 written to it. Its message comes before the program
+                           has added it up, with 1 token out, as the real program sends one
   mcp                      say which MCP servers this run loads: those of the file given with `--mcp-config`, and,
                            unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
                            the real program's documentation says it loads without asking when it runs with `-p`
@@ -107,6 +110,11 @@ Before the message it answers an `initialize` control request, as the real progr
 (Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
 It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR), so `--resume ID` continues that count, and
 an unknown ID fails as the real program does.
+
+It counts as the real program does (2.1.354, measured): one running total for the whole conversation, which each result
+names and which it says at any time when asked (`get_session_cost`, in words for a person with rounded numbers). The
+total is written down only when the program ends by itself, so one started anew after a program that was ended for it (a
+stop, a restart, one that was kept ready) goes on from an older total, or from nothing.
 
 Asked outside a turn, as the real program is: `--version` prints one line, and `auth status` prints JSON that says
 whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
@@ -275,22 +283,57 @@ sid = state["id"]
 def out(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
 
+# The running total: what the conversation has cost and its tokens (in, out, read from the cache, written to it), from
+# where the last program that ended by itself left it.
+COUNTS = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
+total = {"costUSD": 0.0, **{k: 0 for k in COUNTS}, **state.get("counted", {})}
+turn_used = [0, 0, 0, 0]
+
+def count(cost, *tokens):
+    total["costUSD"] = round(total["costUSD"] + cost, 6)
+    for i, (k, n) in enumerate(zip(COUNTS, tokens)):
+        total[k] += n
+        turn_used[i] += n
+
+def bye():
+    """The program ends by itself: its total is written down."""
+    state["counted"] = total
+    save_state(state)
+    sys.exit(0)
+
+def total_in_words():
+    short = lambda n: str(n) if n < 1000 else f"{n / 1000:.1f}k" if n < 1_000_000 else f"{n / 1_000_000:.1f}m"
+    cost = total["costUSD"]
+    cost = f"${cost:.2f}" if cost > 0.5 else f"${cost:.4f}"
+    i, o, r, w = (short(total[k]) for k in COUNTS)
+    counts = f"{i} input, {o} output, {r} cache read, {w} cache write"
+    used = f"Usage by model:\n     stand-in-model:  {counts} ({cost})" if total["inputTokens"] else f"Usage:                 {counts}"
+    return (f"Estimated cost:        {cost}\nTotal duration (API):  0s\nTotal duration (wall): 1s\n"
+            f"Total code changes:    0 lines added, 0 lines removed\n{used}")
+
 inbox = b""
 
 def read(timeout=None):
-    """The next message from the host; None at the end of its input, or "wait" when `timeout` seconds pass first."""
+    """The next message from the host; None at the end of its input, or "wait" when `timeout` seconds pass first. Asked
+    for its total meanwhile, it answers at once, whatever it is doing."""
     global inbox
     deadline = None if timeout is None else time.time() + timeout
-    while b"\n" not in inbox:
-        left = None if deadline is None else max(0.0, deadline - time.time())
-        if not select.select([0], [], [], left)[0]:
-            return "wait"
-        chunk = os.read(0, 65536)
-        if not chunk:
-            return None
-        inbox += chunk
-    line, _, inbox = inbox.partition(b"\n")
-    return json.loads(line)
+    while True:
+        while b"\n" not in inbox:
+            left = None if deadline is None else max(0.0, deadline - time.time())
+            if not select.select([0], [], [], left)[0]:
+                return "wait"
+            chunk = os.read(0, 65536)
+            if not chunk:
+                return None
+            inbox += chunk
+        line, _, inbox = inbox.partition(b"\n")
+        msg = json.loads(line)
+        if msg.get("type") == "control_request" and msg["request"].get("subtype") == "get_session_cost":
+            out({"type": "control_response", "response": {"subtype": "success", "request_id": msg["request_id"],
+                 "response": {"text": total_in_words()}}})
+            continue
+        return msg
 
 # The person's messages that came while the turn ran: read in once a tool call ends (heard), or, when they came
 # while the answer was being written, answered each as its own turn after this one (late).
@@ -379,7 +422,7 @@ while True:
     while first is None:
         first = read()
         if first is None:
-            sys.exit(0)
+            bye()
         if first.get("type") == "control_request" and first["request"].get("subtype") == "initialize":
             out({"type": "control_response", "response": {"subtype": "success", "request_id": first["request_id"],
                  "response": {"commands": COMMANDS, "models": MODELS, "account": {"email": "someone@example.invalid"}}}})
@@ -409,7 +452,7 @@ while True:
         out({"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "No response requested."}]},
              "parent_tool_use_id": None, "session_id": sid})
         out({"type": "result", "subtype": "success", "is_error": False, "result": "", "session_id": sid,
-             "total_cost_usd": state.get("cost", 0.0), "num_turns": 0, "duration_ms": 48})
+             "total_cost_usd": total["costUSD"], "num_turns": 0, "duration_ms": 48})
         time.sleep(float(held[0] or 14))
     if not prompt.startswith("quiet"):
         say(last)
@@ -821,6 +864,12 @@ while True:
             sys.exit(1)
         elif verb == "cost":
             turn_cost = float(rest)
+        elif verb == "call":
+            out({"type": "assistant", "message": {"id": "msg_" + uuid.uuid4().hex[:16], "role": "assistant", "model": MODEL_ID,
+                 "usage": {"input_tokens": 100, "output_tokens": 1, "cache_read_input_tokens": 10_000, "cache_creation_input_tokens": 1000},
+                 "content": [{"type": "text", "text": f"a call of {rest}"}]}, "parent_tool_use_id": None, "session_id": sid})
+            time.sleep(0.05)
+            count(float(rest), 100, 500, 10_000, 1000)
         elif verb == "fail":
             sys.stderr.write("stand-in: asked to fail\n"); sys.exit(3)
         else:
@@ -847,13 +896,14 @@ while True:
         if n:
             state["turns"] += 1
             last = f"next: {late[n - 1]}"; say(last)
-        state["cost"] = round(state.get("cost", 0.001 * (state["turns"] - 1)) + (0.001 if n else turn_cost), 6)
+        count(0.001 if n else turn_cost, 12, 300, 2188, 500)
         save_state(state)
         out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
-         "total_cost_usd": state["cost"], "queued_turn_count": len(late) - n,
-         "usage": {"input_tokens": 12, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 2188, "output_tokens": 300},
-         "modelUsage": {"other-small-model": {"contextWindow": 100_000}, MODEL_ID: {"contextWindow": WINDOW}},
+         "total_cost_usd": total["costUSD"], "queued_turn_count": len(late) - n,
+         "usage": dict(zip(("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"), turn_used)),
+         "modelUsage": {"other-small-model": {"contextWindow": 100_000}, MODEL_ID: {**total, "contextWindow": WINDOW}},
          "num_turns": max(steps, 1), "duration_ms": 1})
+        turn_used[:] = [0, 0, 0, 0]
     if linger:
         time.sleep(linger)
     # Asked afterwards how full the conversation is, it answers as the real program does: against the point where it
@@ -869,10 +919,10 @@ while True:
             if context.get("silent"):
                 continue
             used = usage()
-            total = used["input_tokens"] + used["cache_read_input_tokens"] + used["cache_creation_input_tokens"] + used["output_tokens"]
+            fills = used["input_tokens"] + used["cache_read_input_tokens"] + used["cache_creation_input_tokens"] + used["output_tokens"]
             out({"type": "control_response", "response": {"subtype": "success", "request_id": asked["request_id"], "response": {
-                "categories": [], "totalTokens": total, "maxTokens": COMPACT_WINDOW, "rawMaxTokens": COMPACT_WINDOW,
-                "percentage": round(100 * total / COMPACT_WINDOW), "model": MODEL_ID, "isAutoCompactEnabled": True,
+                "categories": [], "totalTokens": fills, "maxTokens": COMPACT_WINDOW, "rawMaxTokens": COMPACT_WINDOW,
+                "percentage": round(100 * fills / COMPACT_WINDOW), "model": MODEL_ID, "isAutoCompactEnabled": True,
                 "autoCompactThreshold": COMPACT_WINDOW - 33_000, "memoryFiles": [], "mcpTools": [], "agents": []}}})
     if first is None:
-        sys.exit(0)
+        bye()

@@ -22,6 +22,7 @@ TESTS = "crates/workroom/tests/"
 RULES = [
     # The engine: turns, tasks and what they run behind.
     (ENGINE + "turn/*", "flow:walk flow:quiet_turns flow:live_stream flow:cut_work"),
+    (ENGINE + "turn/count.rs", "flow:cut_use flow:budgets"),
     (ENGINE + "mod.rs", "flow:walk flow:live_stream flow:harder"),
     (ENGINE + "session.rs", "flow:walk flow:harder flow:check_fix flow:quick_check flow:guidance"),
     (ENGINE + "tasks.rs", "flow:walk flow:archive flow:tidy flow:task_command flow:attachments"),
@@ -118,7 +119,7 @@ RULES = [
     (SRC + "cron.rs", "flow:intake"),
     (SRC + "hooks.rs", "flow:intake"),
     (SRC + "clock.rs", "flow:intake flow:quiet_turns"),
-    (SRC + "budget*", "flow:budgets"),
+    (SRC + "budget*", "flow:budgets flow:cut_use"),
     (SRC + "usage_cli.rs", "flow:budgets"),
     (SRC + "backup*", "flow:backups"),
     (SRC + "keys*", "flow:api_keys"),

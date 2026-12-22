@@ -85,6 +85,7 @@ impl Engine {
             "control_response" if v["response"]["request_id"] == CONTEXT_REQUEST => {
                 self.on_context(live, ctx, &v, end)
             }
+            "control_response" if self.on_total(ctx, &v, end) => {}
             // Not this turn's answer: Claude Code settled something of its own first, with no model behind it
             // (on resuming a conversation whose last turn was stopped, it answers the notice of the helper
             // agents that stopped with it). Taking this as the end would close the program while the model still
@@ -174,6 +175,9 @@ impl Engine {
                 end.model.clone_from(&model);
                 end.context = Some((used, model));
             }
+        }
+        if !synthetic {
+            self.call_went_by(ctx, message, end);
         }
         for block in blocks_of(v) {
             // Only the model's own messages say what the turn was made of.
@@ -293,17 +297,21 @@ impl Engine {
                 json!({"context": {"used": used, "size": size}}),
             );
         }
+        // What this answer used: what the turn has used now, less what it had at its answer before.
+        let answered = if end.result.is_some() {
+            end.answer_cost
+        } else {
+            0.0
+        };
+        end.count.answered(&v);
+        Self::total_said(end);
+        let so_far = end.count.used().0;
+        end.answer_cost = so_far.unwrap_or(answered);
         // On a model server of the person's own the program's cost is an estimate from another company's price
-        // list: it is not shown, and `no_cost` says why. The program counts from the conversation's start.
-        let cost_before = end
-            .result
-            .as_ref()
-            .and_then(|r| r["total_cost_usd"].as_f64())
-            .unwrap_or(ctx.cost_before);
-        let cost = v["total_cost_usd"]
-            .as_f64()
-            .filter(|_| !ctx.own_server)
-            .map(|total| turn_cost(total, cost_before));
+        // list: it is not shown, and `no_cost` says why.
+        let cost = so_far
+            .filter(|_| !ctx.own_server && v["total_cost_usd"].is_number())
+            .map(|used| (used - answered).max(0.0));
         let no_cost = if ctx.own_server {
             super::budgets::SERVER_NO_COST
         } else {
@@ -318,9 +326,8 @@ impl Engine {
                 "cost_usd": cost, "no_cost": no_cost, "num_turns": v["num_turns"], "duration_ms": v["duration_ms"],
             }),
         );
-        // What this answer used: a result's `usage` is of the one answer, so a turn with several adds up.
-        super::budgets::add_claude_usage(end, &v);
         end.result = Some(v);
+        self.used_so_far(ctx, end);
         if !more {
             self.ask_context(live, ctx);
         }

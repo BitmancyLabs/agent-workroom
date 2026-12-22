@@ -662,8 +662,9 @@ struct TurnCtx {
     role: String,
     prompt: String,
     resume: String,
-    /// What the resumed conversation had cost before this turn, by its own count (0 for a new one).
-    cost_before: f64,
+    /// Where the resumed conversation's own total stood when its last turn was over, as Workroom kept it (nothing for a
+    /// new one). The program may start from another (`budgets::Count`).
+    total_before: crate::budgets::Total,
     /// The agent program the turn runs, and whether it runs on a model server of the person's own: what the
     /// meter needs to say why a turn reported no cost.
     kind: AgentKind,
@@ -710,7 +711,7 @@ impl TurnCtx {
             role: "author".into(),
             prompt: String::new(),
             resume: String::new(),
-            cost_before: 0.0,
+            total_before: crate::budgets::Total::default(),
             kind: AgentKind::Claude,
             own_server: false,
             server_url: String::new(),
@@ -773,10 +774,13 @@ struct TurnEnd {
     thinking_said: bool,
     /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
     context: Option<(i64, String)>,
-    /// What the program reported the turn used, for the meter (`budgets/`): the tokens of its answers added
-    /// up, the model that answered last, and an ACP agent's last word on what its conversation has cost so far
-    /// (an amount and its unit). Each is none or empty when the program did not say.
-    tokens: Option<crate::budgets::Tokens>,
+    /// What the turn has used, for the meter (`budgets/`), counted as it goes, and when the program is asked for more
+    /// of it (`turn/count.rs`); the model that answered last; and an ACP agent's last word on what its conversation
+    /// has cost so far (an amount and its unit). Each is none or empty when the program did not say.
+    count: crate::budgets::Count,
+    asking: turn::Asking,
+    /// What the turn had cost at its last answer (`result`): a turn can have several, each shown with its own.
+    answer_cost: f64,
     model: String,
     acp_cost: Option<(f64, String)>,
     /// Where an ACP agent's turn stands.

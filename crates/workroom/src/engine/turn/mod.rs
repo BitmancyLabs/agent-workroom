@@ -6,11 +6,13 @@
 use super::*;
 use std::sync::atomic::AtomicU64;
 
+mod count;
 mod finish;
 mod keep_work;
 mod spawn;
 mod stream;
 
+pub(super) use count::Asking;
 pub(super) use keep_work::still_marked;
 
 /// How often a running turn is looked at for `agent.quiet_minutes`.
@@ -572,13 +574,10 @@ impl Engine {
             role: role.clone(),
             prompt: text.to_string(),
             resume: s["agent_session"].as_str().unwrap_or("").to_string(),
-            cost_before: if s["agent_session"].as_str().unwrap_or("").is_empty() {
-                0.0
+            total_before: if s["agent_session"].as_str().unwrap_or("").is_empty() {
+                crate::budgets::Total::default()
             } else {
-                s["agent_cost"]
-                    .as_str()
-                    .and_then(|c| c.parse().ok())
-                    .unwrap_or(0.0)
+                crate::budgets::Total::read(s["agent_cost"].as_str().unwrap_or(""))
             },
             kind: agent.kind,
             own_server: agent.server.is_some(),
@@ -765,12 +764,13 @@ impl Engine {
             )
         });
         self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn failed: {why}. The agent's processes were ended; send a follow-up to go on."), "error": true}));
-        let reported = crate::budgets::Reported {
-            no_cost: crate::budgets::NEVER_ENDED.into(),
-            no_tokens: crate::budgets::NEVER_ENDED.into(), // leak-gate: allow a token-count constant, no key
-            ..Default::default()
-        };
-        self.meter_finish(ctx.turn_id, "failed", &reported);
+        // What was counted while it ran stands.
+        let reported = self
+            .db(|c| {
+                crate::budgets::meter_cut(c, ctx.turn_id, "failed", now())?;
+                crate::budgets::meter_of(c, ctx.turn_id)
+            })
+            .unwrap_or_default();
         self.note(
             ctx.task_id,
             "workroom",
@@ -792,17 +792,6 @@ pub(in crate::engine) fn is_compact(prompt: &str) -> bool {
     p == "/compact"
         || p.strip_prefix("/compact")
             .is_some_and(|rest| rest.starts_with(char::is_whitespace))
-}
-
-/// What one turn cost, from the total its result reports. A resumed Claude Code conversation reports what it has cost
-/// since it began, so what it had cost before the turn is taken off. A total below that is a conversation that started
-/// counting again, and is the turn's own.
-pub(super) fn turn_cost(total: f64, before: f64) -> f64 {
-    if before > 0.0 && total >= before {
-        total - before
-    } else {
-        total
-    }
 }
 
 /// Close the program's input so it ends; one that stays anyway is ended after a grace period.
@@ -915,7 +904,7 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 mod tests {
     use super::Watching;
     use super::{begin_in_db, TurnRow};
-    use super::{model_flag, said_of, turn_cost};
+    use super::{model_flag, said_of};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
@@ -1286,14 +1275,5 @@ mod tests {
         // With a sign-in, the task's model as before.
         assert_eq!(model_flag(None, "opus"), Some("opus"));
         assert_eq!(model_flag(None, ""), None);
-    }
-
-    #[test]
-    fn a_resumed_conversation_is_charged_only_what_the_turn_added() {
-        // Seen in a real run: the first turn reported 0.33, the resumed second 0.40 in all.
-        assert!((turn_cost(0.40, 0.33) - 0.07).abs() < 1e-9);
-        assert!((turn_cost(0.33, 0.0) - 0.33).abs() < 1e-9);
-        // A total below what came before is a conversation that counts from nothing again.
-        assert!((turn_cost(0.05, 0.33) - 0.05).abs() < 1e-9);
     }
 }

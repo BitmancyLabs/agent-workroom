@@ -64,6 +64,8 @@ pub(super) struct AcpTurn {
     unshown: HashMap<String, Value>,
     /// The agent said how full its conversation is during this turn.
     usage_seen: bool,
+    /// The turn's prompt has gone to the agent: what it says it cost from here on is this turn's too.
+    prompted: bool,
     /// What each command has printed so far, from the terminal output an agent sends in a call's updates (the
     /// `terminal_output` of `_meta`, as Zed's terminals take it): the call's answer when its last update has no text.
     printed: HashMap<String, String>,
@@ -821,13 +823,14 @@ impl Engine {
                 if let Some(total) = total {
                     result["total_cost_usd"] = json!(total);
                 }
+                end.count.answered(&result);
                 self.emit(
                     task_id,
                     sid,
                     "result",
                     json!({"subtype": result["subtype"], "is_error": result["is_error"],
                         "text": clip(result["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
-                        "cost_usd": total.map(|t| super::turn::turn_cost(t, ctx.cost_before)),
+                        "cost_usd": end.count.used().0,
                         "num_turns": null, "duration_ms": null}),
                 );
                 end.result = Some(result);
@@ -960,6 +963,7 @@ impl Engine {
             "session/prompt",
             json!({"sessionId": end.acp.session, "prompt": blocks}),
         );
+        end.acp.prompted = true;
         if let Err(e) = self.send(live, ctx, &prompt) {
             end.error = Some(e);
             self.close_after_result(live, ctx);
@@ -1127,7 +1131,28 @@ impl Engine {
                     .filter(|a| a.is_finite() && *a >= 0.0)
                 {
                     let unit = u["cost"]["currency"].as_str().unwrap_or("").to_string();
-                    end.acp_cost = Some((amount, unit));
+                    if unit.eq_ignore_ascii_case("USD") {
+                        let total = crate::budgets::Total {
+                            cost: Some(amount),
+                            tokens: None,
+                        };
+                        // Before the prompt has gone it is where the conversation stands as the turn begins.
+                        if end.acp.prompted {
+                            end.count.stands_at(total);
+                            self.used_so_far(ctx, end);
+                        } else {
+                            end.count.starts_at(total);
+                        }
+                    }
+                    if end.acp.prompted {
+                        end.acp_cost = Some((amount, unit));
+                    }
+                }
+                // Workroom's own program for a model alone says what each request to its model used.
+                let asked = &u["_meta"][crate::budgets::ASK_USED];
+                if let Some(t) = crate::budgets::Tokens::of_claude(asked) {
+                    end.count.used_more(t);
+                    self.used_so_far(ctx, end);
                 }
             }
             "tool_call" => {

@@ -92,7 +92,10 @@ impl Engine {
     /// ends. This runs on the turn's own thread, which lives until the program has ended: the kernel ends the
     /// program when the thread that started it is gone, so a killed Workroom leaves nothing running.
     pub(in crate::engine) fn drive(&self, live: &Arc<Live>, ctx: &TurnCtx) -> TurnEnd {
-        let mut end = TurnEnd::default();
+        let mut end = TurnEnd {
+            count: crate::budgets::Count::new(ctx.total_before),
+            ..TurnEnd::default()
+        };
         // The project's agent: a project can run another program than the rest.
         let agent = match self.task_agent(ctx.task_id) {
             Ok(agent) => agent,
@@ -509,11 +512,13 @@ impl Engine {
             (true, false) => vec![self.acp_first()],
             // A kept ACP agent's conversation is open: its prompt goes below.
             (true, true) => Vec::new(),
-            // A kept Claude Code said what it offers when it started.
-            (false, true) => vec![user_message()],
+            // A kept Claude Code said what it offers when it started. Where its running total stands is asked before
+            // the prompt, so that this turn's own use can be told from it.
+            (false, true) => vec![Self::total_first(ctx), user_message()],
             // What the program offers (its models and commands) comes back first; it costs no call to the model.
             (false, false) => vec![
                 json!({"type": "control_request", "request_id": OFFER_REQUEST, "request": {"subtype": "initialize"}}),
+                Self::total_first(ctx),
                 user_message(),
             ],
         };
@@ -553,6 +558,9 @@ impl Engine {
                 }
                 Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if !acp {
+                self.total_again(live, ctx, &mut end);
             }
             if !asked_to_keep && live.park.load(Ordering::SeqCst) >= ctx.turn_id {
                 asked_to_keep = true;
