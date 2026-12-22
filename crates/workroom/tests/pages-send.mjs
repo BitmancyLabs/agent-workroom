@@ -122,7 +122,9 @@ try {
   const line = await b.evaluate(`[...document.querySelectorAll("#queue .qi")].map((e) => e.dataset.queued + ":" + e.innerText.split("\\n")[0])`);
   ok(line.length === 1 && !line[0].startsWith("sending"), "then it waits in Workroom's own line, once", JSON.stringify(line));
   await stop();
-  await b.until(`/After the nap/.test((${sent}).join(" ")) && document.querySelector('#t-state')?.textContent === 'ready for you'`, "the waiting message's turn", 60000);
+  // Its answer first: the message itself is in the conversation a moment before its turn runs, with the task still ready.
+  await b.until(`/After the nap/.test([...document.querySelectorAll("#stream [data-kind=say]")].map((e) => e.innerText).join(" "))`, "the waiting message's answer", 60000);
+  await b.until(`document.querySelector('#t-state')?.textContent === 'ready for you'`, "the waiting message's turn to end", 40000);
 
   // Following the task read only its new events after the first read, gzipped; the conversation still has it all.
   const reads = await b.evaluate("window.__reads");
