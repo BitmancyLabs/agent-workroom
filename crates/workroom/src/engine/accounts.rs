@@ -63,17 +63,17 @@ fn default_named(id: &str) -> String {
 }
 
 /// One login as the list shows it, before its program is asked.
-struct Row {
-    id: String,
-    label: String,
-    kind: AgentKind,
+pub(super) struct Row {
+    pub(super) id: String,
+    pub(super) label: String,
+    pub(super) kind: AgentKind,
     /// The kind's own default login, which is in no file.
-    default: bool,
-    program: Option<PathBuf>,
+    pub(super) default: bool,
+    pub(super) program: Option<PathBuf>,
     login_dir: Option<PathBuf>,
     login_file: Option<PathBuf>,
     /// The variable that names the account's folder for one run of the program.
-    env: Vec<(&'static str, String)>,
+    pub(super) env: Vec<(&'static str, String)>,
     sign_in_command: Option<String>,
     offered: bool,
     /// `agent.kinds` names it: what the page's switch shows and changes. A login can be offered without that, where
@@ -85,7 +85,7 @@ struct Row {
     /// The agent every project runs (`agent.kind`'s login): offered always, not by `agent.kinds`.
     always: bool,
     /// The person's own model server, for a local-model account: it has no sign-in to ask about.
-    server: Option<agent::server::ModelServer>,
+    pub(super) server: Option<agent::server::ModelServer>,
     /// How its program is asked about its sign-in.
     sign_in: SignIn,
     /// What an open ACP agent's account names of its own: its words and network list.
@@ -221,7 +221,11 @@ impl Engine {
     }
 
     /// Each kind's default login and every account of the settings file, as Accounts lists them, unasked.
-    fn account_rows(&self, now: &crate::settings::Agents, home: Option<&Path>) -> Vec<Row> {
+    pub(super) fn account_rows(
+        &self,
+        now: &crate::settings::Agents,
+        home: Option<&Path>,
+    ) -> Vec<Row> {
         let home = home.map(Path::to_path_buf);
         let offered = |id: &str| {
             now.every.id == id
@@ -898,87 +902,6 @@ impl Engine {
         }))
     }
 
-    /// Every named agent and open item of the account `id` moved to the login `to`, before `id` is removed: an agent's
-    /// file names `to`'s program and account (its model and thinking level are left to the new program's default
-    /// when the program changes), and an item runs as `to` from its next turn, which starts a new conversation. The
-    /// login's name, and how many were moved.
-    fn move_users(&self, s: &Settings, id: &str, to: &str, users: &[User]) -> R<(String, usize)> {
-        if to == id {
-            return Err(no(
-                400,
-                format!("move_to names {id} itself: name another login to move what uses it to"),
-            ));
-        }
-        let (kind, account, name) = match AgentKind::of_default_login(to) {
-            Some(k) => (k.word().to_string(), String::new(), k.name().to_string()),
-            None => {
-                let text = s.account_text(to).ok_or_else(|| {
-                    no(
-                        400,
-                        format!("move_to names {to}, which is no login of this machine"),
-                    )
-                })?;
-                let name = if text.label.is_empty() {
-                    to.to_string()
-                } else {
-                    text.label.clone()
-                };
-                (text.kind.clone(), to.to_string(), name)
-            }
-        };
-        let mut n = 0;
-        for u in users {
-            if let Some((org, agent)) = &u.agent {
-                let dir = crate::orgs::root()
-                    .map(|root| crate::orgs::agents_of(&root, org))
-                    .ok_or_else(|| {
-                        no(
-                            409,
-                            "no place for named agents: set HOME or WORKROOM_CONFIG",
-                        )
-                    })?;
-                let mut a = crate::agent_files::load(&dir, agent)
-                    .map_err(|why| no(409, format!("the named agent {agent}: {why}")))?;
-                if a.kind != kind {
-                    a.model.clear();
-                    a.effort.clear();
-                }
-                a.kind = kind.clone();
-                a.account = account.clone();
-                self.change_named_agent(org, agent, &a.json())?;
-                n += 1;
-            }
-        }
-        let word = if account.is_empty() {
-            kind.clone()
-        } else {
-            account.clone()
-        };
-        for t in users.iter().filter_map(|u| u.item) {
-            let changed = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE tasks SET kind = ?1 WHERE id = ?2 AND kind = ?3",
-                    params![word, t, id],
-                )
-            })?;
-            if changed > 0 {
-                n += 1;
-                self.emit(t, 0, "note", json!({"text": format!(
-                    "The account {id} was removed, so this item now runs as {name}. Its next turn starts a new \
-                     conversation: what was said stays on this page, but the agent is not told it."
-                )}));
-                self.note(
-                    t,
-                    "person",
-                    "task.account_moved",
-                    json!({"from": id, "to": word}),
-                );
-            }
-        }
-        Ok((name, n))
-    }
-
     /// The place and header the account's key is for, or why `id` names no key account.
     fn key_place(&self, id: &str) -> R<keys::Bound> {
         let s = Settings::load().map_err(unusable)?;
@@ -1059,85 +982,6 @@ impl Engine {
     }
 
     /// An account's table as written, or why `id` names none that can be changed.
-    /// What uses the account `id`: each item not merged or discarded that runs as it or has a conversation of it that
-    /// could be resumed, and each named agent whose file names it.
-    /// An error when the database cannot be read: the rules that ask this refuse then, rather than pass.
-    fn account_users(&self, id: &str) -> R<Vec<User>> {
-        let mut out: Vec<User> = self
-            .db(|c| items_using(c, id))?
-            .into_iter()
-            .map(|(t, title, working)| User {
-                words: if title.is_empty() {
-                    format!("item {t}")
-                } else {
-                    format!("item {t} ({title:?})")
-                },
-                item: Some(t),
-                agent: None,
-                working,
-            })
-            .collect();
-        if let Some(root) = crate::orgs::root() {
-            for org in crate::orgs::list(&root) {
-                for listed in org.agents {
-                    if let Some(a) = listed.agent.ok().filter(|a| a.account == id) {
-                        out.push(User {
-                            words: if org.id == crate::orgs::DEFAULT {
-                                format!("the named agent {}", a.id)
-                            } else {
-                                format!("the named agent {}/{}", org.id, a.id)
-                            },
-                            item: None,
-                            agent: Some((org.id.clone(), a.id.clone())),
-                            working: false,
-                        });
-                    }
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    /// Stop the turn of each item of `users` that is working, in its words. One whose turn cannot be stopped (it ended
-    /// meanwhile) is left out.
-    fn stop_working(&self, users: &[User]) -> Vec<String> {
-        users
-            .iter()
-            .filter(|u| u.working)
-            .filter_map(|u| {
-                u.item
-                    .filter(|t| self.stop(*t).is_ok())
-                    .map(|_| u.words.clone())
-            })
-            .collect()
-    }
-
-    /// The account `id` became another program: each of `items` forgets the conversation its sessions of the account
-    /// had, so its next turn starts a new one, and is told why. Its sandbox and a program kept ready are made
-    /// anew at that turn, as for any change of the agent's settings (`live_for`, `warm.rs`).
-    fn start_conversations_afresh(&self, id: &str, items: &[i64], old: &str, new: &str) {
-        for &t in items {
-            let cleared = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE sessions SET agent_session = '' WHERE task_id = ?1 AND agent = ?2 AND agent_session != ''",
-                        params![t, id],
-                    )
-                })
-                .unwrap_or(0);
-            self.emit(t, 0, "note", json!({"text": format!(
-                "The account {id} now runs {new}. {new} cannot pick up the conversation {old} had here, so the next \
-                 turn starts a new one: what was said stays on this page, but the agent is not told it."
-            )}));
-            self.note(
-                t,
-                "person",
-                "session.started_afresh",
-                json!({"account": id, "from": old, "to": new, "sessions": cleared}),
-            );
-        }
-    }
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
         if let Some(kind) = AgentKind::of_default_login(id) {
             return Err(no(
@@ -1153,40 +997,11 @@ impl Engine {
 }
 
 /// Every project's folder.
-fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
+pub(super) fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
     Ok(db::rows(c, "SELECT path FROM projects", [])?
         .iter()
         .filter_map(|r| r["path"].as_str().map(PathBuf::from))
         .collect())
-}
-
-/// The items not merged or discarded that run as the account `id` or have a conversation of it that could be resumed:
-/// each one's id, title, and whether it is working now.
-fn items_using(c: &Connection, id: &str) -> Result<Vec<(i64, String, bool)>, String> {
-    Ok(db::rows(
-        c,
-        "SELECT id, title, state FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
-         (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
-        params![id],
-    )?
-    .iter()
-    .filter_map(|r| {
-        Some((
-            r["id"].as_i64()?,
-            r["title"].as_str().unwrap_or("").to_string(),
-            r["state"].as_str() == Some("working"),
-        ))
-    })
-    .collect())
-}
-
-/// One thing that uses an account, in words, with the item it is when it is one.
-struct User {
-    words: String,
-    item: Option<i64>,
-    /// A named agent's organization and id, when it is one.
-    agent: Option<(String, String)>,
-    working: bool,
 }
 
 /// `a`, `a and b`, `a, b and c`.
@@ -1261,166 +1076,6 @@ fn kinds_by_environment(s: &Settings, id: &str) -> R<()> {
     Ok(())
 }
 
-impl Engine {
-    /// Starts an account's program signing in, updating, or (for a kind's own login whose program is not on this
-    /// machine) installing, in a terminal of Workroom's own (`program_runs.rs`), and gives the run. A run of the same
-    /// account and work that is running already is given instead of a second. Only the kind's fixed words run.
-    pub fn start_program_run(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
-        use super::program_runs::{self as runs, What};
-        let what = body["what"]
-            .as_str()
-            .and_then(What::parse)
-            .ok_or_else(|| no(400, "say what to run: what is sign_in, update or install"))?;
-        let now = self.agents();
-        let home = now.every.user_home.clone().or_else(user_home);
-        let row = self
-            .account_rows(&now, home.as_deref())
-            .into_iter()
-            .find(|r| r.id == id)
-            .ok_or_else(|| no(404, format!("there is no account {id}")))?;
-        if let Some(run) = runs::running(&row.id, what) {
-            return Ok(run.view());
-        }
-        let kind = row.kind;
-        let refuse = |why: String| no(409, why);
-        let (program, args, command): (PathBuf, Vec<String>, String) = match what {
-            What::SignIn | What::Update => {
-                if row.server.is_some() {
-                    return Err(refuse(format!(
-                        "{} runs on a model server of yours: it has no sign-in and no program of its own to update",
-                        row.label
-                    )));
-                }
-                let words = match what {
-                    What::SignIn => kind.sign_in_args(),
-                    _ => kind.update_args(),
-                }
-                .ok_or_else(|| {
-                    refuse(format!(
-                        "{} has no command for this that Workroom knows",
-                        kind.name()
-                    ))
-                })?;
-                let program = row.program.clone().ok_or_else(|| {
-                    refuse(format!("{} is not installed on this machine", kind.name()))
-                })?;
-                let shown = row
-                    .env
-                    .iter()
-                    .map(|(k, v)| format!("{k}={} ", from_home(Path::new(v), home.as_deref())))
-                    .chain(std::iter::once(
-                        kind.program().unwrap_or("program").to_string(),
-                    ))
-                    .chain(words.iter().map(|w| format!(" {w}")))
-                    .collect::<String>();
-                (
-                    program,
-                    words.iter().map(|w| w.to_string()).collect(),
-                    shown,
-                )
-            }
-            What::Install => {
-                if !row.default {
-                    return Err(refuse(format!(
-                        "an account runs the program of its kind: install {} from its own login's row",
-                        kind.name()
-                    )));
-                }
-                if row.program.is_some() {
-                    return Err(refuse(format!(
-                        "{} is installed already: update it instead",
-                        kind.name()
-                    )));
-                }
-                let line = kind.install_line().ok_or_else(|| {
-                    refuse(format!(
-                        "{} has no one-line installer: install it from {}",
-                        kind.name(),
-                        kind.docs_url().unwrap_or("its maker's page")
-                    ))
-                })?;
-                (
-                    PathBuf::from("/bin/sh"),
-                    vec!["-c".into(), line.into()],
-                    line.into(),
-                )
-            }
-        };
-        self.rec(
-            "person",
-            "account.program_run",
-            keys_cli::SUBJECT,
-            json!({"account": row.id, "what": what.word(), "command": command}),
-        )
-        .map_err(|e| no(500, e))?;
-        let me = Arc::clone(self);
-        let run = runs::start(runs::Start {
-            program,
-            args,
-            env: row
-                .env
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.clone()))
-                .collect(),
-            command,
-            account: row.id.clone(),
-            kind: kind.word().into(),
-            what,
-            on_end: Box::new(move |run, code| {
-                // What the program says of itself may have changed: every kept answer is asked again.
-                said::forget();
-                plan_usage::forget();
-                let detail =
-                    json!({"account": run.account, "what": run.what.word(), "exit_code": code});
-                if let Err(e) = me.rec(
-                    "workroom",
-                    "account.program_run_end",
-                    keys_cli::SUBJECT,
-                    detail,
-                ) {
-                    eprintln!("workroom: NOT RECORDED (account.program_run_end): {e}");
-                }
-            }),
-        })
-        .map_err(|e| no(500, e))?;
-        Ok(run.view())
-    }
-
-    /// The program runs kept (`program_runs.rs`), newest first.
-    pub fn program_runs_view(&self) -> R<Value> {
-        let runs: Vec<Value> = super::program_runs::all()
-            .iter()
-            .map(|r| r.view())
-            .collect();
-        Ok(json!({"runs": runs}))
-    }
-
-    pub fn program_run_view(&self, id: u64) -> R<Value> {
-        super::program_runs::get(id)
-            .map(|r| r.view())
-            .ok_or_else(|| {
-                no(
-                    404,
-                    "that run is not kept: it ended over an hour ago, or Workroom started since",
-                )
-            })
-    }
-
-    /// Types a line into a run's terminal: the answer to the program's question, or a code to paste.
-    pub fn program_run_input(&self, id: u64, body: &Value) -> R<Value> {
-        let run = super::program_runs::get(id).ok_or_else(|| no(404, "that run is not kept"))?;
-        let text = body["text"].as_str().unwrap_or("");
-        run.type_line(text).map_err(|e| no(409, e))?;
-        Ok(run.view())
-    }
-
-    pub fn program_run_stop(&self, id: u64) -> R<Value> {
-        let run = super::program_runs::get(id).ok_or_else(|| no(404, "that run is not kept"))?;
-        run.stop("stopped on the page");
-        Ok(run.view())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1470,17 +1125,6 @@ mod tests {
             kinds_with(Some("local-2".into()), "local", true),
             Some(Some("local-2,local".into()))
         );
-    }
-
-    #[test]
-    fn a_database_that_cannot_be_read_is_an_error_not_an_empty_list() {
-        let c = Connection::open_in_memory().unwrap();
-        assert!(project_paths(&c).is_err());
-        assert!(items_using(&c, "b").is_err());
-        c.execute_batch(crate::db::SCHEMA).unwrap();
-        crate::db::migrate(&c).unwrap();
-        assert_eq!(project_paths(&c).unwrap(), Vec::<PathBuf>::new());
-        assert!(items_using(&c, "b").unwrap().is_empty());
     }
 
     #[test]
