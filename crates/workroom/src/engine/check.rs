@@ -266,26 +266,13 @@ impl Engine {
             _ => return Err(no(400, format!("when is one of {}", CHECK_WHEN.join(", ")))),
         };
         if let Some(when) = when.filter(|w| check_when(&project) != w.as_str()) {
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE projects SET check_when = ?1 WHERE id = ?2",
-                    params![when, project_id],
-                )
-            })?;
-            self.rec(
-                "person",
+            self.save_project_setting(
+                project_id,
+                "UPDATE projects SET check_when = ?1 WHERE id = ?2",
+                params![when, project_id],
                 "project.check_when",
-                &format!("project/{project_id}"),
                 json!({"project": project_id, "when": when}),
-            )
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record: {e}"),
-                )
-            })?;
-            self.emit(0, 0, "state", json!({"project": project_id}));
+            )?;
         }
         if let Some(carry) = carry.filter(|c| project["check_carry"].as_str() != Some(c.as_str())) {
             self.db(|c| {
@@ -324,52 +311,25 @@ impl Engine {
         if let Some(prepare) =
             prepare.filter(|p| project["check_prepare"].as_str() != Some(p.as_str()))
         {
-            self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE projects SET check_prepare = ?1 WHERE id = ?2",
-                    params![prepare, project_id],
-                )
-            })?;
-            self.rec(
-                "person",
+            self.save_project_setting(
+                project_id,
+                "UPDATE projects SET check_prepare = ?1 WHERE id = ?2",
+                params![prepare, project_id],
                 "project.check_prepare",
-                &format!("project/{project_id}"),
                 json!({"project": project_id, "prepare": prepare}),
-            )
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record: {e}"),
-                )
-            })?;
-            self.emit(0, 0, "state", json!({"project": project_id}));
+            )?;
         }
         self.set_check_extras(&project, extras)?;
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET check_command = ?1 WHERE id = ?2",
-                params![command, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET check_command = ?1 WHERE id = ?2",
+            params![command, project_id],
             "project.check_command",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "command": command}),
         )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// The person asks for the check now, on the task's branch as it is.

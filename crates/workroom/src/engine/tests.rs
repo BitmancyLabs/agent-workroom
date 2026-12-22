@@ -413,3 +413,105 @@ fn drop_task_copies_keeps_copy_while_check_runs() {
     assert!(!copy.exists(), "idle check copy should be removed");
     assert!(!index.exists(), "idle check index should be removed");
 }
+
+/// An engine of its own in `dir`, with two projects, by their ids.
+fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
+    let home = dir.join("home");
+    let cfg_file = dir.join("settings.toml");
+    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let eng = Engine::open(
+        home,
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+            page_port: None,
+        },
+    )
+    .unwrap();
+    let project = |name: &str| {
+        eng.db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, 'main', 1)",
+                params![name, format!("/tmp/no-such-{name}")],
+            )
+        })
+        .unwrap()
+    };
+    let (one, two) = (project("one"), project("two"));
+    (eng, one, two)
+}
+
+#[test]
+fn a_projects_setting_is_saved_recorded_and_told_to_the_pages_once() {
+    let dir = testdir::TestDir::new("wr", "project-setting");
+    let (eng, one, two) = engine_with_two_projects(&dir);
+    let pages = eng.subscribe();
+    let save = || {
+        eng.set_after_finish(one, &json!({"command": " make deploy "}))
+            .unwrap()
+    };
+    let row = save();
+    assert_eq!(
+        (row["id"].as_i64(), row["after_finish"].as_str()),
+        (Some(one), Some("make deploy")),
+        "the project's new row is given back"
+    );
+    assert_eq!(eng.project(two).unwrap().after_finish, "");
+    let recorded = || {
+        eng.record_entries(None, Some("project."), usize::MAX)
+            .unwrap()["entries"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    let entries = recorded();
+    assert_eq!(entries.len(), 1);
+    let e = &entries[0];
+    assert_eq!(e["actor"], "person");
+    assert_eq!(e["action"], "project.after_finish");
+    assert_eq!(e["subject"], format!("project/{one}"));
+    assert_eq!(e["detail"]["project"], one);
+    assert_eq!(e["detail"]["command"], "make deploy");
+    let told: Value = serde_json::from_str(&pages.try_recv().unwrap().1).unwrap();
+    assert_eq!(
+        (&told["task_id"], &told["kind"], &told["data"]),
+        (&json!(0), &json!("state"), &json!({"project": one}))
+    );
+    // The same again changes nothing: no entry, and nothing told.
+    save();
+    assert_eq!(recorded().len(), 1);
+    assert!(pages.try_recv().is_err());
+}
+
+#[test]
+fn a_note_said_in_one_task_counts_as_said_for_its_project_only() {
+    let dir = testdir::TestDir::new("wr", "told-in-project");
+    let (eng, one, two) = engine_with_two_projects(&dir);
+    let task = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                params![one],
+            )
+        })
+        .unwrap();
+    let no_check = "\"no_check\":true";
+    assert!(!eng.told_in_project(one, no_check));
+    // The same words in something that is not a note do not count.
+    eng.emit(task, 0, "say", json!({"no_check": true}));
+    assert!(!eng.told_in_project(one, no_check));
+    eng.emit(task, 0, "note", json!({"text": "x", "no_check": true}));
+    assert!(eng.told_in_project(one, no_check));
+    assert!(!eng.told_in_project(two, no_check), "another project");
+    // Each language is said on its own.
+    eng.emit(task, 0, "note", json!({"text": "x", "runtime": "Python"}));
+    assert!(eng.told_in_project(one, "\"runtime\":\"Python\""));
+    assert!(!eng.told_in_project(one, "\"runtime\":\"Node.js\""));
+}

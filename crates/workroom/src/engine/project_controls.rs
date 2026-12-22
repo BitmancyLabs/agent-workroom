@@ -27,6 +27,29 @@ impl Engine {
         Ok(project)
     }
 
+    /// Save a change the person made to a project's row (`sql` with its `values`), then write it to the record as
+    /// `action`, then tell the open pages, and give the project's new row. A change the record does not take is an
+    /// error, and the pages are not told of it. For a change with nothing else to do between these steps.
+    pub(super) fn save_project_setting(
+        &self,
+        project_id: i64,
+        sql: &str,
+        values: impl rusqlite::Params,
+        action: &str,
+        detail: Value,
+    ) -> R<Value> {
+        self.db(|c| db::exec(c, sql, values))?;
+        self.rec("person", action, &format!("project/{project_id}"), detail)
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the change could not be written to the record: {e}"),
+                )
+            })?;
+        self.emit(0, 0, "state", json!({"project": project_id}));
+        self.row("projects", project_id)
+    }
+
     /// `POST /api/projects/ID/new-tasks` with `{"kind", "model", "effort"}`, each optional and empty for none: what
     /// a task made in the project runs as when it chooses nothing.
     pub fn set_new_tasks(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -73,23 +96,14 @@ impl Engine {
         {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET task_kind = ?1, task_model = ?2, task_effort = ?3 WHERE id = ?4",
-                params![kind, model, effort, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET task_kind = ?1, task_model = ?2, task_effort = ?3 WHERE id = ?4",
+            params![kind, model, effort, project_id],
             "project.new_tasks",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "kind": kind, "model": model, "effort": effort,
                 "was": {"kind": project.task_kind, "model": project.task_model, "effort": project.task_effort}}),
         )
-        .map_err(|e| no(500, format!("the change could not be written to the record: {e}")))?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// What a task made in the project with `body` runs as, where it chooses nothing: the project's agent (empty:
