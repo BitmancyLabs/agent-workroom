@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "21:18",
+  "title": "Stay signed in when Workroom restarts",
+  "body": "A browser on another machine stays signed in to the page when Workroom restarts for an update. Changing or clearing the page password still signs every browser out.",
+  "open": "",
+  "moved": []
+}

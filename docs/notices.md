@@ -30,8 +30,9 @@ at once. Workroom keeps the newest 500.
 ## What's new
 
 Workroom carries a short list of the changes a person notices, newest first, each with a date, a title, a few
-words, a place to open it, and where things you knew have moved to (`crates/workroom/src/news.json`). The What's
-new window lists it; it opens from the ··· menu beside Settings, and from its notification. After an update, the
+words, a place to open it, and where things you knew have moved to. Each entry is a file of its own in
+`crates/workroom/src/news/`, whose [README](../crates/workroom/src/news/README.md) says how to add one and how they
+are ordered. The What's new window lists it; it opens from the ··· menu beside Settings, and from its notification. After an update, the
 first start tells what is new since the last start with one notification (one entry by its title, several as a
 count with their titles). A new install is told nothing: everything there is new to you, and the first-run steps
 show it. An install counts as new only while nothing was made or set in it (no project, item, team chat, account,
@@ -48,4 +49,4 @@ open in a tab you are not looking at.
 | `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
 | `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}` |
 | `POST /api/notices/clear` | Clear: the same body |
-| `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `title`, `body`, `open` (a page address, or empty) and `moved` (`was`, `now`) |
+| `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty) and `moved` (`was`, `now`) |

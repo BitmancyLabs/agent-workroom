@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "02:54",
+  "title": "Agents can open the page in a browser",
+  "body": "When a project's check uses a browser, the agent gets the same browsers in its own sandbox, so it can try a page itself. An agent in a conversation that began earlier is told when how the work is checked changes, such as the run_check tool.",
+  "open": "",
+  "moved": []
+}

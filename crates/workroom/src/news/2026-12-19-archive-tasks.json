@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-19",
+  "time": "23:59",
+  "title": "Archive a task",
+  "body": "Hover a task in the side column and press Archive, or use Archive in the task: it leaves its project's list and nothing else changes. Archived (N) under the project shows them again, Unarchive puts one back, and a message to it brings it back too.",
+  "open": "",
+  "moved": []
+}

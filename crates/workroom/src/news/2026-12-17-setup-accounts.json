@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-17",
+  "time": "18:54",
+  "title": "Setup asks what your agents run as",
+  "body": "Setup has a new step after the machine's checks: it lists your logins, API keys and model servers, says whether each can run a turn now, adds one, and picks the one new work runs as. Run setup again from Settings to see it.",
+  "open": "",
+  "moved": []
+}

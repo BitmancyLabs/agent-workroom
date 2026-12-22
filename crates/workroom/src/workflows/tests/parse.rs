@@ -718,6 +718,252 @@ fn each_thing_that_is_wrong_refuses_the_file_and_says_where() {
     assert!(first(&wrong).ends_with("(and 1 more)"));
 }
 
+/// Each refusal here is compared whole: the line, the step, every word and the order.
+#[test]
+fn a_refusal_is_said_word_for_word_on_its_line_and_for_its_step() {
+    let with = |old: &str, new: &str| {
+        assert!(PLAIN.contains(old), "{old}");
+        PLAIN.replacen(old, new, 1)
+    };
+    // Lines added to the step `doing`, which starts on line 9: the first of them is line 12.
+    let doing = |lines: &str| {
+        with(
+            "    category: active\n",
+            &format!("    category: active\n{lines}"),
+        )
+    };
+    let enter = |action: &str| doing(&format!("    on:\n      enter:\n        - {action}\n"));
+    let schedule = |lines: &str| format!("{PLAIN}schedules:\n{lines}");
+    let long = "word ".repeat(agent_files::MAX_INSTRUCTIONS / 5 + 1);
+    let many = |item: &str, sep: &str| vec![item; MAX_LIST + 1].join(sep);
+    let words: Vec<String> = (0..=MAX_LIST).map(|i| format!("w{i}: done")).collect();
+    let head = "schema: 1\nid: plain\nname: Plain\nstart: todo\n";
+    let steps: String = (0..=MAX_STEPS)
+        .map(|i| format!("  - {{id: s{i}, name: S, category: done}}\n"))
+        .collect();
+    let times: String = (0..=MAX_SCHEDULES)
+        .map(|i| format!("  - {{id: s{i}, cron: \"0 9 * * *\", title: T, project: p}}\n"))
+        .collect();
+    let twice = vec!["line 12, step doing: independent_of names \"todo\" twice"; MAX_LIST];
+    let cases: Vec<(String, String)> = [
+        // The file's own keys.
+        (
+            with("id: plain\n", ""),
+            "the file has no id (the file's name without .yaml)",
+        ),
+        (
+            with("start: todo\n", ""),
+            "the file has no start (the id of the step a new item is in)",
+        ),
+        (
+            head.to_string(),
+            "the file has no steps | line 4: start names the step \"todo\", which is not there",
+        ),
+        (
+            format!("{head}steps: []\n"),
+            "line 4: start names the step \"todo\", which is not there | line 5: a workflow needs at least one step",
+        ),
+        (
+            format!("{head}steps:\n{steps}"),
+            "line 4: start names the step \"todo\", which is not there | line 6: steps is too long a list",
+        ),
+        (
+            "- a\n".to_string(),
+            "line 1: a workflow file must be a map of keys, not a list",
+        ),
+        // A step's id, which every other message of the step is said with, and its name.
+        (
+            format!("{PLAIN}  - nope\n"),
+            "line 15: a step must be a map of keys, not text",
+        ),
+        (
+            format!("{PLAIN}  - name: No id\n    category: later\n"),
+            "line 15: a step needs an id | line 16: category \"later\" is not one of backlog, active, waiting, done, stopped",
+        ),
+        (
+            with("name: Doing", "name: \"\""),
+            "line 9, step doing: a step's name is empty",
+        ),
+        // A name that was refused anywhere above keeps an empty one from being said; one below does not.
+        (
+            with("name: To do", "name: 7").replace("name: Doing", "name: \"\""),
+            "line 7, step todo: name must be text, not a number: put it in quotes",
+        ),
+        (
+            with("name: To do", "name: \"\"").replace("name: Doing", "name: 7"),
+            "line 6, step todo: a step's name is empty | line 10, step doing: name must be text, not a number: put it in quotes",
+        ),
+        // The steps whose agent may not take a turn here.
+        (
+            doing("    independent_of: todo\n"),
+            "line 12, step doing: independent_of must be a list, not text",
+        ),
+        (
+            doing("    independent_of: [todo, Todo, todo]\n"),
+            "line 12, step doing: a step of independent_of \"Todo\" must be a lower-case letter, then lower-case letters, digits and dashes | line 12, step doing: independent_of names \"todo\" twice",
+        ),
+        (
+            doing("    independent_of: [nowhere, doing]\n"),
+            "line 9, step doing: independent_of names the step \"nowhere\", which is not there | line 9, step doing: independent_of names the step itself: name the steps whose agent may not take a turn here",
+        ),
+        (
+            doing(&format!("    independent_of: [{}]\n", many("todo", ", "))),
+            &format!(
+                "line 12, step doing: independent_of names at most 20 steps | {}",
+                twice.join(" | ")
+            ),
+        ),
+        // Triggers, actions and outcomes.
+        (
+            doing("    on: [enter]\n"),
+            "line 12, step doing: on must be a map of keys, not a list",
+        ),
+        (
+            doing(&format!("    on:\n      enter: [{}]\n", many("use_outcome", ", "))),
+            "line 13, step doing: on.enter has too many actions",
+        ),
+        (
+            enter("3"),
+            "line 14, step doing: an action is a word or a map of one key, not a number",
+        ),
+        (
+            doing("    outcomes: [done]\n"),
+            "line 12, step doing: outcomes must be a map of keys, not a list",
+        ),
+        (
+            doing(&format!("    outcomes: {{{}}}\n", words.join(", "))),
+            "line 12, step doing: outcomes has too many words",
+        ),
+        (
+            doing("    outcomes: {ok: 3}\n"),
+            "line 12, step doing: an outcome's step must be text, not a number: put it in quotes",
+        ),
+        // The values of an action.
+        (
+            enter("run_command: 3"),
+            "line 14, step doing: run_command must be a map of keys, not a number",
+        ),
+        (
+            enter("run_command: {run: 3}"),
+            "line 14, step doing: run must be a list, not a number",
+        ),
+        (
+            enter(&format!(
+                "run_command: {{run: [\"{}\", \"a\\0b\"]}}",
+                "a ".repeat(MAX_ARG)
+            )),
+            "line 14, step doing: a word of run is too long, or holds a NUL | line 14, step doing: a word of run is too long, or holds a NUL",
+        ),
+        (
+            enter("create_items: note"),
+            "line 14, step doing: create_items must be a list, not text",
+        ),
+        (
+            enter("create_items: []"),
+            "line 14, step doing: create_items needs at least one item",
+        ),
+        (
+            enter("create_items: [note]"),
+            "line 14, step doing: an item of create_items must be a map of keys, not text",
+        ),
+        (
+            enter(&format!("create_items: [{{title: T, prompt: \"{long}\"}}]")),
+            "line 14, step doing: an item's prompt is too long",
+        ),
+        // Schedules, which are of no step.
+        (
+            schedule("  - daily\n"),
+            "line 16: a schedule must be a map of keys, not text",
+        ),
+        (
+            schedule(&format!(
+                "  - id: s\n    cron: \"0 9 * * *\"\n    title: T\n    project: p\n    prompt: \"{long}\"\n"
+            )),
+            "line 20: a schedule's prompt is too long",
+        ),
+        (schedule(&times), "line 16: more than 20 schedules"),
+    ]
+    .into_iter()
+    .map(|(text, said)| (text, said.to_string()))
+    .collect();
+    for (text, said) in &cases {
+        assert_eq!(&refusal("plain", text), said, "{text}");
+    }
+}
+
+/// What is wrong is told by its line, and on one line in the order it is looked at. A file written on one line
+/// shows that order whole: each key as it is read, and only then the steps that are named.
+#[test]
+fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
+    let text = concat!(
+        "{schedules: [{step: gone, id: s, cron: \"0 9 * * *\", title: T, project: p}, ",
+        "{id: s, cron: \"0 9 * * *\", title: T, project: p, step: end}, ",
+        "{id: u, cron: \"0 9 * * *\", title: T, project: p, step: shut}, {id: v}], ",
+        "steps: [",
+        "{outcomes: {ok: gone, No: a}, on: {push: [], enter: [merge, {move_to: gone}]}, manual: 1, ask_again: 9, ",
+        "on_stall: gone, stall_after: soon, on_cap: gone, max_visits: 0, independent_of: [gone, a], show: [all], ",
+        "access: all, prompt: /x, agent: A b, category: later, about: 1, name: 1, more: 1, id: a}, ",
+        "{id: a, on_stall: a}, ",
+        "{id: shut, name: Shut, category: active, manual: false, stall_after: 1h, on_stall: shut}, ",
+        "{id: end, name: End, category: done, stall_after: 1h, on_stall: a}], ",
+        "start: gone, about: 1, name: 1, id: other, schema: 2, more: 1}\n",
+    );
+    let wrong = parse("plain", text).unwrap_err();
+    assert!(wrong.iter().all(|w| w.line == 1), "{wrong:?}");
+    let said: Vec<(&str, &str)> = wrong
+        .iter()
+        .map(|w| (w.step.as_str(), w.text.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            // The file's own keys, in a fixed order whatever the file's is.
+            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, steps, schedules)"),
+            ("", "schema must be 1: this Workroom reads no other"),
+            ("", "id is \"other\" and the file is plain.yaml: they must be the same"),
+            ("", "name must be text, not a number: put it in quotes"),
+            ("", "about must be text, not a number: put it in quotes"),
+            // Each step: its keys in the file's order, then the keys it lacks.
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
+            ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
+            ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, move_to, run_command, create_items)"),
+            ("a", "manual must be true or false"),
+            ("a", "ask_again must be a whole number from 0 to 3"),
+            ("a", "stall_after \"soon\" must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"),
+            ("a", "max_visits must be a whole number from 1 to 50"),
+            ("a", "show \"all\" is not one of diff, last_message, command_output, notes"),
+            ("a", "access \"all\" is not one of write, read"),
+            ("a", "prompt \"/x\" must be a path inside the organization's folder, written from that folder (prompts/build.md)"),
+            ("a", "agent \"A b\" must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
+            ("a", "category \"later\" is not one of backlog, active, waiting, done, stopped"),
+            ("a", "about must be text, not a number: put it in quotes"),
+            ("a", "name must be text, not a number: put it in quotes"),
+            ("a", "a step needs a name"),
+            ("a", "stall_after and on_stall go together: how long an item may stay here with nothing running, and the step it then goes to"),
+            ("a", "a step needs a category (backlog, active, waiting, done, stopped)"),
+            // Each schedule.
+            ("", "the schedule id \"s\" is there twice"),
+            ("", "a schedule needs a cron line (cron: \"0 9 * * 1-5\")"),
+            // Then the steps that are named, over the whole file: one check after the other.
+            ("a", "the step id \"a\" is there twice"),
+            ("", "start names the step \"gone\", which is not there"),
+            ("", "the schedule \"s\" names the step \"gone\", which is not there"),
+            ("", "the schedule \"s\" makes its items in \"end\", a step that ends the work: name a step an item may be moved into"),
+            ("", "the schedule \"u\" makes its items in \"shut\", a step only the workflow's own moves lead to (manual: false): name a step an item may be moved into"),
+            ("a", "on_cap names the step \"gone\", which is not there"),
+            ("a", "on_stall names the step \"gone\", which is not there"),
+            ("a", "independent_of names the step \"gone\", which is not there"),
+            ("a", "the outcome ok names the step \"gone\", which is not there"),
+            ("a", "move_to in on.enter names the step \"gone\", which is not there"),
+            ("a", "on_stall names the step itself: name the step an item goes to when it has stayed here too long"),
+            ("shut", "on_stall names the step itself: name the step an item goes to when it has stayed here too long"),
+            ("end", "a final step has no time limit: an item that has ended stays where it is"),
+            ("a", "independent_of names the step itself: name the steps whose agent may not take a turn here"),
+        ]
+    );
+}
+
 /// A made-up value that has the shape of a key (a long run of letters and digits) and of no real vendor's, so
 /// that no scanner reads this file as holding one.
 fn made_up_key() -> String {
