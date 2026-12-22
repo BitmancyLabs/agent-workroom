@@ -572,6 +572,10 @@ it was before. What is promised of them:
   `starts_again`). The third turn in a row of one conversation that a restart cuts is left to the person instead,
   with a notification. A check a restart cuts runs again, for whoever asked for it. So an update never waits for
   agents or checks to finish.
+  The page does not wait for that work either: it opens first, and each task's work comes back beside it, four tasks
+  at once, so one with gigabytes of build output holds up no other. Until its own work is back a task counts as
+  working: a message to it waits in line, nothing merges or discards it, and Stop keeps it from going on by itself.
+  `GET /api/health` says how many tasks are left (`cut-work:left`), which is not a fault.
 - **What this does not hold.** A workflow file takes effect as soon as it is saved, for tasks made from then on;
   nothing asks the person to confirm a changed file, so whoever can write to the settings folder decides what
   runs (the record says afterwards that a file was changed by hand). An agent's sandbox is not shown that folder. A command's output is given to the agent that is started

@@ -893,14 +893,17 @@ impl Engine {
     }
 
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
-    pub(super) fn rooms_after_restart(self: &Arc<Self>) {
+    /// With `only`, after that task's cut turn is brought back: only a room it was answering in lost its answer.
+    pub(super) fn rooms_after_restart(self: &Arc<Self>, only: Option<i64>) {
         let rooms = self
             .db(|c| db::rows(c, "SELECT id, current FROM rooms WHERE current != 0", []))
             .unwrap_or_default();
         for r in rooms {
             let id = r["id"].as_i64().unwrap_or(0);
             let current = r["current"].as_i64().unwrap_or(0);
-            if matches!(self.running_session(current), Ok(Some(_))) {
+            if only.is_some_and(|t| t != current)
+                || matches!(self.running_session(current), Ok(Some(_)))
+            {
                 continue;
             }
             let _ = self.room_line(

@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-22",
+  "time": "01:36",
+  "title": "Workroom opens right away after a restart",
+  "body": "The page no longer waits for the work of agents a restart cut. Each agent goes on as soon as its own work is back, so one with a lot of files holds up no other. You can write to it or stop it meanwhile.",
+  "open": "",
+  "moved": []
+}

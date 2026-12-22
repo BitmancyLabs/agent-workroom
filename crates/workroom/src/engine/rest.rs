@@ -476,6 +476,10 @@ impl Engine {
         for r in due {
             let sid = r["session_id"].as_i64().unwrap_or(0);
             let task_id = r["task_id"].as_i64().unwrap_or(0);
+            // Its row is written while the last of the cut turn is settled (`recover.rs`): the next look takes it.
+            if self.bringing_back(task_id) {
+                continue;
+            }
             let drop_row = || {
                 let _ = self.db(|c| {
                     db::exec(

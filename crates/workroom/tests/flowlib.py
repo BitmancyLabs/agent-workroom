@@ -39,7 +39,9 @@ class Workroom:
                         WORKROOM_RULES_READ_COMMANDS="ask", WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
         self.env.update(extra_env or {})
 
-    def start(self):
+    def start(self, back=True):
+        """Start Workroom and wait for its page. The page opens before the work of turns the last stop cut is brought
+        back; with `back` this waits for that too, so that a part can read right away what a start leaves behind."""
         # "Before you start" is read and accepted as a person would in a terminal, for the settings of this start.
         if self.accept:
             subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(self.home)], env=self.env, check=True,
@@ -50,7 +52,14 @@ class Workroom:
         if "is at http://127.0.0.1:" not in line:
             raise SystemExit(f"workroom start did not come up: {line!r} {self.proc.stdout.read()!r}")
         self.url = line.split(" is at ")[1].strip().rstrip("/")
+        end = time.time() + 60
+        while back and time.time() < end and self.cut_work():
+            time.sleep(0.05)
         return self
+
+    def cut_work(self):
+        """How many tasks' work the last stop cut is still being brought back."""
+        return self.call("GET", "/api/health")[1].get("checks", {}).get("cut-work:left", [{}])[0].get("observedValue") or 0
 
     def call(self, method, path, body=None, headers=None):
         data = None if method == "GET" else json.dumps(body or {}).encode()

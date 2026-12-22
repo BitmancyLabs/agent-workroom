@@ -6,6 +6,13 @@
 //! `why = 'restart'`, started by `resume_tick`). So an update never has to wait for agents to finish, and nobody has
 //! to notice and send a follow-up. A turn that restarts cut [`MOST_CUTS_IN_A_ROW`] times in a row is not started
 //! again by itself (something about it may be what stops Workroom): the person is told, as before.
+//!
+//! The page does not wait for any of it. Bringing work back copies files, as many as the agent wrote: with a build
+//! folder of gigabytes in one task, a start that did it first gave no answer for over a minute, and the update that
+//! had caused it was taken for broken. So a start only reads which turns were cut ([`Engine::cut_turns`]) and opens;
+//! each task's work comes back beside that ([`Engine::bring_back`]), some tasks at once, so a large one does not hold
+//! up the others. Until its work is back a task counts as one whose turn still runs: a message to it waits in line,
+//! and nothing merges, discards or starts on a half-copied folder. `GET /api/health` says how many are left.
 
 use super::*;
 
@@ -27,129 +34,338 @@ pub fn restart_prompt(request: &str, read_only: bool, committed: bool) -> String
     format!("Workroom was restarted while you worked on your last turn, so that turn was cut off.{kept} Go on from where you were: look at what is already done before you do a step again. The request was:\n\n{request}")
 }
 
+/// How many tasks' work is brought back at once: a copy keeps the disk busy, and more side by side end no sooner.
+const AT_ONCE: usize = 4;
+
+/// A turn the end of the last Workroom cut.
+pub(super) struct CutTurn {
+    turn: i64,
+    sid: i64,
+    unit: String,
+    read_only: bool,
+    /// Not one of a review that an earlier version ran in a sandbox of its own: that wrote nothing to bring back,
+    /// and its session is closed.
+    author: bool,
+}
+
+/// A task whose cut turns are being brought back.
+#[derive(Default)]
+pub(super) struct Bringing {
+    /// The person stopped it meanwhile: its turn does not start again by itself.
+    stopped: bool,
+    /// Whether it starts again is decided: a stop from here on is one of the turn that goes on.
+    settled: bool,
+}
+
+/// What is left to do for one task: its cut turns, oldest first, and who asked for the check that was cut with them.
+struct Job {
+    task_id: i64,
+    turns: Vec<CutTurn>,
+    check_by: Option<String>,
+}
+
+/// In a debug build, `WORKROOM_TEST_SLOW_BRING_BACK` (`TASK:MILLISECONDS`, more of them with commas) makes a task's
+/// work take that long to bring back, so the flow check sees what happens meanwhile. A release build is compiled
+/// without it, as the other test hooks are.
+fn test_slow(_task_id: i64) {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_BRING_BACK")
+        .ok()
+        .and_then(|v| {
+            v.split(',').find_map(|one| {
+                let (task, ms) = one.split_once(':')?;
+                (task.parse() == Ok(_task_id)).then(|| ms.parse().ok())?
+            })
+        })
+    {
+        std::thread::sleep(Duration::from_millis(ms));
+    }
+}
+
 impl Engine {
-    /// Turns that were running when the last Workroom ended: end what is left of them, bring back what the agent had
-    /// written (not for a turn that only read the work), and mark them. The session stays; the next prompt resumes the agent's conversation.
-    pub(super) fn recover(&self) {
-        let running = self
+    /// At a start, before the page opens: which turns were running when the last Workroom ended, by task. Quick: it
+    /// only reads and marks rows. Each task named here counts as working until [`Self::bring_back`] is done with it.
+    pub(super) fn cut_turns(&self) -> Vec<(i64, Vec<CutTurn>)> {
+        let rows = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running'",
+                    "SELECT t.id AS turn, t.unit, t.session_id, t.read_only, s.task_id, s.role FROM turns t JOIN sessions s ON s.id = t.session_id WHERE t.state = 'running' ORDER BY t.id",
                     [],
                 )
             })
             .unwrap_or_default();
-        for r in running {
-            let (turn, sid, task_id) = (
-                r["turn"].as_i64().unwrap_or(0),
-                r["session_id"].as_i64().unwrap_or(0),
-                r["task_id"].as_i64().unwrap_or(0),
-            );
-            let unit = r["unit"].as_str().unwrap_or("");
-            let mut unit_stopped = false;
-            if !unit.is_empty() {
-                kill_unit(unit);
-                unit_stopped = Command::new(fence::session::SYSTEMCTL)
-                    .args(["--user", "stop", unit])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success());
-                forget_unit(unit);
+        let mut cut: Vec<(i64, Vec<CutTurn>)> = Vec::new();
+        for r in rows {
+            let task_id = r["task_id"].as_i64().unwrap_or(0);
+            let one = CutTurn {
+                turn: r["turn"].as_i64().unwrap_or(0),
+                sid: r["session_id"].as_i64().unwrap_or(0),
+                unit: r["unit"].as_str().unwrap_or("").to_string(),
+                read_only: r["read_only"].as_i64().unwrap_or(0) != 0,
+                author: r["role"] == "author",
+            };
+            match cut.iter_mut().find(|(t, _)| *t == task_id) {
+                Some((_, turns)) => turns.push(one),
+                None => cut.push((task_id, vec![one])),
             }
-            // A turn of a review that an earlier version ran in a sandbox of its own: it wrote nothing to bring
-            // back, and its session is closed.
-            let author = r["role"] == "author";
-            // A turn that only read the work (`access: read`) promised that nothing of it reaches the worktree or
-            // the branch: its work copy is emptied, and nothing is copied out or committed, as at its end.
-            let read_only = r["read_only"].as_i64().unwrap_or(0) != 0;
-            let mut commit = String::new();
-            if author && read_only {
-                let dir = self.home.join("sessions").join(format!("s{sid}"));
-                if let Ok(top) = fence::sys::open_dir_readable(&dir) {
-                    let _ = fence::remove::empty_dir(&top);
+        }
+        lock(&self.bringing).extend(cut.iter().map(|(t, _)| (*t, Bringing::default())));
+        // What a cut turn asked has nobody left to hear the answer.
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE state = 'pending' \
+                 AND turn_id IN (SELECT id FROM turns WHERE state = 'running')",
+                params![now()],
+            )
+        });
+        // Their rows of the meter: nothing was reported, and they say so.
+        let _ = self.db(|c| crate::budgets::meter_recover(c, now()));
+        // A session that says it runs with no turn that does.
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET state = CASE role WHEN 'author' THEN 'idle' ELSE 'ended' END \
+                 WHERE state = 'running' AND id NOT IN (SELECT session_id FROM turns WHERE state = 'running')",
+                [],
+            )
+        });
+        cut
+    }
+
+    /// At a start, before any copy runs: what copies that the last stop cut had staged beside the worktrees
+    /// (`fence::copy`, "a copy that is killed cannot remove it"). It is in nobody's way and nothing reads it, but it
+    /// can be as large as the work itself. It is looked for now and removed beside the open page.
+    pub(super) fn drop_cut_copies(&self) {
+        let Ok(entries) = std::fs::read_dir(self.home.join("worktrees")) else {
+            return;
+        };
+        let left: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with(".workroom-incoming-")
+            })
+            .map(|e| e.path())
+            .collect();
+        if left.is_empty() {
+            return;
+        }
+        let _ = std::thread::Builder::new()
+            .name("cut-copies".into())
+            .spawn(move || {
+                for dir in left {
+                    if let Err(e) = std::fs::remove_dir_all(&dir) {
+                        eprintln!("workroom: {} could not be removed: {e}", dir.display());
+                    }
                 }
-            } else if author {
-                commit = self.recover_work(sid, task_id).unwrap_or_default();
+            });
+    }
+
+    /// Is this task's cut work still being brought back?
+    pub(super) fn bringing_back(&self, task_id: i64) -> bool {
+        lock(&self.bringing).contains_key(&task_id)
+    }
+
+    /// How many tasks' cut work is still being brought back.
+    pub(super) fn bringing_back_count(&self) -> usize {
+        lock(&self.bringing).len()
+    }
+
+    /// The person stops a task whose cut work is still being brought back: the work still comes back, and the turn
+    /// does not start again by itself. False when there is no such task.
+    pub(super) fn stop_bringing_back(&self, task_id: i64) -> R<bool> {
+        {
+            let mut bringing = lock(&self.bringing);
+            let Some(b) = bringing.get_mut(&task_id) else {
+                return Ok(false);
+            };
+            if b.settled {
+                return Err(no(
+                    409,
+                    "the agent is about to go on after a restart of Workroom: stop it in a moment",
+                ));
             }
+            if std::mem::replace(&mut b.stopped, true) {
+                return Ok(true);
+            }
+        }
+        self.note(
+            task_id,
+            "person",
+            "session.stop",
+            json!({"bringing_back": true}),
+        );
+        self.tell(
+            task_id,
+            0,
+            "Stop asked by a person. Workroom is still bringing back what the agent had written before the restart; the agent does not go on after it.",
+        );
+        Ok(true)
+    }
+
+    /// Bring back the work of every cut turn, beside the open page: some tasks at once, each on its own. What follows
+    /// a task's cut turn (its workflow, its team chat, its waiting messages, the check cut with it) follows as soon
+    /// as its own work is back.
+    pub(super) fn bring_back(
+        self: &Arc<Self>,
+        cut: Vec<(i64, Vec<CutTurn>)>,
+        mut checks: Vec<(i64, String)>,
+    ) {
+        let jobs: Vec<Job> = cut
+            .into_iter()
+            .map(|(task_id, turns)| {
+                let check_by = checks
+                    .iter()
+                    .position(|(t, _)| *t == task_id)
+                    .map(|at| checks.swap_remove(at).1);
+                Job {
+                    task_id,
+                    turns,
+                    check_by,
+                }
+            })
+            .collect();
+        let threads = jobs.len().min(AT_ONCE);
+        let jobs = Arc::new(Mutex::new(jobs.into_iter()));
+        for _ in 0..threads {
+            let (me, line) = (self.clone(), jobs.clone());
+            let work = move || loop {
+                // Its own statement: the line is let go before the work, for the other threads.
+                let next = lock(&line).next();
+                let Some(job) = next else { return };
+                me.bring_back_task(job);
+            };
+            let spawned = std::thread::Builder::new()
+                .name("bring-back".into())
+                .spawn(work.clone());
+            // No thread to be had: here and now, as slow as it is, rather than never.
+            if spawned.is_err() {
+                work();
+            }
+        }
+    }
+
+    fn bring_back_task(self: &Arc<Self>, job: Job) {
+        let task_id = job.task_id;
+        for t in &job.turns {
+            self.bring_back_turn(task_id, t);
+        }
+        // Before the task is free: a workflow's own note of what it was doing is about the cut turn, not about one
+        // that starts from here on.
+        self.flow_recover(Some(task_id));
+        for t in &job.turns {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
-                    params![commit, now(), turn],
-                )?;
-                db::exec(
-                    c,
                     "UPDATE sessions SET state = ?1 WHERE id = ?2",
-                    params![if author { "idle" } else { "ended" }, sid],
-                )?;
-                db::exec(
-                    c,
-                    "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE turn_id = ?2 AND state = 'pending'",
-                    params![now(), turn],
+                    params![if t.author { "idle" } else { "ended" }, t.sid],
                 )
             });
-            // The cut turn starts again by itself, unless restarts cut this conversation too often in a row, or it
-            // is a team chat's (its room says what follows, `rooms.rs`).
-            let again = author
-                && self.again_after_restart(turn, sid, task_id, read_only, !commit.is_empty());
-            let text = if author && again {
-                if read_only {
-                    "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself as soon as Workroom is up."
-                } else {
-                    "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself as soon as Workroom is up."
-                }
-            } else if author && self.cut_in_a_row(sid) >= MOST_CUTS_IN_A_ROW {
-                "Workroom was stopped while this turn ran, the third turn in a row that a stop cut, so Workroom does not start it again by itself. What the agent had written was brought back. Send a follow-up to go on."
-            } else if author && read_only {
-                "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
-            } else if author {
-                "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
-            } else {
-                "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
-            };
-            self.tell(task_id, sid, text);
-            self.note(
-                task_id,
-                "workroom",
-                "workroom.recover",
-                json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
-                    "read_only": read_only, "starts_again": again}),
-            );
-            self.set_task(
-                task_id,
-                TaskState::Idle,
-                if again {
-                    "interrupted by a restart of Workroom; the agent goes on by itself"
-                } else {
-                    "interrupted by a restart of Workroom"
-                },
-            );
-            // The bell tells of a turn that waits for a follow-up: nobody stopped it, and the item does not wait as
-            // one whose turn ended. One that goes on by itself needs nobody. A team chat's agent tells nothing of
-            // its own (its room does).
-            if author && !again {
-                self.notice_interrupted(task_id, turn, read_only);
-            }
         }
-        // Their rows of the meter: nothing was reported, and they say so.
-        let _ = self.db(|c| crate::budgets::meter_recover(c, now()));
+        lock(&self.bringing).remove(&task_id);
+        // The pages read the task again now that it takes messages, a stop and a finish.
+        self.emit(task_id, 0, "state", json!({"brought_back": true}));
+        self.rooms_after_restart(Some(task_id));
+        self.flow_recover_waiting(Some(task_id));
+        self.checks_after_restart(job.check_by.into_iter().map(|by| (task_id, by)).collect());
+    }
+
+    /// One turn that was running when the last Workroom ended: end what is left of it, bring back what the agent had
+    /// written (not for a turn that only read the work), and mark it. The session stays; the next prompt resumes the
+    /// agent's conversation.
+    fn bring_back_turn(&self, task_id: i64, cut: &CutTurn) {
+        let CutTurn {
+            turn,
+            sid,
+            ref unit,
+            read_only,
+            author,
+        } = *cut;
+        let mut unit_stopped = false;
+        if !unit.is_empty() {
+            kill_unit(unit);
+            unit_stopped = Command::new(fence::session::SYSTEMCTL)
+                .args(["--user", "stop", unit])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success());
+            forget_unit(unit);
+        }
+        test_slow(task_id);
+        // A turn that only read the work (`access: read`) promised that nothing of it reaches the worktree or
+        // the branch: its work copy is emptied, and nothing is copied out or committed, as at its end.
+        let mut commit = String::new();
+        if author && read_only {
+            let dir = self.home.join("sessions").join(format!("s{sid}"));
+            if let Ok(top) = fence::sys::open_dir_readable(&dir) {
+                let _ = fence::remove::empty_dir(&top);
+            }
+        } else if author {
+            commit = self.recover_work(sid, task_id).unwrap_or_default();
+        }
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE sessions SET state = 'idle' WHERE state = 'running' AND role = 'author'",
-                [],
+                "UPDATE turns SET state = 'interrupted', outcome = 'Workroom was stopped while this turn ran', commit_sha = ?1, ended_ts = ?2 WHERE id = ?3",
+                params![commit, now(), turn],
             )
         });
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE sessions SET state = 'ended' WHERE state = 'running'",
-                [],
-            )
-        });
+        let stopped = {
+            let mut bringing = lock(&self.bringing);
+            let b = bringing.entry(task_id).or_default();
+            b.settled = true;
+            b.stopped
+        };
+        // The cut turn starts again by itself, unless the person stopped it meanwhile, restarts cut this conversation
+        // too often in a row, or it is a team chat's (its room says what follows, `rooms.rs`).
+        let again = author
+            && !stopped
+            && self.again_after_restart(turn, sid, task_id, read_only, !commit.is_empty());
+        let text = if author && again {
+            if read_only {
+                "Workroom was restarted while this turn ran. The turn only read the work, so nothing of it was brought back; the agent goes on with it by itself."
+            } else {
+                "Workroom was restarted while this turn ran. What the agent had written was brought back, and the agent goes on with the turn by itself."
+            }
+        } else if author && stopped {
+            "Workroom was restarted while this turn ran, and a person stopped it before the agent went on. Send a follow-up to go on."
+        } else if author && self.cut_in_a_row(sid) >= MOST_CUTS_IN_A_ROW {
+            "Workroom was stopped while this turn ran, the third turn in a row that a stop cut, so Workroom does not start it again by itself. What the agent had written was brought back. Send a follow-up to go on."
+        } else if author && read_only {
+            "Workroom was stopped while this turn ran. The agent's processes are gone; the turn only read the work, so nothing of it was brought back or committed. Send a follow-up to resume the conversation."
+        } else if author {
+            "Workroom was stopped while this turn ran. The agent's processes are gone; what it had written was brought back. Send a follow-up to resume the conversation."
+        } else {
+            "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
+        };
+        self.tell(task_id, sid, text);
+        self.note(
+            task_id,
+            "workroom",
+            "workroom.recover",
+            json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
+                "read_only": read_only, "starts_again": again}),
+        );
+        self.set_task(
+            task_id,
+            TaskState::Idle,
+            if again {
+                "interrupted by a restart of Workroom; the agent goes on by itself"
+            } else {
+                "interrupted by a restart of Workroom"
+            },
+        );
+        // The bell tells of a turn that waits for a follow-up: nobody stopped it, and the item does not wait as
+        // one whose turn ended. One that goes on by itself, or that the person stopped, needs nobody told. A team
+        // chat's agent tells nothing of its own (its room does).
+        if author && !again && !stopped {
+            self.notice_interrupted(task_id, turn, read_only);
+        }
     }
 
     /// How many of the conversation's last turns in a row a stop of Workroom cut.
@@ -225,17 +441,28 @@ impl Engine {
         }
         let gone = wall::drop_placeholders(&work, &worktree);
         self.say_placeholders(task_id, sid, gone);
-        let done = Command::new(&self.cfg.fence_bin)
-            .arg("copy-out")
+        let mut copy = Command::new(&self.cfg.fence_bin);
+        copy.arg("copy-out")
             .arg("--from")
             .arg(&work)
             .arg("--to")
             .arg(&worktree)
             .arg("--list")
             .arg(&list)
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+            .stdin(Stdio::null());
+        // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
+        // async-signal-safe; it touches no memory of the parent's. The copy ends when Workroom does, a restart from
+        // the page included (it ends the thread that waits here): the next start copies again, into the same folder.
+        #[allow(unsafe_code)]
+        unsafe {
+            copy.pre_exec(|| {
+                rustix::process::set_parent_process_death_signal(Some(
+                    rustix::process::Signal::KILL,
+                ))?;
+                Ok(())
+            });
+        }
+        let done = copy.output().ok()?;
         if !done.status.success() {
             self.tell_failed(
                 task_id,

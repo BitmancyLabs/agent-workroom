@@ -13,7 +13,8 @@
 //! Each check is quick and changes nothing: the database answers a question, the record checks out (the same check as
 //! the page's, which goes on from the last one), the data folder has room to write, the thread that looks at the
 //! clock (schedules, usage-limit resets, the daily look at merged work) has looked lately, and "Before you start" is
-//! accepted (no agent starts until it is), and a backup was made in the last two days (`backup.rs`). It says nothing of the agents' sign-ins: the Agents page asks the programs.
+//! accepted (no agent starts until it is), a backup was made in the last two days (`backup.rs`), and how many tasks'
+//! work the last stop cut is still being brought back (`recover.rs`; it holds up nothing else). It says nothing of the agents' sign-ins: the Agents page asks the programs.
 
 use super::*;
 use crate::checks::{check, Check, Status};
@@ -244,6 +245,18 @@ impl Engine {
 
         let (clock, late) = self.clock_seen.check(now, started);
         add(clock, json!(late), "s");
+
+        let left = self.bringing_back_count();
+        let words = match left {
+            0 => "no task waits for work a stop of Workroom cut".to_string(),
+            1 => "the work of 1 task that the last stop cut is being brought back".to_string(),
+            n => format!("the work of {n} tasks that the last stop cut is being brought back"),
+        };
+        add(
+            check("cut-work:left", Status::Pass, words, vec![]),
+            json!(left),
+            "tasks",
+        );
 
         const BACKUP: &str = "backup:recent";
         let keep = self.agents().backup_keep;
