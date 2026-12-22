@@ -105,7 +105,7 @@ mod recover;
 mod referred;
 mod requests;
 mod rest;
-mod restart;
+pub mod restart;
 mod rooms;
 mod runs_as;
 mod said;
@@ -785,7 +785,7 @@ struct TurnEnd {
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
 /// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `intake`,
-///   `backup_next`, and `tidied` are leaf locks.
+///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
     pub home: PathBuf,
@@ -797,6 +797,8 @@ pub struct Engine {
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: starting::Gate,
+    /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
+    restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
     /// Sessions whose agent Workroom has told, in a turn it started by itself, why a rule refused a request the
@@ -964,6 +966,7 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
+            restarting: Mutex::new(restart::Restarting::default()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
             cut_off_told: Mutex::new(HashMap::new()),

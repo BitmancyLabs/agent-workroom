@@ -522,6 +522,10 @@ impl Engine {
     /// Who speaks next, if anyone: the first agent in the line whose chat is free. An agent busy with a turn of its
     /// own (the person wrote to its chat directly) is waited for; its turn's end moves the room on.
     pub(super) fn room_next(self: &Arc<Self>, id: i64) {
+        // Workroom waits to restart: the line stays as it is, and the next start goes on with it.
+        if self.starts_no_turns() {
+            return;
+        }
         let _one = lock(&TURNING);
         let Ok(room) = self.room_row(id) else { return };
         let Ok(members) = self.room_members(id) else {
@@ -924,6 +928,11 @@ impl Engine {
         }
         // A room that waited for an agent busy in its own chat when Workroom stopped: that turn is gone now, and the
         // line goes on.
+        self.rooms_in_line();
+    }
+
+    /// Every room with agents waiting in its line and none answering goes on with the next.
+    pub(super) fn rooms_in_line(self: &Arc<Self>) {
         let waiting = self
             .db(|c| {
                 db::rows(

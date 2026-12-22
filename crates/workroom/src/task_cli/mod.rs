@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-mod client;
+pub(crate) mod client;
 mod said;
 mod words;
 

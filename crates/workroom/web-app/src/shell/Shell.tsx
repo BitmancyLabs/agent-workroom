@@ -30,6 +30,7 @@ import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { StatePill } from "../task/pills";
 import { BellPhone, BellRow } from "./Bell";
+import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
 import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
@@ -136,6 +137,7 @@ export function Shell() {
       <div data-slot="sidebar-inset" className="@container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <Top st={st} projectName={projectName} />
         <Updated now={st?.page_build} />
+        <Restarting now={st?.restart} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>

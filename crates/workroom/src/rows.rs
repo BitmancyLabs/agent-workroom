@@ -168,6 +168,8 @@ row_struct! {
         by: String,
         principal: String,
         request: String,
+        /// Why a restart cut it on purpose, in words; empty for any other turn.
+        cut_why: String,
     }
 }
 

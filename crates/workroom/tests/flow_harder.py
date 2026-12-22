@@ -607,7 +607,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, each in the one shape of a check, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 30 and "sessions.reach" in rows and "rules.project_allow_days" in rows and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "https.serve" in rows and "agent.warm_minutes" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 31 and "restart.wait_minutes" in rows and "sessions.reach" in rows and "rules.project_allow_days" in rows and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "https.serve" in rows and "agent.warm_minutes" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1086,8 +1086,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
         w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
-        r = w.ok("POST", "/api/restart")
-        check(r.get("restarting") is True, "a restart is taken while an agent works", str(r))
+        r = w.ok("POST", "/api/restart", {"now": True})
+        check(r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
 
         def answers():
             try:

@@ -134,6 +134,24 @@ try {
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
   });
+  check("a turn kept until Workroom has restarted waits on nobody, and one cut on purpose says why", () => {
+    const kept = { state: "idle", starts_after_restart: true, resumes_at: null, last_turn: { state: "failed" } };
+    assert.equal(words.stageOf(kept), "resting");
+    assert.equal(words.restWords(kept), "starts after the restart");
+    assert.ok(!/usage limit/.test(words.restWhy(kept)) && /usage limit/.test(words.restWhy({ state: "idle", resumes_at: 5 })));
+    const cut = (cut_why) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", cut_why } });
+    assert.equal(cut("Workroom was restarted to update it, after it had waited 15 minutes for running turns to end"),
+      "Workroom was restarted to update it, after it had waited 15 minutes for running turns to end, and the turn was cut: send a follow-up to go on.");
+    assert.equal(cut(null), "Interrupted by a restart of Workroom: send a follow-up to go on.");
+  });
+  const restart = await load("restart", { "./api": "export const api = async () => ({});" });
+  check("a restart that moves the page to another port says where it is then", () => {
+    const here = (href) => { const u = new URL(href); return { href: u.href, port: u.port, protocol: u.protocol }; };
+    assert.equal(restart.movedTo(7480, here("http://127.0.0.1:7480/#task-3")), null);
+    assert.equal(restart.movedTo(443, here("https://lan.test/")), null);
+    assert.equal(restart.movedTo(7481, here("http://127.0.0.1:7480/#task-3")), "http://127.0.0.1:7481/#task-3");
+    assert.equal(restart.workWords({ what: "turn", asks: true }), "waits for your answer");
+  });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
   check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {

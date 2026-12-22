@@ -5,6 +5,7 @@
 It needs this user's systemd manager. Without one it says NOT RUN and passes, unless WORKROOM_SERVICE_TEST=required
 (as CI sets it). The service has a name of its own, a data folder, a settings file and a port of their own, so a
 Workroom service this user already has is never touched."""
+import json
 import os
 import pathlib
 import shutil
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FAKE = ROOT / "crates" / "workroom" / "tests" / "fake_claude.py"
@@ -40,7 +42,8 @@ def main():
             return 1
         return 0
     name = f"workroom-test-{os.getpid()}"
-    tmp = pathlib.Path(tempfile.mkdtemp(prefix="workroom-service-"))
+    # Not under /tmp, which an agent's sandbox replaces.
+    tmp = pathlib.Path(tempfile.mkdtemp(prefix="workroom-service-", dir="/var/tmp"))
     port = free_port()
     env = dict(
         os.environ,
@@ -103,6 +106,45 @@ def main():
         again = run("install")
         if "Kept" not in again.stdout:
             failures.append(f"installed again with nothing changed, the unit file is kept:\n{again.stdout}")
+
+        # A restart waits for an agent at work, unless told not to.
+        def api(method, path, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers={"content-type": "application/json"},
+                                         data=None if method == "GET" else json.dumps(body or {}).encode())
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read())
+
+        def turns(task, want, secs=60):
+            end = time.time() + secs
+            got = None
+            while time.time() < end:
+                try:
+                    got = [t["state"] for t in api("GET", f"/api/tasks/{task}")["turns"]]
+                    if got == want:
+                        break
+                except OSError:
+                    pass  # it starts again
+                time.sleep(0.2)
+            return got
+
+        api("POST", "/api/consent", {"hash": api("GET", "/api/consent")["hash"]})
+        repo = tmp / "repo"
+        repo.mkdir()
+        for words in (["init", "-q", "-b", "main"], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first"]):
+            subprocess.run(["git", "-C", str(repo), *words], check=True, capture_output=True)
+        project = api("POST", "/api/projects", {"path": str(repo)})["id"]
+        for words, sleeps, ends in (([], 8, ["done"]), (["--now"], 80, ["interrupted", "done"])):
+            task = api("POST", "/api/tasks", {"project_id": project, "title": "At work", "prompt": f"sleepfirst {sleeps}\nsay done"})["id"]
+            api("POST", f"/api/tasks/{task}/start")
+            turns(task, ["running"])
+            time.sleep(2)  # its agent has begun
+            before = main_pid()
+            r = run("restart", *words)
+            if ("Waiting for #" in r.stdout) != (not words) or main_pid() in ("", "0", before):
+                failures.append(f"service restart {words} says what it waits for, and systemd has started the program anew:\n{r.stdout}{r.stderr}")
+            got = turns(task, ends)
+            if got != ends:
+                failures.append(f"after service restart {words} the turns are {ends}: {got}")
         run("stop")
         stopped = run("status", ok=False)
         if "inactive" not in stopped.stdout or "nothing answers" not in stopped.stdout:
@@ -124,7 +166,7 @@ def main():
     for f in failures:
         print(f"service_live: FAIL {f}", file=sys.stderr)
     if not failures:
-        print("service_live: install, status, a crash and its restart, install again, stop, uninstall: all as said")
+        print("service_live: install, status, a crash and its restart, install again, a restart that waits, one that does not, stop, uninstall: all as said")
     return 1 if failures else 0
 
 

@@ -342,6 +342,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // why the cut turn starts again: '' for its account's usage limit, `restart` for a restart of Workroom
         // (`engine::recover`), which starts it again at once
         ("resume_after_limit", "why"),
+        // of a turn kept until Workroom has restarted (`held`, below): what goes with its prompt, as JSON
+        ("resume_after_limit", "extra"),
+        // of a turn a restart cut on purpose (an update, Restart Workroom on the page): why, in words; empty for one a
+        // crash or a stop cut, and for one that was not cut (`engine::restart`)
+        ("turns", "cut_why"),
         // of a turn: who started it (the record's actor: `person`, `workroom`, `workflow:ORG/ID`, ...), who set that
         // off (the record's principal, empty when nothing did), and what was asked, without the words a start again
         // put around it: a turn that a restart cuts is started again with these (`engine::recover`)
@@ -397,6 +402,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             "cut_turn",
             "INTEGER NOT NULL DEFAULT 0",
         ),
+        // 1 for a turn that never ran: it was to start while Workroom waited to restart (`engine::restart`)
+        ("resume_after_limit", "held", "INTEGER NOT NULL DEFAULT 0"),
     ] {
         if !has_col(&tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))

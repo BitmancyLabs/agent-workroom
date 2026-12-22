@@ -772,6 +772,10 @@ impl Engine {
     /// The news that waits is told: dropped when the project is as the coordinator last saw it, kept for its next
     /// turn past the day's limit, else given to it, starting it when it is idle.
     pub(super) fn lead_wake(self: &Arc<Self>, project_id: i64) {
+        // Workroom waits to restart: the news waits too, before it is marked as seen. The next start looks again.
+        if self.starts_no_turns() {
+            return;
+        }
         let Some(lead) = self.project_lead(project_id) else {
             return;
         };

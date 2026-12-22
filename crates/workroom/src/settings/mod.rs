@@ -145,6 +145,9 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 /// it instead of starting the sandbox's program again ([`Settings::warm_secs`], `engine::warm`). 0, the default: off.
 pub const WARM_MINUTES: &str = "agent.warm_minutes";
 
+/// How long a restart of Workroom waits for running work to end ([`Settings::restart_wait_secs`], `engine::restart`).
+pub const RESTART_WAIT_MINUTES: &str = "restart.wait_minutes";
+
 /// How many days an "always allow" given for a project holds before it lapses and Workroom asks again
 /// ([`Settings::project_allow_secs`], `engine::lapses`). 0, the default: until the person takes it back.
 pub const PROJECT_ALLOW_DAYS: &str = "rules.project_allow_days";
@@ -445,6 +448,12 @@ impl Settings {
     /// value the file check would refuse reads as the default.
     pub fn warm_secs(&self) -> u64 {
         self.count(WARM_MINUTES) * 60
+    }
+
+    /// How many seconds a restart of Workroom waits at most for running work to end, 0 for not at all
+    /// ([`RESTART_WAIT_MINUTES`]). A value the file check would refuse reads as the default.
+    pub fn restart_wait_secs(&self) -> u64 {
+        self.count(RESTART_WAIT_MINUTES) * 60
     }
 
     /// How many seconds an "always allow" given for a project holds, 0 for until it is taken back

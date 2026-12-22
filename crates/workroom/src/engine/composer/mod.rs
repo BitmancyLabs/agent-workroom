@@ -135,6 +135,26 @@ impl Extra {
         })
     }
 
+    /// Everything a turn held back until Workroom has restarted is to be started with (`restart.rs`): the attachments,
+    /// and what Workroom tells the agent before the prompt.
+    pub(super) fn stored_whole(&self) -> Value {
+        let mut v = self.stored();
+        v["preface"] = json!(self.preface);
+        v
+    }
+
+    /// What [`Extra::stored_whole`] kept in a row's `extra`; nothing where the row has none.
+    pub(super) fn whole_in(row: &Value) -> Extra {
+        let mut extra = Extra::stored_in(row);
+        if let Some(v) = row["extra"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        {
+            extra.preface = v["preface"].as_str().unwrap_or("").to_string();
+        }
+        extra
+    }
+
     /// At most `n` files and pictures, the newest (last added) kept.
     pub(super) fn keep_newest(&mut self, n: usize) {
         while self.images.len() + self.files.len() + self.docs.len() > n {
@@ -405,8 +425,12 @@ impl Engine {
         let resting = task["state"] != TaskState::New
             && self.resting(&self.agent_id(task_id)).is_some()
             && self.fallback_to(task_id).is_none();
+        // Workroom waits to restart: the message waits too, and goes by itself once it has (`restart.rs`).
+        let restarts = self.starts_no_turns()
+            && task["state"] != TaskState::New
+            && self.task_held(task_id).is_none();
         let running = self.running_session(task_id)?.is_some();
-        if resting || running {
+        if resting || running || restarts {
             if waiting.len() >= queue::MAX_QUEUED {
                 return Err(no(
                     409,
@@ -416,15 +440,16 @@ impl Engine {
                     ),
                 ));
             }
-            let stored = extra.stored().to_string();
+            // With what the agent is told of a task this message reopened: the turn that takes it starts later.
+            let stored = extra.stored_whole().to_string();
             let id = self.db(|c| {
                 db::insert(
                     c,
                     "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
                      (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-                    // Waiting for the account's reset, not for a turn: it goes after the reset, whatever the item's
-                    // last turn came to, as the person was told.
-                    params![task_id, text, stored, now(), resting && !running],
+                    // Waiting for the account's reset or for the restart, not for a turn: it goes after that, whatever
+                    // the item's last turn came to, as the person was told.
+                    params![task_id, text, stored, now(), (resting || restarts) && !running],
                 )
             })?;
             self.rec(

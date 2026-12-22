@@ -16,6 +16,8 @@ const MOST: u64 = 64 << 20;
 
 pub struct Client {
     at: SocketAddr,
+    /// How long an answer may take.
+    wait: Duration,
 }
 
 /// Why a request was not carried out.
@@ -43,7 +45,13 @@ impl Client {
         };
         Ok(Client {
             at: SocketAddr::new(host, port),
+            wait: ANSWER_WAIT,
         })
+    }
+
+    /// For questions that are answered at once: one that takes longer than `wait` is given up.
+    pub fn answered_within(self, wait: Duration) -> Client {
+        Client { wait, ..self }
     }
 
     /// Where the page shows a task.
@@ -75,7 +83,7 @@ impl Client {
             body.len()
         );
         let mut got = Vec::new();
-        conn.set_read_timeout(Some(ANSWER_WAIT))
+        conn.set_read_timeout(Some(self.wait))
             .and_then(|()| conn.write_all(head.as_bytes()))
             .and_then(|()| conn.write_all(body.as_bytes()))
             .and_then(|()| conn.take(MOST).read_to_end(&mut got))

@@ -90,6 +90,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "intake.schedules",
             "messages.reach",
             "port",
+            "restart.wait_minutes",
             "rules.commands",
             "rules.edits",
             "rules.other_tools",

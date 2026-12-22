@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// When a turn of the task starts by itself, from its row of `resume_after_limit`: at `resumes_at` for one its
+/// account's usage limit cut; for one kept until Workroom has restarted (`restart.rs`) as soon as it has, which has no
+/// time to say (`starts_after_restart`). A kept one whose account rests since then waits for that reset as well.
+fn say_resumes(task: &mut Value, row: Option<&Value>) {
+    let at = row.map_or(Value::Null, |r| r["at"].clone());
+    let kept = row.is_some_and(|r| r["held"] == 1) && at.as_i64().is_some_and(|at| at <= now());
+    task["resumes_at"] = if kept { Value::Null } else { at };
+    task["starts_after_restart"] = json!(kept);
+}
+
 impl Engine {
     // ------------------------------------------------------------------ reading
 
@@ -68,7 +78,7 @@ impl Engine {
                 )?,
                 db::rows(
                     c,
-                    "SELECT s.task_id, t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                    "SELECT s.task_id, t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
                      WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
                      WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
                     [],
@@ -82,7 +92,7 @@ impl Engine {
                 )?,
                 db::rows(
                     c,
-                    "SELECT task_id, MAX(at) AS at FROM resume_after_limit GROUP BY task_id",
+                    "SELECT task_id, MAX(at) AS at, MAX(held) AS held FROM resume_after_limit GROUP BY task_id",
                     [],
                 )?,
             ))
@@ -116,7 +126,7 @@ impl Engine {
                 let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
                 (
                     id,
-                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
+                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"], "cut_why": r["cut_why"]}),
                 )
             })
             .collect();
@@ -228,7 +238,7 @@ impl Engine {
         // Items whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
         let resumes_by_task: HashMap<i64, Value> = resumes_rows
             .into_iter()
-            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r["at"].clone()))
+            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r))
             .collect();
         let pending_by_task: HashMap<i64, i64> = pending
             .into_iter()
@@ -261,7 +271,7 @@ impl Engine {
             let tid = task["id"].as_i64().unwrap_or(0);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
-            task["resumes_at"] = resumes_by_task.get(&tid).cloned().unwrap_or(Value::Null);
+            say_resumes(task, resumes_by_task.get(&tid));
             let n = pending_by_task.get(&tid).copied().unwrap_or(0);
             let mine = sessions_by_task.get(&tid).map(Vec::as_slice).unwrap_or(&[]);
             let cost: f64 = mine
@@ -335,6 +345,8 @@ impl Engine {
             // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
             // shows the page's banner at its next reading of the state.
             "consent_needed": self.require_consent().is_err(),
+            // The restart of Workroom that waits for running work to end, if one does (`restart.rs`).
+            "restart": self.restart_view(),
         }))
     }
 
@@ -354,7 +366,7 @@ impl Engine {
         let row = self.db(|c| {
             db::one(
                 c,
-                "SELECT t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                "SELECT t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
                  WHERE s.task_id = ?1 AND s.role = 'author' AND t.state != 'running' \
                  ORDER BY t.id DESC LIMIT 1",
                 params![task_id],
@@ -362,7 +374,7 @@ impl Engine {
         })?;
         Ok(row.map_or(Value::Null, |r| {
             let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
-            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]})
+            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"], "cut_why": r["cut_why"]})
         }))
     }
 
@@ -411,7 +423,7 @@ impl Engine {
                 composer::queued_in(c, task_id)?,
                 db::one(
                     c,
-                    "SELECT MAX(at) AS at FROM resume_after_limit WHERE task_id = ?1",
+                    "SELECT MAX(at) AS at, MAX(held) AS held FROM resume_after_limit WHERE task_id = ?1",
                     params![task_id],
                 )?,
                 db::one(
@@ -421,7 +433,7 @@ impl Engine {
                 )?,
                 db::one(
                     c,
-                    "SELECT t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                    "SELECT t.state, t.outcome, t.ended_ts, t.cut_why FROM turns t JOIN sessions s ON s.id = t.session_id \
                      WHERE s.task_id = ?1 AND s.role = 'author' AND t.state != 'running' \
                      ORDER BY t.id DESC LIMIT 1",
                     params![task_id],
@@ -430,7 +442,7 @@ impl Engine {
         })?;
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
-        task["resumes_at"] = resumes_row.map_or(Value::Null, |r| r["at"].clone());
+        say_resumes(&mut task, resumes_row.as_ref());
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row
@@ -439,7 +451,7 @@ impl Engine {
             .shown();
         task["last_turn"] = last_turn_row.map_or(Value::Null, |r| {
             let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
-            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]})
+            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"], "cut_why": r["cut_why"]})
         });
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         // The words offered for "always allow" are those that would cover the command, with what the task allows.

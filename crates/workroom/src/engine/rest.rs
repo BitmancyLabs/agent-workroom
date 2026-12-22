@@ -450,8 +450,13 @@ impl Engine {
     /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
     /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;
     /// one whose start is refused otherwise (a budget, the consent) is tried again later, a few times. The row goes
-    /// when the turn has begun (`begin_turn_with`).
+    /// when the turn has begun (`begin_turn_with`). So does a turn that was held back while Workroom waited to restart
+    /// (`held`, `restart.rs`): it never ran, and starts with everything it was to be started with.
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
+        // Workroom waits to restart: all of it waits for that.
+        if self.starts_no_turns() {
+            return;
+        }
         // A rest is kept for the margin after its reset too, so that what waited for it goes only then.
         let _ = self.db(|c| {
             db::exec(
@@ -464,7 +469,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
-                   t.state AS task_state,
+                   r.held, r.extra, r.cut_turn, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1",
@@ -493,7 +498,11 @@ impl Engine {
             };
             let state = r["task_state"].as_str().unwrap_or("");
             let gone_on = r["since"].as_i64().unwrap_or(0) > 0;
-            if state != TaskState::Idle
+            // A held turn may be its task's first.
+            let held = r["held"] == 1;
+            let waits =
+                state == TaskState::Idle.as_str() || held && state == TaskState::New.as_str();
+            if !waits
                 || gone_on
                 || lock(&self.live)
                     .get(&sid)
@@ -525,6 +534,13 @@ impl Engine {
             } else {
                 again_prompt(&request, false)
             };
+            // One cut on purpose, for an update, is told so: the start side cannot tell it from a crash.
+            let prompt = if restart && !held {
+                let why = self.cut_why(r["cut_turn"].as_i64().unwrap_or(0));
+                super::restart::told_cut_on_purpose(&why, &request, prompt)
+            } else {
+                prompt
+            };
             let by = match text("by") {
                 by if by.is_empty() => "workroom".to_string(),
                 by => by,
@@ -537,7 +553,7 @@ impl Engine {
                 after_limit: (!restart).then(|| cut.clone()),
                 after_restart: restart.then_some(cut),
                 request: request.clone(),
-                ..Default::default()
+                ..composer::Extra::whole_in(&r)
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
             let principal = text("principal");
@@ -547,8 +563,12 @@ impl Engine {
                 actions::with_principal(&principal, start)
             };
             match started {
+                // Another restart was asked for between the look above and here: the turn is held for that one.
+                Ok(super::restart::HELD) => {}
                 Ok(_) => {
-                    let said = if restart {
+                    let said = if held {
+                        "Workroom started the turn it had kept while it waited to restart."
+                    } else if restart {
                         "Workroom has started again: the agent goes on with the turn the restart cut."
                     } else {
                         "The account's usage limit has reset: Workroom started the cut turn again."
