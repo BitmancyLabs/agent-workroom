@@ -14,52 +14,91 @@
 use super::*;
 use std::io::BufReader;
 use std::os::unix::fs::DirBuilderExt;
-use std::process::Child;
+use std::process::{Child, ChildStdout};
 use std::sync::mpsc;
 use std::time::Instant;
 
-/// How long one agent is given to answer.
+/// How long one agent is given to answer, counted from when it has taken its first message.
 const PROBE_TIME: Duration = Duration::from_secs(30);
 /// Once an ACP agent has opened its conversation, its list of commands may follow in a moment.
 const COMMANDS_TIME: Duration = Duration::from_millis(1500);
-/// A line longer than this is not read.
+/// A line longer than this is not read, nor is anything after it.
 const MAX_PROBE_LINE: usize = 4 << 20;
 /// The number of the next scratch folder of this run: asks at once, and asks of later changes, never share one.
 static PROBE_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// The places the program is started in, removed afterwards.
-struct Scratch(PathBuf);
+/// The id of the one request Claude Code is asked.
+const CLAUDE_REQUEST: &str = "workroom-probe";
+/// The ids of the two requests an ACP agent is asked. The first is set by [`Engine::acp_first`].
+const ACP_INITIALIZE: i64 = 1;
+const ACP_NEW_SESSION: i64 = 2;
+
+/// Ask one agent what it offers, in three steps: make its folders at `scratch`, start its program there, and hold the
+/// short conversation of its protocol.
+///
+/// However this ends, the program is ended first and its folders are removed after (the reverse of the order they
+/// were made in, by their `Drop`). An error says why nothing is known of the agent: a step before the conversation
+/// failed, or the agent refused, ended or said too little within `answer_time` ([`ask_claude`], [`ask_acp`]).
+fn probe(
+    agent: &AgentEntry,
+    scratch: &Path,
+    acp_initialize: &Value,
+    answer_time: Duration,
+) -> Result<Value, String> {
+    let scratch = Scratch::make(scratch)?;
+    let mut program = RunningAgent::start(agent, agent_command(agent, &scratch)?)?;
+    match agent.protocol() {
+        Protocol::ClaudeStream => ask_claude(&mut program, answer_time),
+        Protocol::Acp => {
+            let opens_session = agent.kind.probe_opens_session();
+            let session_folder = opens_session.then_some(scratch.work.as_path());
+            ask_acp(&mut program, acp_initialize, session_folder, answer_time)
+        }
+    }
+}
+
+/// The new, empty folders one program is started in, removed when this is dropped.
+struct Scratch {
+    root: PathBuf,
+    /// Its home folder.
+    home: PathBuf,
+    /// The folder it works in.
+    work: PathBuf,
+}
+
+impl Scratch {
+    /// Make the folders new at `root`; what was there before is removed.
+    fn make(root: &Path) -> Result<Scratch, String> {
+        let _ = std::fs::remove_dir_all(root);
+        // Made new, by this process, for its owner alone: a folder someone else made there is not used.
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(root)
+            .map_err(|e| format!("could not make {}: {e}", root.display()))?;
+        // From here on the root is this process's own, and is removed also when a folder in it cannot be made.
+        let scratch = Scratch {
+            root: root.to_path_buf(),
+            home: root.join("home"),
+            work: root.join("work"),
+        };
+        make_dir(&scratch.home)?;
+        make_dir(&scratch.work)?;
+        Ok(scratch)
+    }
+}
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
-fn kill(child: &mut Child) {
-    // Its own process group: whatever it started ends with it. It is waited for only below.
-    kill_group(child);
-    let _ = child.kill();
-    let _ = child.wait();
+fn make_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))
 }
 
-/// Ask one agent what it offers. `scratch` is made new first and removed after.
-pub(super) fn probe(
-    agent: &AgentEntry,
-    scratch: &Path,
-    first_acp: &Value,
-) -> Result<Value, String> {
-    let _ = std::fs::remove_dir_all(scratch);
-    // Made new, by this process, for its owner alone: a folder someone else made there is not used.
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(scratch)
-        .map_err(|e| format!("could not make {}: {e}", scratch.display()))?;
-    let room = Scratch(scratch.to_path_buf());
-    let (home, work) = (room.0.join("home"), room.0.join("work"));
-    for dir in [&home, &work] {
-        std::fs::create_dir(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
-    }
+/// How the agent's program is started: as a turn starts it, but in the scratch folders and with no sign-in.
+fn agent_command(agent: &AgentEntry, scratch: &Scratch) -> Result<Command, String> {
     let acp = agent.protocol() == Protocol::Acp;
     let mut cmd = Command::new(agent.run_program());
     if acp {
@@ -86,16 +125,16 @@ pub(super) fn probe(
     let path = std::env::join_paths(path).map_err(|e| e.to_string())?;
     cmd.env_clear()
         .env("PATH", path)
-        .env("HOME", &home)
+        .env("HOME", &scratch.home)
         .env("LANG", "C.UTF-8")
         .envs(agent.kind.env().iter().copied())
-        .current_dir(&work)
+        .current_dir(&scratch.work)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0);
     if !acp {
-        cmd.env("CLAUDE_CONFIG_DIR", home.join(".claude"));
+        cmd.env("CLAUDE_CONFIG_DIR", scratch.home.join(".claude"));
     }
     if let (AgentKind::Model, Some(server)) = (agent.kind, &agent.server) {
         // As in a turn, but with an address nothing answers at: only `initialize` and `session/new` are asked, and
@@ -108,10 +147,9 @@ pub(super) fn probe(
     }
     if agent.hermes.is_some() {
         // As in a turn: its own folder, and a folder for its install's state, so it repairs and builds nothing.
-        let state = room.0.join("state");
-        std::fs::create_dir(&state)
-            .map_err(|e| format!("could not make {}: {e}", state.display()))?;
-        cmd.env("HERMES_HOME", home.join(".hermes"))
+        let state = scratch.root.join("state");
+        make_dir(&state)?;
+        cmd.env("HERMES_HOME", scratch.home.join(".hermes"))
             .env("HERMES_INSTALL_STATE_DIR", state);
     }
     // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
@@ -123,134 +161,223 @@ pub(super) fn probe(
             Ok(())
         });
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("{} could not be started: {e}", agent.program.display()))?;
-    let mut stdin = child.stdin.take().ok_or("no input")?;
-    let stdout = child.stdout.take().ok_or("no output")?;
-    let (tx, rx) = mpsc::channel::<String>();
+    Ok(cmd)
+}
+
+/// What came of waiting for the program's next message.
+enum Heard {
+    Message(Value),
+    /// The time given ran out first.
+    TimeUp,
+    /// Nothing more will be read: its output ended, or it wrote a line longer than [`MAX_PROBE_LINE`].
+    Ended,
+}
+
+/// An agent's program that was started to be asked. When this is dropped, the program is ended with all it started.
+struct RunningAgent {
+    child: Child,
+    /// Its input, open until it is ended.
+    stdin: Option<ChildStdin>,
+    /// The lines of its output, from the thread that reads them.
+    lines: mpsc::Receiver<String>,
+}
+
+impl RunningAgent {
+    /// Start the program. It is started on the thread that asks it, never on a helper thread: the signal that ends
+    /// it with Workroom ([`agent_command`]) is sent as soon as the thread that started it ends.
+    fn start(agent: &AgentEntry, mut command: Command) -> Result<RunningAgent, String> {
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("{} could not be started: {e}", agent.program.display()))?;
+        let stdin = child.stdin.take().ok_or("no input")?;
+        let stdout = child.stdout.take().ok_or("no output")?;
+        Ok(RunningAgent {
+            child,
+            stdin: Some(stdin),
+            lines: read_lines(stdout),
+        })
+    }
+
+    fn send(&mut self, message: &Value) -> std::io::Result<()> {
+        let stdin = self.stdin.as_mut().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        writeln!(stdin, "{message}")?;
+        stdin.flush()
+    }
+
+    /// Send the message that begins the conversation, without which there is none.
+    fn send_first(&mut self, message: &Value) -> Result<(), String> {
+        self.send(message)
+            .map_err(|e| format!("it did not take its first message: {e}"))
+    }
+
+    /// Wait for the program's next message, at most until `until`. A line that is not JSON is passed over.
+    fn next_message(&self, until: Instant) -> Heard {
+        while let Some(left) = until.checked_duration_since(Instant::now()) {
+            match self.lines.recv_timeout(left) {
+                Ok(line) => {
+                    if let Ok(message) = serde_json::from_str(line.trim()) {
+                        return Heard::Message(message);
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Heard::Ended,
+            }
+        }
+        Heard::TimeUp
+    }
+}
+
+impl Drop for RunningAgent {
+    fn drop(&mut self) {
+        drop(self.stdin.take());
+        // Its own process group: whatever it started ends with it. It is waited for only after that.
+        kill_group(&self.child);
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Read a program's output line by line on a thread of its own, which ends with the output, at a line that is too
+/// long, or when nobody takes the lines any more. It is not waited for.
+fn read_lines(stdout: ChildStdout) -> mpsc::Receiver<String> {
+    let (sender, lines) = mpsc::channel();
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         let mut buf = Vec::new();
         while let Line::Read = read_line(&mut reader, &mut buf, MAX_PROBE_LINE) {
-            if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+            let line = String::from_utf8_lossy(&buf).into_owned();
+            if sender.send(line).is_err() {
                 break;
             }
         }
     });
-    let mut send = |v: &Value| writeln!(stdin, "{v}").and_then(|()| stdin.flush());
-    let first = if acp {
-        first_acp.clone()
-    } else {
-        json!({"type": "control_request", "request_id": "workroom-probe", "request": {"subtype": "initialize"}})
-    };
-    if let Err(e) = send(&first) {
-        kill(&mut child);
-        return Err(format!("it did not take its first message: {e}"));
+    lines
+}
+
+fn no_answer_in_time() -> String {
+    "it did not answer in time".into()
+}
+
+fn ended_without_answering() -> String {
+    "it ended without answering".into()
+}
+
+/// Claude Code's conversation: one `initialize` control request, whose answer says all it offers. Anything but that
+/// answer within `answer_time` is an error.
+fn ask_claude(program: &mut RunningAgent, answer_time: Duration) -> Result<Value, String> {
+    program.send_first(
+        &json!({"type": "control_request", "request_id": CLAUDE_REQUEST, "request": {"subtype": "initialize"}}),
+    )?;
+    let deadline = Instant::now() + answer_time;
+    loop {
+        let message = match program.next_message(deadline) {
+            Heard::Message(message) => message,
+            Heard::TimeUp => return Err(no_answer_in_time()),
+            Heard::Ended => return Err(ended_without_answering()),
+        };
+        let answer = &message["response"];
+        if message["type"] != "control_response" || answer["request_id"] != CLAUDE_REQUEST {
+            continue;
+        }
+        if answer["subtype"] != "success" {
+            let reason = answer["error"].as_str().unwrap_or("no reason given");
+            return Err(format!("it refused: {}", clip(reason, 300)));
+        }
+        return Ok(composer::claude_offer(&answer["response"]));
     }
-    let deadline = Instant::now() + PROBE_TIME;
-    let mut report = json!({});
-    let mut done_at: Option<Instant> = None;
-    let outcome = loop {
-        let until = done_at.map_or(deadline, |d| d.min(deadline));
-        let Some(left) = until.checked_duration_since(Instant::now()) else {
-            break if done_at.is_some() {
-                Ok(())
-            } else {
-                Err("it did not answer in time".to_string())
-            };
+}
+
+/// An ACP agent's conversation: `initialize`, then `session/new` in `session_folder` (none: it is not asked that),
+/// then a moment for the updates that may follow.
+///
+/// Once a conversation is open, running out of time and the program's end are both a good end. Before that:
+/// - out of time: an error, also when `initialize` was answered;
+/// - the program ended: what `initialize` said, or an error when it said nothing;
+/// - `initialize` refused: an error;
+/// - `session/new` refused: what `initialize` said, and why it was refused (`why`);
+/// - `session/new` could not be sent: what `initialize` said.
+fn ask_acp(
+    program: &mut RunningAgent,
+    initialize: &Value,
+    session_folder: Option<&Path>,
+    answer_time: Duration,
+) -> Result<Value, String> {
+    program.send_first(initialize)?;
+    let deadline = Instant::now() + answer_time;
+    let mut offer = json!({});
+    let mut initialized = false;
+    // Set once a conversation is open: until when more updates are waited for, and never past the deadline.
+    let mut updates_until: Option<Instant> = None;
+    loop {
+        let until = updates_until.map_or(deadline, |t| t.min(deadline));
+        let message = match program.next_message(until) {
+            Heard::Message(message) => message,
+            Heard::TimeUp if updates_until.is_some() => return Ok(offer),
+            Heard::TimeUp => return Err(no_answer_in_time()),
+            Heard::Ended if updates_until.is_some() || initialized => return Ok(offer),
+            Heard::Ended => return Err(ended_without_answering()),
         };
-        let line = match rx.recv_timeout(left) {
-            Ok(line) => line,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                break if done_at.is_some() || report.get("protocol").is_some() {
-                    Ok(())
-                } else {
-                    Err("it ended without answering".to_string())
-                };
-            }
-        };
-        let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
-            continue;
-        };
-        if !acp {
-            if v["type"] == "control_response" && v["response"]["request_id"] == "workroom-probe" {
-                if v["response"]["subtype"] != "success" {
-                    break Err(format!(
-                        "it refused: {}",
-                        clip(
-                            v["response"]["error"].as_str().unwrap_or("no reason given"),
-                            300
-                        )
-                    ));
-                }
-                report = composer::claude_offer(&v["response"]["response"]);
-                break Ok(());
-            }
+        if message["method"] == "session/update" {
+            take_acp_update(&mut offer, &message["params"]["update"]);
             continue;
         }
-        // ACP: the answers to `initialize` (id 1) and `session/new` (id 2), and the updates that follow.
-        if v["method"] == "session/update" {
-            let u = &v["params"]["update"];
-            match u["sessionUpdate"].as_str().unwrap_or("") {
-                "available_commands_update" => report["commands"] = acp::commands_offered(u),
-                "current_mode_update" => report["mode_now"] = u["currentModeId"].clone(),
-                _ => {}
-            }
-            continue;
-        }
-        if v["method"].is_string() && v["id"].is_number() {
+        if message["method"].is_string() && message["id"].is_number() {
             // A request of the agent's: none is answered yes here.
-            let _ = send(
-                &json!({"jsonrpc": "2.0", "id": v["id"], "error": {"code": acp::NO_SUCH_METHOD, "message": "not now"}}),
+            let _ = program.send(
+                &json!({"jsonrpc": "2.0", "id": message["id"], "error": {"code": acp::NO_SUCH_METHOD, "message": "not now"}}),
             );
             continue;
         }
-        match v["id"].as_i64() {
-            Some(1) => {
-                if v.get("error").is_some() {
-                    break Err(format!(
-                        "it refused to start: {}",
-                        clip(&v["error"].to_string(), 300)
-                    ));
+        let (result, error) = (&message["result"], message.get("error"));
+        match message["id"].as_i64() {
+            Some(ACP_INITIALIZE) => {
+                if let Some(error) = error {
+                    let reason = clip(&error.to_string(), 300);
+                    return Err(format!("it refused to start: {reason}"));
                 }
-                let r = &v["result"];
-                report["protocol"] = json!("acp");
-                report["images"] = json!(acp::takes_images(r));
-                if !agent.kind.probe_opens_session() {
-                    break Ok(());
-                }
-                let new = json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
-                    "params": {"cwd": work.to_string_lossy(), "mcpServers": []}});
-                if send(&new).is_err() {
-                    break Ok(());
+                initialized = true;
+                offer["protocol"] = json!("acp");
+                offer["images"] = json!(acp::takes_images(result));
+                let Some(folder) = session_folder else {
+                    return Ok(offer);
+                };
+                let new_session = json!({"jsonrpc": "2.0", "id": ACP_NEW_SESSION, "method": "session/new",
+                    "params": {"cwd": folder.to_string_lossy(), "mcpServers": []}});
+                if program.send(&new_session).is_err() {
+                    return Ok(offer);
                 }
             }
-            Some(2) => {
-                if v.get("error").is_some() {
+            Some(ACP_NEW_SESSION) => {
+                if let Some(error) = error {
                     // Most likely: no sign-in. What `initialize` said is kept; the rest comes at the first turn.
-                    report["why"] = json!(clip(
-                        v["error"]["message"].as_str().unwrap_or("refused"),
-                        200
-                    ));
-                    break Ok(());
+                    let reason = error["message"].as_str().unwrap_or("refused");
+                    offer["why"] = json!(clip(reason, 200));
+                    return Ok(offer);
                 }
-                let offer = composer::acp_offer(&v["result"]);
-                if let (Some(r), Some(o)) = (report.as_object_mut(), offer.as_object()) {
-                    for (k, val) in o {
-                        r.insert(k.clone(), val.clone());
-                    }
-                }
-                done_at = Some(Instant::now() + COMMANDS_TIME);
+                put_over(&mut offer, &composer::acp_offer(result));
+                updates_until = Some(Instant::now() + COMMANDS_TIME);
             }
             _ => {}
         }
-    };
-    drop(stdin);
-    kill(&mut child);
-    drop(room);
-    outcome.map(|()| report)
+    }
+}
+
+/// What a `session/update` says of the agent's offer: its commands, or the mode it is in. Any other says nothing of it.
+fn take_acp_update(offer: &mut Value, update: &Value) {
+    match update["sessionUpdate"].as_str() {
+        Some("available_commands_update") => offer["commands"] = acp::commands_offered(update),
+        Some("current_mode_update") => offer["mode_now"] = update["currentModeId"].clone(),
+        _ => {}
+    }
+}
+
+/// Put every part of the object `newer` over the same part of the object `offer`, null parts too; its other parts stay.
+fn put_over(offer: &mut Value, newer: &Value) {
+    if let (Some(offer), Some(newer)) = (offer.as_object_mut(), newer.as_object()) {
+        for (key, part) in newer {
+            offer.insert(key.clone(), part.clone());
+        }
+    }
 }
 
 /// Scratch folders of an earlier Workroom that was ended while it asked: a folder of this user's, named for a
@@ -487,7 +614,7 @@ impl Engine {
 
     /// Ask one agent, and keep its answer over what was known of the same program.
     fn probe_one(&self, agent: &AgentEntry, scratch: &Path, first: &Value) {
-        match probe(agent, scratch, first) {
+        match probe(agent, scratch, first, PROBE_TIME) {
             Ok(mut report) => {
                 // A model server is asked whether its model reads pictures, here, before any lock is held.
                 if let Some(server) = agent.server.as_ref() {
@@ -506,14 +633,10 @@ impl Engine {
                     .filter(|o| o.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                if let (Some(n), Some(r)) = (next.as_object_mut(), report.as_object()) {
-                    if !r.contains_key("why") {
-                        n.remove("why");
-                    }
-                    for (k, v) in r {
-                        n.insert(k.clone(), v.clone());
-                    }
+                if let (Some(known), None) = (next.as_object_mut(), report.get("why")) {
+                    known.remove("why");
                 }
+                put_over(&mut next, &report);
                 next["agent"] = json!(agent.id);
                 next["probed"] = json!(true);
                 self.keep_offer(&mut offers, key, next.clone());
@@ -580,5 +703,240 @@ mod tests {
         assert!(next.get("why").is_none(), "{next}");
         let next = merged_offer(Some(&had), &json!({"commands": []}));
         assert!(next.get("why").is_none(), "{next}");
+    }
+
+    /// Time enough for a stand-in program on a busy machine, in the tests that do not wait for it to run out.
+    const PLENTY: Duration = Duration::from_secs(30);
+    /// A line of a stand-in's script that says it takes pictures, in answer to `initialize`.
+    const SAYS_INITIALIZE: &str = r#"read -r line; echo '{"id":1,"result":{"agentCapabilities":{"promptCapabilities":{"image":true}}}}'; "#;
+
+    fn entry(kind: AgentKind, program: &Path, args: &[&str]) -> AgentEntry {
+        AgentEntry {
+            id: "stand-in".into(),
+            kind,
+            args: args.iter().map(|a| a.to_string()).collect(),
+            program: program.into(),
+            program_named: program.into(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Default::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+            pi: None,
+        }
+    }
+
+    /// An ACP agent that is this shell script.
+    fn acp_agent(script: &str) -> AgentEntry {
+        entry(AgentKind::Acp, Path::new("/bin/sh"), &["-c", script])
+    }
+
+    fn scratch_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("wr-probe-test-{name}-{}", std::process::id()))
+    }
+
+    /// Ask the agent, and see that nothing is left of the folder it was started in, however the ask ended.
+    fn ask(name: &str, agent: &AgentEntry, answer_time: Duration) -> Result<Value, String> {
+        let scratch = scratch_path(name);
+        let first = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+        let answer = probe(agent, &scratch, &first, answer_time);
+        assert!(!scratch.exists(), "{} was left", scratch.display());
+        answer
+    }
+
+    /// Ask an agent that is Claude Code by its kind, and this shell script by its program.
+    fn ask_claude_script(name: &str, script: &str) -> Result<Value, String> {
+        let program = scratch_path(&format!("{name}-program"));
+        // Written by another process: a file this one has open for writing could be held open by a program that
+        // another test starts just then, and could not be run.
+        let written = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"printf '#!/bin/sh\n%s\n' "$1" > "$0" && chmod 700 "$0""#,
+            ])
+            .arg(&program)
+            .arg(script)
+            .status()
+            .unwrap();
+        assert!(written.success());
+        let answer = ask(name, &entry(AgentKind::Claude, &program, &[]), PLENTY);
+        std::fs::remove_file(&program).unwrap();
+        answer
+    }
+
+    /// Wait until the process has ended (one that nobody has waited for yet has ended too).
+    fn assert_ends(pid: &str) {
+        let runs = || {
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .is_ok_and(|stat| !stat.rsplit(") ").next().unwrap().starts_with('Z'))
+        };
+        let until = Instant::now() + Duration::from_secs(10);
+        while runs() {
+            assert!(Instant::now() < until, "process {pid} still runs");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn claude_code_is_asked_with_empty_folders_and_other_lines_are_passed_over() {
+        let offer = ask_claude_script(
+            "claude",
+            r#"read -r line
+echo 'not JSON'
+echo '{"type":"control_response","response":{"request_id":"another","subtype":"error"}}'
+case "$line" in *workroom-probe*initialize*|*initialize*workroom-probe*) asked=yes;; esac
+echo '{"type":"control_response","response":{"request_id":"workroom-probe","subtype":"success","response":{"models":[{"value":"'"$*"'","displayName":"'"$HOME $CLAUDE_CONFIG_DIR $PWD"'","description":"'"$asked"'"}]}}}'
+sleep 60"#,
+        )
+        .unwrap();
+        let (model, scratch) = (&offer["models"][0], scratch_path("claude"));
+        let scratch = scratch.display();
+        assert_eq!(offer["protocol"], "claude");
+        assert_eq!(model["description"], "yes");
+        assert_eq!(
+            model["value"],
+            "-p --input-format stream-json --output-format stream-json --verbose --setting-sources user \
+             --strict-mcp-config"
+        );
+        assert_eq!(
+            model["name"],
+            json!(format!(
+                "{scratch}/home {scratch}/home/.claude {scratch}/work"
+            ))
+        );
+    }
+
+    #[test]
+    fn claude_code_that_refuses_is_an_error_with_its_reason() {
+        let refuse = |error: &str| {
+            format!(
+                r#"read -r line; echo '{{"type":"control_response","response":{{"request_id":"workroom-probe","subtype":"error"{error}}}}}'; sleep 60"#
+            )
+        };
+        assert_eq!(
+            ask_claude_script("claude-why", &refuse(r#","error":"too old""#)),
+            Err("it refused: too old".into())
+        );
+        assert_eq!(
+            ask_claude_script("claude-no-why", &refuse("")),
+            Err("it refused: no reason given".into())
+        );
+    }
+
+    #[test]
+    fn an_acp_agent_says_its_offer_in_pieces_and_its_requests_are_refused() {
+        let script = SAYS_INITIALIZE.to_string()
+            + r#"read -r new
+echo '{"id":7,"method":"fs/read_text_file"}'
+read -r refusal
+case "$new $refusal" in *session/new*-32601*) name=heard;; esac
+echo '{"method":"session/update","params":{"update":{"sessionUpdate":"current_mode_update","currentModeId":"early"}}}'
+echo '{"id":2,"result":{"modes":{"currentModeId":"ask","availableModes":[{"id":"ask","name":"Ask"}]}}}'
+echo '{"method":"session/update","params":{"update":{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"'$name'"}]}}}'
+sleep 60"#;
+        let asked = Instant::now();
+        let offer = ask("acp", &acp_agent(&script), PLENTY).unwrap();
+        // The commands came after the conversation opened: they were waited for, and not until the program ended.
+        assert!(asked.elapsed() >= COMMANDS_TIME && asked.elapsed() < PLENTY);
+        assert_eq!(offer["protocol"], "acp");
+        assert_eq!(offer["images"], true);
+        assert_eq!(offer["modes"][0]["value"], "ask");
+        assert_eq!(offer["mode_now"], "ask");
+        assert_eq!(offer["commands"][0]["name"], "heard", "{offer}");
+    }
+
+    #[test]
+    fn an_acp_agent_that_opens_no_conversation_keeps_what_initialize_said() {
+        let said = json!({"protocol": "acp", "images": true});
+        // It wants a sign-in first.
+        let refuses = SAYS_INITIALIZE.to_string()
+            + r#"read -r new; echo '{"id":2,"error":{"message":"Authentication required"}}'; sleep 60"#;
+        let mut with_reason = said.clone();
+        with_reason["why"] = json!("Authentication required");
+        assert_eq!(
+            ask("acp-no-session", &acp_agent(&refuses), PLENTY),
+            Ok(with_reason)
+        );
+        // It ends instead of answering `session/new`.
+        assert_eq!(
+            ask("acp-ends", &acp_agent(SAYS_INITIALIZE), PLENTY),
+            Ok(said.clone())
+        );
+        // Its kind is asked only `initialize`: a `session/new` would be answered here, with a reason.
+        let mut hermes = acp_agent(&refuses);
+        hermes.kind = AgentKind::Hermes;
+        assert_eq!(ask("acp-hermes", &hermes, PLENTY), Ok(said));
+    }
+
+    #[test]
+    fn an_agent_that_says_nothing_of_use_is_an_error() {
+        let ended = Err("it ended without answering".to_string());
+        assert_eq!(
+            ask("ends", &acp_agent("read -r line; echo hello"), PLENTY),
+            ended
+        );
+        // Nothing is read after a line that is too long, so the answer behind it is not heard.
+        let too_long = format!(
+            "head -c {} /dev/zero | tr '\\0' x; echo; {SAYS_INITIALIZE} sleep 60",
+            MAX_PROBE_LINE + 1
+        );
+        assert_eq!(ask("too-long", &acp_agent(&too_long), PLENTY), ended);
+        let refuses = r#"read -r line; echo '{"id":1,"error":{"message":"no"}}'; sleep 60"#;
+        assert_eq!(
+            ask("refuses", &acp_agent(refuses), PLENTY),
+            Err(r#"it refused to start: {"message":"no"}"#.into())
+        );
+        let missing = entry(AgentKind::Acp, Path::new("/nowhere/agent"), &[]);
+        let why = ask("missing", &missing, PLENTY).unwrap_err();
+        assert!(
+            why.starts_with("/nowhere/agent could not be started: "),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn an_agent_that_takes_too_long_is_an_error_also_after_initialize() {
+        let short = Duration::from_millis(500);
+        let too_late = Err("it did not answer in time".to_string());
+        assert_eq!(ask("silent", &acp_agent("sleep 60"), short), too_late);
+        // What `initialize` said is not kept then.
+        let opens_nothing = format!("{SAYS_INITIALIZE} sleep 60");
+        assert_eq!(
+            ask("half-silent", &acp_agent(&opens_nothing), short),
+            too_late
+        );
+    }
+
+    #[test]
+    fn what_the_agent_started_ends_with_it() {
+        let script = r#"sleep 300 & read -r line; echo '{"id":1,"error":"'$$' '$!'"}'; wait"#;
+        let why = ask("group", &acp_agent(script), PLENTY).unwrap_err();
+        let pids = why
+            .strip_prefix("it refused to start: \"")
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("{why}"));
+        assert_eq!(pids.split(' ').count(), 2, "{why}");
+        pids.split(' ').for_each(assert_ends);
+    }
+
+    /// Stopped halfway, Workroom ends nothing itself: the system ends the program when the thread that asked is gone.
+    #[test]
+    fn the_program_ends_when_the_thread_that_asked_it_does() {
+        let asks = std::thread::spawn(|| {
+            let agent = acp_agent("sleep 60");
+            let scratch = Scratch::make(&scratch_path("halfway")).unwrap();
+            let command = agent_command(&agent, &scratch).unwrap();
+            let program = RunningAgent::start(&agent, command).unwrap();
+            let pid = program.child.id().to_string();
+            // Nothing of the ordinary end is done.
+            std::mem::forget(program);
+            pid
+        });
+        assert_ends(&asks.join().unwrap());
     }
 }
