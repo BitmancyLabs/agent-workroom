@@ -1,5 +1,8 @@
 use super::*;
 
+/// What is known to be missing of a program that says its cost and its tokens: nothing.
+const SAYS_ALL: [&str; 2] = ["", ""];
+
 fn at(text: &str) -> i64 {
     text.parse::<ZonedDateTime>()
         .unwrap_or_else(|e| panic!("{text}: {e}"))
@@ -293,7 +296,7 @@ fn ran(
         account: account.into(),
         workflow: workflow.into(),
     };
-    meter_start(conn, turn, &t, 1, "claude", "doing", "person", ts).unwrap();
+    meter_start(conn, turn, &t, 1, "claude", "doing", "person", ["", ""], ts).unwrap();
     let r = Reported {
         model: "m".into(),
         tokens: tokens.map(|n| Tokens {
@@ -414,7 +417,7 @@ fn a_budget_adds_up_what_its_turns_reported_in_its_period_and_nothing_else() {
         account: "work".into(),
         workflow: "review".into(),
     };
-    meter_start(&conn, 5, &t, 1, "claude", "doing", "person", now - 1).unwrap();
+    meter_start(&conn, 5, &t, 1, "claude", "s", "person", SAYS_ALL, now).unwrap();
     assert_eq!(
         spent(&b("org:acme", "turns", "10", "month"), None).spent,
         3.0
@@ -423,7 +426,7 @@ fn a_budget_adds_up_what_its_turns_reported_in_its_period_and_nothing_else() {
     assert_eq!((s.spent, s.turns, s.unknown.len()), (3.5, 3, 0));
     // A turn whose program never started (the sandbox ended before it) used nothing and counts nowhere: not
     // as a turn, and not as one that reported nothing.
-    meter_start(&conn, 6, &t, 1, "claude", "doing", "person", now - 1).unwrap();
+    meter_start(&conn, 6, &t, 1, "claude", "s", "person", SAYS_ALL, now).unwrap();
     let nothing = Reported {
         no_cost: "the program did not start".into(),
         no_tokens: "the program did not start".into(),
@@ -684,9 +687,91 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
     assert!(usage_table("model", &models).starts_with("last model"));
     let table = usage_table("account", &accounts);
     assert!(
-        table.contains("unknown")
+        table.contains("not known")
             && table.contains("1.5000")
-            && table.contains("cost: 1, tokens: 1 turns"),
+            && table.contains("cost: 1, tokens: 1"),
         "{table}"
     );
+}
+
+#[test]
+fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_known() {
+    let conn = meter();
+    crate::db::migrate(&conn).unwrap();
+    conn.execute_batch(
+        "INSERT INTO sessions (id, task_id, role, agent, state, cost_usd, created_ts) VALUES (1, 1, 'author', 'claude', 'running', 2.0, 1);
+         INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (1, 1, 'p', 'running', 1);
+         INSERT INTO turns (id, session_id, prompt, state, started_ts) VALUES (2, 1, 'p', 'running', 1);",
+    )
+    .unwrap();
+    let now = at("2026-12-15T12:00:00+00:00[UTC]");
+    let turn = |id: i64, missing: [&str; 2]| {
+        let t = Turn {
+            task_id: 1,
+            org: "acme".into(),
+            account: "claude".into(),
+            workflow: String::new(),
+        };
+        meter_start(&conn, id, &t, 1, "claude", "", "person", missing, now).unwrap();
+    };
+    turn(1, ["", ""]);
+    turn(2, ["", "it never says tokens"]);
+    let said = |cost: f64| Reported {
+        model: "m".into(),
+        tokens: Some(Tokens {
+            input: 100,
+            ..Tokens::default()
+        }),
+        cost_usd: Some(cost),
+        ..Reported::default()
+    };
+    let b = Budget::parse("b", &text("org:acme", "usd", "5", "month")).unwrap();
+    let cost_of = |table: &str| {
+        db::one(&conn, &format!("SELECT * FROM {table} WHERE id = 1"), [])
+            .unwrap()
+            .unwrap()["cost_usd"]
+            .as_f64()
+            .unwrap()
+    };
+    // As its calls go by: the budget, the turn and its conversation have it at once, and it is not added twice.
+    for cost in [1.0, 4.0, 4.0] {
+        meter_so_far(&conn, 1, 1, &said(cost)).unwrap();
+    }
+    assert_eq!(status(&conn, &b, None, now).unwrap().spent, 4.0);
+    assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
+    let rows = usage(&conn, "org", 0, &tz("UTC")).unwrap();
+    assert_eq!(
+        (
+            &rows[0]["cost_usd"],
+            &rows[0]["running"],
+            &rows[0]["turns_without_cost"]
+        ),
+        (&json!(4.0), &json!(2), &json!(0))
+    );
+    // Workroom stopped, and started again.
+    meter_recover(&conn, now + 9).unwrap();
+    let s = status(&conn, &b, None, now).unwrap();
+    assert_eq!((s.spent, s.turns), (4.0, 2));
+    assert_eq!(
+        (
+            s.unknown.len(),
+            s.unknown[0].turns,
+            s.unknown[0].why.as_str()
+        ),
+        (1, 1, NEVER_ENDED)
+    );
+    let (one, two) = (meter_of(&conn, 1).unwrap(), meter_of(&conn, 2).unwrap());
+    assert_eq!(
+        (one.cost_usd, one.no_cost.as_str(), one.no_tokens.as_str()),
+        (Some(4.0), "", "")
+    );
+    assert_eq!((two.cost_usd, two.no_cost.as_str()), (None, NEVER_ENDED));
+    assert_eq!(
+        two.no_tokens, "it never says tokens",
+        "the reason known before holds"
+    );
+    assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
+    // A late word on a turn that is over changes nothing.
+    meter_so_far(&conn, 1, 1, &said(9.0)).unwrap();
+    assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
 }

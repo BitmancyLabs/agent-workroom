@@ -3,10 +3,20 @@
 const usd = (n: number) => new Intl.NumberFormat("en-US", {
   style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: n !== 0 && Math.abs(n) < 0.1 ? 4 : 2,
 }).format(n);
-/** Dollars as reported; not reported is said, never written as $0. */
-export const dollars = (n: number | null | undefined) => (n === null || n === undefined ? "not reported" : usd(n));
+/** What stands where nobody can say what was used: never a 0, which would say that nothing was. */
+export const NOT_KNOWN = "not known";
+/** Dollars as reported; what is not known is said, never written as $0. */
+export const dollars = (n: number | null | undefined) => (n === null || n === undefined ? NOT_KNOWN : usd(n));
 /** A cost beside other facts: nothing when none was reported or it is nothing. */
 export const cost = (n?: number | null) => (n ? usd(Number(n)) : "");
+/** What a task has cost, from its conversations and turns: "$1.23", "$1.23, and 2 turns not known", "not known", or
+ *  nothing where nothing was spent yet. A turn that runs and has said nothing so far is not missing. */
+export function taskCost(v: { sessions?: { cost_usd?: number | null }[]; turns?: { state: string; cost_usd?: number | null }[] }): string {
+  const sum = (v.sessions ?? []).reduce((n, s) => n + (s.cost_usd ?? 0), 0);
+  const missing = (v.turns ?? []).filter((t) => t.cost_usd === null && t.state !== "running").length;
+  if (!missing) return cost(sum);
+  return sum ? `${usd(sum)}, and ${missing} ${missing === 1 ? "turn" : "turns"} ${NOT_KNOWN}` : NOT_KNOWN;
+}
 export const whole = (n: number | null | undefined) => (n === null || n === undefined ? "—" : new Intl.NumberFormat("en-US").format(n));
 export const compact = (n: number) => new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 

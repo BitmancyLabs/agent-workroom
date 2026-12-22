@@ -164,10 +164,14 @@ CREATE TABLE IF NOT EXISTS project_files (project_id INTEGER NOT NULL, name TEXT
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The
-/// column itself cannot hold NULL (it is older than this rule), so the reason beside it (`no_cost`) says it.
+/// column itself cannot hold NULL (it is older than this rule), so the reason beside it (`no_cost`) says it. So does
+/// the state of a turn that was cut, which had no reason before cut turns were counted, and of one that still runs and
+/// of which nothing is counted yet.
 pub fn unknown_costs(mut rows: Vec<Value>) -> Vec<Value> {
     for r in rows.iter_mut() {
-        let none = r["no_cost"].as_str().is_some_and(|w| !w.is_empty());
+        let turn = r.get("session_id").is_some();
+        let none = r["no_cost"].as_str().is_some_and(|w| !w.is_empty())
+            || turn && matches!(r["state"].as_str(), Some("running" | "interrupted"));
         if none && r["cost_usd"].as_f64().unwrap_or(0.0) == 0.0 {
             r["cost_usd"] = Value::Null;
         }

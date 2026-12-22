@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "17:15",
+  "kind": "fixed",
+  "title": "Usage now counts turns that were cut",
+  "body": "A turn you stop, or a restart cuts, now keeps what it used, and budgets count it. Totals from before this update were too low and stay as they are. So don't compare an old month with a new one: it would look as if use had jumped. Where use can't be measured, it says \"not known\".",
+  "open": "usage",
+  "moved": []
+}

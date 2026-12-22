@@ -70,15 +70,15 @@ impl Engine {
         // nothing and used nothing, and the meter says so, so that no budget counts it as a turn.
         let never_started = !stopped
             && result.is_none()
-            && end.tokens.is_none()
+            && end.count.used() == (None, None)
             && matches!(end.outcome, Some(Outcome::Fence(_)));
         let (mut state, mut outcome) = ended_as(ctx, &end, stopped, lingered);
-        // Claude Code counts a resumed conversation's cost from its start, so the turn's own is what was added.
-        let total = result.and_then(|r| r["total_cost_usd"].as_f64());
-        // What the program reported and nothing else, for the meter, the turn's row, the record and the page alike.
-        // No cost reported is unknown, not 0; so is Claude Code's estimate on a model server of the person's own.
-        let reported =
-            super::budgets::reported_of(ctx, &end, total.map(|t| turn_cost(t, ctx.cost_before)));
+        // Where the conversation's own total stands now, for its next turn.
+        let total = end.count.to_keep();
+        // What the program reported and nothing else, for the meter, the turn's row, the record and the page alike,
+        // however the turn ended. No cost reported is unknown, not 0; so is Claude Code's estimate on a model server of
+        // the person's own.
+        let reported = super::budgets::reported_of(ctx, &end);
         let cost = reported.cost_usd;
         // The sign-in was lost in this turn: once, Workroom starts the turn again by itself.
         let sign_in_lost = state == "failed" && SIGN_IN_LOST.iter().any(|w| outcome.contains(w));
@@ -123,20 +123,27 @@ impl Engine {
         let lost = state == "failed"
             && (end.stderr.contains("No conversation found")
                 || outcome.contains("No conversation found"));
+        // A program that never started used nothing, which is known: the turn is not one whose cost is missing.
+        let no_cost = if never_started {
+            ""
+        } else {
+            reported.no_cost.as_str()
+        };
         let _ = self.db(|c| {
+            crate::budgets::turn_costs(c, ctx.turn_id, sid, cost)?;
             db::exec(
                 c,
-                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, cost_usd = ?4, no_cost = ?5, ended_ts = ?6 WHERE id = ?7",
-                params![state, outcome, commit, cost.unwrap_or(0.0), reported.no_cost, now(), ctx.turn_id],
+                "UPDATE turns SET state = ?1, outcome = ?2, commit_sha = ?3, no_cost = ?4, ended_ts = ?5 WHERE id = ?6",
+                params![state, outcome, commit, no_cost, now(), ctx.turn_id],
             )?;
             db::exec(
                 c,
-                "UPDATE sessions SET state = 'idle', cost_usd = cost_usd + ?1, \
-                 no_cost = CASE WHEN ?2 = '' THEN no_cost ELSE ?2 END WHERE id = ?3",
-                params![cost.unwrap_or(0.0), reported.no_cost, sid],
+                "UPDATE sessions SET state = 'idle', \
+                 no_cost = CASE WHEN ?1 = '' THEN no_cost ELSE ?1 END WHERE id = ?2",
+                params![no_cost, sid],
             )?;
             if let Some(total) = total {
-                db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.to_string(), sid])?;
+                db::exec(c, "UPDATE sessions SET agent_cost = ?1 WHERE id = ?2", params![total.text(), sid])?;
             }
             if lost {
                 db::exec(c, "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1", params![sid])?;

@@ -29,7 +29,7 @@ use std::sync::Arc;
 
 use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
-use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Tokens, Turn, BUDGET_KEYS};
+use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Turn, BUDGET_KEYS};
 use crate::settings::{self, Settings};
 
 /// Why a turn of Claude Code on a model server of the person's own has no cost.
@@ -159,21 +159,15 @@ fn currency(text: &str) -> String {
     }
 }
 
-/// What a turn's program reported, from the end of the turn. `cost` is the turn's own share of the total its
-/// result named, when it named one.
-pub(super) fn reported_of(ctx: &TurnCtx, end: &TurnEnd, cost: Option<f64>) -> Reported {
-    reported(ctx.kind, ctx.own_server, &ctx.model, end, cost)
+/// What a turn's program reported until now: at the turn's end, however it ended, and while it runs.
+pub(super) fn reported_of(ctx: &TurnCtx, end: &TurnEnd) -> Reported {
+    reported(ctx.kind, ctx.own_server, &ctx.model, end)
 }
 
 /// The same, from what it needs of the turn: the program, whether it ran on a model server of the person's own,
 /// and the model chosen for the task (kept when the program named none itself).
-fn reported(
-    kind: AgentKind,
-    own_server: bool,
-    chosen: &str,
-    end: &TurnEnd,
-    cost: Option<f64>,
-) -> Reported {
+fn reported(kind: AgentKind, own_server: bool, chosen: &str, end: &TurnEnd) -> Reported {
+    let (cost, tokens) = end.count.used();
     let name = kind.name();
     let acp = kind.protocol() == Protocol::Acp;
     let model = match end.model.as_str() {
@@ -181,11 +175,11 @@ fn reported(
         said => said.to_string(),
     };
     let (cost_usd, no_cost) = match (cost, acp) {
-        (Some(_), false) if own_server => (None, SERVER_NO_COST.to_string()),
+        (_, false) if own_server => (None, SERVER_NO_COST.to_string()),
         (Some(c), _) => (Some(c), String::new()),
         (None, false) if end.result.is_none() => (
             None,
-            format!("{name} ended without a result message, which is where it reports what a turn cost"),
+            format!("{name} ended before it had said what the turn cost"),
         ),
         (None, false) => (
             None,
@@ -205,19 +199,17 @@ fn reported(
             },
         ),
     };
-    let no_tokens = match (end.tokens, acp) {
+    let no_tokens = match (tokens, acp) {
         (Some(_), _) => String::new(),
         (None, true) => no_acp_tokens(name),
         (None, false) if end.result.is_none() => {
-            format!(
-                "{name} ended without a result message, which is where it reports a turn's tokens"
-            )
+            format!("{name} ended before it had said how many tokens the turn used")
         }
         (None, false) => format!("{name}'s result message had no usage"),
     };
     Reported {
         model,
-        tokens: end.tokens,
+        tokens,
         cost_usd,
         no_cost,
         no_tokens,
@@ -522,6 +514,8 @@ impl Engine {
     /// The meter's row of a turn that has started.
     pub(super) fn meter_begin(&self, turn_id: i64, task: &Value, agent: &AgentEntry, by: &str) {
         let turn = Self::budget_turn(task, agent);
+        let missing =
+            [Measure::Usd, Measure::Tokens].map(|m| expected_missing(agent, m).unwrap_or_default());
         let done = self.db(|c| {
             budgets::meter_start(
                 c,
@@ -531,6 +525,7 @@ impl Engine {
                 agent.kind.word(),
                 task["step"].as_str().unwrap_or(""),
                 by,
+                [&missing[0], &missing[1]],
                 now(),
             )
         });
@@ -636,7 +631,7 @@ impl Engine {
         };
         let zone = tz.iana_name();
         let mut answer = json!({"by": by, "since": since, "tz": zone, "usage": rows,
-            "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."});
+            "note": "Sums are of what the agent programs said they used, counted while they work, so a turn that was cut off is in them. A turn that did not say is counted beside them as not known: more was used than the sum shows."});
         if let Some(name) = unknown {
             answer["tz_unknown"] = json!(name);
         }
@@ -836,16 +831,10 @@ fn text_of(body: &Value, was: Option<&BudgetText>) -> BudgetText {
     }
 }
 
-/// What a result message of Claude Code adds to the turn's tokens: its `usage` is of that one answer.
-pub(super) fn add_claude_usage(end: &mut TurnEnd, result: &Value) {
-    if let Some(t) = Tokens::of_claude(&result["usage"]) {
-        end.tokens = Some(end.tokens.unwrap_or_default().plus(t));
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::budgets::Tokens;
 
     #[test]
     fn a_stop_is_worded_for_a_person_and_the_requests_are_kept_apart() {
@@ -921,20 +910,19 @@ mod tests {
             cache_read: 3,
             cache_write: 4,
         };
-        let with_result = || TurnEnd {
-            result: Some(json!({"subtype": "success"})),
-            tokens: Some(tokens),
-            model: "model-a".into(),
-            ..TurnEnd::default()
+        let with_result = |cost: Option<f64>| {
+            let result = json!({"subtype": "success", "total_cost_usd": cost, "usage": {"input_tokens": 1,
+                "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4}});
+            let mut end = TurnEnd {
+                model: "model-a".into(),
+                ..TurnEnd::default()
+            };
+            end.count.answered(&result);
+            end.result = Some(result);
+            end
         };
         // Claude Code, signed in: its cost and tokens as reported, and the model that answered.
-        let r = reported(
-            AgentKind::Claude,
-            false,
-            "chosen",
-            &with_result(),
-            Some(0.25),
-        );
+        let r = reported(AgentKind::Claude, false, "chosen", &with_result(Some(0.25)));
         assert_eq!(
             (
                 r.cost_usd,
@@ -947,36 +935,41 @@ mod tests {
         );
         // A cost of 0 that was reported is 0; no cost reported is unknown.
         assert_eq!(
-            reported(AgentKind::Claude, false, "", &with_result(), Some(0.0)).cost_usd,
+            reported(AgentKind::Claude, false, "", &with_result(Some(0.0))).cost_usd,
             Some(0.0)
         );
-        let r = reported(AgentKind::Claude, false, "", &with_result(), None);
+        let r = reported(AgentKind::Claude, false, "", &with_result(None));
         assert!(
             r.cost_usd.is_none() && r.no_cost.contains("named no cost"),
             "{r:?}"
         );
         // On a model server of the person's own, Claude Code's estimate is not kept; its tokens are.
-        let r = reported(AgentKind::Claude, true, "", &with_result(), Some(0.25));
+        let r = reported(AgentKind::Claude, true, "", &with_result(Some(0.25)));
         assert!(
             r.cost_usd.is_none()
                 && r.no_cost.contains("model server of your own")
                 && r.tokens == Some(tokens)
         );
         // No result at all: nothing is known, and the model is the one chosen for the task.
-        let r = reported(
-            AgentKind::Claude,
-            false,
-            "chosen",
-            &TurnEnd::default(),
-            None,
-        );
+        let r = reported(AgentKind::Claude, false, "chosen", &TurnEnd::default());
         assert!(r.cost_usd.is_none() && r.tokens.is_none() && r.model == "chosen");
         assert!(
-            r.no_cost.contains("without a result message")
-                && r.no_tokens.contains("without a result message")
+            r.no_cost.contains("before it had said what the turn cost")
+                && r.no_tokens.contains("before it had said how many tokens")
+        );
+        // No result, and it said its total as its calls went by: that is what the turn used.
+        let mut cut = TurnEnd::default();
+        cut.count.stands_at(crate::budgets::Total {
+            cost: Some(0.5),
+            tokens: Some(tokens),
+        });
+        let r = reported(AgentKind::Claude, false, "", &cut);
+        assert_eq!(
+            (r.cost_usd, r.tokens, r.no_cost.as_str()),
+            (Some(0.5), Some(tokens), "")
         );
         // An ACP agent: no cost, a cost in another unit, a cost in dollars; never tokens.
-        let r = reported(AgentKind::Copilot, false, "", &TurnEnd::default(), None);
+        let r = reported(AgentKind::Copilot, false, "", &TurnEnd::default());
         assert!(
             r.cost_usd.is_none()
                 && r.no_cost.contains("Copilot CLI reported no cost")
@@ -986,7 +979,7 @@ mod tests {
             acp_cost: Some((3.0, "credits".into())),
             ..TurnEnd::default()
         };
-        let r = reported(AgentKind::Antigravity, false, "", &credits, None);
+        let r = reported(AgentKind::Antigravity, false, "", &credits);
         assert!(
             r.cost_usd.is_none() && r.no_cost.contains("a cost in credits, not in US dollars"),
             "{r:?}"
@@ -995,32 +988,14 @@ mod tests {
             acp_cost: Some((3.0, "<b>very long unit name</b>".into())),
             ..TurnEnd::default()
         };
-        assert!(reported(AgentKind::Acp, false, "", &odd, None)
+        assert!(reported(AgentKind::Acp, false, "", &odd)
             .no_cost
             .contains("a cost in another unit"));
-        let r = reported(AgentKind::Acp, false, "", &TurnEnd::default(), Some(0.02));
+        let mut dollars = TurnEnd::default();
+        dollars.count.answered(&json!({"total_cost_usd": 0.02}));
+        let r = reported(AgentKind::Acp, false, "", &dollars);
         assert_eq!((r.cost_usd, r.no_cost.as_str()), (Some(0.02), ""));
         // Before a turn: what is expected of each program.
         assert!(no_acp_tokens("X").starts_with("X reports no tokens"));
-    }
-
-    #[test]
-    fn the_result_messages_of_one_turn_add_up_and_a_result_without_usage_adds_nothing() {
-        let mut end = TurnEnd::default();
-        add_claude_usage(&mut end, &json!({"total_cost_usd": 0.1}));
-        assert_eq!(end.tokens, None);
-        let usage = json!({"usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300,
-            "cache_creation_input_tokens": 40}});
-        add_claude_usage(&mut end, &usage);
-        add_claude_usage(&mut end, &usage);
-        assert_eq!(
-            end.tokens,
-            Some(Tokens {
-                input: 20,
-                output: 40,
-                cache_read: 600,
-                cache_write: 80
-            })
-        );
     }
 }

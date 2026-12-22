@@ -3,8 +3,10 @@
 //! **The meter** (`meter` in `HOME/workroom.db`) has one row for every turn of an agent: when it started, the item,
 //! its organization, workflow and step, the account it ran as, and what the agent program itself said the turn
 //! used: tokens in, out, read from and written to the cache, a cost in US dollars, and the model. Workroom has no
-//! price list and works out no price. What a program did not say is stored as unknown (SQL `NULL`) with the reason
-//! in words (`no_cost`, `no_tokens`), never as 0.
+//! price list and works out no price. The row is filled as the turn's calls go by ([`meter_so_far`]), so a turn that is
+//! cut keeps what was counted until then; how a turn's own is told from a program's running total is in [`Count`].
+//! What a program did not say is stored as unknown (SQL `NULL`) with the reason in words (`no_cost`, `no_tokens`),
+//! never as 0.
 //!
 //! **A budget** is a table of the settings file, which is the machine's and not an organization's, because it is
 //! about the person's money:
@@ -35,6 +37,8 @@ pub use crate::budget_table::*;
 use crate::db;
 
 // The parts of the module, whose items are named as the module's own.
+mod count;
+pub use count::*;
 mod meter;
 pub use meter::*;
 mod periods;

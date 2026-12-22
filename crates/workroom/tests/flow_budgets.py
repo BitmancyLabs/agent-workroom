@@ -283,7 +283,7 @@ def budgets(base, others):
         lines = r.stdout.splitlines()
         row = {l.split()[0]: l for l in lines if l.split()[:1] in (["claude"], ["other"])}
         check(r.returncode == 0 and "Workroom works out no price of its own" in lines[0] and "account" in lines[2] and "cost (USD)" in lines[2]
-              and "unknown" in row.get("other", "") and "0.0110" in row.get("other", "") and "tokens: 5 turns" in row.get("other", "")
+              and "not known" in row.get("other", "") and "0.0110" in row.get("other", "") and "tokens: 5" in row.get("other", "")
               and any(l.strip().startswith("other-usd:") and "STOPPED" in l for l in lines) and any(l.strip().startswith("org-usd:") and "% used" in l for l in lines),
               "`workroom usage` prints the meter as a short table, and the budgets under it", r.stdout + r.stderr)
         r = subprocess.run([WORKROOM, "usage", "--by", "day", "--json", "--home", str(home)], env=h.env, capture_output=True, text=True, timeout=60)

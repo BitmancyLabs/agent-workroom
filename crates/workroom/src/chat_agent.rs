@@ -774,6 +774,7 @@ fn ask(
         let mut text = String::new();
         let mut calls: Vec<tools::Call> = Vec::new();
         let mut cancelled = false;
+        let mut asked_used: (Option<u64>, Option<u64>) = (None, None);
         let ended = loop {
             // What the server sends, and in between what Workroom sends: a cancel ends the answer.
             match parts.recv_timeout(Duration::from_millis(100)) {
@@ -785,6 +786,8 @@ fn ask(
                     out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": t}}));
                 }
                 Ok(Part::Usage(input, output)) => {
+                    // The last word on each holds: a server may say them again with every piece.
+                    asked_used = (input.or(asked_used.0), output.or(asked_used.1));
                     if let (Some(size), Some(used)) =
                         (setup.context, input.map(|i| i + output.unwrap_or(0)))
                     {
@@ -828,6 +831,12 @@ fn ask(
             }
         };
         calls.retain(|c| !c.name.is_empty());
+        // What this request used, for the turn's use: Workroom adds the requests of a turn up.
+        if let (Some(input), output) = asked_used {
+            let used = json!({"input_tokens": input, "output_tokens": output.unwrap_or(0)});
+            let meta = json!({(crate::budgets::ASK_USED): used});
+            out.update(sid, json!({"sessionUpdate": "usage_update", "_meta": meta}));
+        }
         match ended {
             Err(Failed::NoSuchPath) if chat.style.is_none() && setup.chat_path.is_none() => {
                 last_error = format!("the model server has no {path} (it answered 404)");

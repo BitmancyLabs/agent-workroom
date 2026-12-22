@@ -121,7 +121,7 @@ impl Engine {
                 params![now()],
             )
         });
-        // Their rows of the meter: nothing was reported, and they say so.
+        // Their rows of the meter keep what was counted as they ran, and say of the rest that it is not known.
         let _ = self.db(|c| crate::budgets::meter_recover(c, now()));
         // A session that says it runs with no turn that does.
         let _ = self.db(|c| {
@@ -345,12 +345,16 @@ impl Engine {
             "Workroom was stopped while a review of an earlier version ran. This version runs no review of its own: a second agent that reads a change is a step of a workflow you write."
         };
         self.tell(task_id, sid, text);
+        // What the cut turn used until then, as the meter keeps it.
+        let usage = self
+            .db(|c| crate::budgets::meter_of(c, turn))
+            .unwrap_or_default();
         self.note(
             task_id,
             "workroom",
             "workroom.recover",
             json!({"session": sid, "turn": turn, "unit": unit, "unit_was_running": unit_stopped, "recovered_commit": commit,
-                "read_only": read_only, "starts_again": again}),
+                "read_only": read_only, "starts_again": again, "usage": usage.json()}),
         );
         self.set_task(
             task_id,
