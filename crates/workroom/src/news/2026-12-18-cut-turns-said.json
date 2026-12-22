@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "04:07",
+  "title": "A cut turn says it was cut",
+  "body": "A turn ended by a restart or by Stop now reads as cut, not \"ready for you\", in the item's head, in Needs you and in a notification, and Finish says the last turn did not finish. The bell also marks what is settled (answered, merged, stopped) as read by itself.",
+  "open": "needs",
+  "moved": []
+}

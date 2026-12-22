@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-17",
+  "time": "21:51",
+  "title": "Choose and finish from a board card",
+  "body": "A board card's panel now offers the choices of a step that waits for you (approve, changes and the like) as buttons, starts its move picker at the step the item is in, and offers Finish once the item's workflow has ended in a Done step.",
+  "open": "board",
+  "moved": []
+}

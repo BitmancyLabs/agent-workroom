@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "15:10",
+  "title": "Move a task to another agent where it stopped",
+  "body": "When a task's agent is turned off or its account is removed, the red line above the reply box now lets you pick another agent for that task and go on, instead of sending you to Settings.",
+  "open": "",
+  "moved": []
+}

@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "07:51",
+  "title": "Adding a folder of documents",
+  "body": "A folder Workroom starts tracking leaves out .DS_Store, Thumbs.db and the lock files of open documents. Its check names files of 50 MB or more, and says when the folder is in Dropbox, iCloud Drive, OneDrive or Google Drive, before git starts tracking it there.",
+  "open": "",
+  "moved": []
+}

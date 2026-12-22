@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-17",
+  "time": "08:53",
+  "title": "Board cards open beside the board",
+  "body": "A card's title opens the item in a panel beside the board: what its agent said last, a message to the agent (it waits while a turn runs), and a move to another step with a note the next agent is told.",
+  "open": "board",
+  "moved": []
+}

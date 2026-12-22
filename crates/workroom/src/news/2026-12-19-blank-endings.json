@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-19",
+  "time": "19:04",
+  "title": "Workflows ask the agent again for a missing outcome",
+  "body": "A step no longer stops when a model ends with an empty message after its OUTCOME line. A turn with no outcome gets one more ask, and a stop says why (only thinking, a tool call last). Set a step's ask_again to 0 to turn it off.",
+  "open": "",
+  "moved": []
+}

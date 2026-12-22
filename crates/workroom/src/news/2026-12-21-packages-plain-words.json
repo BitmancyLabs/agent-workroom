@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "16:34",
+  "title": "Python packages say what they download",
+  "body": "Download packages now lists what it would download and for which Python. If the project needs a newer Python than agents have, it says so first and offers one on this computer. A failed download is one plain sentence, with pip's output behind Details.",
+  "open": "",
+  "moved": []
+}

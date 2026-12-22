@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "17:09",
+  "title": "API keys for OpenAI, Gemini, OpenRouter and more",
+  "body": "Add account > API key now takes a key for OpenAI, Google Gemini, OpenRouter, Groq, Mistral or DeepSeek beside the Claude API, with a link to where you make one. The key stays outside every sandbox, as before.",
+  "open": "accounts",
+  "moved": []
+}
