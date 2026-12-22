@@ -249,6 +249,9 @@ impl Engine {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(now());
                     seen.stamp(now());
+                    // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
+                    engine.line_soon();
+                    seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());
                     seen.stamp(now());

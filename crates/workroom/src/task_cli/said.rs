@@ -13,6 +13,7 @@ pub fn standing(status: &Value) -> &str {
         "not_started" => "not started",
         "working" => "working",
         "resting" => "resting until its account's usage limit resets",
+        "in_line" => "waiting in line for room to start",
         "waits_for_items" => "waiting for the tasks it made",
         "asks" => "waiting for your answer",
         "held" => "from outside, waiting for you to let it in",
@@ -43,7 +44,7 @@ pub fn wait_code(status: &Value) -> u8 {
         }
         "ready" | "ended" | "answered" | "finished" => 0,
         "asks" | "held" | "decide" | "not_started" => NEEDS_AN_ANSWER,
-        "working" | "resting" | "waits_for_items" | "finishing" => TIME_IS_UP,
+        "working" | "resting" | "in_line" | "waits_for_items" | "finishing" => TIME_IS_UP,
         _ => 1,
     }
 }

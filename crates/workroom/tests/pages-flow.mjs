@@ -179,6 +179,69 @@ steps:
     && !/No command tested this work/.test(testedText),
     "Review & finish says the command the workflow ran on the work, its result and the end of its output", testedText);
 
+  // Tests that always fail use up the build's tries: where the person decides, the page says in full, with nothing to
+  // open, which step it kept coming back to, how many tries that had and what the test wrote. "Build again" is a fresh
+  // round: the test runs on the new build, and the item comes back when that round's tries are used up too.
+  await post("/api/orgs/default/workflows", { text: `schema: 1
+id: try-twice
+name: Try twice
+start: make
+steps:
+  - id: make
+    name: Making
+    category: active
+    max_visits: 2
+    on_cap: ask
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: test
+  - id: test
+    name: Testing
+    category: active
+    manual: false
+    max_visits: 2
+    on_cap: ask
+    on:
+      enter:
+        - run_command: { run: ["sh", "-c", "echo The page about the water has no date on it; exit 3"] }
+        - use_outcome
+    outcomes:
+      ok: finished
+      failed: make
+  - id: ask
+    name: Needs a decision
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      build: make
+      stop: finished
+  - id: finished
+    name: Finished
+    category: done
+` });
+  const tried = (await post("/api/tasks", { project_id: pid, title: "Never passes", prompt: "onask done\nmd I made it.\noutcome done", workflow: "try-twice" })).id;
+  const asks = async () => { const f = await flowOf(tried); return f.step.id === "ask" && f.waiting && !f.busy; };
+  const testsRun = async () => (await get(`/api/record?task=${tried}`)).entries.filter((e) => e.action === "workflow.action" && e.detail.action === "run_command").length;
+  await waitFor(asks, "the tries to be used up", 60000);
+  await b.goto(`${w.url}#task-${tried}`);
+  await b.wait("#t-flow [data-outcome=build]", 20000);
+  const limit = await b.text("#t-flow-why");
+  ok(/kept coming back to the step “Making”, which has had 2 tries/.test(limit) && /“Testing” did not pass/.test(limit) && /“The page about the water has no date on it”/.test(limit)
+    && /choose: build, stop/.test(limit) && !(await b.evaluate("!!document.querySelector('#t-flow-why details')")),
+    "an item a limit brought says in full which step it came back to, how many tries it had and what the test wrote", limit);
+  const before = await testsRun();
+  await b.click("#t-flow [data-outcome=build]");
+  await b.wait("#t-flow-choose");
+  await b.click("#t-flow-choose");
+  await waitFor(async () => (await testsRun()) === before + 2 && (await asks()), "the second round to be tested and stopped", 60000);
+  await b.until("/since you last decided \\(4 in all\\)/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to say both counts", 10000).catch(() => {});
+  ok(before === 2 && /2 tries since you last decided \(4 in all\)/.test(await b.text("#t-flow-why")),
+    "\"build again\" is tested again as often as the first time, and then comes back with both counts", await b.text("#t-flow-why"));
+  await w.shot?.("flow-limit.png");
+
   // An item seen while its agent worked, then left for another view: its workflow stops for the person while its page
   // is not open. Opened again by a link within the page (no reload), it says why it waits and offers the choices,
   // not what it was doing when last seen.

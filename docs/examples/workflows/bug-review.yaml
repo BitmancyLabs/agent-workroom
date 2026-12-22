@@ -25,7 +25,7 @@ steps:
     agent: bug-reviewer
     prompt: prompts/bug-review.md
     access: read                   # the reviewer reads the work and cannot change it
-    max_visits: 3                  # at most three reviews by the workflow's own moves
+    max_visits: 3                  # at most three reviews, counted from your last decision
     on_cap: needs-me               # after that the item comes to you
     on:
       enter:    [start_agent]

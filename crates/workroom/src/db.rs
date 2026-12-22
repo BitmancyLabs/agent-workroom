@@ -27,6 +27,10 @@ use serde_json::{json, Map, Value};
 /// `account_rest` holds each account that reached its usage limit and until when it rests; `resume_after_limit` the
 /// turn that limit cut, to start again once it resets (`engine::rest`), or that a restart of Workroom cut, to start
 /// again at once (`engine::recover`).
+/// `turn_line` holds the turn of each task that waits in line for room (`engine::turn_line`), lowest `pos` first: what
+/// it is started with (`how`: a person's `message`, which is in `queued`; a `wake` by another agent's message, which is
+/// in `messages`; or any other `turn`, kept here), the account and whether it only reads, for what it waits for, and
+/// `now` when the person said to start it without waiting for room.
 /// `rooms` holds the team chats (`engine::rooms`): each one's name and organization, who is in line to answer
 /// (`queue`, task ids as JSON), who answers now and in which turn, and how many answers the person's last message
 /// may still set off. `room_members` holds each agent of a room with its quick chat and the last line it was shown;
@@ -129,6 +133,11 @@ CREATE TABLE IF NOT EXISTS account_rest (account TEXT PRIMARY KEY, until INTEGER
   since INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS resume_after_limit (session_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL,
   at INTEGER NOT NULL, since INTEGER NOT NULL, prompt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS turn_line (task_id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, pos INTEGER NOT NULL,
+  since INTEGER NOT NULL, how TEXT NOT NULL, account TEXT NOT NULL, read_only INTEGER NOT NULL,
+  now INTEGER NOT NULL DEFAULT 0, queued INTEGER NOT NULL DEFAULT 0, prompt TEXT NOT NULL, preface TEXT NOT NULL,
+  request TEXT NOT NULL, by TEXT NOT NULL, principal TEXT NOT NULL, extra TEXT NOT NULL, again TEXT NOT NULL,
+  chain INTEGER NOT NULL, hop INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
   report TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (agent, program, args));
 CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
@@ -377,6 +386,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // 1 for a waiting message that waits because its item's account rested after its usage limit: it goes once
         // the limit has reset, however the item's last turn ended (`engine::rest`)
         ("queued", "rest", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 for a waiting message whose task the person took out of the line for room (`engine::turn_line`): it is
+        // kept and does not go by itself, until the person sends it or the task's next turn has run
+        ("queued", "held", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

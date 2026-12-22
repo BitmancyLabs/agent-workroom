@@ -63,7 +63,8 @@ impl Engine {
     }
 
     /// A person chooses one of the words the task's step offers, as the agent or a command would report it. The
-    /// task goes where the step says the word leads, by the person's hand: no limit of the workflow's holds it.
+    /// task goes where the step says the word leads, by the person's hand: no limit of the workflow's holds it, and
+    /// every step has its full number of tries again (`limits.rs`).
     pub fn pick_outcome(&self, task_id: i64, body: &Value) -> R<Value> {
         let word = body["word"]
             .as_str()
@@ -112,10 +113,11 @@ impl Engine {
             let target = step_of(&parsed, &to)
                 .ok_or_else(|| no(500, format!("the workflow has no step {to:?}")))?;
             let mut visits = visits_of(&task);
+            let flow = Flow::of(&task).rested().fresh_round(&visits).text();
             let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
             visits[to.as_str()] = json!(count);
             let mut detail = json!({"from": from, "to": to, "workflow": workflow, "workflow_sha": sha, "visits": count,
-                "category": target["category"], "word": word, "by": "outcome", "head": self.head_now(task_id)});
+                "fresh_round": true, "category": target["category"], "word": word, "by": "outcome", "head": self.head_now(task_id)});
             if !message.is_empty() {
                 detail["message"] = json!(message);
             }
@@ -127,7 +129,6 @@ impl Engine {
                     format!("the choice could not be written to the record ({e}), so the task was not moved"),
                 )
             })?;
-            let flow = Flow::of(&task).rested().text();
             self.db(|c| {
                 db::exec(
                     c,

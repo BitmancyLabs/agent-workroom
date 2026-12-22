@@ -1,9 +1,11 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { CHAT_IDLE, CHECK_WORDS, INTERRUPTED, STOPPED, isHeld, isResting, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState } from "../lib/words";
+import { CHAT_IDLE, CHECK_WORDS, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
   if (task.pending > 0) return <span id={id} className="pill bad">needs your answer</span>;
+  const line = lineOf(task);
+  if (line) return <span id={id} className="pill info" title={line.why}>{line.words}</span>;
   if (isResting(task)) return <span id={id} className="pill info" title={restWhy(task)}>{restWords(task)}</span>;
   if (turnFailed(task)) return <span id={id} className="pill bad" title={task.last_turn.outcome ?? ""}>turn failed</span>;
   if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;

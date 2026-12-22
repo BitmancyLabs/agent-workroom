@@ -156,7 +156,8 @@ report that.
 
 - **Not a bill.** The dollars are what the agent programs report, and Claude Code's are its own estimate. What
   you are charged is between you and whoever you pay.
-- **Not a hard cap.** A turn that has started runs to its end, and several items can have a turn running at once.
+- **Not a hard cap.** A turn that has started runs to its end, and several items can have a turn running at once
+  (as many as you allow: [agents.md](agents.md#how-many-turns-run-at-once)).
 - **Not a plan's quota.** How much of a subscription is left is the program's to say
   ([agents.md](agents.md#accounts)); Workroom does not act on it.
 - **Not checked for the page's own questions.** Asking a program for its version, its sign-in or its models calls

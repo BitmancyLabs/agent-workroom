@@ -195,6 +195,7 @@ impl Engine {
                 me.resume_tick(now());
                 me.rooms_in_line();
                 me.flow_recover_waiting(None);
+                me.line_soon();
             });
     }
 
@@ -365,7 +366,9 @@ impl Engine {
     /// A turn that was to start while a restart waits: kept, to start once Workroom is up again (`resume_tick`, from
     /// the row that starts a cut turn again, with `held` set), with everything it was to be started with. Refused
     /// where whoever starts it keeps it better: another agent's messages wait by themselves, and a team chat's room
-    /// decides who speaks. A person's waiting message stays in its line.
+    /// decides who speaks. A person's waiting message stays in its line, and so does a turn that was to start from the
+    /// line for room (`turn_line.rs`): it is kept there, and nowhere else. A task in that line has its one place there,
+    /// so what comes for it now waits there too.
     pub(super) fn hold_turn(
         &self,
         sid: i64,
@@ -374,7 +377,7 @@ impl Engine {
         by: &str,
         extra: &composer::Extra,
     ) -> R<i64> {
-        if extra.queued.is_some() {
+        if extra.queued.is_some() || extra.from_line {
             return Ok(HELD);
         }
         if !extra.woken.is_empty() || !task["room"].as_str().unwrap_or("").is_empty() {
@@ -384,6 +387,19 @@ impl Engine {
             ));
         }
         let task_id = task["id"].as_i64().unwrap_or(0);
+        if self.in_line(task_id) {
+            self.line_up(&turn_line::Waiting {
+                sid,
+                task_id,
+                prompt: text,
+                by,
+                preface: &extra.preface,
+                extra,
+                account: &self.agent_id(task_id),
+                read_only: self.step_reads(task)?,
+            })?;
+            return Ok(turn_line::IN_LINE);
+        }
         let cut = extra
             .after_limit
             .clone()

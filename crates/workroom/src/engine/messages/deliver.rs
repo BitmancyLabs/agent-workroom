@@ -57,8 +57,18 @@ impl Engine {
         if !self.wakes(&m) {
             return format!("item {to}'s agent is given your message at its next turn, or when it reads its messages");
         }
-        match self.wake(to) {
-            Ok(()) => format!("item {to}'s agent was idle and has started on your message"),
+        let in_line = || {
+            format!(
+                "item {to} waits in line for room on its account or on the machine; its agent starts by itself when \
+                 there is room, and is given your message then. That is no error: do not send it again"
+            )
+        };
+        if self.in_line(to) {
+            return in_line();
+        }
+        match self.wake(to, false) {
+            Ok(turn_line::IN_LINE) => in_line(),
+            Ok(_) => format!("item {to}'s agent was idle and has started on your message"),
             Err(why) => format!("{why}; your message waits for its next turn"),
         }
     }
@@ -66,8 +76,13 @@ impl Engine {
     /// Start a turn of the recipient's agent with every message that waits for it, when one of them wakes it and
     /// nothing holds the item. The messages are taken before the turn starts, so the turn's own start does not give
     /// them twice; the turn takes them, and their chain, as it is made ([`composer::Extra::woken`]); they are put
-    /// back when it does not start.
-    fn wake(self: &Arc<Self>, task_id: i64) -> Result<(), String> {
+    /// back when it does not start, or waits in line for room ([`turn_line::IN_LINE`] in place of the turn's id).
+    /// `from_line`: its place in that line has come, and it keeps it when a restart holds it back ([`restart::HELD`]).
+    pub(in crate::engine) fn wake(
+        self: &Arc<Self>,
+        task_id: i64,
+        from_line: bool,
+    ) -> Result<i64, String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
         if task["state"] == TaskState::New {
             return Err(format!("item {task_id} has not been started"));
@@ -77,6 +92,10 @@ impl Engine {
         }
         // The next start wakes it (`flow_recover_waiting`).
         if self.starts_no_turns() {
+            // Its place in line is kept.
+            if from_line {
+                return Ok(restart::HELD);
+            }
             return Err(
                 "Workroom is about to restart, and starts no agent until it has".to_string(),
             );
@@ -122,6 +141,7 @@ impl Engine {
         let extra = composer::Extra {
             messages: self.told_all(&given),
             woken: given.iter().map(|m| (*m).clone()).collect(),
+            from_line,
             ..Default::default()
         };
         let first = given[0]["id"].as_i64().unwrap_or(0);
@@ -155,17 +175,17 @@ impl Engine {
                 self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
             })
         });
-        match started {
-            Ok(_) => Ok(()),
-            Err(e) => {
-                for id in &taken {
-                    let _ = self.db(|c| untaken_back(c, *id));
-                }
-                Err(format!(
-                    "item {task_id}'s agent could not be started: {}",
-                    e.text
-                ))
+        if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
+            for id in &taken {
+                let _ = self.db(|c| untaken_back(c, *id));
             }
+        }
+        match started {
+            Ok(turn) => Ok(turn),
+            Err(e) => Err(format!(
+                "item {task_id}'s agent could not be started: {}",
+                e.text
+            )),
         }
     }
 
@@ -440,7 +460,10 @@ impl Engine {
     /// After a turn has ended on an item: a message that waits and wakes it starts its next turn, when nothing else
     /// started one.
     pub(in crate::engine) fn messages_after_turn(self: &Arc<Self>, task_id: i64) {
-        if !self.receives(task_id) || !matches!(self.running_session(task_id), Ok(None)) {
+        if !self.receives(task_id)
+            || !matches!(self.running_session(task_id), Ok(None))
+            || self.in_line(task_id)
+        {
             return;
         }
         let waiting = self.waiting_for(task_id);
@@ -450,7 +473,7 @@ impl Engine {
             .iter()
             .any(|m| self.wakes(m) && m["from_actor"] != leads::NEWS)
         {
-            if let Err(why) = self.wake(task_id) {
+            if let Err(why) = self.wake(task_id, false) {
                 eprintln!("workroom: messages for item {task_id} wait: {why}");
             }
         } else if waiting.iter().any(|m| m["from_actor"] == leads::NEWS) {

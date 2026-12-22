@@ -34,10 +34,12 @@ impl Engine {
             if only.map_or_else(|| self.bringing_back(task_id), |t| t != task_id) {
                 continue;
             }
+            // So does a turn that waits in line for room: it is there still.
             if running["action"] == "start_agent"
-                && self
-                    .author_session(task_id)
-                    .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)))
+                && (self.in_line(task_id)
+                    || self
+                        .author_session(task_id)
+                        .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0))))
             {
                 continue;
             }
@@ -182,6 +184,8 @@ impl Engine {
             // It came from outside and its first step has not run: `POST /api/tasks/N/release` lets it.
             "held": own && open && flow.waiting() == "held",
             "why": if own && open { flow.0["why"].clone() } else { json!("") },
+            // A step's limit on tries brought it here: `why` says which, and what went wrong before (`limits.rs`).
+            "limit": own && open && flow.0["limit"] == json!(true),
             "offered": offered,
             // The workflow is acting on it now: an agent it started, a command, or a list of actions.
             "busy": acting || flow.0["running"].is_object(),

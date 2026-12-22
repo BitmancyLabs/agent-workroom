@@ -53,6 +53,7 @@ impl Engine {
         }
         if (!claimed && lock(&self.flowing).contains(&task_id))
             || !matches!(self.running_session(task_id), Ok(None))
+            || self.in_line(task_id)
         {
             return None;
         }

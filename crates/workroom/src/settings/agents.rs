@@ -489,6 +489,11 @@ pub struct Agents {
     pub project_allow_secs: i64,
     /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
     pub fallback: Vec<String>,
+    /// The limits turns wait in line for (`engine::turn_line`): `agent.turns_at_once`, each account with its number;
+    /// `machine.turns` and `machine.free_memory` (GB), 0 for no limit.
+    pub turns_at_once: Vec<(String, u64)>,
+    pub machine_turns: u64,
+    pub machine_free_memory: u64,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
@@ -556,6 +561,9 @@ impl Agents {
             backup_keep: settings.backup_keep(),
             project_allow_secs: settings.project_allow_secs(),
             fallback: settings.fallback(),
+            turns_at_once: settings.turns_at_once(),
+            machine_turns: settings.machine_turns(),
+            machine_free_memory: settings.machine_free_memory(),
             orgs,
             every,
             projects,

@@ -60,6 +60,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    an edit on either side does not reach; elsewhere the bytes are copied.
    Tasks are copied side by side; what is about the same task (another start, Finish, Discard, a move) and a restart
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
+   Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
+   is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at
@@ -631,7 +634,9 @@ it was before. What is promised of them:
   later step, or the person's Finish, is not refused because the branch has moved on since some earlier step
   approved it.
 - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by the workflow's own
-  move, then its `on_cap` step does, or the task stops; at most 20 moves follow one another with no turn of an
+  move since the person last decided how the task goes on, then its `on_cap` step does, or the task stops. Only the
+  person's own acts begin such a round (an outcome they choose, a move by hand, a message that reopens the task);
+  nothing a workflow, a schedule, an agent or a coordinator does begins one, so no loop gives itself more tries. At most 20 moves follow one another with no turn of an
   agent between them; a workflow moves one task 100 times in all; made items are at most 20 an action, 50 for one
   task, and two deep. At each limit the task stops and waits for the person. A person's own moves are not held.
 - **Nothing is run again after a restart, but a cut turn goes on.** What a workflow does on a task is written to the

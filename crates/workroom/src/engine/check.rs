@@ -1183,7 +1183,7 @@ impl Engine {
             let goes_on = self
                 .author_session(task_id)
                 .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)));
-            if closed || goes_on {
+            if closed || goes_on || self.in_line(task_id) {
                 continue;
             }
             let _ = match self.start_check(task_id, &by) {
