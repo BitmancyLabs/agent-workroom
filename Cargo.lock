@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "fence",
  "proxy",
@@ -277,7 +277,7 @@ checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fence"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "proxy",
  "rustix",
@@ -402,7 +402,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "ledger"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "rustix",
  "sha2",
@@ -590,7 +590,7 @@ dependencies = [
 
 [[package]]
 name = "proxy"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "rcgen",
  "rustix",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "store"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "ledger",
  "rusqlite",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "testdir"
-version = "0.0.0"
+version = "0.0.1"
 
 [[package]]
 name = "thiserror"
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "workroom"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "agent",
  "argon2",
@@ -1129,7 +1129,7 @@ dependencies = [
 
 [[package]]
 name = "worktree"
-version = "0.0.0"
+version = "0.0.1"
 dependencies = [
  "testdir",
 ]

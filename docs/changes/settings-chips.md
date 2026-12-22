@@ -1,1 +1,0 @@
-- Settings and a project's settings show the order of levels as a picture with worked examples; each setting has a chip saying where its value comes from; a rule choice an organization's limit blocks is locked and says why; each list says that a project's list takes the place of this computer's; and each level in "Where each value comes from" opens where it is changed.

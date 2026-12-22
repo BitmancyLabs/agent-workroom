@@ -126,6 +126,12 @@ impl AgentKind {
         }
     }
 
+    /// Is the program a part of Workroom itself? Then it has no version of its own to show a person: the number it
+    /// gives is Workroom's.
+    pub fn part_of_workroom(self) -> bool {
+        self == AgentKind::Model
+    }
+
     /// Does the program run only as an account with a model server of the person's own (`base_url` and `model`)?
     /// Hermes Agent does: the sign-ins and keys it keeps for its providers (in `~/.hermes`) are never shown to it in
     /// the sandbox, so without a server of the person's own it would have no model. So does Pi, whose sign-ins and

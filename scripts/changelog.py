@@ -70,6 +70,8 @@ def fold(root):
         print(f'changelog: CHANGELOG.md has no "{HEADING}" heading', file=sys.stderr)
         return 1
     new = "\n".join(p.read_text(encoding="utf-8").rstrip("\n") for p in found).split("\n")
+    if at + 2 < len(lines) and lines[at + 2].startswith("## "):
+        new.append("")  # "Unreleased" was empty: a blank line before the next version's heading
     if at + 1 < len(lines) and lines[at + 1] == "":
         lines[at + 2:at + 2] = new
     else:

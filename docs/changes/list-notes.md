@@ -1,1 +1,0 @@
-- Every list a project can set says, on Settings too, that a project's own list takes its place rather than adding to it; a project's Instructions say they add to the organization's notes.

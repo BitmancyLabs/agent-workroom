@@ -56,13 +56,17 @@ copyleft-licensed code comes in.
 
 ## Releases
 
+A version and a release are two things. [versioning.md](versioning.md) says how Workroom's version number goes up; most
+versions are only a number and a section of the changelog. A release publishes one of them, and starts with its tag.
+
 `.github/workflows/release.yml` does steps 3 and 4's first half; `make dist` makes the same archive on any machine, for
 trying it.
 
-1. A pull request runs `python3 scripts/changelog.py fold` (the notes in `docs/changes/`, one file per change, go into
-   the "Unreleased" section of `CHANGELOG.md`), sets the version in `Cargo.toml` and moves the "Unreleased" notes
-   under a heading `## X.Y.Z`.
-2. After the merge, a maintainer pushes the tag `vX.Y.Z` on `main`.
+1. A pull request of its own makes the version: `python3 scripts/version.py next` moves the notes in `docs/changes/`
+   and everything under "Unreleased" in `CHANGELOG.md` under a heading `## X.Y.Z - YYYY-MM-DD`, and writes the number
+   in `Cargo.toml` and `Cargo.lock`.
+2. When that version is to be released, a maintainer pushes the tag `vX.Y.Z` on the commit of `main` that merged it, so
+   the release holds what its changelog section says.
 3. CI builds that tag on GitHub's own machines, for Linux on x86-64 and ARM64 (on Ubuntu 22.04, so the programs also run
    on systems with an older C library). It refuses a tag that does not match the version, is not on `main`, or has no
    changelog section. On each machine it runs the Rust tests, the sandbox test and the flow test, builds the archive and

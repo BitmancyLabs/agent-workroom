@@ -1,1 +1,0 @@
-- A project's "Where these settings come from" is now short: which agent new work runs as and why, then only the settings changed from Workroom's defaults, each with a badge saying where it comes from. Every level of one setting shows on demand (Show levels); the rest is counted and folded.

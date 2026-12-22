@@ -5,6 +5,7 @@ This repository is public from the first push, and it is being filled piece by p
 - [docs/architecture.md](docs/architecture.md): the parts, how they fit, and what each protects against
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [docs/publishing.md](docs/publishing.md): the path from a change to a release
+- [docs/versioning.md](docs/versioning.md): what Workroom's version number means, and how the next one is made
 - [docs/finding-bugs.md](docs/finding-bugs.md): how bugs are looked for, written down and handed on
 
 ## Commands
@@ -73,7 +74,8 @@ request that is too big to read in one sitting.
 - Say what was run and what it printed. A check that was not run is reported as not run.
 - For a change a user or contributor would notice, add a note as a new file `docs/changes/SHORT-NAME.md` (one Markdown
   list item, as in `CHANGELOG.md`; docs/changes/README.md), not a line in `CHANGELOG.md`: two pull requests then never
-  conflict over it. `python3 scripts/changelog.py fold` moves the notes into the changelog before a release.
+  conflict over it. Never touch the version number in a pull request with a change: `python3 scripts/version.py next`
+  makes the next version from the waiting notes, in a pull request of its own (docs/versioning.md).
 - A change someone who used Workroom yesterday would notice on the page today (a new place, something that moved) also
   gets an entry, a new file `crates/workroom/src/news/YYYY-MM-DD-SHORT-NAME.json` with the date and time (UTC) you
   write it, which give its place in the list (crates/workroom/src/news/README.md): the What's new window and its one

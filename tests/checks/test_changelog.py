@@ -75,6 +75,14 @@ class TestNotes(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual((self.root / "CHANGELOG.md").read_text(), LOG)
 
+    def test_fold_into_an_empty_unreleased_keeps_a_blank_line_before_the_next_heading(self):
+        (self.root / "CHANGELOG.md").write_text("# Changelog\n\n## Unreleased\n\n## 0.0.1 - 2026-01-01\n\n- First.\n")
+        (self.root / "docs" / "changes" / "new.md").write_text("- New.\n")
+        code, _ = self.quiet(cl.fold)
+        self.assertEqual(code, 0)
+        self.assertEqual((self.root / "CHANGELOG.md").read_text(),
+                         "# Changelog\n\n## Unreleased\n\n- New.\n\n## 0.0.1 - 2026-01-01\n\n- First.\n")
+
     def test_fold_refuses_a_bad_note_and_changes_nothing(self):
         (self.root / "docs" / "changes" / "bad.md").write_text("no dash\n")
         code, _ = self.quiet(cl.fold)

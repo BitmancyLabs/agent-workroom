@@ -324,6 +324,15 @@ fn request(id: i64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 }
 
+/// The agent as "Agent started" names it to the person: with its version where it is a program of its own that says
+/// one. The protocol it speaks is Workroom's business, not the person's.
+fn started_as(kind: AgentKind, name: &str, version: &str) -> String {
+    if kind.part_of_workroom() || matches!(version, "" | "0.0.0") {
+        return name.to_string();
+    }
+    format!("{name} {version}")
+}
+
 /// The text of an ACP content block, or of a tool call's content list: text parts as they are, a diff as its path.
 fn text_of(content: &Value) -> String {
     match content {
@@ -637,11 +646,7 @@ impl Engine {
                         json!({"cwd": end.acp.cwd, "mcpServers": end.acp.mcp}),
                     )
                 };
-                // The version only where the program says one; the protocol is Workroom's business, not the person's.
-                let said = match version {
-                    "" | "0.0.0" => name.to_string(),
-                    v => format!("{name} {v}"),
-                };
+                let said = started_as(ctx.kind, name, version);
                 self.emit(
                     task_id,
                     sid,
@@ -1493,6 +1498,24 @@ mod tests {
             answer(&json!(1), &[], true)["result"]["outcome"]["outcome"],
             "cancelled"
         );
+    }
+
+    #[test]
+    fn model_only_starts_with_no_version_whatever_workrooms_is() {
+        for version in [env!("CARGO_PKG_VERSION"), "0.0.2", "1.4.0"] {
+            assert_eq!(
+                started_as(AgentKind::Model, "Model only", version),
+                "Model only"
+            );
+        }
+        // A program of its own keeps the version it says, the same number as Workroom's or not.
+        for version in [env!("CARGO_PKG_VERSION"), "1.4.0"] {
+            assert_eq!(
+                started_as(AgentKind::Copilot, "Copilot", version),
+                format!("Copilot {version}")
+            );
+        }
+        assert_eq!(started_as(AgentKind::Acp, "Some agent", ""), "Some agent");
     }
 
     #[test]
