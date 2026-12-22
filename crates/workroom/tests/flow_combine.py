@@ -4,6 +4,7 @@ import json, pathlib, time
 from flowlib import check, git, idle, new_repo, record_of, says, Workroom
 
 
+# seconds: 8
 def combine(base, others):
     """The project got newer work on the files a task changed. The task's agent brings the newest version in by itself
     (`bring_in_newest`), once its turn ends, and combines the two where both changed the same lines; the person only

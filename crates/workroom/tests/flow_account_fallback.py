@@ -21,6 +21,7 @@ def two_accounts(base, name, others):
     return h, project
 
 
+# seconds: 33
 def account_fallback(base, others):
     """With agent.fallback, an item whose account reached its usage limit goes on at once with the next account of the
     list, in a new conversation in the same work; without it, it waits for the reset."""

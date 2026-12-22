@@ -1,3 +1,4 @@
+// seconds: 11
 // The Goals page, the Goal menu of New task and the Overview's goals: a goal made, a task put in it from its card and
 // one from New task, the counts each place shows, the goal paused, and removed, each checked against what the API then
 // holds; then the page at a phone's width.

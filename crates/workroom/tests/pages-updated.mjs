@@ -1,3 +1,4 @@
+// seconds: 12
 // A tab left open while Workroom is updated: a restart that changed nothing on the page says nothing; once a program
 // with another page is there, a line under the top bar says that this tab shows the version from before and offers the
 // reload, which asks first when a box holds words not sent. The reload shows the new page, and the line is gone.

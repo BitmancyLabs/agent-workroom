@@ -4,6 +4,7 @@ import json
 from flowlib import answer_all, check, idle, new_repo, says, until, Workroom
 
 
+# seconds: 53
 def leads(base, others):
     """A project's coordinator, turned on in the project's settings: a conversation of its own that reads where the
     project stands in short, starts tasks there within its limits (or only proposes them), and messages their agents,

@@ -6,6 +6,7 @@ from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, unt
 GB = 1024 * 1024  # in the kB of /proc/meminfo
 
 
+# seconds: 55
 def turn_line(base, others):
     """Turns wait in line when the machine or an account is full, and start by themselves, oldest first. A wait is no
     error for whoever started the turn. It survives a restart at its place; a stop, a pause, a budget and Discard hold

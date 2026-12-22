@@ -1,3 +1,4 @@
+// seconds: 25
 // The two panels beside the page, hidden and shown as in Claude's app. The side column on the left hides from the
 // button at the top bar's left or Ctrl B, takes no Tab while hidden, and stays as it was left after a reload. A task's
 // details on the right hide from the button in the task's head or Ctrl Alt B, and stay as left too. Where the page is

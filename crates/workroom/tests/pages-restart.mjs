@@ -1,3 +1,4 @@
+// seconds: 25
 // A restart of Workroom that waits for running work: with an agent at work, the page says under its top bar that an
 // update is waiting, for which tasks (one of them for the person's answer), and until when at most; a task started
 // meanwhile says that it starts after the restart. The person calls it off, or has it now, asked first, and the page

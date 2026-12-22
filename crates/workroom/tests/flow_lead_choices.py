@@ -4,6 +4,7 @@ import json, re, time
 from flowlib import answer_all, check, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
+# seconds: 45
 def lead_choices(base, others):
     """What a project's coordinator (`leads`) may choose for a task, and what it hears of checks. project_status lists
     the named agents, workflows and goals, a line each, and says why one cannot be used; start_task takes them, and hands

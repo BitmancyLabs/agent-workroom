@@ -5,6 +5,7 @@ from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_
     WORKROOM)
 
 
+# seconds: 66
 def harder(base, others):
     """Faults found in review, each pinned by a check that failed before its fix."""
     import threading, socket

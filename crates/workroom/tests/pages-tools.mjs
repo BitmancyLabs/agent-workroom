@@ -1,3 +1,4 @@
+// seconds: 15
 // The Tools page as a person goes through it, on a phone and at a desktop's width: a new install shows what every agent
 // can already do; a row opens to its calls and leads to the setting that decides it; that setting changed there changes
 // the row; and a tool of one's own is added and removed below.

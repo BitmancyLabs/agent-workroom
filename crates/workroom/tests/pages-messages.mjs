@@ -1,3 +1,4 @@
+// seconds: 16
 // Messages between agents on the page: two items of one project, one stand-in agent messages the other, and both
 // items' Messages tab show it (in, out, state, a link to the other item); a question starts the other agent, and its
 // conversation shows that turn as started by the message, with a link back; a chain of agents answering each other is

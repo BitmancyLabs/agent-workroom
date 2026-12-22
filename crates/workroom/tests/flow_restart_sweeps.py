@@ -4,6 +4,7 @@ import json, signal, sqlite3, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 24
 def restart_sweeps(base, others):
     """What would have followed while Workroom was stopped, and never did, follows at the next start: a task whose
     items all ended gets its children_done, and an idle item with a message that asks it something is started on it.

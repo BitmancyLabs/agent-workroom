@@ -4,6 +4,7 @@ import sqlite3, time
 from flowlib import check, new_repo, rested, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 3
 def links(base, others):
     """Links between tasks in any projects: one blocks, relates to or uses another. What cannot be a link is refused
     (a task linked to itself, the same link twice, a loop of tasks that would wait on each other, a quick chat). A

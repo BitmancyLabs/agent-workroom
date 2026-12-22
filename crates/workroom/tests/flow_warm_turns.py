@@ -31,6 +31,7 @@ def ran_as(view):
 MINUTE = 15
 
 
+# seconds: 21
 def warm_turns(base, others):
     """agent.warm_minutes: an agent's program kept ready between turns, held still, for the next turn in the same task;
     ended when what it was started with changes, when the task is finished, and after the minutes set. Each of the

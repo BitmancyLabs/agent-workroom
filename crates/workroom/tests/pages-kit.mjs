@@ -1,3 +1,4 @@
+// seconds: 10
 // What the page checks share leaves nothing behind when a check cannot start: a program that never says where it is,
 // and one whose calls are refused, are each stopped, and their folders in /var/tmp removed, however the check ends.
 // It needs no browser: each case is a Node process that boots a stand-in program, as a pages-*.mjs file would (its

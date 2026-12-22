@@ -1,3 +1,4 @@
+// seconds: 32
 // The Workflows editor where its changes meet the program's rules, and the places the page writes in the address, a
 // part for each case: each part says what it holds, and one that breaks does not stop the next.
 //   node pages-workflow-edits.mjs WORKROOM [PICTURE-FOLDER]

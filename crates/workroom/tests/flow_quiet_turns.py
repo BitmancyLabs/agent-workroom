@@ -7,6 +7,7 @@ from flowlib import check, idle, new_repo, Workroom
 MINUTE = 10
 
 
+# seconds: 33
 def quiet_turns(base, others):
     """A turn whose agent sends nothing for agent.quiet_minutes is ended and says why; time a request waits for the
     person does not count. Each of the minutes is MINUTE seconds here (WORKROOM_TEST_MINUTE_SECS, debug builds only);

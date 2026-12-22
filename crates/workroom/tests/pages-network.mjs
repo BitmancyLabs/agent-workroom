@@ -1,3 +1,4 @@
+// seconds: 24
 // The network list and the read-only folders, as a person who does not write host:port or SOURCE=WHERE sets them
 // (issue 254), in a project's settings: a site typed bare is kept at port 443, a common place is added with one press,
 // and a folder agents may read is picked by looking, the agent seeing it at the same path.

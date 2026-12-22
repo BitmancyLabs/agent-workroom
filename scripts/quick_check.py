@@ -22,8 +22,9 @@ import collections, fnmatch, functools, hashlib, json, os, pathlib, re, shlex, s
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
+from flowparts import flow_parts
 from quick_check_rules import NEEDS, NEVER, NO_SYSTEMD, RULES, WIDE
-from side_by_side import UNLISTED, read_durations
+from side_by_side import UNLISTED, seconds_of
 
 TESTS = "crates/workroom/tests/"
 WEB = "crates/workroom/web/"
@@ -53,13 +54,20 @@ def key(name):
 
 # What there is to run.
 
-def flow_parts(root):
-    """The parts flow.py runs, read as text, and the flow_*.py files it does not import: nothing runs those."""
-    text = (root / TESTS / "flow.py").read_text()
-    block = re.search(r"^LATER = \[(.*?)\]", text, re.M | re.S).group(1)
-    parts = re.findall(r'"(\w+)"', block)
-    lost = [p.name for p in sorted((root / TESTS).glob("flow_*.py")) if f"from {p.stem} import" not in text]
-    return ["walk"] + parts, lost
+@functools.cache
+def test_files(root):
+    """Each test that has a file of its own, by the name quick_check_rules.py uses, and that file."""
+    found = {f"flow:{part}": root / TESTS / f"{file}.py" for part, (file, _) in flow_parts(root / TESTS)[0].items()}
+    found.update({f"page:{p.stem[6:]}": p for p in sorted((root / TESTS).glob("pages-*.mjs"))})
+    found.update({f"checks:{p.stem[5:]}": p for p in sorted((root / "tests/checks").glob("test_*.py"))})
+    return found
+
+
+@functools.cache
+def said_in_tests(root):
+    """The lines `# fits: FILE...` (`// fits:` in a page test) of the tests' own files, as RULES has them."""
+    return [(pattern, test) for test, path in test_files(root).items()
+            for line in re.findall(r"^(?:#|//) fits: (.+)$", path.read_text(errors="replace"), re.M) for pattern in line.split()]
 
 
 def crates(root):
@@ -79,11 +87,7 @@ def crates(root):
 
 def all_tests(root):
     """Every test the quick check could pick, by the names quick_check_rules.py uses."""
-    parts, _ = flow_parts(root)
-    found = [f"unit:{c}" for c in crates(root)] + [f"flow:{p}" for p in parts]
-    found += [f"page:{p.stem[6:]}" for p in sorted((root / TESTS).glob("pages-*.mjs"))]
-    found += [f"checks:{p.stem[5:]}" for p in sorted((root / "tests/checks").glob("test_*.py"))]
-    return found + ["web-lib.mjs", "pi-tools.mjs", "types", "install"]
+    return [f"unit:{c}" for c in crates(root)] + ["flow:walk", *test_files(root), "web-lib.mjs", "pi-tools.mjs", "types", "install"]
 
 
 def same_name(path, tests):
@@ -117,10 +121,11 @@ def is_test(path):
             or path in NEVER and "/tests/" in path)
 
 
-def ruled(path):
-    """The tests the table names for a file, and whether it knows the file: a line for every file of a kind does not."""
+def ruled(path, root):
+    """The tests the table and the tests' own files name for a file, and whether they know the file: a line for every
+    file of a kind does not."""
     of = lambda table: [names.split() for pattern, names in table if fnmatch.fnmatchcase(path, pattern)]
-    known = of(RULES)
+    known = of(RULES + said_in_tests(root))
     return [n for names in known + of(WIDE) for n in names if n != "none"], bool(known)
 
 
@@ -141,7 +146,7 @@ class Picked:
         self.must = set()                      # tests that are not left out for their time
         self.unknown = []                      # changed files nothing is known about
         self.orphans = []                      # tests that no rule and no name leads to
-        self.lost = []                         # flow_*.py files that flow.py does not run
+        self.lost = {}                         # flow_*.py files whose parts cannot be told: why
         self.touched = []                      # test files the change touches or takes away
         self.not_here = {}                     # test files the change touches that never run here: why
 
@@ -156,7 +161,7 @@ def pick(changed, removed, root=ROOT, failed=()):
             if path in NEVER and path in changed:
                 got.not_here[path] = NEVER[path]
         own = own_test(path, tests, root)
-        of_table, known = ruled(path)
+        of_table, known = ruled(path, root)
         found = own + same_name(path, tests) + of_table
         # The files of this crate and its users: a change there can break any of their unit tests.
         crate = path.split("/")[1] if path.startswith("crates/") and path.endswith(".rs") else None
@@ -170,13 +175,13 @@ def pick(changed, removed, root=ROOT, failed=()):
             if test in tests and path not in got.why.get(test, []):
                 add(test, path)
         got.must.update(own)
-    # A test file nothing leads to is run until the table names it: left out, nobody would ever hear of it here.
-    led = {t for _, names in RULES + WIDE for t in names.split()} | {f"unit:{c}" for c in users}
+    # A test file nothing leads to is run until it says what it fits: left out, nobody would ever hear of it here.
+    led = {t for _, names in RULES + WIDE + said_in_tests(root) for t in names.split()} | {f"unit:{c}" for c in users}
     led.update(t for s in sources_of(root) for t in same_name(s, tests))
     got.orphans = [t for t in tests if t not in led]
     for test in got.orphans:
         add(test, "no rule names it")
-    got.lost = flow_parts(root)[1]
+    got.lost = flow_parts(root / TESTS)[1]
     for test in failed:
         if test in tests:
             add(test, "it failed last time")
@@ -226,9 +231,8 @@ class Kept:
         self.state = self.read("state.json", {})
         for name, empty in (("failed", {}), ("unfinished", []), ("seconds", {})):
             self.state.setdefault(name, empty)
-        table = ROOT / TESTS / "durations.json"
-        self.known = {f"flow:{k}": v for k, v in read_durations(f"{table}:flow").items()}
-        self.known.update({f"page:{k[6:-4]}": v for k, v in read_durations(f"{table}:page").items() if k.startswith("pages-")})
+        self.known = {f"flow:{part}": seconds for part, (_, seconds) in flow_parts(ROOT / TESTS)[0].items()}
+        self.known.update({test: seconds_of(path) for test, path in test_files(ROOT).items() if test.startswith("page:")})
 
     def read(self, name, otherwise):
         try:
@@ -792,7 +796,7 @@ def main(argv):
     for path in got.unknown:
         notes.append(f"no rule knows {path!r}: for it, the unit tests and the first walk of the flow (scripts/quick_check_rules.py takes a line for it)")
     if got.orphans:
-        notes.append(f"no rule names these tests, so they run every time until one does: {names_of(got.orphans)}")
+        notes.append(f"nothing says which files these tests fit, so they run every time until a line `# fits: FILE...` (`//` in a page test) in their own file does: {names_of(got.orphans)}")
     were = edited(changed, removed, base)
     if were:
         notes.append(f"this change edits tests that were there before it: {', '.join(were)}. Say so, and why, when you report")
@@ -814,7 +818,7 @@ def main(argv):
         return 0
 
     env = {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(kept.dir / "target"), "PYTHONUNBUFFERED": "1"}
-    bad = [f"{name}: flow.py does not name it, so nothing runs it" for name in got.lost]
+    bad = [f"{name}: {because}" for name, because in got.lost.items()]
     for line in bad:
         say(f"FAILED {line}")
     of_page = [p for p in [*changed, *removed] if p.startswith((APP, WEB))]

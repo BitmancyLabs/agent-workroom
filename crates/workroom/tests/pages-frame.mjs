@@ -1,3 +1,4 @@
+// seconds: 9
 // The kit pages' places: each opens from the left column, says what it is for, and breaks no content rule.
 //   node pages-frame.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom } from "./kitpage.mjs";

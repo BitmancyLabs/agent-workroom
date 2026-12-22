@@ -4,6 +4,7 @@ import json, sqlite3, subprocess, time
 from flowlib import check, FAKE_ACP, idle, new_repo, rested, step_yaml, workflow_yaml, Workroom, WORKROOM
 
 
+# seconds: 6
 def budgets(base, others):
     """Budgets: every turn is metered with what its program reported; a budget warns once past warn_at and refuses a
     turn at its limit, whoever starts it; a person lets more turns through or raises the limit; and a budget in

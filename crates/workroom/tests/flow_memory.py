@@ -4,6 +4,7 @@ import json
 from flowlib import answer_all, check, idle, new_repo, says, Workroom
 
 
+# seconds: 3
 def memory(base, others):
     """A project's memory: an agent saves a note with `memory_write`, and every later task of the project is told the
     index (MEMORY.md) and the other files' names at the start of its turns; a task of another project is told nothing

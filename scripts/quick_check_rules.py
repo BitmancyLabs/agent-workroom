@@ -1,9 +1,11 @@
 """Which tests fit which file of this repository, for scripts/quick_check.py.
 
-Two things need no line here. A file and a test of the same name belong together: `engine/goals.rs` and `pages/Goals.tsx`
-get the flow part `goals` and `pages-goals.mjs`, `scripts/version.py` gets `test_version.py`. And a Rust file gets the
-unit tests of its crate and of every crate that uses it. A line here adds what the names do not say. A file may match
-several lines and gets the tests of all of them.
+Three things need no line here. A file and a test of the same name belong together: `engine/goals.rs` and `pages/Goals.tsx`
+get the flow part `goals` and `pages-goals.mjs`, `scripts/version.py` gets `test_version.py`. A Rust file gets the unit
+tests of its crate and of every crate that uses it. And a new test says in its own file which files it fits, in a line
+`# fits: crates/workroom/src/engine/tasks.rs crates/workroom/src/engine/space*` (`// fits:` in a page test), so that two
+new tests never meet here. A line here adds what neither says, such as for a new file that older tests fit. A file may
+match several lines and gets the tests of all of them.
 
 A test is written as: `flow:PART` (`flow:walk` is the first walk), `page:NAME` (pages-NAME.mjs), `checks:NAME`
 (tests/checks/test_NAME.py), `unit:CRATE`, or a name of its own (`page.mjs`, `web-lib.mjs`, `pi-tools.mjs`, `types`,
@@ -280,7 +282,6 @@ RULES = [
     (TESTS + "fake_mcp.py", "flow:mcp_tools"),
     (TESTS + "weblib.py", "flow:same_tools flow:api_keys"),
     (TESTS + "documents.mjs", "page:folders page:versions"),
-    (TESTS + "durations.json", "checks:ci_speed"),
     (TESTS + "common/*", "unit:workroom"),
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
@@ -294,6 +295,7 @@ RULES = [
     (".github/*", "checks:ci_speed checks:make_ci"),
     (".githooks/*", "checks:make_hooks"),
     ("scripts/side_by_side.py", "checks:ci_speed checks:quick_check"),
+    ("scripts/flowparts.py", "flow:walk checks:ci_speed checks:quick_check"),
     ("scripts/quick_check_rules.py", "checks:quick_check"),
     ("scripts/install.sh", "install"),
     ("scripts/cc-lld", "checks:cc_lld"),

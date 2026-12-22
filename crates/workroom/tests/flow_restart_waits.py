@@ -7,6 +7,7 @@ from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workf
 MINUTE = 3
 
 
+# seconds: 45
 def restart_waits(base, others):
     """A restart asked for while agents work waits for them: no turn starts meanwhile, what would have started does so
     after it, and nothing is cut unless the time set is up or the person says now. A turn cut then is told so. Each of

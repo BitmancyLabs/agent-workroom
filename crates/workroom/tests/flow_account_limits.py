@@ -4,6 +4,7 @@ import json, signal, time
 from flowlib import check, idle, new_repo, record_of, says, Workroom
 
 
+# seconds: 81
 def account_limits(base, others):
     """An account that reached its usage limit rests until the limit resets: no turn starts on it meanwhile, and the
     turn it cut starts again by itself afterwards."""

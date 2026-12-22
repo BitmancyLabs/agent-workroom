@@ -1,3 +1,4 @@
+// seconds: 25
 // Tasks that wait in line for room, as a person sees and works them: a Start with no room says the task's place and what
 // it waits for, on the task, in the list, on the board and on its card there; one is let go first, one is started now
 // anyway, and one is taken out of the line.

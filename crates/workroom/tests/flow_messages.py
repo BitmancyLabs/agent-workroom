@@ -5,6 +5,7 @@ from flowlib import (answer_all, check, idle, new_repo, record_of, says, step_ya
     Workroom, WORKROOM)
 
 
+# seconds: 52
 def messages(base, others):
     """Messages between agents: Workroom serves its own tools (list_peers, send_message, read_messages) to the agent
     of every item, through the sandbox's proxy, so the sender is the session's item and not what an agent says it is.

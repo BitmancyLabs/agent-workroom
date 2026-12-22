@@ -4,6 +4,7 @@ import json, time
 from flowlib import answer_all, check, idle, new_repo, record_of, says, Workroom
 
 
+# seconds: 7
 def waiting_asks(base, others):
     """An agent asks for several things at once, and the person allows one of them always. Those that waited and are
     covered by it go ahead without being asked about again, in the task or, allowed for the project, in each task of

@@ -1,3 +1,4 @@
+// seconds: 9
 // Attachments in New task (issue 250), as a person adds them: a file picked through Attach files, a picture pasted into
 // the prompt and a file dropped on the form, each shown as a chip that can be taken off again. The task keeps them
 // with its prompt until it starts, and its first message goes with them: the picture and the text file in the

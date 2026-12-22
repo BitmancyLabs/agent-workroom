@@ -64,6 +64,7 @@ class KeyServer:
         self.httpd.shutdown(); self.httpd.server_close()
 
 
+# seconds: 8
 def api_keys(base, others):
     """A key account: Claude Code pointed at a provider or a gateway that wants an API key. The key is kept in the data
     folder for its owner alone, and is in no other place: not the settings file, the record, an answer of the API, or

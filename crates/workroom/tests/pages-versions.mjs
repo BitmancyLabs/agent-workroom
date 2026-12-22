@@ -1,3 +1,4 @@
+// seconds: 15
 // Two tasks change the same Word document: nothing of either is lost without a word. The person is asked which version
 // to keep, in words that name the other task and say nothing of git, from the conversation and from Finish, in a git
 // project and in a plain folder; and a version that was not kept can be fetched from the conversation, also later.

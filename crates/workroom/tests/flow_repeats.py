@@ -6,6 +6,7 @@ from flowlib import check, FAKE_ACP, idle, new_repo, says, until, Workroom
 PIECES = ("user_message_chunk", "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan")
 
 
+# seconds: 40
 def repeats(base, others):
     """What an agent sends again while a conversation loads is not stored; what earlier versions stored of it is
     cleared once, after the page is open, and its space given back to the disk."""

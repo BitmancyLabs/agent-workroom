@@ -1,3 +1,4 @@
+// seconds: 45
 // What's new: a window that lists the changes a person notices, by version or day, newest first, with where things they
 // knew moved to and a way to open each. It has a list that goes to a version and marks where you are, a filter by kind,
 // and marks on what is new since the last look. It opens from the ··· menu beside Settings, and after an update from the one notification

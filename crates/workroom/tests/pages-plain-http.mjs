@@ -1,3 +1,4 @@
+// seconds: 12
 // The page on a plain-http address that is not this machine's own name: another computer on the network, a Tailscale
 // name or a host name, after the page password. The browser counts such an address as not secure, and leaves out what
 // it keeps for secure pages: crypto.randomUUID and navigator.clipboard are missing there. Attaching a file called

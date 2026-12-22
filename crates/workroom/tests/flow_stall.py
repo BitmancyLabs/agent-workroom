@@ -4,6 +4,7 @@ import json, time
 from flowlib import check, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
+# seconds: 20
 def stall(base, others):
     """A step's time limit: an item that stays in a step with `stall_after` longer than it allows, with nothing
     running, is moved by the workflow to the step's `on_stall`. A running turn is never cut: the time counts from

@@ -16,6 +16,7 @@ exit $bad
 """
 
 
+# seconds: 9
 def quick_check(base, others):
     """A project's quick check, asked for by the agent through run_check while it works. First in a plain folder of
     letters with no code in it and no other check: the agent hears which file and which line, and Finish works as it

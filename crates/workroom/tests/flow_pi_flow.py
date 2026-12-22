@@ -83,6 +83,7 @@ def newer_pi(h, me, project, url):
           "a Pi with a part of its install missing says so and what to do, with its own words under Details", json.dumps(notes)[:1500])
 
 
+# seconds: 2
 def pi_flow(base, others):
     """Pi as an account on a model server of the person's own, with a stand-in install: it is found from its launcher,
     the adapter and the launcher's runtime; only their packages and the runtime are shown, never ~/.pi; the adapter is

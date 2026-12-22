@@ -1,3 +1,4 @@
+// seconds: 25
 // A sign-in with the page password that ends while the page is open: the password changed on the machine, a sign-out in
 // another tab, the password cleared. The page's live stream ends, the page asks for the password, and after it the
 // person is where they were, with what they had typed: in a reply box, in an open dialog, and a message sent just as the

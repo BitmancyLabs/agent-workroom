@@ -10,6 +10,7 @@ CUT = "call 0.4\ncall 0.3\nsleepfirst 120\nsay {}"
 near = lambda a, b: a is not None and abs(a - b) < 0.006  # the program says a total above $0.50 to the cent
 
 
+# seconds: 12
 def cut_use(base, others):
     """What a turn used is counted while its calls go by, so a turn that is cut (by a restart of Workroom or by the
     person's stop) keeps it, everywhere it is shown and against a budget; and a turn whose program started anew, and

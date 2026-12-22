@@ -4,6 +4,7 @@ import json, pathlib, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 
+# seconds: 17
 def workflow_edges(base, others):
     """Where a workflow's own run meets a turn, a person's hand or an item's end: what the items an item made set off
     waits for a turn that runs, and is not lost when the item comes into a step after they ended."""

@@ -4,6 +4,7 @@ import json, re, shutil, sqlite3, time
 from flowlib import check, idle, says, until, Workroom
 
 
+# seconds: 8
 def team_chat(base, others):
     """Team chats: the person and two to six named agents of one organization in one conversation. A message goes
     to the agents it @mentions, or to all of them in turn; each answers in a quick chat of its own, told what was

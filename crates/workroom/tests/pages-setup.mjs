@@ -1,3 +1,4 @@
+// seconds: 17
 // Setup's account step: it lists what agents can run as and says whether each can run a turn now, adds a model server
 // with Accounts' own form and makes new work run as it, gives new work back to the program's own login, offers an
 // account that was not offered when it is picked, and fits a phone. Setup's side panel shows the settings file as it

@@ -4,25 +4,18 @@
 Each command is one argument, split as a shell would split it (no shell runs it). The exit code is 0 when every command
 ended with 0; otherwise the failed ones are listed at the end and the exit code is 1.
 
-With --durations FILE (a JSON object of name: seconds, or of such objects under KEY when given as FILE:KEY), the
-longest commands start first: a command's name is the file name of the first of its words that the table lists. With
---shard K/N as well, the commands are split in N shares of about the same time and only share K runs, so N machines
-together run each command exactly once.
+The longest commands start first. How long a test takes, in seconds in CI, rounded, is said in the test's own file, in a
+line `// seconds: N` (`# seconds: N` in Python); a wrong number makes the split uneven, never a test skipped. With
+--shard K/N the commands are split in N shares of about the same time and only share K runs, so N machines together run
+each command exactly once.
 
-usage: side_by_side.py [--jobs N] [--durations FILE[:KEY]] [--shard K/N] COMMAND...
+usage: side_by_side.py [--jobs N] [--shard K/N] COMMAND...
 """
-import concurrent.futures, json, os, shlex, subprocess, sys, threading, time
+import concurrent.futures, re, shlex, subprocess, sys, threading, time
 
-# The time a name the table does not list counts as.
+SECONDS = re.compile(r"^(?:#|//) seconds: (\d+)$", re.M)
+# The time a test that does not say one counts as.
 UNLISTED = 5
-
-
-def read_durations(spec):
-    """The name: seconds table that spec (FILE or FILE:KEY) names."""
-    path, _, key = spec.partition(":")
-    with open(path) as f:
-        table = json.load(f)
-    return table[key] if key else table
 
 
 def parse_shard(text):
@@ -46,38 +39,32 @@ def split(names, weight, n):
     return shares
 
 
-def command_weight(durations):
-    """A function giving a command's seconds from the table: the first of its words whose file name is listed."""
-    def weight(command):
-        for word in shlex.split(command):
-            name = os.path.basename(word)
-            if name in durations:
-                return durations[name]
-        return UNLISTED
-    return weight
+def seconds_of(path):
+    """The seconds a test's file says."""
+    with open(path, errors="replace") as f:
+        said = SECONDS.search(f.read())
+    return int(said[1]) if said else UNLISTED
+
+
+def command_weight(command):
+    """A command's seconds: those of the first test file among its words."""
+    return next((seconds_of(w) for w in shlex.split(command) if w.endswith((".mjs", ".py"))), UNLISTED)
 
 
 def main(argv):
-    jobs, durations, shard = 4, None, None
-    while argv[:1] and argv[0] in ("--jobs", "--durations", "--shard"):
+    jobs, shard = 4, None
+    while argv[:1] and argv[0] in ("--jobs", "--shard"):
         flag, value, argv = argv[0], argv[1], argv[2:]
         if flag == "--jobs":
             jobs = max(1, int(value))
-        elif flag == "--durations":
-            durations = read_durations(value)
         else:
             shard = parse_shard(value)
     if not argv:
         print(__doc__.strip(), file=sys.stderr)
         return 2
-    if durations is not None:
-        weight = command_weight(durations)
-        if shard:
-            argv = split(argv, weight, shard[1])[shard[0] - 1]
-        argv = sorted(argv, key=lambda c: -weight(c))
-    elif shard:
-        print("side_by_side: --shard needs --durations", file=sys.stderr)
-        return 2
+    if shard:
+        argv = split(argv, command_weight, shard[1])[shard[0] - 1]
+    argv = sorted(argv, key=lambda c: -command_weight(c))
     lock = threading.Lock()
 
     def one(command):

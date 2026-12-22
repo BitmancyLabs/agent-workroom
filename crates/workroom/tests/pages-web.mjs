@@ -1,3 +1,4 @@
+// seconds: 12
 // Web search and web pages, as a person sets and answers them: where searches go is chosen in Settings, the person's own
 // server only once its address is there, and "Before you start" asks again, naming it; and an agent's search and the
 // page it wants to read are asked in plain words, with where the words go, on the task and on Needs you.

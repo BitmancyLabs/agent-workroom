@@ -80,7 +80,8 @@ The agent then hears `spring letter.txt:3:we guarantee it`: which file, and whic
 ## This repository's own
 
 `scripts/quick_check.py` is the quick check of Workroom's own repository. It builds once, picks the tests that fit the
-changed files (`scripts/quick_check_rules.py`; a file and a test of the same name need no line there), and runs them
+changed files (`scripts/quick_check_rules.py`; a file and a test of the same name need no line there, nor does a test whose own file
+says `fits:` and which files), and runs them
 side by side: what failed last time first, then the quickest. It says what it left out and why, each failure as it
 happens and the command that runs that one test again, a changed file it has no rule for, and which tests that were there
 before the change edits, also those inside a Rust source file. Each test it picked ends as fine, failed or not run; when
