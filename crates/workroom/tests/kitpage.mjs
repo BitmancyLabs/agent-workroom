@@ -16,6 +16,13 @@ export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], {
     GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" },
 }).toString();
 
+// The process `pid` and all it started, one a line: for how many seconds each runs, its state and its words.
+function below(pid) {
+  const rows = execFileSync("ps", ["-ww", "-eo", "pid=,ppid=,etimes=,stat=,args="]).toString().trim().split("\n").map((l) => l.trim());
+  const of = (p) => rows.filter((l) => l.split(/\s+/)[1] === String(p)).flatMap((l) => [l.slice(0, 300), ...of(l.split(/\s+/)[0])]);
+  return [...rows.filter((l) => l.split(/\s+/)[0] === String(pid)), ...of(pid)].join("\n");
+}
+
 // A Workroom with the stand-in agent, and no browser: a throwaway repository (a README and `files`, one commit), the
 // program (argv[2]) started on a free port with a data folder and a settings file of its own, and, unless `accept` is
 // false, "Before you start" accepted and the repository added as a project. page.mjs and phone.mjs start from here;
@@ -38,17 +45,25 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
   // and its folder removed: nothing is left running or behind in /var/tmp. `stop` does the same on the way out.
   const leave = () => { try { server?.kill("SIGTERM"); } catch { /* gone */ } try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ } };
   process.on("exit", leave);
-  // Starts the program; a restart takes the same port, so the page and the calls below keep their address.
+  // Starts the program; a restart takes the same port, so the page and the calls below keep their address. A start takes
+  // well under a second. A busy CI machine gets 30 s, a slow start is said, and one that never comes up leaves in
+  // `notUp` whether the program ended or what it was waiting for.
+  let notUp = "";
   const launch = async (port) => {
-    const from = out.length;
-    server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", String(port)], { env });
-    server.stdout.on("data", (d) => (out += d)); server.stderr.on("data", (d) => (out += d));
-    for (let i = 0; i < 100 && !/is at (\S+)/.test(out.slice(from)); i++) await sleep(100);
-    return out.slice(from).match(/is at (\S+)/)?.[1];
+    const from = out.length, began = Date.now(), secs = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
+    let ended = false;
+    const child = server = spawn(path.resolve(bin), ["start", "--home", `${base}/data`, "--port", String(port)], { env });
+    child.stdout.on("data", (d) => (out += d)); child.stderr.on("data", (d) => (out += d));
+    child.once("close", () => { ended = true; });
+    const at = () => out.slice(from).match(/is at (\S+)/)?.[1];
+    while (!at() && !ended && Date.now() - began < 30000) await sleep(100);
+    if (!at()) notUp = ended ? `it ended after ${secs()} with ${child.exitCode ?? child.signalCode}` : `still running after ${secs()}, with these below it:\n${below(child.pid)}\n`;
+    else if (Date.now() - began > 10000) console.log(`note   ${name}: the program took ${secs()} to start`);
+    return at();
   };
   const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
   const url = await launch(0);
-  if (!url) { console.log(`${name}: the program did not start: ${out}`); leave(); process.exit(1); }
+  if (!url) { console.log(`${name}: the program did not start: ${notUp} ${out}`); leave(); process.exit(1); }
   const call = async (method, p, body) => {
     const r = await fetch(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
     const data = await r.json().catch(() => ({}));
@@ -80,7 +95,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
       server.kill("SIGTERM"); await gone;
       if (between) await between(`${base}/data`);
       if (program) bin = program;
-      if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${out.slice(-500)}`);
+      if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${notUp} ${out.slice(-500)}`);
     },
     // Stops the program and removes its folder.
     async stop() {

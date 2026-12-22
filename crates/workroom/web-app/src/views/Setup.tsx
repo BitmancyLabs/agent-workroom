@@ -53,6 +53,12 @@ function Checks() {
   const run = async () => { setD(null); setD(await api("GET", "/api/doctor").catch((e) => ({ error: e.message }))); };
   useEffect(() => { void run(); }, []);
   const mark: Record<Check["status"], [string, string]> = { pass: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
+  // Claude Code cannot run commands here and another agent on offer can work, or the trial took too long to know
+  // (`UNKNOWN` in doctor.rs): a warning that is not passed over.
+  const partly: Check | undefined = d?.ok ? d.checks.find((c: Check) => c.name === "commands" && c.status !== "pass") : undefined;
+  const [sum, said] = !d?.ok ? ["bad", "something blocks agents: see the fixes"]
+    : partly?.words.startsWith("Workroom could not find out") ? ["warn", "nothing found that blocks agents; whether Claude Code can run commands here is not known"]
+    : partly ? ["warn", "Claude Code can't run commands here; nothing blocks the other agents"] : ["ok", "nothing blocks agents"];
   return (
     <div id="su-checks" className="box su-checks">
       {!d ? <div className="dim">Checking…</div> : d.error ? <div className="banner bad">{d.error}</div> : <>
@@ -64,7 +70,7 @@ function Checks() {
               {c.fix ? <button type="button" onClick={() => setOpen((o) => ({ ...o, [c.name]: !o[c.name] }))}>How to fix</button> : null}</div>
           );
         })}
-        <div className="row spaced"><span className={`pill ${d.ok ? "ok" : "bad"}`}>{d.ok ? "nothing blocks agents" : "something blocks agents: see the fixes"}</span>
+        <div className="row spaced"><span id="su-checks-sum" className={`pill ${sum}`}>{said}</span>
           <button type="button" onClick={() => void run()}>Check again</button></div>
       </>}
     </div>

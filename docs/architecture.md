@@ -253,9 +253,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (cancelled, waiting for approval, not started, out of time) is an error, for you. Your CI must run on pushes to
    `workroom-check/*`; when no check starts within 4 minutes, the check could not run.
    What else a check may use is yours to turn on, for each project: sandboxes of its own (bubblewrap's
-   `--disable-userns` is left out of the check's sandbox only, which has no relay to the network; the agent's sandbox
-   never gets it), and this machine's Playwright browsers, read-only, with `/etc/fonts`. A check with either may run
-   4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
+   `--disable-userns` is left out of the check's sandbox, which has no relay to the network; of the agents, Claude Code
+   alone is started without it, for the sandbox it puts each command in:
+   [below](#claude-codes-sandbox-inside-workrooms)), and this machine's Playwright browsers, read-only, with
+   `/etc/fonts`. A check with either may run 4096 processes, use 8 GiB and run 45 minutes; a plain one 512, 4 GiB and 15 minutes. With the browsers on, the
    agent's own sandbox gets them as well (`check_fix::BrowserParts`: the folder in `PLAYWRIGHT_BROWSERS_PATH`, links
    to its newest Chromium first on the `PATH`, `/etc/fonts`) and a check's limits (4096 processes, 8 GiB), so the
    agent can drive a page itself; its browser reaches no more of the network than the agent does. An ACP agent's conversation that goes on (loaded again, or kept open) is told the project's note
@@ -310,9 +311,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `agent.warm_minutes` set ([agents.md](agents.md#keeping-agents-ready-between-turns)), a program whose turn went
    well is kept for the next turn of the same session instead, held still: before the work copy is read back, every
    process of the sandbox is stopped with `SIGSTOP`, which no process can catch or ignore (`fence/src/pause.rs`).
-   Behind bubblewrap the process tree is the whole sandbox (a process namespace of its own, and no namespace can be
-   made inside it), so nothing there writes the work copy while it is read back, reaches the network, or runs at all
-   until the next turn lets it go on. The rules are asked at every request as in any turn, and the sign-in is taken
+   Behind bubblewrap the process tree is the whole sandbox (a process namespace of its own; one made inside it, for a
+   command of Claude Code's, is part of the same tree), so nothing there writes the work copy while it is read back,
+   reaches the network, or runs at all until the next turn lets it go on. The rules are asked at every request as in any turn, and the sign-in is taken
    out between turns as it is after any turn (an ACP agent is not shown it again: its conversation is open). The
    program goes on only for a turn started with every same word, rules, model, thinking level and mode, in the same
    conversation, in the same sandbox; anything else ends it and starts one afresh. It also ends with its sandbox
@@ -397,6 +398,63 @@ it never names. At the bottom are parts that need nothing of Workroom's: `names.
 the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`), apart from
 the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
+
+### Claude Code's sandbox inside Workroom's
+
+Workroom starts every agent program in a sandbox. Claude Code then puts each command it runs in a second, smaller one
+inside that (its wall switches this on: `agent/src/wall.rs`). To make a sandbox a program needs namespaces, the kernel's
+way to give a program its own view of files, processes and network.
+
+Since version 0.8.0 bubblewrap has a switch, `--disable-userns`, that stops everything in a sandbox from making
+namespaces. Workroom uses it wherever it is there. With it Claude Code's second sandbox could not start, so none of its
+commands ran. **So Claude Code's sandbox, and no other agent's, is started without the switch** (`claude_commands` in
+`fence/src/bwrap.rs`). The fence refuses this unless the wall's settings are shown in the same sandbox, and still refuses
+a project's check that may make sandboxes any way to the network. Nothing else about the sandbox differs: a user namespace
+of its own is required for it (`--unshare-user`) as for every other agent's.
+
+What this gives up, on a bubblewrap with the switch:
+
+- **The Claude Code program itself** can make namespaces. In one it has the rights of an administrator over that
+  namespace alone: it can arrange its own view of the files it was already shown, for itself and for what it starts there,
+  and make empty networks that lead nowhere. It is shown no more of this machine and reaches no more of the network than
+  before, and what is read-only stays so. The real loss is that more of the kernel's code can be reached, where a fault
+  could be used to break out of the sandbox. The switch was a second lock against that, and for this program it is off.
+- **Its file tools** (Read, Write, Edit) can do nothing new. They are part of the program, and the wall's rules and hook
+  hold them as before.
+- **The helpers Claude Code starts by itself**, such as `git` to learn the state of the work copy, a program that searches
+  files, and the wall's own hook, run outside the sandbox that commands get. They can do what the program can: make
+  namespaces, and reach the proxy's socket and ports. Claude Code decides which it starts, not the model; but a helper
+  that is led by a file in the work copy to start another program gives that program the same. The settings of the git
+  view Workroom shows name no program for `git` to start.
+- **A tool program in its sandbox** (an MCP server that is a program) can do what the program can: it is started by it,
+  outside the sandbox that commands get. It can also start other programs with a view of its own, in which other settings
+  lie where the wall's are. The wall holds the Claude Code that Workroom started, not one such a tool starts for itself.
+  That was so before in another way: a tool program was never held by the wall, and could always read what its sandbox
+  shows, the sign-in too.
+
+What Claude Code's commands still cannot do, because the second sandbox holds them: reach any network, the proxy's socket
+or its ports; write outside the task's copy and a temporary folder; make a namespace or a sandbox of their own (the
+wall's setting `allowNestedUserNamespaces` is off). This rests on Claude Code's own sandbox, as the wall does. Where
+someone replaced the wall's settings with their own (`agent.extra_ro` at `/etc/claude-code`), it rests on theirs, and the
+sandbox's description in the task and the record promises none of it.
+
+**On a bubblewrap older than 0.8.0 nothing changes.** It has no such switch, so every agent could make namespaces there
+before, and still can; `workroom doctor` warns of it.
+
+For the Claude Code program itself there is no way to give up less that keeps the wall as it is. The switch is for a whole
+sandbox: bubblewrap cannot allow namespaces to one program in it and not to another. A limit on their number would still
+allow the first, and one is enough to reach the kernel code that matters. For a tool program there may be one: Workroom
+writes the command that starts it, so it could start it through a small program that first forbids it namespaces, as
+Claude Code's own sandbox does with its commands. That is not built and not tried. The helpers Claude Code starts by
+itself would not go through it.
+
+`crates/fence/tests/claude_commands.rs` holds this with real sandboxes, one in the other: what a command can do and what
+it cannot, and that another agent's sandbox still makes none. On a bubblewrap without the switch it says that it cannot
+tell, and in CI it fails there. The stand-in for Claude Code runs its commands in such a sandbox too, so every flow and
+page test that runs one needs it to start. `workroom doctor`, `workroom setup` and the page's setup start a sandbox in a
+sandbox when Claude Code is on offer, and say so when it does not start: as a warning where another agent on offer can
+work, and as a failure, which stops setup, where Claude Code is the only one ([first-run.md](first-run.md)). A trial
+that takes too long is ended with all it started, so it never keeps Workroom from starting, and is a warning always.
 
 ### The HTTP API's answers
 

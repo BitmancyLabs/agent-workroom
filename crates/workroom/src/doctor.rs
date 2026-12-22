@@ -10,11 +10,12 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use fence::bwrap::{Caps, DEFAULT_BWRAP, SYSTEMD_RUN};
 use fence::session::{Outcome, Session, Start, SYSTEMCTL};
 use fence::Backend;
+use worktree::wait::{wait_bounded, Drain, Waited};
 
 use crate::settings::{self, Settings};
 
@@ -23,6 +24,8 @@ use crate::settings::{self, Settings};
 pub struct Places {
     pub git: PathBuf,
     pub bwrap: PathBuf,
+    /// The bubblewrap Claude Code finds inside its sandbox, where the system's own `/usr` is shown.
+    pub inner_bwrap: PathBuf,
     /// Inside the sandbox only the system's own `/usr` is shown, so this is the one the bridge to the proxy uses.
     pub socat: PathBuf,
     pub systemctl: PathBuf,
@@ -30,6 +33,10 @@ pub struct Places {
     pub userns_switch: PathBuf,
     /// Where the sandbox trial makes its folder. Not under /tmp: the sandbox puts an empty /tmp of its own.
     pub trial_base: PathBuf,
+    /// How long the trial of a sandbox, and of a sandbox in a sandbox, may take. `workroom start` waits for both
+    /// before it serves the page.
+    pub sandbox_limit: Duration,
+    pub commands_limit: Duration,
 }
 
 impl Places {
@@ -37,6 +44,7 @@ impl Places {
         Places {
             git: "/usr/bin/git".into(),
             bwrap: DEFAULT_BWRAP.into(),
+            inner_bwrap: DEFAULT_BWRAP.into(),
             socat: "/usr/bin/socat".into(),
             systemctl: SYSTEMCTL.into(),
             systemd_run: SYSTEMD_RUN.into(),
@@ -45,6 +53,8 @@ impl Places {
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute() && !p.starts_with("/tmp"))
                 .unwrap_or_else(|| PathBuf::from("/var/tmp")),
+            sandbox_limit: Duration::from_secs(30),
+            commands_limit: Duration::from_secs(10),
         }
     }
 }
@@ -148,8 +158,87 @@ fn apparmor_fix() -> Vec<String> {
     lines
 }
 
+/// Why a trial did not come to its end.
+#[derive(Debug)]
+enum Failed {
+    /// What was said of it.
+    Said(String),
+    /// It ran past its limit and was ended. That says nothing about how it would have come out.
+    TooLong,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed::Said(why)
+    }
+}
+
 /// Start a fenced `true`, with no network, as a task's agent would be started, and say how it ended.
-fn sandbox_trial(fence_bin: &Path, bwrap: &Path, base: &Path) -> Result<(), String> {
+fn sandbox_trial(fence_bin: &Path, at: &Places) -> Result<(), Failed> {
+    let argv = ["/usr/bin/true".into()];
+    trial(fence_bin, at, &argv, false, &mut String::new())
+}
+
+/// What a trial starts in a sandbox like Claude Code's: say which AppArmor profile holds a program there (nothing
+/// where there is none), then start a small sandbox, with the kinds of namespace Claude Code uses for a command. `$1` is
+/// the bubblewrap to start.
+const INNER_TRIAL: &str = "cat /proc/self/attr/current 2>/dev/null; exec \"$1\" --new-session --die-with-parent \
+     --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc -- /usr/bin/true";
+
+/// Start a small sandbox inside a sandbox made as Claude Code's is, and say how it ended. The first answer is the
+/// AppArmor profile a program in Claude Code's sandbox runs under, when there is one.
+fn inner_trial(fence_bin: &Path, at: &Places) -> (String, Result<(), Failed>) {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        INNER_TRIAL.into(),
+        "sh".into(),
+        at.inner_bwrap.clone().into(),
+    ];
+    let mut printed = String::new();
+    let ended = trial(fence_bin, at, &argv, true, &mut printed);
+    (printed, ended)
+}
+
+/// End `root` and everything it started, and wait until all of it is gone, at most a few seconds. `root` is a child of
+/// this process that was not waited for yet.
+fn end_tree(root: u32) {
+    // Held still first, so that nothing starts anything new while the list of them is read and gone through.
+    let _ = fence::pause::hold(root, Duration::from_secs(1));
+    let all = fence::pause::tree(root);
+    for pid in &all {
+        if let Some(pid) = i32::try_from(*pid)
+            .ok()
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+        }
+    }
+    // One that has ended, and that its parent has not asked after yet, has no words left.
+    let runs =
+        |pid: &u32| std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|c| !c.is_empty());
+    let until = Instant::now() + Duration::from_secs(2);
+    while all.iter().any(runs) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Run `argv` in a sandbox of its own, with no network, and say how it ended; what it printed goes to `printed`.
+/// `claude` starts the sandbox as Claude Code's. One that runs past its limit (`Places`) is ended, with everything it
+/// started. Its folder is gone either way.
+fn trial(
+    fence_bin: &Path,
+    at: &Places,
+    argv: &[std::ffi::OsString],
+    claude: bool,
+    printed: &mut String,
+) -> Result<(), Failed> {
+    let base = at.trial_base.as_path();
+    let limit = if claude {
+        at.commands_limit
+    } else {
+        at.sandbox_limit
+    };
     static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let dir = base.join(format!("workroom-doctor-{}-{n}", std::process::id()));
@@ -164,36 +253,212 @@ fn sandbox_trial(fence_bin: &Path, bwrap: &Path, base: &Path) -> Result<(), Stri
         })?;
     let dir = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
     let result = (|| {
-        let mut start = Start::new(Backend::Bwrap, "doctor", &dir, fence_bin);
-        start.bwrap = Some(bwrap.to_path_buf());
+        // The session's folder must be empty at its start, so it is one of its own beside the settings folder.
+        let (own, settings) = (dir.join("session"), dir.join("settings"));
+        for folder in [&own, &settings] {
+            crate::fsutil::private_dir(folder)?;
+        }
+        let mut start = Start::new(Backend::Bwrap, "doctor", &own, fence_bin);
+        start.bwrap = Some(at.bwrap.clone());
+        if claude {
+            // The fence makes this exception only where Claude Code's settings are shown. The trial starts no Claude
+            // Code, so an empty folder stands for them.
+            start.claude_commands = true;
+            start.ro_binds = vec![(
+                settings.to_string_lossy().into_owned(),
+                agent::wall::FENCED_SETTINGS_DIR.to_string(),
+            )];
+        }
         let mut session = Session::start(start).map_err(|e| e.to_string())?;
         let mut run = session
-            .command(&["/usr/bin/true".into()], crate::clock::now())
+            .command(argv, crate::clock::now())
             .map_err(|e| e.to_string())?;
-        let out = run
+        let mut child = run
             .command
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .output()
+            .spawn()
             .map_err(|e| format!("the fence program could not be started: {e}"))?;
-        let said = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        let outcome = session.outcome(&run, out.status);
+        let stdout = Drain::start(child.stdout.take(), crate::ask::MAX_ANSWER);
+        let stderr = Drain::start(child.stderr.take(), crate::ask::MAX_ANSWER);
+        let waited = wait_bounded(&mut child, limit, None, |child| end_tree(child.id()))
+            .map_err(|e| e.to_string())?;
+        let Waited::Ended(status) = waited else {
+            let _ = session.discard();
+            return Err(Failed::TooLong);
+        };
+        let text = |out: Drain| out.text(Duration::from_secs(1)).trim().to_string();
+        *printed = text(stdout);
+        let said = text(stderr);
+        let outcome = session.outcome(&run, status);
         let _ = session.discard();
-        match outcome {
-            Outcome::Program(0) => Ok(()),
-            Outcome::Program(code) => Err(format!("the fenced program ended with {code}: {said}")),
-            Outcome::Fence(why) => Err(if said.is_empty() {
-                why
-            } else {
-                format!("{why}: {said}")
-            }),
-            Outcome::Killed(sig) => Err(format!("the sandbox was ended by signal {sig}")),
-            Outcome::Unrecorded(code) => Err(format!("the sandbox ended with {code}: {said}")),
-        }
+        let why = match outcome {
+            Outcome::Program(0) => return Ok(()),
+            Outcome::Program(code) => format!("the fenced program ended with {code}: {said}"),
+            Outcome::Fence(why) if said.is_empty() => why,
+            Outcome::Fence(why) => format!("{why}: {said}"),
+            Outcome::Killed(sig) => format!("the sandbox was ended by signal {sig}"),
+            Outcome::Unrecorded(code) => format!("the sandbox ended with {code}: {said}"),
+        };
+        Err(Failed::Said(why))
     })();
     let _ = std::fs::remove_dir_all(&dir);
     result
+}
+
+/// The name of the check that Claude Code's commands can run ([`commands_check`]).
+const COMMANDS: &str = "commands";
+
+/// The agents new work may run, as far as [`commands_check`] asks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnOffer {
+    NoClaude,
+    ClaudeAlone,
+    /// Claude Code, and another agent whose program is here.
+    ClaudeAndOthers,
+}
+
+/// Who may new work run as: the agent every project runs, a project's own, or one a task may choose? Only those whose
+/// program is found count. Settings that cannot be read are told by the other checks.
+fn on_offer(settings: &Settings, user_home: Option<&Path>, data: &Path) -> OnOffer {
+    let Ok(agents) = settings::Agents::of(settings, user_home, data) else {
+        return OnOffer::NoClaude;
+    };
+    let (claude, others): (Vec<_>, Vec<_>) = std::iter::once(&agents.every)
+        .chain(agents.projects.values())
+        .chain(agents.choices.values())
+        .filter(|a| a.program_found())
+        .partition(|a| a.kind == agent::kinds::AgentKind::Claude);
+    match (claude.is_empty(), others.is_empty()) {
+        (true, _) => OnOffer::NoClaude,
+        (false, true) => OnOffer::ClaudeAlone,
+        (false, false) => OnOffer::ClaudeAndOthers,
+    }
+}
+
+/// Can Claude Code run commands here? None where it is not on offer. Asked only once the first kind of sandbox is
+/// known to start.
+pub fn commands_check(
+    fence_bin: &Path,
+    at: &Places,
+    settings: &Settings,
+    user_home: Option<&Path>,
+    data: &Path,
+) -> Option<Check> {
+    match on_offer(settings, user_home, data) {
+        OnOffer::NoClaude => None,
+        OnOffer::ClaudeAlone => Some(claude_commands(fence_bin, at, Status::Fail)),
+        OnOffer::ClaudeAndOthers => Some(claude_commands(fence_bin, at, Status::Warn)),
+    }
+}
+
+/// The check that says Claude Code cannot run commands here, or that this could not be found out
+/// ([`commands_unknown`]), where there is one that does.
+pub fn commands_problem(checks: &[Check]) -> Option<&Check> {
+    checks
+        .iter()
+        .find(|c| c.name == COMMANDS && c.status != Status::Pass)
+}
+
+/// How the check begins when its trial took too long. The page tells it from a failure by this too (`Setup.tsx`).
+const UNKNOWN: &str =
+    "Workroom could not find out whether Claude Code can run commands on this computer";
+
+/// Does what [`commands_problem`] found say only that the trial took too long?
+pub fn commands_unknown(problem: &Check) -> bool {
+    problem.words.starts_with(UNKNOWN)
+}
+
+/// Claude Code starts a sandbox for each command, inside the one Workroom starts it in, so a sandbox is started in a
+/// sandbox. `cannot` is the status when none starts: a failure where nothing but Claude Code could do the work, a
+/// warning where another agent can. A trial that takes too long proves nothing, and is a warning always.
+fn claude_commands(fence_bin: &Path, at: &Places, cannot: Status) -> Check {
+    let (profile, ended) = inner_trial(fence_bin, at);
+    match ended {
+        Err(Failed::TooLong) => check(
+            COMMANDS,
+            Status::Warn,
+            format!(
+                "{UNKNOWN}: the trial of a small sandbox inside a sandbox took longer than {} seconds",
+                at.commands_limit.as_secs()
+            ),
+            vec![
+                "The computer may be very busy, or its disk slow. `workroom doctor` tries it again.".into(),
+                "If every command Claude Code tries in a task fails, or never ends, this is likely why.".into(),
+            ],
+        ),
+        Ok(()) => check(
+            COMMANDS,
+            Status::Pass,
+            "Claude Code can run commands: a small sandbox started inside its sandbox",
+            vec![],
+        ),
+        Err(Failed::Said(why)) => check(
+            COMMANDS,
+            cannot,
+            format!(
+                "Claude Code can't run commands on this computer. It puts each command in a small sandbox inside its \
+                 own, and that sandbox could not start: {why}"
+            ),
+            commands_fix(&profile, &why, userns_restricted(&at.userns_switch)),
+        ),
+    }
+}
+
+/// What to do when no sandbox starts inside Claude Code's: `profile` is the AppArmor profile that held the trial, `why`
+/// what it said, and `restricted` whether Ubuntu's restriction on user namespaces is on. It goes by what stopped the
+/// trial. That the restriction is on is no sign by itself: it stays on after the fix Workroom recommends for it, a
+/// profile that lets bubblewrap alone past it.
+fn commands_fix(profile: &str, why: &str, restricted: bool) -> Vec<String> {
+    // The kernel's ENOSPC, as bubblewrap says it from 0.8.0 on, and before. AppArmor never answers so.
+    let too_few = why.contains("_namespaces exceeded") || why.contains("No space left on device");
+    let refused = ["ermission", "not permitted"]
+        .iter()
+        .any(|w| why.contains(w));
+    // The restriction holds only a program with no profile of its own ("unconfined"), or one it has put under its own
+    // profile. A program under any other name, such as "bwrap (unconfined)" after the fix, is past it.
+    let held_by_restriction = restricted
+        && refused
+        && (profile == "unconfined" || profile.starts_with("unprivileged_userns"));
+    let mut lines = Vec::new();
+    if too_few {
+        lines.push(
+            "This computer, or the container Workroom runs in, allows too few namespaces. See how many:"
+                .to_string(),
+        );
+        lines.push("  sysctl user.max_user_namespaces user.max_pid_namespaces user.max_net_namespaces user.max_mnt_namespaces".to_string());
+        lines.push(
+            "0 or a small number is the cause. To allow more, until the next restart:".to_string(),
+        );
+        lines.push("  sudo sysctl -w user.max_user_namespaces=10000".to_string());
+    } else if profile.contains("unpriv_bwrap") {
+        lines.extend([
+            "Ubuntu's own AppArmor profile for bubblewrap (bwrap-userns-restrict) is on. It lets a sandbox start, but no".to_string(),
+            "second one inside it. To turn that profile off, also after a restart:".to_string(),
+            "  sudo mkdir -p /etc/apparmor.d/disable".to_string(),
+            "  sudo ln -s /etc/apparmor.d/bwrap-userns-restrict /etc/apparmor.d/disable/".to_string(),
+            "  sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict".to_string(),
+            "This is for every program that uses bubblewrap here, such as Flatpak: what they start is then held by their".to_string(),
+            "own sandbox alone. Others report that it helps; Workroom has not tried it.".to_string(),
+        ]);
+        if restricted {
+            lines.push("Then, so that bubblewrap can still start:".to_string());
+            lines.extend(apparmor_fix());
+        }
+    } else if held_by_restriction {
+        lines.extend(apparmor_fix());
+    } else {
+        lines.push(
+            "If Workroom runs in a container, the container may forbid a sandbox inside a sandbox: try Workroom outside it."
+                .to_string(),
+        );
+    }
+    lines.push(
+        "Until then Claude Code can read and write files in a task, but every command it tries fails. Other agents are not affected."
+            .to_string(),
+    );
+    lines
 }
 
 /// The checks of the machine: what every agent needs, whatever the settings. `fence_bin` is the sandbox program.
@@ -283,14 +548,23 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
             vec![],
         )
     } else {
-        match sandbox_trial(fence_bin, bwrap, &at.trial_base) {
+        match sandbox_trial(fence_bin, at) {
             Ok(()) => check(
                 "sandbox",
                 Status::Pass,
                 "a sandboxed program started and ended",
                 vec![],
             ),
-            Err(why) => check(
+            Err(Failed::TooLong) => check(
+                "sandbox",
+                Status::Fail,
+                format!(
+                    "a sandboxed program took too long: it had not started and ended after {} seconds",
+                    at.sandbox_limit.as_secs()
+                ),
+                vec!["The computer may be very busy, or its disk slow: try again in a moment.".into()],
+            ),
+            Err(Failed::Said(why)) => check(
                 "sandbox",
                 Status::Fail,
                 format!("a sandboxed program could not start: {why}"),
@@ -873,9 +1147,40 @@ pub fn all(
     home: Option<&Path>,
     port: Option<u16>,
 ) -> Result<Vec<Check>, String> {
-    let mut checks = machine(&fence_bin()?, &Places::system());
+    Ok(every(
+        &fence_bin()?,
+        &Places::system(),
+        settings,
+        home,
+        port,
+    ))
+}
+
+/// The checks of the machine, then those of the settings, for the terminal and for the page: with Claude Code's
+/// commands tried, right after the sandbox itself, where Claude Code is on offer.
+pub fn every(
+    fence_bin: &Path,
+    at: &Places,
+    settings: &Settings,
+    home: Option<&Path>,
+    port: Option<u16>,
+) -> Vec<Check> {
+    let mut checks = machine(fence_bin, at);
+    let user_home = crate::paths::user_home();
+    let data = home
+        .map(Path::to_path_buf)
+        .or_else(|| settings::home_folder(None, settings))
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    // Where no sandbox starts at all, that is the thing to fix first, and it is told already.
+    let sandbox = checks
+        .iter()
+        .position(|c| c.name == "sandbox" && c.status == Status::Pass);
+    if let Some(n) = sandbox {
+        let commands = commands_check(fence_bin, at, settings, user_home.as_deref(), &data);
+        checks.splice(n + 1..n + 1, commands);
+    }
     checks.extend(configured(settings, home, port));
-    Ok(checks)
+    checks
 }
 
 /// How Workroom itself is installed, for `doctor` only: whether `workroom` on PATH is this program, and the service.
@@ -970,6 +1275,13 @@ pub fn main(args: &[String]) -> ExitCode {
         print!("{}", render(&checks));
         println!();
         match n {
+            0 if commands_problem(&checks).is_some_and(commands_unknown) => println!(
+                "Nothing was found that blocks agents, but whether Claude Code can run commands here is not known: see \
+                 `commands` above."
+            ),
+            0 if commands_problem(&checks).is_some() => println!(
+                "Claude Code can't run commands on this machine: see `commands` above. Nothing blocks the other agents."
+            ),
             0 => println!("Nothing blocks Workroom on this machine."),
             1 => println!("1 problem blocks Workroom. Fix it and run `workroom doctor` again."),
             n => println!("{n} problems block Workroom. Fix them and run `workroom doctor` again."),
@@ -1198,6 +1510,75 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A bubblewrap that says what it offers, then hangs with another program below it, stands for one that never comes
+    /// to its end. Both trials say so in plain words, and nothing of them is left.
+    #[test]
+    fn a_trial_that_hangs_is_ended_and_said_and_leaves_nothing() {
+        let fence = fence_bin_for_tests();
+        if !fence.is_file() {
+            return;
+        }
+        let dir = scratch("hangs");
+        let help: String = fence::bwrap::NEEDED
+            .iter()
+            .map(|o| format!("{o}\n"))
+            .collect();
+        let pids = dir.join("pids");
+        script(
+            &dir.join("bwrap"),
+            &format!(
+                "case \"$1\" in --help) printf '%s' '{help}'; exit 0;; --version) echo 'bubblewrap 0.9.0'; exit 0;; esac\n\
+                 sleep 300 & echo $$ $! >> '{}'; wait",
+                pids.display()
+            ),
+        );
+        // With Ubuntu's restriction on, whose fix a trial that only took too long is not told.
+        std::fs::write(dir.join("switch"), "1\n").unwrap();
+        std::fs::create_dir(dir.join("trials")).unwrap();
+        let at = Places {
+            bwrap: dir.join("bwrap"),
+            userns_switch: dir.join("switch"),
+            trial_base: dir.join("trials"),
+            sandbox_limit: Duration::from_secs(2),
+            commands_limit: Duration::from_secs(1),
+            ..Places::system()
+        };
+        let began = Instant::now();
+        let checks = machine(&fence, &at);
+        let sandbox = find(&checks, "sandbox");
+        assert_eq!(sandbox.status, Status::Fail, "{sandbox:?}");
+        assert!(
+            sandbox.words.contains("took too long") && sandbox.words.contains("after 2 seconds"),
+            "{sandbox:?}"
+        );
+        assert!(!sandbox.fix.join("\n").contains("AppArmor"), "{sandbox:?}");
+        // Where a failure would block, too long is still no failure: it proves nothing.
+        let commands = claude_commands(&fence, &at, Status::Fail);
+        assert_eq!(commands.status, Status::Warn, "{commands:?}");
+        assert!(
+            commands.words.starts_with("Workroom could not find out")
+                && commands.words.contains("longer than 1 seconds")
+                && !commands.words.contains("can't"),
+            "{commands:?}"
+        );
+        let told = std::slice::from_ref(&commands);
+        assert_eq!(blocking(told), 0);
+        assert!(commands_problem(told).is_some_and(commands_unknown));
+        assert!(
+            began.elapsed() < Duration::from_secs(20),
+            "{:?}",
+            began.elapsed()
+        );
+        let started = std::fs::read_to_string(&pids).unwrap();
+        let started: Vec<_> = started.split_whitespace().collect();
+        assert_eq!(started.len(), 4, "two of each trial: {started:?}");
+        for pid in started {
+            let left = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            assert!(left.is_empty(), "{pid}: {}", String::from_utf8_lossy(&left));
+        }
+        assert_eq!(std::fs::read_dir(dir.join("trials")).unwrap().count(), 0);
+    }
+
     #[test]
     fn a_bubblewrap_that_cannot_make_a_namespace_under_the_restriction_gets_the_apparmor_fix() {
         let dir = scratch("userns");
@@ -1239,6 +1620,168 @@ mod tests {
         let checks = machine(&fence, &at);
         assert!(find(&checks, "sandbox").fix.is_empty() || !fence.is_file());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A sandbox is really started in a sandbox. Where the inner one cannot start, the check fails in plain words, so
+    /// doctor does not say that nothing blocks Workroom.
+    #[test]
+    fn claude_codes_commands_are_tried_and_a_failure_blocks_with_words_and_a_fix() {
+        let fence = fence_bin_for_tests();
+        if !fence.is_file() {
+            return;
+        }
+        let dir = scratch("commands");
+        std::fs::write(dir.join("switch"), "0\n").unwrap();
+        let mut at = Places {
+            userns_switch: dir.join("switch"),
+            trial_base: dir.to_path_buf(),
+            ..Places::system()
+        };
+        let works = claude_commands(&fence, &at, Status::Fail);
+        assert_eq!(works.status, Status::Pass, "{works:?}");
+        at.inner_bwrap = "/usr/bin/false".into();
+        // Where another agent can work it is a warning, and no list of checks loses sight of it.
+        let warns = claude_commands(&fence, &at, Status::Warn);
+        assert_eq!(warns.status, Status::Warn);
+        assert_eq!(blocking(std::slice::from_ref(&warns)), 0);
+        assert!(commands_problem(&[warns]).is_some());
+        assert!(commands_problem(&[works]).is_none());
+        // With Ubuntu's restriction on, which did not stop this trial, the advice is not the restriction's.
+        std::fs::write(dir.join("switch"), "1\n").unwrap();
+        let fails = claude_commands(&fence, &at, Status::Fail);
+        assert!(
+            !fails.fix.join("\n").contains("AppArmor"),
+            "{:?}",
+            fails.fix
+        );
+        assert!(
+            fails
+                .words
+                .starts_with("Claude Code can't run commands on this computer."),
+            "{fails:?}"
+        );
+        assert!(!fails.fix.is_empty(), "{fails:?}");
+        assert_eq!(blocking(&[fails]), 1);
+        assert_eq!(
+            std::fs::read_dir(&*dir).unwrap().count(),
+            1,
+            "the trials' folders are gone"
+        );
+    }
+
+    #[test]
+    fn the_fix_for_claude_codes_commands_goes_by_what_stopped_them() {
+        let said = |profile: &str, why: &str, restricted| {
+            commands_fix(profile, why, restricted).join("\n")
+        };
+        // Ubuntu's own profile: as a program in a sandbox it holds reads its own profile.
+        let own = said("bwrap//&unpriv_bwrap (enforce)", "No permissions", false);
+        assert!(
+            own.contains("apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict"),
+            "{own}"
+        );
+        assert!(!own.contains("profile bwrap /usr/bin/bwrap"), "{own}");
+        // With the restriction on too, turning the profile off alone would leave bubblewrap with no way to start.
+        let both = said("bwrap//&unpriv_bwrap (enforce)", "No permissions", true);
+        assert!(
+            both.find("apparmor_parser -R").unwrap()
+                < both.find("profile bwrap /usr/bin/bwrap").unwrap(),
+            "{both}"
+        );
+        let denied = "bwrap: setting up uid map: Permission denied";
+        let restricted = said("unconfined", denied, true);
+        assert!(
+            restricted.contains("profile bwrap /usr/bin/bwrap")
+                && !restricted.contains("bwrap-userns-restrict"),
+            "{restricted}"
+        );
+        // The restriction stays on after that fix, as on every Ubuntu 24.04 that followed it. Then it is not what
+        // stopped the trial, and doing the fix again would not help: too few namespaces, whatever the profile, in the
+        // words of a bubblewrap from 0.8.0 on and of one before.
+        let mut all = vec![own, both, restricted];
+        for profile in [
+            "",
+            "unconfined",
+            "bwrap (unconfined)",
+            "bwrap//&unpriv_bwrap (enforce)",
+        ] {
+            for why in [
+                "bwrap: Creating new namespace failed: nesting depth or /proc/sys/user/max_*_namespaces exceeded (ENOSPC)",
+                "bwrap: Creating new namespace failed: No space left on device",
+            ] {
+                let few = said(profile, why, true);
+                assert!(
+                    few.contains("user.max_user_namespaces") && !few.contains("apparmor"),
+                    "{profile}: {few}"
+                );
+                assert_eq!(few, said(profile, why, false));
+                all.push(few);
+            }
+        }
+        // A container that forbids it, by its own profile or without one, and a failure that is no refusal at all.
+        for (profile, why) in [
+            ("bwrap (unconfined)", denied),
+            ("docker-default (enforce)", denied),
+            ("", denied),
+            ("unconfined", "the fenced program ended with 1"),
+        ] {
+            let contained = said(profile, why, true);
+            assert!(
+                contained.contains("try Workroom outside it") && !contained.contains("apparmor"),
+                "{profile}: {contained}"
+            );
+            all.push(contained);
+        }
+        for fix in all {
+            assert!(fix.contains("Other agents are not affected"), "{fix}");
+        }
+    }
+
+    #[test]
+    fn claude_codes_commands_are_tried_where_it_is_on_offer_and_block_where_it_is_alone() {
+        let dir = scratch("on-offer");
+        let file = dir.join("config.toml");
+        let asked = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            let s = Settings::load_from(Some(file.clone())).unwrap();
+            on_offer(&s, None, &dir.join("data"))
+        };
+        let other = "[agent]\nkind = \"copilot\"\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\n";
+        let claude = other.replace("copilot", "claude");
+        assert_eq!(asked(other), OnOffer::NoClaude);
+        assert_eq!(asked(&claude), OnOffer::ClaudeAlone);
+        assert_eq!(
+            asked(&format!(
+                "{other}\n[projects.\"/srv/x\"]\nagent.kind = \"claude\"\nagent.program = \"/bin/sh\"\n"
+            )),
+            OnOffer::ClaudeAndOthers
+        );
+        let local = |kind: &str| {
+            format!(
+                "kinds = \"local\"\n\n[accounts.local]\nkind = \"{kind}\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n"
+            )
+        };
+        let same = |kind: &str| local(kind) + "program = \"/bin/sh\"\n";
+        assert_eq!(
+            asked(&format!("{other}{}", same("claude"))),
+            OnOffer::ClaudeAndOthers
+        );
+        // Claude Code twice is still Claude Code alone; the model itself, with no agent program, is another agent.
+        assert_eq!(
+            asked(&format!("{claude}{}", same("claude"))),
+            OnOffer::ClaudeAlone
+        );
+        assert_eq!(
+            asked(&format!("{claude}{}", local("model"))),
+            OnOffer::ClaudeAndOthers
+        );
+        // A program that is named and not here makes the settings unusable, and the check of the agent program fails.
+        assert_eq!(
+            asked(&format!(
+                "{claude}\n[projects.\"/srv/x\"]\nagent.kind = \"copilot\"\nagent.program = \"/nonexistent/copilot\"\n"
+            )),
+            OnOffer::NoClaude
+        );
     }
 
     /// The sandbox program cargo built beside the test binary, when it is there.

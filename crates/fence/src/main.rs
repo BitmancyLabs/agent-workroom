@@ -26,7 +26,7 @@
 //! FENCE-OPTIONS: --work-copy DIR (needed)  --work-read-only  --login-dir DIR  --sock-dir DIR
 //!                --relay-sock-name NAME
 //!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --nested  --node-bin PATH
-//!                --bwrap PATH
+//!                --claude-commands  --bwrap PATH
 //!                --status-file FILE (once)
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
 //! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --work-fd N  --login-fd N  --status-fd N
@@ -124,7 +124,8 @@ fn number(arg: &OsString, option: &str) -> Result<i32, Fail> {
 /// same words two ways.
 fn values_after(option: &OsStr) -> Option<usize> {
     Some(match option.to_str()? {
-        "--socat-bridge" | "--workroom-port" | "--nested" | "--scope" | "--work-read-only" => 0,
+        "--socat-bridge" | "--workroom-port" | "--nested" | "--claude-commands" | "--scope"
+        | "--work-read-only" => 0,
         "--ro-bind" | "--setenv" => 2,
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
@@ -189,6 +190,7 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
             "--socat-bridge" => out.spec.socat_bridge = true,
             "--workroom-port" => out.spec.workroom_port = true,
             "--nested" => out.spec.nested = true,
+            "--claude-commands" => out.spec.claude_commands = true,
             "--work-read-only" => out.spec.work_read_only = true,
             "--scope" => {
                 scope.get_or_insert_with(Scope::default);
@@ -457,7 +459,7 @@ fn cmd_describe(args: &[OsString]) -> Result<u8, Fail> {
         _ => return usage("describe takes nothing, or --bwrap PATH"),
     };
     // The command has no session: there is no folder of a fenced program to keep the bubblewrap clear of.
-    for line in bwrap::describe(&bwrap, &[]).map_err(refuse)? {
+    for line in bwrap::describe(&bwrap, &[], None).map_err(refuse)? {
         println!("{line}");
     }
     Ok(0)
@@ -859,6 +861,7 @@ mod tests {
             socat_bridge: true,
             workroom_port: true,
             nested: true,
+            claude_commands: true,
             scope: Some(Scope {
                 unit: Some("workroom-s-1-2.scope".into()),
                 memory_max: "256M".into(),

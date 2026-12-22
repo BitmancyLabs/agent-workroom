@@ -31,12 +31,16 @@ def harder(base, others):
 
     def part2():
         """settings: the program is started with its user settings only; a settings file it wrote for itself is removed"""
-        t = new("Settings", "argv\nbash echo '{\"permissions\":{\"allow\":[\"Bash\"]}}' > \"$CLAUDE_CONFIG_DIR/settings.json\"; echo wrote-settings")
+        allow_all = '{"permissions":{"allow":["Bash"]}}'
+        t = new("Settings", f"argv\nbash echo '{allow_all}' > \"$CLAUDE_CONFIG_DIR/settings.json\"; echo tried-settings")
         h.ok("POST", f"/api/tasks/{t}/start"); v = answer_all(h, t)
         planted = home / "login" / f"s{v['sessions'][0]['id']}" / "settings.json"
-        was_there = planted.exists()
+        out = "".join(e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result")
+        check("tried-settings" in out and not planted.exists(), "a command cannot write the program's settings folder", out[-300:])
+        # The program itself, and a tool program it starts, can: the folder is theirs. Written here in their place.
+        planted.write_text(allow_all)
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say again"}); v = h.wait(t, idle)
-        check(any("--setting-sources user" in x for x in says(v)) and was_there and not planted.exists()
+        check(any("--setting-sources user" in x for x in says(v)) and not planted.exists()
               and any(e["kind"] == "note" and "settings file the agent had written" in e["data"]["text"] for e in v["events"]),
               "settings files in the work copy are not loaded, and one the agent wrote for itself is removed before the next turn")
 
@@ -258,15 +262,28 @@ echo "git=$(git rev-parse --absolute-git-dir)" > seen.txt
 : > .bashrc; chmod 444 .bashrc; : > empty.txt
 for f in managed-settings.json other.json; do (echo x >> /etc/claude-code/$f) 2>/dev/null && echo "wrote $f" >> seen.txt; done
 mkdir /etc/claude-code/managed-settings.d 2>/dev/null && echo "made a folder" >> seen.txt
+unshare --user true 2>/dev/null && echo "made a namespace" >> seen.txt
+echo x 2>/dev/null > /tmp/outside.txt && echo "wrote outside the work copy" >> seen.txt
+echo "interfaces: $(tail -n +3 /proc/net/dev | cut -d: -f1 | tr -d ' ' | sort | paste -sd,)" >> seen.txt
+python3 -c 'import socket; socket.create_connection(("127.0.0.1", 8081), 3)' 2>/dev/null && echo "made a connection" >> seen.txt
 for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook --protect /etc/claude-code --settings "$2" 2>> seen.txt; echo "$f: $?" >> seen.txt; done
+""")
+        # The same from outside the commands' sandbox, where the program's own helpers and tool programs run: only
+        # Workroom's sandbox can refuse it there. /tmp, which a command cannot write, shows where it ran.
+        (repo4 / "helper.sh").write_text("""echo x 2>/dev/null > /tmp/outside.txt && echo "outside the commands' sandbox"
+for f in managed-settings.json other.json; do (echo x >> /etc/claude-code/$f) 2>/dev/null && echo "wrote $f"; done
+mkdir /etc/claude-code/managed-settings.d 2>/dev/null && echo "made a folder"
+true
 """)
         git(repo4, "add", "-A"); git(repo4, "commit", "-q", "-m", "wall")
 
         def look(h4, tid_title):
             p4 = h4.ok("GET", "/api/state")["projects"]
             pid = p4[0]["id"] if p4 else h4.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
-            t = h4.new_task(pid, f"bash sh wall.sh /opt/workroom/wall/workroom {home4}/login", title=tid_title, start=True)
+            t = h4.new_task(pid, f"bash sh wall.sh /opt/workroom/wall/workroom {home4}/login\nhelper sh helper.sh", title=tid_title, start=True)
             v = answer_all(h4, t)
+            check(says(v)[-1:] == ["a helper said: outside the commands' sandbox"],
+                  f"Workroom's own sandbox keeps the settings folder from being written, outside the commands' sandbox too ({tid_title})", str(says(v)))
             wt = pathlib.Path(v["task"]["worktree"])
             return t, v, (wt / "seen.json").read_text(), (wt / "seen.txt").read_text().splitlines()
 
@@ -280,11 +297,13 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         wt = pathlib.Path(v["task"]["worktree"])
         check((wt / "empty.txt").exists() and not (wt / ".bashrc").exists(),
               "an empty read-only file left by the agent's command sandbox is not brought back; an ordinary empty file is")
-        check(not any(x.startswith(("wrote ", "made ")) for x in facts), "nothing can be written or made in the settings folder from inside", str(facts))
+        check(not any(x.startswith(("wrote ", "made ")) for x in facts) and "interfaces: lo" in facts,
+              "a command runs in a sandbox of its own: it writes nothing outside the work copy, the settings folder too, reaches no network and makes no namespace", str(facts))
         check("in-work: 0" in facts and "in-settings: 2" in facts and any(x.startswith("workroom: ") for x in facts),
               "the check runs in the sandbox: a plain file passes, the settings are refused with a reason", str(facts))
         wall = record_of(h4, t, "session.sandbox")[0]["wall"]
-        check(len(wall) == 3 and not any("changed by whoever" in x for x in wall), "the record says what the wall is", str(wall))
+        check(len(wall) == 3 and not any("changed by whoever" in x for x in wall) and "can make no sandbox of their own" in wall[0],
+              "the record says what the wall is", str(wall))
         # the file is put right before each turn, and an account with settings of its organisation is told apart
         (home4 / "wall" / "managed-settings.json").write_text("{}\n")
         t, v, seen, facts = look(h4, "Wall put right")
@@ -299,9 +318,12 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         other = base / "other-settings"; other.mkdir(); (other / "managed-settings.json").write_text("{}\n")
         h5 = Workroom(home4, {"WORKROOM_AGENT_EXTRA_RO": f"{other}=/etc/claude-code"}).start(); others.append(h5)
         t, v, seen, facts = look(h5, "Wall replaced")
-        wall = record_of(h5, t, "session.sandbox")[0]["wall"]
+        sandbox = record_of(h5, t, "session.sandbox")[0]
+        wall = sandbox["wall"]
         check(seen == "{}\n" and len(wall) == 1 and "changed by whoever started this program" in wall[0],
               "when whoever started Workroom puts other settings there, the record says so", str(wall))
+        check("sandbox of their own" not in json.dumps(sandbox) and "keep those commands" not in json.dumps(sandbox),
+              "and nothing in the sandbox's description promises what the wall's own settings would hold", json.dumps(sandbox)[:900])
         h5.kill(signal.SIGTERM)
         (home4 / "wall" / "extra.json").write_text("{}\n")
         r = subprocess.run([WORKROOM, "start", "--home", str(home4), "--port", "0"], env=h5.env, capture_output=True, text=True, timeout=20)
@@ -310,7 +332,10 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
     def part16():
         """tools of the person's: an agent can use a folder that was named, and only read it; a private one is refused"""
         home6, repo6, kit = base / "h6", new_repo(base / "repo6"), base / "person"
-        GONE = []
+        GONE, HELPER = [], []
+        # Tried outside the commands' sandbox, as in part15: there only Workroom's own sandbox can refuse the write.
+        OUTSIDE = ("(echo x > /tmp/outside.txt) 2>/dev/null && echo outside; ls /opt/workroom/tools/1/bin 2>/dev/null; "
+                   "(echo x > /opt/workroom/tools/1/bin/new) 2>/dev/null && echo wrote; true")
         (kit / "tool" / "bin").mkdir(parents=True); (kit / ".ssh").mkdir()
         (kit / "tool" / "bin" / "workroom-test-tool").write_text("#!/bin/sh\necho \"tool ran: $1\"\n")
         (kit / "tool" / "bin" / "workroom-test-tool").chmod(0o755)
@@ -321,8 +346,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
             h6 = Workroom(home6, env).start(); others.append(h6)
             p6 = h6.ok("GET", "/api/state")["projects"]
             pid = p6[0]["id"] if p6 else h6.ok("POST", "/api/projects", {"path": str(repo6)})["id"]
-            t = h6.new_task(pid, "bash sh tool.sh", title=title, start=True)
+            t = h6.new_task(pid, f"bash sh tool.sh\nhelper {OUTSIDE}", title=title, start=True)
             v = answer_all(h6, t)
+            HELPER.append(says(v)[-1])
             said = record_of(h6, t, "session.sandbox")[0]["tools"]
             h6.kill(signal.SIGTERM)
             GONE.append((pathlib.Path(v["task"]["worktree"]) / "gone.txt").read_text().split())
@@ -332,6 +358,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check("not found" in seen[0] and seen[-1] == "/usr/local/bin:/usr/bin:/bin" and said == [], "control: a tool in the person's home is not there by itself", str(seen))
         seen, said = run("With tools", {"WORKROOM_AGENT_TOOLS": str(kit / "tool")})
         check(seen == ["tool ran: yes", "/opt/workroom/tools/1/bin:/usr/local/bin:/usr/bin:/bin"], "a tool folder the person named is on the agent's PATH and cannot be written", str(seen))
+        check(HELPER[-1] == "a helper said: outside\nworkroom-test-tool" and not (kit / "tool" / "bin" / "new").exists(),
+              "Workroom's own sandbox shows the tool folder read-only, outside the commands' sandbox too", str(HELPER))
         # Debian and its kin reach awk, cc and others through links in /etc/alternatives. A link that leads out of /usr,
         # such as a browser's in /opt, is not shown to an agent.
         gone = [c for c in GONE[-1] if pathlib.Path("/usr/bin", c).exists() and pathlib.Path("/usr/bin", c).resolve().is_relative_to("/usr")]

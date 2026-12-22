@@ -3,7 +3,9 @@
 //! A program kept ready for the next turn (`agent.warm_minutes`) is not left running: every process of its tree is
 //! stopped with `SIGSTOP`, which no process can catch, block or ignore. Behind bubblewrap the tree is the whole
 //! sandbox: the fence has a process namespace of its own, so a process that leaves its parent is taken in by the
-//! namespace's first process, which is in the tree, and none can make a namespace of its own (`--disable-userns`).
+//! namespace's first process, which is in the tree. A process namespace made inside it (Claude Code's sandbox for a
+//! command) is part of the same tree: its first process is a child of a process here, and takes in what is left
+//! behind below it.
 //! While the tree is held nothing in it runs: it writes no file of the work copy while the work is brought out,
 //! reaches nothing on the network, and uses no processor time.
 //!

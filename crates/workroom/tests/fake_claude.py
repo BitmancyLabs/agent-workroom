@@ -11,7 +11,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   putnow PATH BASE64       write a file that is not text (a document, a picture) without asking, from its bytes in base64
   edit PATH OLD|NEW        ask to use Edit, replacing OLD with NEW in the file (each \\n a line break), and do it if allowed
   bash COMMAND             ask to use Bash, and run it if allowed
-  bashd WHAT|COMMAND       the same, with WHAT as the request's description (as the real program writes one)
+  helper COMMAND           run COMMAND without asking and outside the commands' sandbox, as the real program starts
+                           helpers of its own (git) and the tool programs it is given
+  bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one)
   bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
                            side, then run each that is allowed as its answer comes; says which ran and which did not
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
@@ -120,10 +122,61 @@ Asked outside a turn, as the real program is: `--version` prints one line, and `
 whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.claude), with a made-up account that a
 reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything. A `get_usage` control
 request before any prompt is answered with the plan's windows where that file is, and with none where it is not.
+
+Every command (bash, bashd, bashall; not helper) runs in a sandbox of its own, a bubblewrap inside Workroom's, as the real program's
+do when its managed settings switch that on (`sandbox_argv`). Where that sandbox cannot start, no command runs: the
+result is what bubblewrap said. `sandboxed COMMAND` as the only arguments runs one command so and ends with its exit
+code, for the sandbox's own tests (crates/fence/tests/claude_commands.rs).
 """
-import base64, hashlib, json, os, re, select, socket, subprocess, sys, time, uuid
+import base64, hashlib, json, os, re, select, socket, struct, subprocess, sys, tempfile, time, uuid
 
 args = sys.argv[1:]
+
+def no_sockets_or_namespaces():
+    """A seccomp program, as the bytes bubblewrap's --seccomp reads: no unix socket, and no user namespace. The real
+    program holds its commands from both while its settings have `allowAllUnixSockets` and `allowNestedUserNamespaces`
+    off."""
+    arch, calls = {"x86_64": (0xC000003E, {"socket": 41, "clone": 56, "unshare": 272}),
+                   "aarch64": (0xC00000B7, {"socket": 198, "clone": 220, "unshare": 97})}[os.uname().machine]
+    CLONE3, NEWUSER, AF_UNIX = 435, 0x10000000, 1
+    LOAD, EQUAL, HAS_BIT, RETURN = 0x20, 0x15, 0x45, 0x06
+    ALLOW, EPERM, ENOSYS = 0x7FFF0000, 0x00050001, 0x00050026
+    # Each line: operation, how many lines to skip when true and when false, value. The numbers' places: the call's
+    # number at 0, the machine at 4, the first argument at 16.
+    lines = [(LOAD, 0, 0, 4), (EQUAL, 1, 0, arch), (RETURN, 0, 0, EPERM), (LOAD, 0, 0, 0),
+             (EQUAL, 5, 0, calls["socket"]), (EQUAL, 6, 0, calls["clone"]), (EQUAL, 5, 0, calls["unshare"]),
+             (EQUAL, 1, 0, CLONE3), (RETURN, 0, 0, ALLOW), (RETURN, 0, 0, ENOSYS),
+             (LOAD, 0, 0, 16), (EQUAL, 3, 2, AF_UNIX),
+             (LOAD, 0, 0, 16), (HAS_BIT, 1, 0, NEWUSER), (RETURN, 0, 0, ALLOW), (RETURN, 0, 0, EPERM)]
+    return b"".join(struct.pack("=HBBI", *line) for line in lines)
+
+def sandbox_argv(seccomp_fd):
+    """The start of a command line that runs what follows it in a command sandbox, as the managed settings say: none
+    where they do not switch it on. Everything is read-only but the working folder and a temporary folder of its own;
+    there is no network, and the places the settings close to commands are empty."""
+    try:
+        rules = json.load(open("/etc/claude-code/managed-settings.json")).get("sandbox") or {}
+    except (OSError, ValueError):
+        rules = {}
+    if not rules.get("enabled"):
+        return []
+    os.makedirs("/tmp/claude", exist_ok=True)
+    argv = ["/usr/bin/bwrap", "--new-session", "--die-with-parent", "--unshare-user", "--unshare-pid", "--unshare-net",
+            "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--bind", "/tmp/claude", "/tmp/claude",
+            "--bind", os.getcwd(), os.getcwd(), "--setenv", "TMPDIR", "/tmp/claude", "--seccomp", str(seccomp_fd)]
+    for place in (rules.get("filesystem") or {}).get("denyRead") or []:
+        if os.path.isdir(place):
+            argv += ["--tmpfs", place]
+    return argv + ["--"]
+
+def run_command(argv, **how):
+    """Run one command of the agent's in its sandbox."""
+    with tempfile.TemporaryFile() as rules:
+        rules.write(no_sockets_or_namespaces()); rules.flush(); rules.seek(0)
+        return subprocess.run(sandbox_argv(rules.fileno()) + argv, pass_fds=[rules.fileno()], **how)
+
+if args[:1] == ["sandboxed"]:
+    sys.exit(run_command(["/bin/sh", "-c", args[1]]).returncode)
 if args[:1] == ["--version"]:
     print("9.9.9 (stand-in for Claude Code)"); sys.exit(0)
 if args[:2] == ["auth", "status"]:
@@ -516,11 +569,14 @@ while True:
                 result_of(tid, got, True); last = f"not allowed to edit {name}: {got}"
             if not quiet:
                 say(last)
+        elif verb == "helper":
+            r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
+            last = f"a helper said: {(r.stdout + r.stderr).strip()}"; say(last)
         elif verb == "bashall":
             commands, ran = rest.split("|"), {}
             for n, tid, ok, got in tools_at_once("Bash", [{"command": c} for c in commands]):
                 if ok:
-                    r = subprocess.run(["/bin/bash", "-c", got["command"]], capture_output=True, text=True, timeout=600)
+                    r = run_command(["/bin/bash", "-c", got["command"]], capture_output=True, text=True, timeout=600)
                     result_of(tid, r.stdout + r.stderr or f"exit {r.returncode}", r.returncode != 0)
                 else:
                     result_of(tid, got, True)
@@ -531,7 +587,7 @@ while True:
             what, _, command = rest.partition("|") if verb == "bashd" else ("", "", rest)
             tid, ok, got = tool("Bash", {"command": command, **({"description": what} if what else {})}, ask=True)
             if ok:
-                r = subprocess.run(["/bin/sh", "-c", got["command"]], capture_output=True, text=True)
+                r = run_command(["/bin/sh", "-c", got["command"]], capture_output=True, text=True)
                 result_of(tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0); last = f"ran: {command}"
             else:
                 result_of(tid, got, True); last = f"not allowed to run it: {got}"

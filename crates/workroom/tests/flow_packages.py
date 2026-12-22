@@ -92,7 +92,7 @@ def packages(base, others):
     check(again["failed"] is None, "a download that works clears the last failure", json.dumps(again)[:400])
 
     second = h.new_task(p, "env PIP_FIND_LINKS\nenv PIP_NO_INDEX\nbash ls \"$PIP_FIND_LINKS\" && python3 -m pip download "
-                        "--no-deps -q -d /tmp/got demo-pkg==0.1 && ls /tmp/got\nargv", title="After", start=True)
+                        "--no-deps -q -d $TMPDIR/got demo-pkg==0.1 && ls $TMPDIR/got\nargv", title="After", start=True)
     v2 = answer_all(h, second)
     out = "\n".join(says(v2)) + "\n".join(e["data"].get("text", "") for e in v2["events"] if e["kind"] == "tool_result")
     told2 = [x for x in says(v2) if x.startswith("args: ")][-1]

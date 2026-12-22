@@ -426,8 +426,12 @@ fn install(w: &Words) -> Result<bool, String> {
     if ours_running {
         checks.retain(|c| c.name != "port");
     }
+    // Told, and no reason to stop: Workroom starts where Claude Code's commands cannot run, and other agents work there.
+    let commands = doctor::commands_problem(&checks).cloned();
+    eprint!("{}", doctor::render(commands.as_slice()));
     let blocking: Vec<_> = checks
         .iter()
+        .filter(|c| commands.as_ref().is_none_or(|told| c.name != told.name))
         .filter(|c| c.status == Status::Fail || (c.name == "port" && c.status == Status::Warn))
         .cloned()
         .collect();
