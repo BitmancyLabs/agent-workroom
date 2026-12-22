@@ -2,7 +2,7 @@
 // bottom of the frame (shell/toast.tsx), which a phone keeps above its keyboard and the page's checks read. This module
 // stands in for the "sonner" package (vite.config.ts and tsconfig.json point the name here), so the kit's toasts are
 // the strip's too: one way for the page to speak, and no second stylesheet that the page's rules would refuse.
-import { toast as say } from "../shell/toast";
+import { toast as say } from "./toast";
 
 type Action = { label: string; onClick: () => void };
 type Options = { description?: string; action?: Action };

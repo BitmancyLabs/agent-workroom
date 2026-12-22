@@ -5,6 +5,7 @@
 import { attachWords, MAX_ATTACH } from "../chat/attach";
 import type { PastTask, View } from "../chat/Composer";
 import { placeName } from "../lib/chats";
+import { runsAsName } from "../lib/runsAs";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
 
 const WORKROOM_COMMANDS: [string, string][] = [["finish", "Add the task's work to the base (a git merge)"],
@@ -23,14 +24,6 @@ export function reportOf(st: any, task: any) {
   return own ?? st?.agent_reports?.[task?.kind || (projectAgent(st, task?.project_id).id ?? st?.agent?.id)] ?? null;
 }
 // The name of the task's agent program: the one chosen for it, else its project's.
-// The name of what a task on a project runs as, by the word a task names (a kind's word or an account's id): its
-// project's list, the quick chats' for a chat, else any list that has it. The word itself only when none has.
-export const runsAsName = (st: any, projectId: number, word: string): string => {
-  const lists: any[][] = [st?.projects?.find((p: any) => p.id === projectId)?.kinds ?? [], st?.chats_project === projectId ? st?.chat_kinds ?? [] : [],
-    ...(st?.projects ?? []).map((p: any) => p.kinds ?? []), st?.chat_kinds ?? []];
-  for (const l of lists) { const k = l.find((x: any) => x.word === word); if (k?.name) return k.name; }
-  return word;
-};
 // A task's own view says it in the server's words (`runs_as_name`, an account's label), which every list may not have.
 export const taskAgentName = (st: any, task: any) => (task?.runs_as_name || (task?.kind ? runsAsName(st, task.project_id, task.kind) : null))
   ?? projectAgent(st, task?.project_id).kind ?? st?.agent?.kind;

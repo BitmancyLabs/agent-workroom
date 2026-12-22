@@ -16,7 +16,7 @@ import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
 import { ago } from "../lib/time";
 import { filesIn } from "../chat/attach";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 
 const key = (id: number) => ["project-files", id];
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);

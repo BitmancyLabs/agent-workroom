@@ -22,7 +22,7 @@ import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, 
 import { useOrgPlace } from "../lib/org";
 import { go } from "../lib/route";
 import { stageOf } from "../lib/words";
-import { newTask } from "../views/NewTask";
+import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
 

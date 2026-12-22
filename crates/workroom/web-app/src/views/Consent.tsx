@@ -4,9 +4,10 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect } from "react";
 import { Icon } from "../lib/icons";
-import { acceptConsent, NOT_READ, openConsent, useConsent } from "../lib/consent";
+import { acceptConsent } from "../lib/acceptConsent";
+import { NOT_READ, openConsent, useConsent } from "../lib/consent";
 import { hide } from "../lib/overlay";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 
 // This machine, the sandbox in it with the agent and its copy, and the one way out to the network, a proxy that lets
 // through only the places on the list. Drawn from the text's own picture: the places the account new work runs as

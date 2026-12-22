@@ -16,7 +16,7 @@ import { act, api } from "../lib/api";
 import { CHAT_WORDS, isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import { CardButton, Fold, FromTask, WaitCard } from "./WaitCard";
 
 export const shareAsksOf = (st: any): any[] => st?.shares ?? [];

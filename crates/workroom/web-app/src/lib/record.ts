@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../lib/api";
-import { queryClient } from "../lib/query";
-import { later } from "../lib/soon";
+import { api } from "./call";
+import { queryClient } from "./query";
+import { later } from "./soon";
 
 // Whether the record checks out. The server answers again from its last check while the record has not changed;
 // a fresh check reads the whole record anyway (the first one, and "Check it all again"). It is asked again every 20

@@ -35,8 +35,8 @@ import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { go, place } from "../lib/route";
-import { toast } from "../shell/toast";
-import { newTask } from "../views/NewTask";
+import { toast } from "../lib/toast";
+import { newTask } from "../lib/newTask";
 import { Page } from "./Page";
 
 type Agent = NamedAgent;

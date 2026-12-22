@@ -10,7 +10,7 @@ import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFoo
 import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import { doneNothingLeft, finishLeft, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
 

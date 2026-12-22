@@ -13,7 +13,7 @@ import { logAction } from "@/components/workbench/log";
 import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
-import type { Notice } from "./Bell";
+import type { Notice } from "../lib/notices";
 
 type Entry = { id: string; date: string; title: string; body: string; open: string; moved: { was: string; now: string }[] };
 

@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api } from "./call";
 import { getConsent, loadConsent } from "./consent";
 import { later } from "./soon";
 

@@ -3,7 +3,7 @@ import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { copyText } from "@/components/workbench/copy";
-import { toast } from "@/shell/toast";
+import { toast } from "@/lib/toast";
 
 /** A value to hand to another program or a terminal (a command, an address, a key), with a button that copies it.
  *  Copying is said in a toast; a browser that refuses it is said too, with what to do instead. */

@@ -5,9 +5,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
-import { queryClient } from "../lib/query";
+import { asked, askFns, CHAT, type Carry } from "../lib/newTask";
 import { loadState, useAppState } from "../lib/appState";
-import { byId, hide, show, useOpen } from "../lib/overlay";
+import { byId, hide, useOpen } from "../lib/overlay";
 import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
@@ -149,10 +149,7 @@ export function useGoalOptions(st: any, projectId: string): Option[] {
   return mine.length ? [["", "No goal", "This task stands on its own"], ...mine.map((g): Option => [g.id, g.name, g.about || "A goal from the Goals page"])] : [];
 }
 
-// The project picker's value for "no project": a quick chat.
-export const CHAT = "chat";
 const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder of its own, nothing to review or finish"];
-type Carry = { from: number; title: string; prompt: string; kind?: string };
 
 // What is missing before a task carried from a chat can be made, in words for the person, or null. Its prompt ends by
 // asking what to do now (the carried prompt's last line): with nothing written after it, the agent would be told what
@@ -161,21 +158,6 @@ export function promptMissing(prompt: string, carried?: string): string | null {
   const ask = carried?.trimEnd().split("\n").pop()?.trim();
   if (ask && prompt.trimEnd().endsWith(ask)) return `Say what to do now: write it after “${ask}”, at the end of the prompt.`;
   return null;
-}
-
-// Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
-let asked: { project?: string; carry?: Carry; agent?: string; goal?: string; n: number } = { n: 0 };
-const askFns = new Set<() => void>();
-// A goal asked for (from the Goals page) is chosen when the project picked is in its organization.
-export function newTask(projectId?: number | typeof CHAT, carry?: Carry, agentId?: string, goal?: string) {
-  const el = byId("task-dialog");
-  asked = { project: projectId === undefined ? undefined : String(projectId), carry, agent: agentId, goal, n: el?.hidden || carry ? asked.n + 1 : asked.n };
-  for (const fn of askFns) fn();
-  // Agents are files a person may have just changed: the form reads each project's list afresh when it opens.
-  void queryClient.invalidateQueries({ queryKey: ["named-agents", "project"] });
-  void queryClient.invalidateQueries({ queryKey: ["goals"] });
-  show("task-dialog");
-  setTimeout(() => byId("task-prompt")?.focus());
 }
 
 export function NewTask({ el }: { el: HTMLElement }) {

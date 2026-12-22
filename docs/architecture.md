@@ -974,6 +974,13 @@ of its own: it is served before a browser signs in, when the page's program is n
 `@` files into chips, and [Radix](https://www.radix-ui.com/) menus. The licences of the packages in `ui.js` and `ui.css`
 are in `web/ui-licences.txt`, served beside them.
 
+The page's files import one another one way too: screens (`shell/`, `views/`, `pages/`, `task/`, `chat/`) use helpers
+(`lib/`, `components/`, `hooks/`), and a helper never uses a screen. What opens a screen from anywhere is therefore a
+small file in `lib/`, not in the screen: `openTask.ts`, `openSettings.ts`, `newTask.ts`; so are the notes at the bottom
+of the page (`toast.ts`, drawn by `shell/toast.tsx`) and the record's check (`lib/record.ts`). The bare call to the API is
+`lib/call.ts`; `act` and `send`, which also say what happened and read the page's state again, are above it in
+`lib/api.ts`. `tests/checks/test_page_loops.py` refuses a loop between the files, and a helper that uses a screen.
+
 The page's rules (its Content-Security-Policy) let it load only scripts and styles from this server, and refuse inline
 `style="…"` attributes. One exception: each response of the page carries a fresh nonce, and a `<style>` element with that
 nonce applies (a menu's scroll lock adds one). Scripts never take it. The page's own files are kept by the browser and

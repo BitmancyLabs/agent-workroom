@@ -23,15 +23,10 @@ import { api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
-import { toast } from "./toast";
+import { toast } from "../lib/toast";
+import type { Notice } from "../lib/notices";
 import { openNews } from "./WhatsNew";
 
-export type Notice = {
-  id: number; key: string; kind: string; task_id: number; room_id: number; title: string; body: string; ts: number;
-  read: boolean; open: string; waiting: boolean | null;
-  // For an item told ready: where it stands now, when that changed what is left (docs/notices.md).
-  now?: "merged" | "discarded" | "finish" | null; into?: string;
-};
 type Notices = { notices: Notice[]; unread: number };
 
 const KIND: Record<string, { icon: ComponentType<{ className?: string }>; tone: string; words: string }> = {

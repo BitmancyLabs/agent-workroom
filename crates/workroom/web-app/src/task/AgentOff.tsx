@@ -2,7 +2,7 @@
 // the agent off and when (the record's change, `agent_off` of the task's view), and the fix where the person is: pick
 // another agent the project offers for this task (POST /api/tasks/N/runs-as), or turn this one back on in Settings.
 // Nothing moves the task by itself: only the person's choice here.
-import { openSettings } from "@/views/Settings";
+import { openSettings } from "@/lib/openSettings";
 import { whoWords } from "../lib/recordWords";
 import { othersFor, RunAsPick } from "./RunsAs";
 

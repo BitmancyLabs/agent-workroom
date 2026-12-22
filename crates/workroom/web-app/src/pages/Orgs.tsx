@@ -20,7 +20,7 @@ import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
 import { againWorkflows, useWorkflowExamples, type Listed } from "../lib/workflows";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import { Choose } from "../lib/Choose";
 import { LIMIT_KEYS, valueWords } from "../lib/levels";
 import { RULE_WORDS, settingWords, useSettingWords } from "../lib/settingWords";

@@ -5,7 +5,7 @@
 import { useState, type ClipboardEvent, type DragEvent } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { newId } from "@/components/workbench/id";
-import { toast } from "../shell/toast";
+import { toast } from "../lib/toast";
 import { chipLetters, filesIn, MAX_ATTACH, readAttachment, wireOf, type Picked } from "./attach";
 import { takeScreenshot } from "./screenshot";
 
