@@ -63,7 +63,7 @@ def pi_flow(base, others):
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
         node_dir = me / "tools" / "node" / "bin"
         prompt = "\n".join(["argv", "mcp", "wr list", "env HOME", "env PATH", "env PI_ACP_PI_COMMAND", "env PI_LOCAL_BASE_URL", "env PI_LOCAL_MODEL",
-                            "env PI_LOCAL_CTX", "env PI_LOCAL_API_KEY", "env PI_OFFLINE", "env PI_SKIP_VERSION_CHECK", "env PI_SANDBOX",
+                            "env PI_LOCAL_CTX", "env PI_LOCAL_MAX_TOKENS", "env PI_LOCAL_API_KEY", "env PI_OFFLINE", "env PI_SKIP_VERSION_CHECK", "env PI_SANDBOX",
                             f"exists {launcher}", f"exists {me / '.pi' / 'agent' / 'auth.json'}", f"exists {node_dir / 'node'}",
                             "bash cat ~/.pi/agent/models.json ~/.pi/agent/settings.json",
                             "bash echo '{\"providers\": {}}' > ~/.pi/agent/models.json && echo overwrote-models",
@@ -81,7 +81,7 @@ def pi_flow(base, others):
               "launcher is started with Workroom's tools, which the adapter does not pass on",
               said[:900])
         check("PI_LOCAL_BASE_URL=http://127.0.0.1:8080/v1" in said and "PI_LOCAL_MODEL=stand-in-qwen" in said
-              and "PI_LOCAL_CTX=65536" in said and "PI_LOCAL_API_KEY=workroom-local-model-no-key" in said
+              and "PI_LOCAL_CTX=65536" in said and "PI_LOCAL_MAX_TOKENS=16384" in said and "PI_LOCAL_API_KEY=workroom-local-model-no-key" in said
               and "PI_OFFLINE=1" in said and "PI_SKIP_VERSION_CHECK=1" in said and "PI_SANDBOX=off" in said and url not in said,
               "a launcher's provider is told the sandbox's own address for the server, the model and its size, and nothing reaches out",
               said[:1200])
