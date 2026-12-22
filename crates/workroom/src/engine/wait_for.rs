@@ -1,0 +1,153 @@
+//! `wait_for`: the one tool of Workroom's an agent waits in, for something slow it asked for before.
+//!
+//! The rule all of Workroom's tools keep: what takes long goes on by itself, and the call that asked for it comes back
+//! within seconds ([`check_line::HELD`]), so nothing else the agent asked for at the same time waits for it. The
+//! agent then waits here, when it has nothing else to do: for a run of a check (`run_check`), or for another agent's
+//! answer (`send_message` with `wait_seconds`). One tool stays open for longer, `ask_user`: the person's answer is
+//! what it is for.
+//!
+//! The tools that change nothing say so to the agent program ([`mark`]): one that runs only such calls side by side
+//! (Claude Code) then does. A tool that saves something never says so, though the program holds it back behind a call
+//! that is open: it would be untrue, and two saves of one file would no longer be sent in their order.
+
+use super::*;
+
+/// Workroom's tools that change nothing of the person's, the project's or another agent's. `run_check` works on a
+/// copy, with no network. `read_messages` is not one: what it gives is not given again.
+const CHANGE_NOTHING: [&str; 12] = [
+    "list_peers",
+    "list_sessions",
+    "read_session",
+    "search_sessions",
+    "memory_list",
+    "memory_read",
+    "project_files",
+    "project_file_read",
+    "project_status",
+    "task_summary",
+    "run_check",
+    "wait_for",
+];
+
+/// Say of a tool that it changes nothing, when that is so (MCP's `readOnlyHint`).
+pub(super) fn mark(tool: &mut Value) {
+    if tool["name"]
+        .as_str()
+        .is_some_and(|n| CHANGE_NOTHING.contains(&n))
+    {
+        tool["annotations"] = json!({"readOnlyHint": true});
+    }
+}
+
+/// The tool, as `tools/list` gives it: for `runs` of a check, for answers to `messages`, or both; waiting at most
+/// `most` seconds in one call.
+pub(super) fn wait_tool(runs: bool, messages: bool, most: i64) -> Value {
+    let mut what = Vec::new();
+    let mut properties = json!({
+        "seconds": {"type": "integer", "minimum": 1, "maximum": most, "description": format!("wait at most this long ({most} when not given)")},
+    });
+    if runs {
+        what.push("the result of a run of run_check (run)");
+        properties["run"] =
+            json!({"type": "integer", "description": "the run's number, as run_check gave it"});
+    }
+    if messages {
+        what.push("the answer to a message you sent with needs_reply (message)");
+        properties["message"] = json!({"type": "integer", "description": "the id of your message, as send_message gave it"});
+    }
+    json!({
+        "name": "wait_for",
+        "description": format!("Wait for something slow you asked for before: {}. Give one. It comes back as soon as it is there, or after {most} seconds saying that it is not over yet; then call it again. Call it when you have nothing else to do: calls you make after it in the same step may wait until it is back.", what.join(", or ")),
+        "inputSchema": {"type": "object", "properties": properties, "additionalProperties": false},
+    })
+}
+
+/// What a call of `wait_for` came back with: the words, how a run stands (for a program that goes by it), and what
+/// to do once the agent has it.
+pub(super) struct Waited {
+    pub text: String,
+    pub run: Option<(i64, &'static str)>,
+    pub sent: proxy::Sent,
+}
+
+impl Engine {
+    /// `wait_for`, called by the agent of `task_id` in its turn `turn_id`.
+    pub(super) fn wait_for(
+        self: &Arc<Self>,
+        task_id: i64,
+        turn_id: i64,
+        args: &Value,
+        caller: proxy::Caller,
+    ) -> R<Waited> {
+        let most = self.wait_most(task_id);
+        let seconds = match &args["seconds"] {
+            Value::Null => most,
+            v => v
+                .as_i64()
+                .filter(|s| (1..=most).contains(s))
+                .ok_or_else(|| no(400, format!("seconds is a whole number from 1 to {most}")))?,
+        };
+        match (args["run"].as_i64(), args["message"].as_i64()) {
+            (Some(n), None) => {
+                let most = Duration::from_secs(seconds as u64);
+                let (text, state) = self.wait_for_run(task_id, n, most, &caller)?;
+                Ok(Waited {
+                    text,
+                    run: Some((n, state)),
+                    sent: proxy::Sent::default(),
+                })
+            }
+            (None, Some(id)) => {
+                let (text, sent) = self.wait_for_answer(task_id, turn_id, id, seconds, caller)?;
+                Ok(Waited {
+                    text,
+                    run: None,
+                    sent,
+                })
+            }
+            _ => Err(no(
+                400,
+                "give one of run (a run's number) and message (the id of a message of yours)",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_tool_that_changes_nothing_says_so() {
+        let marked = |name: &str| {
+            let mut tool = json!({ "name": name });
+            mark(&mut tool);
+            tool["annotations"]["readOnlyHint"] == true
+        };
+        for name in CHANGE_NOTHING {
+            assert!(marked(name), "{name}");
+        }
+        for name in [
+            "memory_write",
+            "memory_delete",
+            "project_file_save",
+            "send_message",
+            "read_messages",
+            "start_task",
+            "propose_task",
+            "ask_for_folder",
+            "bring_in_newest",
+        ] {
+            assert!(!marked(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_tool_names_only_what_the_agent_can_wait_for() {
+        let props = |t: &Value| t["inputSchema"]["properties"].clone();
+        let both = wait_tool(true, true, 300);
+        assert!(props(&both)["run"].is_object() && props(&both)["message"].is_object());
+        let one = wait_tool(false, true, 50);
+        assert!(props(&one)["run"].is_null() && props(&one)["seconds"]["maximum"] == 50);
+    }
+}

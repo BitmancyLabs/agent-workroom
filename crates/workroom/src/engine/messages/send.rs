@@ -236,7 +236,16 @@ impl Engine {
             .map(|m| m["state"].clone())
             .unwrap_or(json!(state));
         if let Some(begun) = begun {
-            let (answer, why) = self.wait_for_reply(caller, id, to, wait, begun);
+            // The call stays open for a short answer only; a longer wait is `wait_for`'s, which holds up no other call.
+            let short = wait.min(HELD.as_secs() as i64);
+            let (answer, mut why) = self.wait_for_reply(caller, id, to, short, begun);
+            if wait > short && why.starts_with(NO_ANSWER) {
+                why = format!(
+                    "no answer yet, after {short} s. Do other work if you have any. To wait for it: wait_for with \
+                     {{\"message\": {id}, \"seconds\": {}}}; without that it comes to you by itself, as a message",
+                    wait - short
+                );
+            }
             let told = answer.as_ref().map(|m| self.told_all(&[m]));
             return Ok((
                 json!({"id": id, "state": state, "said": said, "waited": why, "reply": told})
@@ -250,13 +259,13 @@ impl Engine {
         ))
     }
 
-    /// `send_message` with `wait_seconds`: wait for the recipient's answer to message `id`, and give it to the caller
+    /// `send_message` with `wait_seconds`, and `wait_for` with a message: wait for the recipient's answer to message `id`, and give it to the caller
     /// as the call's result. Comes back sooner when the recipient waits for the person, has ended, or ended its turn
     /// with the message given and no answer, or when the recipient itself waits for an answer from the caller (each
     /// would otherwise wait for the other). Gives the answer, as the agent is told a message, and what ended the
     /// wait, in words. The answer is taken for the call, not yet given: it is given once the program has it
     /// ([`Engine::reply_sent`]).
-    fn wait_for_reply(
+    pub(super) fn wait_for_reply(
         &self,
         caller: &Caller,
         id: i64,

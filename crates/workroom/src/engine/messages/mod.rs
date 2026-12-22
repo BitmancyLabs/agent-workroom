@@ -44,6 +44,7 @@
 //! thing by another may act on it within its own rules. The agent is told that a message is another agent's words,
 //! not the person's.
 
+use super::check_line::HELD;
 use super::*;
 
 // The parts of the module, whose items are named as the module's own.
@@ -196,8 +197,8 @@ pub(super) fn message_tools(send: bool, wait: i64) -> Value {
         );
         if wait > 0 {
             properties["wait_seconds"] = json!({"type": "integer", "minimum": 0, "maximum": wait,
-                "description": format!("with needs_reply: wait up to this many seconds (at most {wait}) for the answer, which then comes back as this call's result")});
-            description.push_str(" With needs_reply and wait_seconds, the call waits for the answer and gives it to you; it comes back sooner when that agent waits for the person or ends its turn without answering.");
+                "description": format!("with needs_reply: you want to wait up to this many seconds (at most {wait}) for the answer")});
+            description.push_str(&format!(" With needs_reply and wait_seconds, an answer that comes within {} seconds is this call's result. A later one does not keep the call open: do other work meanwhile, and wait for the answer with wait_for; without that it comes to you by itself, as a message. The wait ends sooner when that agent waits for the person or ends its turn without answering.", HELD.as_secs()));
         }
         out.push(json!({
             "name": "send_message",
@@ -445,13 +446,7 @@ impl Engine {
                 .map(|p| json!({"peers": p}).to_string())?,
             "send_message" => {
                 let (text, reply) = self.send_message(&caller, args)?;
-                // The answer a waiting call took is given only once the program has it.
-                if let Some(m) = reply {
-                    let (engine, task, turn) = (Arc::clone(self), caller.task_id, caller.turn_id);
-                    then = proxy::Sent::then(move |written| {
-                        engine.reply_sent(task, turn, &m, written)
-                    });
-                }
+                then = self.once_sent(&caller, reply);
                 text
             }
             "read_messages" => self.read_messages(&caller)?,
@@ -460,7 +455,67 @@ impl Engine {
         Ok((text, then))
     }
 
-    /// The answer a waiting `send_message` call took was sent to the program. Written: it is given to the caller's
+    /// `wait_for` with a message's id: wait up to `wait` seconds for the answer to a question the caller's item sent.
+    /// The same wait as `send_message` begins, for one that takes longer than that call stays open.
+    pub(super) fn wait_for_answer(
+        self: &Arc<Self>,
+        task_id: i64,
+        turn_id: i64,
+        id: i64,
+        wait: i64,
+        call: proxy::Caller,
+    ) -> R<(String, proxy::Sent)> {
+        let caller = self.caller(task_id, turn_id, call)?;
+        let asked = self
+            .row("messages", id)
+            .ok()
+            .filter(|m| m["from_task"] == json!(task_id) && m["needs_reply"] == json!(1))
+            .ok_or_else(|| {
+                no(
+                    404,
+                    format!("message {id} is not one you sent with needs_reply"),
+                )
+            })?;
+        let to = asked["to_task"].as_i64().unwrap_or(0);
+        let had = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM messages WHERE reply_to = ?1 AND to_task = ?2 AND from_task = ?3 AND state = 'delivered' ORDER BY id LIMIT 1",
+                params![id, task_id, to],
+            )
+        })?;
+        if let Some(m) = had {
+            let why = format!("answered already: you were given it as message {}", m["id"]);
+            return Ok((
+                json!({"id": id, "waited": why, "reply": null}).to_string(),
+                proxy::Sent::default(),
+            ));
+        }
+        if asked["state"] == "held" || asked["state"] == "dropped" {
+            let why =
+                "not waited: your message is held for the person and was not given to that agent";
+            return Ok((
+                json!({"id": id, "waited": why, "reply": null}).to_string(),
+                proxy::Sent::default(),
+            ));
+        }
+        let begun = lock(&self.awaiting).begin(task_id, id, to);
+        let (answer, why) = self.wait_for_reply(&caller, id, to, wait, begun);
+        let told = answer.as_ref().map(|m| self.told_all(&[m]));
+        let text = json!({"id": id, "waited": why, "reply": told}).to_string();
+        Ok((text, self.once_sent(&caller, answer)))
+    }
+
+    /// What follows once the program has the answer `reply` a waiting call took: only then is it given.
+    fn once_sent(self: &Arc<Self>, caller: &Caller, reply: Option<Value>) -> proxy::Sent {
+        let Some(m) = reply else {
+            return proxy::Sent::default();
+        };
+        let (engine, task, turn) = (Arc::clone(self), caller.task_id, caller.turn_id);
+        proxy::Sent::then(move |written| engine.reply_sent(task, turn, &m, written))
+    }
+
+    /// The answer a waiting call (`send_message`, `wait_for`) took was sent to the program. Written: it is given to the caller's
     /// turn, in the record. Not written (the program had given up on the call): it was not given, so it waits
     /// again, and goes as any message does: into the caller's turn if one runs, else it starts the caller's agent.
     fn reply_sent(self: &Arc<Self>, task_id: i64, turn_id: i64, m: &Value, written: bool) {

@@ -79,7 +79,8 @@ def same_tools(base, others):
                 servers = "\n".join(says(h.wait(t2, lambda v: idle(v) and v["turns"])))
                 added[name] = "echo (stdio" in servers or (kind == "pq" and '"name":"echo"' in shown.read_text())
             if kind != "claude":
-                check("The person answered: Tea" in said and asked[:1] == ["AskUserQuestion"], f"{name} asks the person, and has the answer",
+                # Model only is asked for its question and another tool in one step, and asks the question last.
+                check("The person answered: Tea" in said and asked[-1:] == ["AskUserQuestion"], f"{name} asks the person, and has the answer",
                       said[-600:] + str(asked))
         # Claude Code has a question tool of its own, so it is not given Workroom's.
         want = given["Claude Code"] | {"ask_user"}

@@ -10,6 +10,9 @@ pub(super) struct Pace {
     pub(super) grace: Duration,
 }
 
+/// How the words of a wait whose time was up begin.
+pub(super) const NO_ANSWER: &str = "no answer within";
+
 pub(super) const PACE: Pace = Pace {
     step: Duration::from_millis(WAIT_STEP_MS),
     grace: Duration::from_secs(3),
@@ -85,7 +88,7 @@ pub(super) fn wait_loop(
             return (
                 None,
                 format!(
-                    "no answer within {} s; it comes to you later, as a message",
+                    "{NO_ANSWER} {} s; it comes to you later, as a message",
                     wait.as_secs()
                 ),
             );

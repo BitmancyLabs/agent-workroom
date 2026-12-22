@@ -184,6 +184,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
    check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
    (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
+   and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
+   Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
+   line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
+   that goes ends by itself, and the next turn can still ask for its result.
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
@@ -233,6 +238,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    each request on to Workroom's own path. It adds nothing an agent could not reach before (a program in the sandbox
    that speaks HTTP can call the same path): what bounds an agent is its task's settings, which decide the tools the
    path offers. `crates/workroom/tests/flow_same_tools.py` holds that each kind is given the same ones.
+   A slow thing an agent asks Workroom for holds up none of the quick things it asks for at the same time. Workroom
+   answers each call in a thread of its own, but the agent program decides when it sends them: Claude Code 2.1.354
+   (measured in December 2026 with a stand-in model and tool server) sends calls of tools marked `readOnlyHint` side by
+   side, and any other call alone, so that a quick call after a slow one was not even sent until the slow one was
+   answered. So the tools that change nothing are marked, those that save something are not (they keep their order), and
+   one that may take long comes back within seconds while its work goes on; `wait_for` gives what came of it
+   (`engine/wait_for.rs`). `ask_user` alone stays open, for the person's answer; Workroom's own agent program makes
+   such a call after the others of its step. `crates/workroom/tests/flow_slow_calls.py` holds this.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and

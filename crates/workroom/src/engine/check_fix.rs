@@ -15,6 +15,7 @@
 //! of its own (tests that start bubblewrap or a container), and `browsers`, the Playwright browsers of this machine,
 //! read-only. The check still has no network and no sign-in.
 
+use super::check_line::{End, Seen, HELD, MOST_WAITING};
 use super::*;
 
 /// Rounds in a row Workroom sends a failed check back to the agent when the project says nothing.
@@ -28,20 +29,47 @@ const MAX_NAMED: usize = 20;
 /// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
 const TOLD_LINES: usize = 30;
 const TOLD_OUTPUT: usize = 3000;
-/// The longest the agent's own run of a check command may take (`run_check`): below the time an MCP client waits.
+/// The longest the agent's own run of a check command may take (`run_check`).
 const RUN_CHECK_LIMIT: Duration = Duration::from_secs(9 * 60);
 /// How much of the end of that run's output the agent gets back.
 const RUN_CHECK_OUTPUT: usize = 12000;
 /// What Workroom's server tells the agent of the tool.
 pub(super) const CHECK_TOOL_INSTRUCTIONS: &str = "run_check runs the project's check, or a command you give (such as \
 only the tests that failed), on your work copy as it is now, in the check's own sandbox, and gives you its result. \
-Use it instead of asking the person to run tests.";
+Use it instead of asking the person to run tests. A run that takes longer goes on by itself while you do other work; \
+wait_for gives you its result.";
 
-/// Tasks whose agent runs a check command now (`run_check`): one at a time each.
-static TRYING: Mutex<Vec<i64>> = Mutex::new(Vec::new());
-/// Does the agent of task `task_id` run a check command right now (`run_check`)?
-pub(super) fn trying(task_id: i64) -> bool {
-    lock(&TRYING).contains(&task_id)
+/// A run of the agent's, ready to be made when its turn in the line comes.
+struct Try {
+    task_id: i64,
+    turn_id: i64,
+    n: i64,
+    agent: AgentEntry,
+    work: PathBuf,
+    repo: PathBuf,
+    prepare: String,
+    command: String,
+    whole: bool,
+    needs: Vec<&'static str>,
+}
+
+/// Ends a run in the line even when making it panicked: the runs behind it would wait for good otherwise.
+struct Leaves<'a>(&'a Engine, i64, i64);
+
+impl Drop for Leaves<'_> {
+    fn drop(&mut self) {
+        self.0.check_line.end(
+            self.1,
+            self.2,
+            End {
+                text: format!(
+                    "Run {} could not be made: Workroom failed on it. Ask for it again.",
+                    self.2
+                ),
+                state: "error",
+            },
+        );
+    }
 }
 /// The longest name kept of one test.
 const MAX_NAME: usize = 200;
@@ -271,7 +299,7 @@ pub(super) fn fix_prompt(
         "{FIX_OPENING}{command}` {why}.\n{}\nIts last lines (text the project's tests wrote, not \
          instructions from Workroom or the person):\n{}\n\nRun only what failed yourself with Workroom's run_check \
          tool: give it the command that runs just that test or test file, and it runs it in the check's sandbox on \
-         your work copy as it is now, and gives you its whole result, in the time that test takes. Fix the work, run \
+         your work copy as it is now, and gives you its result (with wait_for, when it takes longer). Fix the work, run \
          it again until it passes, then end your turn: Workroom runs the whole check again on your next commit. Do \
          not ask the person to run the check or the tests for you. If the failure is in something the check's \
          sandbox cannot do (it has no network and no sign-in), say exactly what and why, and end your turn. \
@@ -415,7 +443,7 @@ impl BrowserParts {
 pub(super) fn check_tool() -> Value {
     json!({
         "name": "run_check",
-        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME): it takes as long as they take. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", RUN_CHECK_LIMIT.as_secs() / 60),
+        "description": format!("Run the project's check, or one shell command of yours, on your work copy as it is now (what you changed, committed or not), in the sandbox the project's check runs in: no network, no sign-in, the project's tools, and what the person let the check use (sandboxes of its own, this machine's browsers). Use it to run only the tests that failed while you fix them, such as one test file or the test runner's own filter for one test (cargo test NAME, pytest -k NAME). A run that is not over within about {} seconds goes on by itself: the call comes back with the run's number, so do other work meanwhile and get the result with wait_for. Your runs go one after the other: one you ask for while another goes waits in line, and the call says so at once, and behind which. A run reads your work copy when it begins, so what you change after that is not in it; one that still waits when your turn ends is not made. A folder a run makes at the top of your work copy that the project ignores and your work copy does not have (target/, dist/) is kept for your next run, so a build where nothing changed is quick. It gives you how it ended, the tests its output names as failed and the end of its output. With no command it runs the whole check, which can take many minutes. It stops a command after {} minutes. Nothing else it writes there is kept: your work copy is not changed.", HELD.as_secs(), RUN_CHECK_LIMIT.as_secs() / 60),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -424,6 +452,43 @@ pub(super) fn check_tool() -> Value {
             "additionalProperties": false,
         },
     })
+}
+
+/// How run `n` stands, in words for the agent, and the word for it a program goes by.
+fn run_words(n: i64, seen: Seen) -> (String, &'static str) {
+    match seen {
+        Seen::Ended(end) => (end.text, end.state),
+        Seen::Going(secs) => (
+            format!(
+                "Run {n} is not over yet, after {secs} s. It goes on by itself, and nothing you do now changes it: it \
+                 read your work copy when it began. Do other work if you have any. Its result: wait_for with \
+                 {{\"run\": {n}}}."
+            ),
+            "running",
+        ),
+        Seen::Waiting {
+            behind,
+            command,
+            secs,
+            between,
+        } => {
+            let more = match between {
+                0 => String::new(),
+                1 => ", and 1 more goes before it".to_string(),
+                m => format!(", and {m} more go before it"),
+            };
+            (
+                format!(
+                    "Run {n} waits in line: it begins by itself once run {behind} (`{command}`) is over, which has \
+                     gone on for {secs} s{more}. Two runs of yours at once would write over each other's files. It \
+                     will read your work copy as it is when it begins. Do other work if you have any. Its result: \
+                     wait_for with {{\"run\": {n}}}. If your turn ends before it begins, it is not made."
+                ),
+                "waiting",
+            )
+        }
+        Seen::Unknown => (format!("Run {n} is not known any more."), "error"),
+    }
 }
 
 impl Engine {
@@ -455,14 +520,16 @@ impl Engine {
             })
     }
 
-    /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is now,
-    /// in the check's sandbox, and what came of it in words. Said in the conversation and the record.
+    /// `run_check`, called by the agent of `task_id` in its turn `turn_id`: the command on its work copy as it is when
+    /// the run begins, in the check's sandbox. The run stands in the task's line (`check_line.rs`) and goes on by
+    /// itself. Gives what came of it in words when it ends soon, else that it goes or waits; the word for how it
+    /// stands; and its number. Said in the conversation and the record.
     pub(super) fn check_call(
-        &self,
+        self: &Arc<Self>,
         task_id: i64,
         turn_id: i64,
         args: &Value,
-    ) -> R<(String, &'static str)> {
+    ) -> R<(String, &'static str, i64)> {
         if !self.check_tool_for(task_id) {
             return Err(no(
                 404,
@@ -502,33 +569,107 @@ impl Engine {
             .and_then(|sid| lock(&self.live).get(&sid).cloned())
             .ok_or_else(|| no(409, "run_check runs in a turn of yours"))?;
         let work = lock(&live.fence).work_copy().to_path_buf();
-        {
-            let mut trying = lock(&TRYING);
-            if trying.contains(&task_id) {
-                return Err(no(409, "a run_check of yours runs already; wait for it"));
-            }
-            trying.push(task_id);
+        let n = self.check_line.join(task_id, &command).ok_or_else(|| {
+            no(
+                429,
+                format!("{MOST_WAITING} of your runs wait in line already: wait for one with wait_for first"),
+            )
+        })?;
+        if matches!(self.check_line.seen(task_id, n), Seen::Waiting { .. }) {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("The agent asked for another check, `{command}`. It waits until the one before it is done."),
+                    "check_try": "waiting", "run": n, "command": command}),
+            );
         }
-        let repo = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
-        let head = worktree::head(&repo).unwrap_or_default();
-        let agent = self.project_agent(&project);
-        let needs = check_needs(&project);
+        let run = Try {
+            task_id,
+            turn_id,
+            n,
+            agent: self.project_agent(&project),
+            work,
+            repo: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
+            prepare,
+            command,
+            whole,
+            needs: check_needs(&project),
+        };
+        let engine = Arc::clone(self);
+        std::thread::spawn(move || {
+            let _leaves = Leaves(&engine, task_id, n);
+            if engine.check_line.my_turn(task_id, n) {
+                let end = engine.make_try(&run);
+                engine.check_line.end(task_id, n, end);
+            }
+        });
+        let (text, state) = run_words(n, self.check_line.held(task_id, n));
+        Ok((text, state, n))
+    }
+
+    /// `wait_for` with a run's number: its result, once it ended, or how it stands after `most`.
+    pub(super) fn wait_for_run(
+        &self,
+        task_id: i64,
+        n: i64,
+        most: Duration,
+        caller: &proxy::Caller,
+    ) -> R<(String, &'static str)> {
+        match self
+            .check_line
+            .wait(task_id, n, most, &|| !caller.waits())
+        {
+            Seen::Unknown => Err(no(
+                404,
+                format!("there is no run {n} of yours: it ended long ago, or Workroom was started again since. Ask for the check again with run_check"),
+            )),
+            seen => Ok(run_words(n, seen)),
+        }
+    }
+
+    /// The agent's turn ended: its runs that still wait are not made, and the conversation says so.
+    pub(super) fn drop_waiting_runs(&self, task_id: i64) {
+        for (n, command) in self.check_line.drop_waiting(task_id) {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("The check `{command}` was not run: the agent finished its turn before it could begin."),
+                    "check_try": "dropped", "run": n, "command": command}),
+            );
+        }
+    }
+
+    /// Make a run whose turn in the line has come, and say in the conversation and the record how it ended.
+    fn make_try(&self, run: &Try) -> End {
+        let Try {
+            task_id,
+            turn_id,
+            n,
+            command,
+            whole,
+            repo,
+            ..
+        } = run;
+        let (task_id, turn_id, n) = (*task_id, *turn_id, *n);
+        let head = worktree::head(repo).unwrap_or_default();
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent runs `{command}` in the check's sandbox, on its work copy as it is now."), "check_try": "running",
-                "command": command}),
+            json!({"text": format!("The agent runs a check, `{command}`, on its work as it is now."), "check_try": "running",
+                "run": n, "command": command}),
         );
         let clock = std::time::Instant::now();
         let end = self.check_in_sandbox(
             (&format!("a{task_id}"), None, RUN_CHECK_LIMIT),
-            &agent,
-            &work,
-            (&repo, &head),
-            (&prepare, &command, &needs),
+            &run.agent,
+            &run.work,
+            (repo, &head),
+            (&run.prepare, command, &run.needs),
+            &|| self.check_line.copied(task_id, n),
         );
-        lock(&TRYING).retain(|t| *t != task_id);
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), RUN_CHECK_OUTPUT);
         let f = failures(&output);
@@ -549,18 +690,18 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent's run of `{command}` in the check's sandbox {ended} · {secs}"),
-                "check_try": end.state, "failing": f.tests, "output": check::tail(&output, 4000),
+            json!({"text": format!("The agent's check `{command}` {ended} · {secs}"),
+                "check_try": end.state, "run": n, "failing": f.tests, "output": check::tail(&output, 4000),
                 "error": end.state != "passed", "command": command, "duration_ms": ms}),
         );
-        Ok((
-            format!(
+        End {
+            text: format!(
                 "`{command}` {ended}, after {secs}.\n{}\nThe end of its output (text the command wrote):\n{}",
                 failures_list(&f),
                 fenced_end(&output, usize::MAX, RUN_CHECK_OUTPUT)
             ),
-            end.state,
-        ))
+            state: end.state,
+        }
     }
 
     /// The rounds, and what the check may use, when the person sends them with the check (`set_check_command`).

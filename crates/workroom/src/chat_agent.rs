@@ -479,26 +479,24 @@ fn answer(
             return Ok(asked.stop);
         }
         let cwd = PathBuf::from(chat.cwd.clone().unwrap_or_else(|| ".".into()));
-        for (i, call) in asked.calls.iter().enumerate() {
-            let id = if call.id.is_empty() {
-                format!("call_{step}_{i}")
-            } else {
-                call.id.clone()
-            };
+        // The calls are made one after the other, in the order the model gave them, but one that waits (for the
+        // person's answer, say) comes after those that do not: it holds up none that was asked for beside it. The
+        // model asked for them all before it had any answer, so none of them needs another's. The conversation keeps
+        // the answers in the model's order.
+        let id_of = |i: usize| match asked.calls[i].id.as_str() {
+            "" => format!("call_{step}_{i}"),
+            id => id.to_string(),
+        };
+        let mut answers: Vec<Option<String>> = vec![None; asked.calls.len()];
+        let mut stopped = false;
+        for i in waiting_last(&asked.calls) {
+            let (call, id) = (&asked.calls[i], id_of(i));
             let (said, failed) = match use_tool(call, servers, &id, &cwd, sid, out, rx, waiting) {
                 Used::Gave(text) => (text, false),
                 Used::Failed(why) => (why, true),
                 Used::Cancelled => {
-                    // Every call asked for gets an answer, so the conversation stays one the server takes.
-                    for (j, later) in asked.calls.iter().enumerate().skip(i) {
-                        let lid = if later.id.is_empty() {
-                            format!("call_{step}_{j}")
-                        } else {
-                            later.id.clone()
-                        };
-                        chat.messages.push(json!({"role": "tool", "tool_call_id": lid, "content": "Not run: the person stopped the turn."}));
-                    }
-                    return Ok("cancelled");
+                    stopped = true;
+                    break;
                 }
             };
             out.update(
@@ -507,18 +505,38 @@ fn answer(
                 "status": if failed { "failed" } else { "completed" },
                 "content": [{"type": "content", "content": {"type": "text", "text": said}}]}),
             );
-            let back = if failed {
+            answers[i] = Some(if failed {
                 format!("Error: {said}")
             } else {
                 said
-            };
+            });
+        }
+        // Every call asked for gets an answer, so the conversation stays one the server takes.
+        for (i, back) in answers.into_iter().enumerate() {
+            let back = back.unwrap_or_else(|| "Not run: the person stopped the turn.".into());
             chat.messages
-                .push(json!({"role": "tool", "tool_call_id": id, "content": back}));
+                .push(json!({"role": "tool", "tool_call_id": id_of(i), "content": back}));
+        }
+        if stopped {
+            return Ok("cancelled");
         }
     }
     out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!(
         "\n\n(Stopped after {} steps with tools in one turn. Send a message to go on.)", tools::MOST_STEPS)}}));
     Ok("max_turn_requests")
+}
+
+/// The places of `calls` in the order they are made: as they are, with Workroom's two tools that wait last.
+fn waiting_last(calls: &[tools::Call]) -> Vec<usize> {
+    let waits = |i: &usize| {
+        calls[*i]
+            .name
+            .strip_prefix("mcp__")
+            .and_then(|n| n.strip_prefix(agent::mcp::WORKROOM))
+            .is_some_and(|n| ["__ask_user", "__wait_for"].contains(&n))
+    };
+    let (last, first): (Vec<usize>, Vec<usize>) = (0..calls.len()).partition(waits);
+    [first, last].concat()
 }
 
 /// How a tool call ended.
@@ -1309,6 +1327,26 @@ fn whole_answer(style: Style, v: &Value) -> (Vec<Part>, &'static str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_waits_is_made_after_those_asked_for_beside_it() {
+        let calls = |names: &[&str]| -> Vec<tools::Call> {
+            let one = |n: &&str| tools::Call {
+                name: n.to_string(),
+                ..Default::default()
+            };
+            names.iter().map(one).collect()
+        };
+        let mixed = [
+            "mcp__workroom__ask_user",
+            "mcp__workroom__memory_write",
+            "mcp__docs__wait_for",
+            "mcp__workroom__wait_for",
+            "mcp__workroom__memory_write",
+        ];
+        assert_eq!(waiting_last(&calls(&mixed)), [1, 2, 4, 0, 3]);
+        assert_eq!(waiting_last(&calls(&["write_file", "read_file"])), [0, 1]);
+    }
 
     #[test]
     fn a_chunked_body_is_read_as_the_bytes_it_carries() {

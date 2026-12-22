@@ -85,7 +85,12 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            with {"text": TEXT} and say what it answered
   wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
-                           (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said
+                           (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said;
+                           when that says to wait with `wait_for`, do so, as an agent with nothing else to do does
+  wrs [[TOOL, INPUT], ...] ask for several of Workroom's own tools in one step, and say of each when it was sent, when
+                           it was answered (seconds from the first) and what it said, as JSON in the order asked for.
+                           They are sent as the real program sends them (2.1.354, measured): calls of tools the server
+                           marks as only reading go side by side; any other goes alone, and holds back all after it
   answer TEXT              answer the last message of the prompt that asks for an answer with TEXT, as a note
   bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
                            (`bounce` and the number answered), so two stand-ins answer each other until stopped
@@ -103,7 +108,7 @@ whether a sign-in file is in its settings folder (CLAUDE_CONFIG_DIR, else ~/.cla
 reader must drop, and ends with 1 when there is none. Neither opens the file or writes anything. A `get_usage` control
 request before any prompt is answered with the plan's windows where that file is, and with none where it is not.
 """
-import json, os, select, socket, subprocess, sys, time, uuid
+import json, os, re, select, socket, subprocess, sys, time, uuid
 
 args = sys.argv[1:]
 if args[:1] == ["--version"]:
@@ -175,6 +180,9 @@ def workroom_call(url, name, arguments):
         status, _ = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         if status != 202:
             return True, f"notice: {status}"
+        if name == "marked":
+            status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            return False, {t["name"] for t in said["result"]["tools"] if (t.get("annotations") or {}).get("readOnlyHint") is True}
         if name == "list":
             status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             return False, "tools: " + ", ".join(t["name"] for t in said["result"]["tools"])
@@ -199,7 +207,42 @@ def wr(name, arguments):
     except (OSError, ValueError) as e:
         error, text = True, f"not reached: {e}"
     result_of(tid, text, error)
+    # What takes longer goes on without its call, which says how to wait for it.
+    later = None if error else re.search(r"wait_for with (\{[^{}]*\})", text.replace('\\"', '"'))
+    if later:
+        wait = json.loads(later.group(1))
+        # Less than this stand-in's own limit for a call; a message's wait is as long as was asked.
+        return wr("wait_for", {**wait, "seconds": 15} if "run" in wait else wait)
     return ("workroom refused: " if error else "workroom said: ") + text
+
+def wrs(calls):
+    """Several of Workroom's tools in one step, sent as the real program sends them; what to say."""
+    import threading
+    url = mcp_servers()["workroom"]["url"]
+    marked = workroom_call(url, "marked", {})[1]
+    asked = [(name, *tool(f"mcp__workroom__{name}", arguments, ask=True)) for name, arguments in calls]
+    began, out_of, going = time.time(), [None] * len(calls), []
+    def one(n, name, tid, got):
+        sent = time.time() - began
+        try:
+            error, text = workroom_call(url, name, got)
+        except (OSError, ValueError) as e:
+            error, text = True, f"not reached: {e}"
+        out_of[n] = {"tool": name, "sent": round(sent, 2), "answered": round(time.time() - began, 2), "error": error, "text": text}
+    for n, (name, tid, ok, got) in enumerate(asked):
+        if not ok:
+            out_of[n] = {"tool": name, "error": True, "text": got}; continue
+        if name not in marked:
+            for t in going: t.join()
+            going = []
+            one(n, name, tid, got)
+        else:
+            going.append(threading.Thread(target=one, args=(n, name, tid, got))); going[-1].start()
+            time.sleep(0.05)  # they are sent in their order
+    for t in going: t.join()
+    for (name, tid, _, _), o in zip(asked, out_of):
+        result_of(tid, o["text"], o["error"])
+    return "step: " + json.dumps(out_of)
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
@@ -677,6 +720,8 @@ while True:
             except ValueError as e:
                 arguments = {"not json": str(e)}
             last = wr(name, arguments); say(last)
+        elif verb == "wrs":
+            last = wrs(json.loads(rest)); say(last)
         elif verb == "answer":
             import re
             asked = re.findall(r"use send_message with to=(\d+) and reply_to=(\d+)", prompt)

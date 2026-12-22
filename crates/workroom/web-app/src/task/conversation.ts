@@ -34,8 +34,8 @@ export type Block =
   // `sent`: the button no longer applies (Workroom sent it, a newer check came, or the person sent it). `who`: who has
   // the failure now, in words ("The agent has it: ..." or "Not sent to the agent: ..."), when that is known.
   | { t: "check"; key: string; ts?: number; passed: boolean; failed: boolean; ci: boolean; words: string; why: string; command: string; output: string; failing: string[]; task: number; project: number; sent: boolean; who: string }
-  // The agent's own runs of tests in the check's sandbox (run_check): one line each, the command and output folded.
-  | { t: "tried"; key: string; command: string; state: string; secs: number | null; failing: string[]; output: string }
+  // The agent's own runs of a check (run_check): one line each, the command and output folded.
+  | { t: "tried"; key: string; run: number | null; command: string; state: string; secs: number | null; failing: string[]; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
   | { t: "behind"; key: string; text: string; more?: string; project: number; task: number; done: boolean }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
@@ -334,13 +334,16 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         if (c) c.who = String(d.text ?? "");
         else alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "" });
       } else if (k === "note" && d.check_try) {
-        // The agent's run of tests in the check's sandbox: its start and its end make one line.
-        const open = [...blocks].reverse().find((b): b is Block & { t: "tried" } => b.t === "tried" && b.state === "running");
-        if (d.check_try !== "running" && open) {
+        // The agent's own run of a check: its wait for the one before it, its start and its end make one line. They
+        // are joined by the run's number; a run from before runs had one goes alone, so its end is the open one's.
+        const same = (b: Block): b is Block & { t: "tried" } => b.t === "tried"
+          && (d.run != null ? b.run === Number(d.run) && ["waiting", "running"].includes(b.state) : b.state === "running" && d.check_try !== "running");
+        const open = [...blocks].reverse().find(same);
+        if (open) {
           open.state = String(d.check_try); open.secs = d.duration_ms != null ? Number(d.duration_ms) / 1000 : null;
           open.failing = Array.isArray(d.failing) ? d.failing.map(String) : []; open.output = String(d.output ?? "");
         } else {
-          alone({ t: "tried", key: `e${e.id}`, command: String(d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1")),
+          alone({ t: "tried", key: `e${e.id}`, run: d.run != null ? Number(d.run) : null, command: String(d.command ?? (d.text ?? "").replace(/^The agent(?:'s run of| runs) `([\s\S]*)` in the check's sandbox[\s\S]*$/, "$1")),
             state: String(d.check_try), secs: d.duration_ms != null ? Number(d.duration_ms) / 1000 : null,
             failing: Array.isArray(d.failing) ? d.failing.map(String) : [], output: String(d.output ?? "") });
         }

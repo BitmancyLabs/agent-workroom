@@ -77,13 +77,23 @@ try {
   const v2 = await get(`/api/tasks/${id2}`);
   ok(v2.events.filter((e) => e.kind === "prompt" && e.data.by === "person").at(-1)?.data.text.includes("- tests/test_calc.py::test_add"),
     "the button sent the agent the failed tests as the person's message, and the agent's fix passed");
-  // The agent's own runs of tests in the check's sandbox: one folded line each, how it went first, the command below.
+  // The agent's own runs of a check: one folded line each, how it went first, the command below.
   await post(`/api/tasks/${id2}/prompt`, { text: 'wr run_check {"command": "sh check.sh"}' });
-  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].some((e) => /they passed/.test(e.textContent))", "the agent's run of the tests", 40000);
+  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].some((e) => /all good/.test(e.textContent))", "the agent's own check", 40000);
   const tried = await b.evaluate("[...document.querySelectorAll('#stream .event.tried')].map((e) => [e.querySelector('summary').textContent, e.open, e.querySelector('pre').textContent])");
-  ok(tried.length === 1 && /^The agent ran tests in the check's sandbox: they passed · \d+s$/.test(tried[0][0]) && tried[0][1] === false
-    && tried[0][2].startsWith("$ sh check.sh") && !/The agent runs `/.test(await b.text("#stream")),
-  "the agent's run of tests in the check's sandbox is one folded line, saying how it went and how long, with the command inside", JSON.stringify(tried));
+  ok(tried.length === 1 && /^The agent checked its work: all good · \d+s$/.test(tried[0][0]) && tried[0][1] === false
+    && tried[0][2].startsWith("$ sh check.sh") && !/The agent runs a check/.test(await b.text("#stream")),
+  "the agent's own check is one folded line, saying how it went and how long, with the command inside", JSON.stringify(tried));
+  // Two at once: the second says that it waits for the one before it, then both are done, each on its own line.
+  await post(`/api/tasks/${id2}/prompt`, { text: 'wrs [["run_check", {"command": "sleep 9"}], ["run_check", {"command": "echo two"}]]\nwr wait_for {"run": 3, "seconds": 15}' });
+  const lines = () => b.evaluate("[...document.querySelectorAll('#stream .event.tried summary')].map((e) => e.textContent).slice(1)");
+  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].some((e) => /waits/.test(e.textContent))", "the second check to wait", 40000);
+  const now = await lines();
+  ok(now.length === 2 && now[0] === "The agent is checking its work…" && now[1] === "The agent asked for another check: it waits until the one before it is done",
+    "a second check says that it waits, and for what", JSON.stringify(now));
+  await w.shot("check-waits.png");
+  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].filter((e) => /all good/.test(e.textContent)).length === 3", "both checks to end", 40000);
+  ok((await lines()).length === 2, "each check stays one line when it is done", JSON.stringify(await lines()));
   await b.click("#stream .check-settings");
   await b.wait("#ps-check", 10000);
   ok(true, "Where the check is set opens the project's check settings");

@@ -90,6 +90,16 @@ try {
   await follows("and the page follows what happens again");
 
   // A message sent in the moment the sign-in ended, before the page knew.
+  // The page's live stream ends with the sign-in, and the page then asks whether it is signed in: that question waits
+  // here until the message is on its way, or on a slow machine the page covers itself first and Enter sends nothing.
+  await b.evaluate(`(() => { const f = window.fetch; let sent; const first = new Promise((go) => { sent = go; });
+    window.fetch = (u, o) => {
+      const post = o?.method === "POST";
+      if (!post && String(u) === "/api/signin") return first.then(() => f(u, o));
+      const r = f(u, o);
+      if (post && String(u).startsWith("/api/tasks/")) { window.fetch = f; sent(); }
+      return r;
+    }; })()`);
   await b.evaluate(`${signOut}.then(() => 1)`);
   await b.evaluate(`document.querySelector(${JSON.stringify(reply)}).focus()`);
   await b.key("Enter");
