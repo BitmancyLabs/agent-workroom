@@ -1,7 +1,7 @@
 """The flow check's `messages` part, in a Workroom of its own: `flow.py WORKROOM --only messages` runs it alone.
 What the parts share is in flowlib.py."""
 import json, sqlite3, subprocess, time
-from flowlib import (answer_all, check, idle, new_repo, OWN_SERVER, record_of, says, step_yaml, until, workflow_yaml,
+from flowlib import (answer_all, check, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml,
     Workroom, WORKROOM)
 
 
@@ -221,13 +221,14 @@ def messages(base, others):
     status, said = h.call("POST", "/api/orgs/default/agents", {"name": "Odd", "kind": "claude", "messages": "sometimes"})
     check(status == 400 and "messages is one of" in said.get("error", ""), "a word that is not one of the four is refused", str(said))
     made = {}
-    # Reading other sessions is on the same server, with its own setting: off here, so the server is the messages'.
+    # Reading other sessions is on the same server, with its own setting: off here, so its tools are not in the list.
     h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "off"})
     for name, agent_id in (("Teller", "teller"), ("Listener", "listener"), ("Quiet", "quiet")):
-        tid = h.new_task(project, "mcp", title=f"{name} item", agent=agent_id, start=True)
+        tid = h.new_task(project, "wr list", title=f"{name} item", agent=agent_id, start=True)
         made[name] = h.wait(tid, idle)
-    check(f"mcp servers: none" in says(made["Quiet"]) and f"mcp servers: {OWN_SERVER}" in says(made["Teller"]),
-          "an agent that neither sends nor is messaged is given no message tools", str(says(made["Quiet"])[-1:]))
+    offered = {name: next((x for x in says(v) if "tools: " in x), "") for name, v in made.items()}
+    check("read_web_page" in offered["Quiet"] and not any(t in offered["Quiet"] for t in ("list_peers", "send_message", "read_messages")) and "send_message" in offered["Teller"],
+          "an agent that neither sends nor is messaged is given no message tools", str(offered))
     h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "goal"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     quiet_reads = h.wait(h.new_task(project, "mcp\nwr list_sessions {}\nwr list_peers {}", title="Quiet reader", agent="quiet", start=True), idle)
@@ -332,10 +333,12 @@ def messages(base, others):
           "a messages.reach that is not project, goal, family or off is refused, from the page and from the terminal",
           f"{status} {said} {cli.stderr[-200:]} {rows['messages.reach'].get('value')}")
 
-    # Off, and reading other sessions off too: no server, no tools.
+    # Off, and reading other sessions off too: none of their tools. The server stays for the others (read_web_page).
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
     h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "off"})
-    v = turn(sec, "mcp\nwr list_peers {}\nnet example.com 443")
-    check("mcp servers: none" in says(v) and "no workroom server is loaded" in says(v),
+    v = turn(sec, "wr list\nwr list_peers {}\nnet example.com 443")
+    offered = next((x for x in says(v) if "tools: " in x), "")
+    check("read_web_page" in offered and not any(t in offered for t in ("list_peers", "send_message", "read_messages", "read_session"))
+          and any(x.startswith("workroom refused: ") for x in says(v)),
           "with messages.reach off, the agent is given no message tools", str(says(v)[-3:]))
-    check(any(x.startswith("no way out") for x in says(v)), "and with no place listed either, the sandbox has no network at all", str(says(v)[-2:]))
+    check("proxy said: HTTP/1.1 403 Forbidden" in says(v), "and with no place listed either, the proxy refuses every place", str(says(v)[-2:]))

@@ -2,6 +2,7 @@
 What the parts share is in flowlib.py."""
 import json, shutil, signal, subprocess, time
 from flowlib import check, idle, ModelServer, new_repo, record_of, says, Workroom, WORKROOM
+from weblib import signed_for
 
 
 class KeyServer:
@@ -13,15 +14,7 @@ class KeyServer:
 
     def __init__(self, folder):
         import http.server, ssl, threading
-        folder.mkdir()
-        ca_key, self.ca, key, csr, cert, ext = (folder / n for n in ("ca.key", "ca.pem", "server.key", "server.csr", "server.pem", "san.cnf"))
-        ext.write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n")
-        ec = ["-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes"]
-        for args in (["req", "-x509", *ec, "-keyout", ca_key, "-out", self.ca, "-subj", "/CN=an authority made for one test run", "-days", "2",
-                      "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"],
-                     ["req", *ec, "-keyout", key, "-out", csr, "-subj", "/CN=a stand-in provider"],
-                     ["x509", "-req", "-in", csr, "-CA", self.ca, "-CAkey", ca_key, "-CAcreateserial", "-out", cert, "-days", "2", "-extfile", ext]):
-            subprocess.run(["openssl", *map(str, args)], check=True, capture_output=True)
+        self.ca, cert, key = signed_for(folder, "IP:127.0.0.1")
         asked = self.asked = []
         gap = self.GAP
 

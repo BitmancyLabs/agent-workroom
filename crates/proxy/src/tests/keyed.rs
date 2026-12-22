@@ -323,12 +323,12 @@ fn a_key_that_cannot_be_had_is_said_without_it_and_a_changed_key_is_used_by_the_
 }
 
 /// A certificate authority made for one test, and a server certificate it signed for `name`.
-struct Authority {
-    roots_file: PathBuf,
-    server: Arc<rustls::ServerConfig>,
+pub(super) struct Authority {
+    pub(super) roots_file: PathBuf,
+    pub(super) server: Arc<rustls::ServerConfig>,
 }
 
-fn authority(dir: &Path, name: &str) -> Authority {
+pub(super) fn authority(dir: &Path, name: &str) -> Authority {
     use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
     let ca_key = KeyPair::generate().unwrap();
     let mut ca = CertificateParams::new(Vec::new()).unwrap();

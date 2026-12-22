@@ -368,7 +368,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents) |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -829,7 +829,7 @@ memory folder in Workroom's data folder, by plain file names it checks, never a 
 the file tools (`engine/project_files.rs`, [files.md](files.md)), which read that project's folder of files the same
 way and deliver into it only a plain file of the agent's own work copy, judged on the file as opened (no link
 followed at its last part, the kernel's name for it inside the work copy), so no path leads out of the work copy;
-"messages on" below means a session with that server. What is promised:
+every session has that server, for `read_web_page` ([below](#web-search-and-web-pages)). What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
   a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program
@@ -839,13 +839,13 @@ followed at its last part, the kernel's name for it inside the work copy), so no
   for another path on the same connection is refused. The function can ask whether the program still holds the
   connection open, and is told whether its answer was written to it, so an answer made for a program that gave up
   on the call is not taken as given. The function knows the session, so a message is stamped with
-  its item, turn and agent; a call with no turn running is refused. A session with messages off has no function,
-  and the path is refused (404). A test in `crates/proxy` holds that the path reaches neither a listed place nor the
+  its item, turn and agent; a call with no turn running is refused. A session without that server would have no
+  function, and the path would be refused (404); with messages off the function gives none of the message tools. A test in `crates/proxy` holds that the path reaches neither a listed place nor the
   model server; `crates/fence/tests/network.rs` holds the second port. Inside the sandbox `NO_PROXY` names that one
   address (`127.0.0.1:8081`) and nothing else of this machine, so a place on `localhost` or `127.0.0.1` that the
   network list names is still reached through the proxy, not straight, where nothing listens. The second port is
-  listened on only in a session with messages on (`--workroom-port`); there `127.0.0.1:8081` is taken, and a
-  program of the agent's own cannot listen on it. Without messages the port is free, which the same test holds.
+  listened on only in a session with that server (`--workroom-port`), which is every one; there `127.0.0.1:8081` is taken, and a
+  program of the agent's own cannot listen on it. Without the server the port is free, which the same test holds.
 - **A message moves nothing.** It is given to the recipient's agent as words marked as another agent's, not the
   person's: in a running Claude Code turn between steps, at the next turn, or, when it asks for an answer and the
   recipient is idle, as a turn of its own started through the one path every turn takes (`begin_turn_with`), with
@@ -881,7 +881,8 @@ followed at its last part, the kernel's name for it inside the work copy), so no
   no tool that answers a request, merges, finishes, discards or changes a setting, and news starts it at most the
   day's limit, never when nothing changed. `crates/workroom/tests/flow_leads.py` and
   `flow_lead_choices.py` hold it.
-- **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
+- **The tools are not asked about**, but for the two that reach the web ([below](#web-search-and-web-pages)), whose
+  every call is put to the person's rules by Workroom itself. The others' calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.
 - **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
@@ -895,9 +896,71 @@ followed at its last part, the kernel's name for it inside the work copy), so no
 - **"Before you start" names it.** The setting's line is part of the consent text when it is `project`, `goal` or
   `family`, so turning it on or widening it asks again; `off` asks nothing.
 - **What this does not hold.** What agents say is not checked: an agent can pass on anything it read to another
-  item's agent, which may act on it within its own rules. A session with messages on has the bridge and the proxy
-  even with no place on its list; the proxy then refuses every tunnel and every plain request but Workroom's own
-  path. With messages off and no place listed, the sandbox has no bridge, as before.
+  item's agent, which may act on it within its own rules. Every session has the bridge and the proxy, even with
+  messages off and no place on its list, since `read_web_page` is served there; the proxy then refuses every tunnel and
+  every plain request but Workroom's own path. (Before that tool, a Claude Code session with messages off and no place
+  listed had no bridge at all.)
+
+### Web search and web pages
+
+Every agent can read a public web page through Workroom's own server, in tasks, in quick chats and in turns that may
+only read the work: `read_web_page`. One whose program has no web search that works gets `web_search` too
+(`engine/web.rs`, `web/`). Workroom makes the request itself, outside the sandbox, and hands back text. The sandbox's
+network stays as it was: no place is added to any list. Every session therefore has Workroom's server, the bridge and
+the proxy, with messages off too.
+
+Claude Code has web tools of its own, and those that do not work are switched off, so that it has one way to do a thing.
+At Anthropic's own service (a sign-in, or an API key for it) its search works and stays. Its page reading goes out through
+the network list: with only Anthropic's own place there it reads no page, and is off. With other places listed it stays,
+because it does what `read_web_page` does not (a listed place on the person's own network, and the rest of a page longer
+than the limit below), and the agent is told to use it for that alone. On any other server both are off.
+
+This is a boundary: the agent chooses the address, and Workroom can reach what the agent cannot, this machine's own
+services and the network it is on. What is promised:
+
+- **Nothing is sent before the rules say so.** A call goes through the one gate under the names of Claude Code's own
+  tools, `WebSearch` and `WebFetch`: the same rules (by default, ask), the same card, the same "always allow", the same
+  entries in the record. The card says the words and the service they go to, or the address. "Always allow" for one
+  covers later calls of that tool as it does for Claude Code's, and one covers the other: "always allow" for reading
+  pages, given to Claude Code's own `WebFetch`, lets it read any public page through Workroom too. When the setting changes while a card waits, the
+  search it allowed is not sent.
+- **A page is read from the public internet only** (`crates/proxy/src/web.rs`). `http` on port 80 and `https` on
+  port 443, with no name or password in the address. The name is looked up once; when any address it has is private,
+  loopback, link-local (a cloud's metadata address is one), this machine's, of a network this machine is on, or
+  otherwise not public, nothing is reached. That holds for IPv4, IPv6, and IPv4 carried inside IPv6. It is the check a listed
+  name meets in the session's proxy (step 4 above) and more. The connection is made to the very address that was
+  looked at, so a name that changes its answer in between changes nothing.
+- **A redirect is followed only within the site the person allowed**: the same host, with or without `www.`, and from
+  `http` to `https` but not back. For any other, nothing more is read and no name is looked up: the agent is told the
+  address it leads to and can ask for that one, which comes to the rules, and to the person on a card of its own, like
+  any call. Claude Code's own `WebFetch` does the same.
+- **Every redirect that is followed meets all of the checks again**, and at most 5 are followed.
+- **Limits.** 25 seconds in all, look-up and redirects included; at most 3 MB of an answer is read, and at most 28,000
+  characters of its text are given to the agent, which is told when there was more.
+- **A request says nothing of the person.** No cookie, no key, no referring page, and a `User-Agent` that names
+  Workroom without a version. The place does see this machine's public address, as with any visit.
+- **A server's certificate is checked** as for a place with a key; `WORKROOM_EXTRA_ROOTS` adds authorities here too.
+- **The one exception is the person's own search server.** The SearXNG address in the settings (`web.searxng`) may be
+  on this machine or its network, at any port, because the person typed it. It is used for searches only, the agent
+  chooses nothing of it but the words, and no redirect of it is followed. `read_web_page` has no such
+  exception.
+- **One service, never another in its place.** Searches go where `web.search` says (Exa, Parallel, the person's own
+  SearXNG server, or nowhere). When it refuses, the agent and the person are told what it said, and nothing else is
+  asked. "Before you start" names the service, and asks again when it changes. `off` takes `web_search` away; reading a
+  page goes to no service, so it stays, and still asks.
+- **What comes back is marked as text from the web**, not instructions, between marks that hold a random word made for
+  that call, so a page cannot write the closing mark itself. Characters that do not show are taken out.
+- **What this does not hold.** A mark is words: a model may still follow what a page tells it, within its own rules.
+  A query or an address can carry something out: an agent that read the project can put it in either, and with "always
+  allow" nobody reads them first. The default asks for that reason. A public address that passes requests on to
+  a private one is not seen from here.
+
+A debug build can be given stand-in servers for named places (`WORKROOM_TEST_WEB_HOSTS`), so that the tests meet every
+guard with no internet; a release build does not have that code. Tests in `crates/proxy/src/tests/web.rs` fail without
+each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent, and
+`pages-web.mjs` the setting and the cards.
+
+### Accounts on a model server
 
 A local-model account (`agent/src/server.rs`) names a model server of the person's own in place of a login: an
 address that is a scheme, a host and a port and nothing more, and a model. Workroom has no agent loop of its own: the

@@ -36,6 +36,18 @@ export function askTitle(p: any): [string, string] {
   const name = String(p.tool).replace(/^acp:/, "");
   return [`wants to use ${name}`, `use ${name}`];
 }
+// A search or a page to read, in plain words: what exactly is asked for (and whatever else the request holds, so that
+// nothing is left out), and, when Workroom does it for the agent, where the words go or who reads the address.
+export function webAsk(p: any): { text: string; note: string } | null {
+  const i = p.input ?? {};
+  const main = p.tool === "WebSearch" ? i.query : p.tool === "WebFetch" ? i.url : null;
+  if (typeof main !== "string" || !main) return null;
+  const known = ["query", "url", "results", "goes_to", "read_by"];
+  const rest = Object.entries(i).filter(([k]) => !known.includes(k)).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  const note = i.goes_to ? `Workroom sends these words to ${i.goes_to} and gives the agent up to ${i.results} results.`
+    : i.read_by ? "Workroom reads this address, outside the sandbox, and gives the agent the page's text." : "";
+  return { text: [main, ...rest].join("\n"), note };
+}
 // An "always allow" already given, in the words it was offered in: `r` is a row of the task's `task_rules`.
 export const grantWords = (r: { tool: string; prefix?: string }) => (r.prefix ? `Run commands that start with “${r.prefix}”`
   : COMMAND_TOOLS.includes(r.tool) ? "Run any command" : capital(askTitle(r)[1]));
@@ -103,6 +115,7 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
   useEffect(() => { if (open === "deny") noteRef.current?.focus(); }, [open]);
   const i = p.input ?? {};
   const command = COMMAND_TOOLS.includes(p.tool);
+  const web = webAsk(p);
   const lines: string[] = [];
   if (command && i.command) lines.push(`$ ${local(Array.isArray(i.command) ? i.command.join(" ") : i.command)}`);
   else if (i.file_path) {
@@ -110,11 +123,11 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
     if (typeof i.content === "string") lines.push("", i.content);
     // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
     if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
-  } else lines.push(JSON.stringify(i, null, 2));
+  } else lines.push(web ? web.text : JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
   const where = command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
-    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : "";
+    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : web?.note ?? "";
   return (
     <div className="ask-card perm" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>

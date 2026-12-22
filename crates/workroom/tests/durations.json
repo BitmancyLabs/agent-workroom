@@ -6,7 +6,7 @@
   "every part and file runs in exactly one shard. Update it from a CI log when a part's time changes a lot."
  ],
  "flow": {
-  "account_limits": 81, "combine": 8, "documents": 33, "same_tools": 10, "waiting_asks": 7, "task_command": 25, "starts": 40, "repeats": 40, "turn_line": 55, "slow_calls": 60,
+  "account_limits": 81, "combine": 8, "documents": 33, "same_tools": 24, "waiting_asks": 7, "task_command": 25, "starts": 40, "repeats": 40, "turn_line": 55, "slow_calls": 60,
   "harder": 66,
   "leads": 53, "lead_choices": 45,
   "messages": 52,
@@ -57,6 +57,7 @@
   "pages-accounts.mjs": 56,
   "pages-board.mjs": 56,
   "pages-words.mjs": 41,
+  "pages-web.mjs": 12,
   "pages-menus.mjs": 36,
   "pages-workflows.mjs": 34,
   "pages-workflow-edits.mjs": 32,

@@ -3,6 +3,7 @@ use super::*;
 mod keyed;
 mod local;
 mod server;
+mod web;
 
 use std::net::TcpListener;
 

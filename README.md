@@ -278,6 +278,8 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `intake.hooks_start` | `WORKROOM_INTAKE_HOOKS_START` | An item a webhook made: wait (its first step's actions wait for you) or run (default wait) | |
 | `messages.reach` | `WORKROOM_MESSAGES_REACH` | Which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
 | `sessions.reach` | `WORKROOM_SESSIONS_REACH` | Which other items' sessions (conversations and records) an agent may read, read-only: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project) | |
+| `web.search` | `WORKROOM_WEB_SEARCH` | Where a web search goes that an agent without a working one of its own asks Workroom for: exa or parallel (hosted, no key), searxng (your own server, at web.searxng) or off; each search asks as rules.other_tools says (default exa) | |
+| `web.searxng` | `WORKROOM_WEB_SEARXNG` | The address of your own SearXNG server, such as http://127.0.0.1:8888, used when web.search is searxng; it may be on this machine or your network, and must have json among its search formats | |
 
 <!-- end of settings -->
 

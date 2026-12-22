@@ -91,7 +91,7 @@ code is 0 when nothing blocks.
 Shown in the terminal by `workroom setup`, or as the first screen of the page if it was not given there. Nothing that
 starts an agent works until it is accepted. It reads as a summary a person can take in at a glance, built from the
 settings this program runs with; the paths and per-project settings it rests on are folded under "Read the details" on
-the page (and printed at the end in the terminal). With the default settings (version 3 of the text):
+the page (and printed at the end in the terminal). With the default settings (version 11 of the text, shortened):
 
 > **Before you start**
 >
@@ -103,16 +103,17 @@ the page (and printed at the end in the terminal). With the default settings (ve
 > | Work on a copy of a project you add, never on the original | See your home folder, your keys or your other projects |
 > | Use your Claude sign-in: their work counts against your Claude plan or API account | Reach the network from a command they run |
 > | Connect to api.anthropic.com, and nowhere else | Change your project's own files: that happens only when you finish a task or keep its work |
-> | | Push or send your work anywhere |
-> | | Change your rules, or answer a question for you |
+> | Ask Workroom to search the web, where they have no working web search of their own: the words of each search leave this computer and go to Exa (mcp.exa.ai). Each search comes to your rules for other tools first | Push your work anywhere |
+> | Ask Workroom to read any public web page: Workroom fetches it and gives them its text. This computer and your own network cannot be read that way. Each page comes to your rules for other tools first | Change your rules, or answer a question for you |
 >
 > **Your rules.** Change files: asks you first. Run commands: asks you first. Use other tools: asks you first. Finish
 > a task: only when you press Finish. You can change these in Settings at any time; agents can't.
 >
 > **Good to know.** The sandbox is a strong fence inside this computer, not a separate virtual computer: it shares this machine's kernel, the core of its system. Agents can read
 > your Claude sign-in file, which the agent program needs; their tools are kept away from it, but nobody has yet
-> tested that by trying to get past it. What an agent reads and writes goes to its model's provider; Workroom itself
-> sends nothing. Any program running as you on this machine can use the page; other devices need the page password.
+> tested that by trying to get past it. What an agent reads and writes goes to its model's provider. What an
+> agent has Workroom look up on the web leaves this computer too, and an agent chooses those words and addresses: read
+> them before you allow one. Of its own accord Workroom sends nothing: no account, no telemetry. Any program running as you on this machine can use the page; other devices need the page password.
 >
 > ▸ Read the details (the agent program's path, the sign-in file, the network list with ports, the data folder, tool
 > and other folders, and each project with settings of its own)

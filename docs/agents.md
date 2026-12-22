@@ -836,9 +836,10 @@ not parse, and one whose account or a tool is not in the settings file.
 A tool is an [MCP](https://modelcontextprotocol.io) server: a program, or a remote service, that gives an agent more
 tools to call (a search of your documents, a tracker, a database). Workroom gives a task exactly the servers its named
 agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
-Besides these, every agent but a quick chat's is given Workroom's own server, `workroom`, for messages between
+Besides these, every agent is given Workroom's own server, `workroom`: for reading web pages
+([messages.md](messages.md#the-web-web_search-and-read_web_page)) and, but for a quick chat's, for messages between
 agents ([messages.md](messages.md)) and for reading other items' sessions
-([messages.md](messages.md#reading-other-sessions)), unless `messages.reach` and `sessions.reach` are both `off`. Every kind of agent gets the same tools of that server,
+([messages.md](messages.md#reading-other-sessions)), unless `messages.reach` or `sessions.reach` is `off`. Every kind of agent gets the same tools of that server,
 each the way its program takes tools:
 
 | Agent | How it gets Workroom's tools |
@@ -1359,6 +1360,9 @@ the agent go on reading: it switches no mode, and every change the agent tries i
   says so.
 - **Its commands reach the network list.** Claude Code's own command sandbox takes the network from its commands; the
   other programs' commands run in the same sandbox as the program, with the same network list.
+- **Its web search is Workroom's.** Claude Code at Anthropic's service searches the web itself; every other agent, and
+  Claude Code on a model server of your own, asks Workroom to. All of them read web pages through Workroom
+  ([messages.md](messages.md#the-web-web_search-and-read_web_page)).
 - **Calls it does not ask about are not seen first.** Workroom sees a tool call before it runs only when the agent asks.
   What a program does without asking (reading files, and more in its own "accept edits" or "auto" modes) is shown as it
   is reported, and stays inside the sandbox.

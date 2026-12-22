@@ -22,12 +22,15 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   propose_task: ["Suggested a task", "suggesting a task"],
   start_task: ["Started a task", "starting a task"],
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
+  web_search: ["Searched the web", "searching the web"],
+  read_web_page: ["Read a web page", "reading a web page"],
 };
+const CATS: Record<string, string> = { run_check: "run", web_search: "web", read_web_page: "web" };
 
 export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string } | null {
   // Antigravity CLI says "MCP Tool run_check".
   const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=(?:run_check|wait_for)$))(\w+)$/)?.[1] ?? "";
   if (tool === "send_message") return { done: `Sent a message to item ${input?.to ?? "?"}${input?.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
   const words = Object.hasOwn(WORDS, tool) ? WORDS[tool] : null;
-  return words && { done: words[0], doing: words[1], cat: tool === "run_check" ? "run" : "other" };
+  return words && { done: words[0], doing: words[1], cat: CATS[tool] ?? "other" };
 }

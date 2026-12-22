@@ -55,6 +55,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             INTAKE_HOOKS_START,
             MESSAGES_REACH,
             SESSIONS_REACH,
+            WEB_SEARCH,
+            WEB_SEARXNG,
         ]
     );
     assert_eq!(
@@ -99,6 +101,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "rules.project_allow_days",
             "rules.read_commands",
             "sessions.reach",
+            "web.search",
         ]
     );
     assert_eq!(
@@ -145,6 +148,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             (INTAKE_HOOKS_START, vec!["wait", "run"]),
             (MESSAGES_REACH, vec!["project", "goal", "family", "off"]),
             (SESSIONS_REACH, vec!["project", "goal", "family", "off"]),
+            (WEB_SEARCH, vec!["exa", "parallel", "searxng", "off"]),
         ]
     );
     // Hermes Agent is a kind agent.kind takes, but runs only as an account: the page does not offer it.
@@ -224,6 +228,42 @@ fn messages_reach_is_one_of_its_words_and_another_is_refused() {
     assert_eq!(s.messages_reach(), "family");
     s.put(MESSAGES_REACH, Some(""));
     assert_eq!(s.messages_reach(), "project");
+}
+
+#[test]
+fn searches_go_to_the_service_that_is_named_and_never_to_another_in_its_place() {
+    use crate::web::Service;
+    if std::env::var_os("WORKROOM_WEB_SEARCH").is_some()
+        || std::env::var_os("WORKROOM_WEB_SEARXNG").is_some()
+    {
+        return;
+    }
+    let t = AccountCli::new();
+    let mut s = t.settings();
+    assert_eq!(s.searches(), Some(Service::Exa));
+    s.put(WEB_SEARCH, Some("parallel"));
+    assert_eq!(s.searches(), Some(Service::Parallel));
+    for word in ["off", "google"] {
+        s.put(WEB_SEARCH, Some(word));
+        assert_eq!(s.searches(), None, "{word}");
+    }
+    // The person's own server: its address first, and not taken away while it is the one searches go to.
+    s.put(WEB_SEARCH, Some("searxng"));
+    assert_eq!(s.searches(), None);
+    let why = check_all(&s, Some(WEB_SEARCH)).unwrap_err();
+    assert!(why.contains("web.searxng"), "{why}");
+    assert!(check_all(&s, Some(WEB_SEARXNG)).is_err());
+    check_all(&s, Some("port")).unwrap();
+    s.put(WEB_SEARXNG, Some("http://127.0.0.1:8888"));
+    check_all(&s, Some(WEB_SEARCH)).unwrap();
+    assert_eq!(
+        s.searches().unwrap().said(),
+        "your own SearXNG server (127.0.0.1:8888)"
+    );
+    s.put(WEB_SEARXNG, Some("http://me:pw@searx.local/"));
+    let why = check_all(&s, Some(WEB_SEARXNG)).unwrap_err();
+    assert!(why.contains("name or password"), "{why}");
+    assert_eq!(s.searches(), None);
 }
 
 #[test]

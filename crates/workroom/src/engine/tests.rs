@@ -373,18 +373,30 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
             note.contains(NETWORK_MARK) && !note.contains("your own model"),
             "{note}"
         );
-        let told = with_network(note, &places);
+        let told = with_network(note, &places, None);
         assert!(
             told.contains("except for these places, which you can reach: api.anthropic.com:443, github.com:443.")
                 && told.contains("try it before you say it cannot")
                 && !told.contains(NETWORK_MARK),
             "{told}"
         );
-        let none = with_network(note, &[]);
+        let none = with_network(note, &[], None);
         assert!(
             none.contains("no place outside the sandbox can be reached")
-                && !none.contains(NETWORK_MARK),
+                && !none.contains(NETWORK_MARK)
+                && !none.contains("read_web_page"),
             "{none}"
+        );
+        // The network stays closed; what it has instead is said beside it.
+        let web = web::WebTools {
+            searches: None,
+            own: web::Own::Nothing,
+        };
+        let with_web = with_network(note, &[], Some(&web));
+        assert!(
+            with_web.contains("no place outside the sandbox can be reached")
+                && with_web.contains("Workroom's read_web_page"),
+            "{with_web}"
         );
     }
 }

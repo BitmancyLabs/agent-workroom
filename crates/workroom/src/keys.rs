@@ -298,8 +298,8 @@ pub fn put_back(home: &Path, id: &str, was: Option<&[u8]>) -> Result<(), String>
     }
 }
 
-/// More certificate authorities to trust when a key account's place is reached: a PEM file named by
-/// `WORKROOM_EXTRA_ROOTS`. It only adds to the machine's own, for a gateway whose authority the machine does not
+/// More certificate authorities to trust when a key account's place is reached, and when Workroom searches the web or
+/// reads a page for an agent (`engine/web.rs`): a PEM file named by `WORKROOM_EXTRA_ROOTS`. It only adds to the machine's own, for a gateway whose authority the machine does not
 /// know and for the tests; it switches no check off, and `workroom doctor` says when it is set.
 pub fn extra_roots() -> Option<PathBuf> {
     std::env::var_os(EXTRA_ROOTS)

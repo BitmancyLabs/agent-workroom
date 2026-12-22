@@ -316,7 +316,7 @@ impl Way {
 }
 
 /// The names of the facts, as the page shows a change.
-pub(super) const FACT_NAMES: [(&str, &str); 12] = [
+pub(super) const FACT_NAMES: [(&str, &str); 13] = [
     ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
@@ -332,6 +332,7 @@ pub(super) const FACT_NAMES: [(&str, &str); 12] = [
         "intake",
         "what starts work with nobody at the page (schedules, webhooks, messages between agents)",
     ),
+    ("searches", "where web searches go"),
 ];
 
 /// The line under the title, in the terminal and on the page.
@@ -561,8 +562,20 @@ pub fn text(f: &Facts) -> Value {
             and_list(&tool_ids)
         ));
     }
+    // Said whichever agent runs: an account whose own search works is not given Workroom's, another one is.
+    if let Some(service) = &f.searches {
+        can.push(format!(
+            "Ask Workroom to search the web, where they have no working web search of their own: the words of each \
+             search leave this computer and go to {service}. Each search comes to your rules for other tools first"
+        ));
+    }
+    can.push(
+        "Ask Workroom to read any public web page: Workroom fetches it and gives them its text. This computer \
+         and your own network cannot be read that way. Each page comes to your rules for other tools first"
+            .into(),
+    );
     cannot.push("Change your project's own files: that happens only when you finish a task or keep its work".into());
-    cannot.push("Push or send your work anywhere".into());
+    cannot.push("Push your work anywhere".into());
     cannot.push("Change your rules, or answer a question for you".into());
 
     let (rules, rules_note) = rules_rows(&f.rules);
@@ -633,7 +646,8 @@ pub fn text(f: &Facts) -> Value {
     }
     good.push(
         "What an agent reads and writes goes to its model's provider, as in any session of the agent program. \
-         Workroom itself sends nothing: no account, no telemetry."
+         What an agent has Workroom look up on the web leaves this computer too, and an agent chooses those words and \
+         addresses: read them before you allow one. Of its own accord Workroom sends nothing: no account, no telemetry."
             .to_string(),
     );
     good.push(

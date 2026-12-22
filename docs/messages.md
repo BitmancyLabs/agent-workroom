@@ -31,9 +31,9 @@ Every other kind of agent is given the same tools, over HTTP or as a program in 
 Copilot CLI, Hermes Agent) go by its rules like any tool's: ACP names a tool call by its kind, not its server, so
 Workroom cannot yet tell them apart.
 
-The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
+The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so that port is taken
 there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
-and session reading off, the port is free for Claude Code; an agent of another program keeps the server for its question tool (below).
+and session reading off, the server stays for the other tools, such as `read_web_page` (below).
 
 ### A question for you: `ask_user`
 
@@ -57,6 +57,40 @@ the agent is told to ask in its reply instead. An answer sent after that is refu
 longer waits. Your answer is words for the agent, like a message of yours: it allows nothing.
 
 Every kind of agent is given it but Claude Code, which has a question tool of its own.
+
+### The web: `web_search` and `read_web_page`
+
+An agent's sandbox does not reach the web. Every agent can have a page read on the same server, and one with no web
+search of its own that works can search, whether messages are on or off, in a quick chat too, and in a step that only
+reads the work. Workroom makes the request, outside the sandbox:
+
+| Tool | What it does |
+|---|---|
+| `web_search` | `query`, and optionally `results` (1 to 15, 8 when not given). Gives titles, addresses and extracts |
+| `read_web_page` | `url`: gives the page's text, at most its first 28,000 characters. A page's scripts are not run |
+
+Each call comes to your rules for other tools as Claude Code's own `WebSearch` and `WebFetch` do (you are asked, unless
+you chose otherwise), and the card says the words and where they go, or the address that is read. You allow one address:
+when it sends on to another site, nothing more is read, the agent is told where it leads, and it can ask for that one on
+a card of its own. Within the same site (the same host with or without `www.`, and `http` to `https`) it is followed.
+
+Where searches go is **Settings, Network, Web searches go to** (`web.search`):
+
+| Value | Where the words of a search go |
+|---|---|
+| `exa` (default) | [Exa](https://exa.ai)'s hosted search, `mcp.exa.ai`: no key, free up to a limit of its own |
+| `parallel` | [Parallel](https://parallel.ai)'s hosted search, `mcp.parallel.ai`: the same |
+| `searxng` | Your own [SearXNG](https://docs.searxng.org) server, at `web.searxng`, such as `http://127.0.0.1:8888`. Its own settings file must list `json` under `search: formats:` |
+| `off` | Nowhere: agents get `read_web_page` only |
+
+"Before you start" names the service and asks again when it changes. When a service refuses, the agent and you are told
+why, and no other is asked.
+
+Claude Code with an Anthropic sign-in or API key keeps its own search, which works, and is not given `web_search`; on a
+model server of your own it is. Its own page reading (`WebFetch`) reaches only the places on its network list, so it is
+off unless you listed a place besides Anthropic's. Then it stays, for a listed place on your own network and for the rest
+of a long page, which `read_web_page` does not give. What an agent cannot reach this way (this machine, your network) and what is not promised:
+[architecture.md](architecture.md#web-search-and-web-pages).
 
 ### A follow-up task: `propose_task`
 
@@ -184,7 +218,7 @@ chat's agent is not given the tools.
 
 "Before you start" names the setting when it is not `off`, and asks again when you widen it (from `project` to
 `goal`, not back). With `messages.reach`
-and `sessions.reach` both `off`, Workroom serves nothing in the sandbox.
+and `sessions.reach` both `off`, Workroom serves none of these tools in the sandbox.
 
 ## Each agent's own say
 

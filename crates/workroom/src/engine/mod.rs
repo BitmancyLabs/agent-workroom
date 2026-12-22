@@ -133,6 +133,7 @@ mod update_waits;
 mod versions;
 mod wait_for;
 mod warm;
+mod web;
 mod workflows;
 use proxy::Proxy;
 
@@ -232,9 +233,19 @@ pub(in crate::engine) fn with_decide(note: &str, asks: bool) -> String {
     )
 }
 
-/// The note for an agent, with what its network reaches.
-pub(in crate::engine) fn with_network(note: &str, reaches: &[String]) -> String {
-    note.replace(NETWORK_MARK, &network_note(reaches))
+/// The note for an agent, with what its network reaches and, when it has them, the tools it looks things up on the web
+/// with (`web.rs`): the network is closed to its commands all the same.
+pub(in crate::engine) fn with_network(
+    note: &str,
+    reaches: &[String],
+    web: Option<&web::WebTools>,
+) -> String {
+    let mut network = network_note(reaches);
+    if let Some(web) = web {
+        network.push(' ');
+        network.push_str(&web.note());
+    }
+    note.replace(NETWORK_MARK, &network)
 }
 
 /// Added to either note in a turn that may only read the work (a step with `access: read`).
@@ -378,6 +389,7 @@ fn summarize(tool: &str, input: &Value) -> String {
         "Bash" => pick("command"),
         "Write" | "Edit" | "Read" | "NotebookEdit" | "MultiEdit" => pick("file_path"),
         "WebFetch" => pick("url"),
+        "WebSearch" => pick("query"),
         "AskUserQuestion" => input["questions"][0]["question"]
             .as_str()
             .map(str::to_string),
@@ -582,8 +594,8 @@ enum Pending {
     Claude { request_id: String, input: Value },
     /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
     Acp { id: Value, options: Vec<Value> },
-    /// A question asked with Workroom's own tool `ask_user` (`messages/`): the call that waits for the answer, which
-    /// is handed `{"answers": ...}` or `{"declined": TEXT}`.
+    /// What a tool of Workroom's own asks (`ask_user`, `asking.rs`; the web tools, `web.rs`): the call that waits for
+    /// the answer, which is handed `{"answers": ...}`, `{"allowed": true}` or `{"declined": TEXT}`.
     Workroom {
         to: std::sync::mpsc::SyncSender<Value>,
     },

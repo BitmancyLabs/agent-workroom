@@ -12,7 +12,7 @@ def session_reading(base, others):
     otherwise. What it reads comes between
     marker lines as another task's words, with sign-in tokens taken out, and each read is in the record. It only
     reads: the other item is not changed, and nothing starts. With sessions.reach off, and messages off too, the agent
-    is given no server at all."""
+    is given none of these tools."""
     home = base / "h-read"
     cfg = base / "read-settings" / "config.toml"
     cfg.parent.mkdir(parents=True)
@@ -105,7 +105,7 @@ def session_reading(base, others):
     v = turn(reader, 'wr search_sessions {"query": "secret plan"}')
     check(json.loads(said(v) or "{}").get("hits") == [], "search finds nothing in another project's item", said(v)[:300])
 
-    # Narrower: project only, then off (with messages off too: no server).
+    # Narrower: project only, then off (with messages off too: none of these tools).
     h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "project"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     v = turn(reader, "wr list_sessions {}")
@@ -113,9 +113,10 @@ def session_reading(base, others):
     check(goal_mate not in seen and reviewed in seen, "with sessions.reach project, the goal's item in another project is not listed", str(seen))
     h.ok("POST", "/api/settings", {"key": "sessions.reach", "value": "off"})
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "off"})
-    v = turn(reader, "mcp\nwr list_sessions {}")
-    check("mcp servers: none" in says(v) and "no workroom server is loaded" in says(v),
-          "with sessions.reach and messages.reach off, the agent is given no Workroom server", str(says(v)[-3:]))
+    v = turn(reader, "wr list\nwr list_sessions {}")
+    offered = next((x for x in says(v) if "tools: " in x), "")
+    check("read_web_page" in offered and "session" not in offered and any(x.startswith("workroom refused: ") for x in says(v)),
+          "with sessions.reach and messages.reach off, the agent is given no tool that reads a session", str(says(v)[-3:]))
     h.ok("POST", "/api/settings", {"key": "messages.reach", "value": "project"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     v = turn(reader, "wr list_sessions {}")
