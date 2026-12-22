@@ -34,7 +34,7 @@ try {
   await b.wait(".share-ask[data-share]", 15000);
   const card = await b.text(".share-ask");
   const offered = await b.evaluate("document.querySelector('.share-ask .share-folder').value");
-  ok(/asks to read a folder/.test(card) && /the fleet-tools repository/.test(card) && /To match its agent fields/.test(card)
+  ok(/Asks to read a folder/.test(card) && /the fleet-tools repository/.test(card) && /To match its agent fields/.test(card)
     && /Flesh out agents/.test(card) && offered === fs.realpathSync(other),
     "Needs you shows the agent's ask, why, which task, and offers the project it named", JSON.stringify([card, offered]));
   await w.shot("shares-needs-you.png");

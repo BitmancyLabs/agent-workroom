@@ -101,7 +101,7 @@ try {
   await w.open("needs");
   await b.wait(`#needs-list .held-msg[data-message="${again.id}"]`, 10000);
   const card = await b.text(`#needs-list .held-msg[data-message="${again.id}"]`);
-  ok(/message held/.test(card) && /bounce/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
+  ok(/Message held/.test(card) && /bounce/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
   const st = await get("/api/state");
   ok((await b.text("#needs-count")).trim() === String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length), "the side column's count takes the held message in", await b.text("#needs-count"));
   await w.shot("messages-needs.png");
@@ -200,7 +200,7 @@ try {
   const pcard = `#needs-list .proposal[data-proposal="${props[0].id}"]`;
   await b.wait(pcard, 10000);
   const pwords = await b.text(pcard);
-  ok(/Mark the session cookie Secure/.test(pwords) && /Security pass/.test(pwords) && /say marking the cookie/.test(pwords) && /proposed task/.test(pwords),
+  ok(/Mark the session cookie Secure/.test(pwords) && /Security pass/.test(pwords) && /say marking the cookie/.test(pwords) && /Proposed task/.test(pwords),
     "Needs you shows each proposal with its title, the item it came from and what the agent would be told", pwords);
   await b.click(`#needs-list .proposal[data-proposal="${props[1].id}"] .proposal-dismiss`);
   await b.until(`!document.querySelector('#needs-list .proposal[data-proposal="${props[1].id}"]')`, "the dismissed proposal to go", 10000);

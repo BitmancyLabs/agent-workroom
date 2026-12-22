@@ -66,7 +66,7 @@ try {
   await b.evaluate(`location.hash = "overview"`);
   await b.until(`!!document.querySelector('.need[data-task="${cutId}"]')`, "the Needs you card", 20000).catch(() => {});
   const card = await b.evaluate(`document.querySelector('.need[data-task="${cutId}"]')?.textContent ?? ''`);
-  ok(/stopped/.test(card) && /Stopped by you: send a follow-up to go on/.test(card) && !/your turn/.test(card) && !/half\.txt/.test(card),
+  ok(/^Stopped/.test(card) && /Stopped by you: send a follow-up to go on/.test(card) && !/your turn/.test(card) && !/half\.txt/.test(card),
     "the Needs you card says the turn was stopped, not the last thing it did", card);
 } catch (e) {
   ok(false, "the walk ended early", e.stack);

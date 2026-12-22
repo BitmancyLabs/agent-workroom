@@ -2,7 +2,7 @@
 // that waits, oldest first) and Tasks (every task, and the projects' table under it, views/Projects.tsx).
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { isChatProject, placeName } from "../lib/chats";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
@@ -11,12 +11,15 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
+import { capital, cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
-import { AskNew, AskWrites, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
+import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer } from "../task/Asks";
+import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
+import { Markdown } from "../lib/Markdown";
+import { Page } from "../pages/Page";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
 import { CheckPill } from "../task/pills";
@@ -26,7 +29,9 @@ import { openTask } from "../shell/Shell";
 import { openProjectDialog } from "./AddProject";
 import { useConfirm } from "@/components/workbench/confirm";
 import { NothingYet } from "@/components/app/nothing-yet";
-import { FolderGit2, ListTodo } from "lucide-react";
+import { EmptyState } from "@/components/workbench/empty-state";
+import { cn } from "@/lib/utils";
+import { CheckCheck, CircleAlert, CircleCheck, CircleStop, FilePen, FileText, FolderGit2, Hand, Inbox, ListChecks, ListTodo, MessageCircleQuestion, MessageSquareText, Terminal, Wrench } from "lucide-react";
 import { HeldCard } from "../task/Messages";
 import { ProposalCards, proposalsOf } from "../task/Proposals";
 import { ShareAskCards, shareAsksOf } from "../task/Shares";
@@ -72,16 +77,23 @@ function activityWords(a: any) {
   if (a.kind === "ask") return d.question ? `asks you: ${d.input?.questions?.[0]?.question ?? ""}` : `asks: ${stepWords(d.tool, d.input, d.tool?.startsWith("acp:") ? d.tool : null).done}`;
   return String(d.text ?? "");
 }
-function askWhat(p: any): [string, ReactNode] {
+// A card's plain words, folded when they are long.
+const What = ({ children }: { children: ReactNode }) => <Fold><div className="what whitespace-pre-line text-sm leading-5 text-muted-foreground wrap-anywhere">{children}</div></Fold>;
+// What a request asks: its icon, its name, and what exactly it is about. All of it: the card folds what is long, with
+// Show all, and cuts nothing without saying so.
+type Icon = ComponentType<{ className?: string }>;
+function askWhat(p: any): [Icon, string, ReactNode] {
   const i = p.input ?? {};
-  if (p.tool === "AskUserQuestion") return ["has a question", <div className="what">{`“${i.questions?.[0]?.question ?? "a question"}”`}</div>];
+  if (p.tool === "AskUserQuestion") return [MessageCircleQuestion, "Has a question", <What>{(i.questions?.length ? i.questions : [{}]).map((q: any) => `“${q.question ?? "a question"}”`).join("\n")}</What>];
   if (p.tool === PLAN_TOOL) {
     const plan = planOf(p);
-    return ["wants to start on its plan", <div className="what plan-what">{plan ? plan.split("\n").filter((l) => l.trim()).slice(0, 4).join("\n") : "No plan text was sent with this request."}</div>];
+    return [ListChecks, "Wants to start on its plan", plan ? <Fold><div className="what plan-what"><Markdown className={MD_IN_CARD} text={plan} /></div></Fold> : <What>No plan text was sent with this request.</What>];
   }
-  if (p.tool === "Bash") return ["asks to run", <pre>{`$ ${local(i.command ?? "")}`}</pre>];
-  if (i.file_path) return [`asks to ${p.tool === "Read" ? "read" : "edit"}`, <pre>{local(i.file_path)}</pre>];
-  return [`asks to use ${p.tool}`, <pre>{JSON.stringify(i).slice(0, 300)}</pre>];
+  const kind = p.tool === "Read" ? "Asks to read a file" : capital(askTitle(p)[0].replace(/^wants/, "asks"));
+  const command = COMMAND_TOOLS.includes(p.tool) ? commandOf(p) : "";
+  if (command) return [Terminal, kind, <Exactly text={`$ ${local(command)}`} />];
+  if (i.file_path) return [p.tool === "Read" ? FileText : FilePen, kind, <Exactly text={local(i.file_path)} />];
+  return [Wrench, kind, <Exactly text={local(JSON.stringify(i, null, 2))} />];
 }
 // A failed turn is tried again by sending its prompt once more: the agent resumes its conversation and the work so far.
 async function retryTurn(id: number) {
@@ -96,81 +108,81 @@ async function retryTurn(id: number) {
 // One card for one task that waits on the person, with the buttons that answer it.
 function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
   const stage = stageOf(t);
-  const head = (tag: string, cls = "warn") => <div className="top"><span>{projectNameOf(st, t.project_id)}</span><span className={`pill ${cls} tag`}>{tag}</span><span className="age">{ago(t.state_ts)}</span></div>;
-  const open = (label = "Open", tab?: "changes") => <button type="button" onClick={() => openTask(t.id, tab)}>{label}</button>;
+  // What every card of this task says: the task, its project and since when.
+  const at = { "data-task": t.id, project: projectNameOf(st, t.project_id), ts: t.state_ts, title: t.title };
+  const open = (label: string, main = false, tab?: "changes") => <CardButton main={main} className="need-open" onClick={() => openTask(t.id, tab)}>{label}</CardButton>;
   if (stage === "asks") {
     const p = perms?.[0];
-    if (!p) return <div className="need" data-task={t.id}>{head("asks you")}<h3 className="text-balance">{t.title}</h3><div className="row">{open("Answer")}</div></div>;
-    return <AskCard t={t} p={p} head={head} open={open} />;
+    if (!p) return <WaitCard {...at} tone="amber" icon={Hand} kind="Asks you" actions={open("Answer", true)} />;
+    return <AskCard key={p.id} t={t} p={p} at={at} open={open} />;
   }
   if (stage === "held") {
     return (
-      <div className="need" data-task={t.id}>{head("let it in?")}<h3 className="text-balance">{t.title}</h3>
-        <div className="what">{plainWhy(flowOf(t).why).head || "It came from outside. Nothing of it runs until you have read it and let it in."}</div>
-        <div className="row">{open("Read it")}</div>
-      </div>
+      <WaitCard {...at} tone="amber" icon={Inbox} kind="Waits to be let in" actions={open("Read it", true)}>
+        <What>{plainWhy(flowOf(t).why).head || "It came from outside. Nothing of it runs until you have read it and let it in."}</What>
+      </WaitCard>
     );
   }
-  if (stage === "finish") return <FinishCard t={t} st={st} head={head} open={open} />;
+  if (stage === "finish") return <FinishCard t={t} st={st} at={at} open={open} />;
   if (stage === "failed") {
     return (
-      <div className="need changes" data-task={t.id}>{head("turn failed", "bad")}<h3 className="text-balance">{t.title}</h3>
-        <div className="what">{plainWhy(failWords(t.last_turn)).head}</div>
-        <div className="row"><button className="primary need-retry" type="button" onClick={() => void retryTurn(t.id)}>Retry the turn</button>{open("Open")}</div>
-      </div>
+      <WaitCard {...at} tone="red" icon={CircleAlert} kind="Turn failed"
+        actions={<><CardButton main className="need-retry" onClick={() => void retryTurn(t.id)}>Retry the turn</CardButton>{open("Open")}</>}>
+        <What>{plainWhy(failWords(t.last_turn)).head}</What>
+      </WaitCard>
     );
   }
-  // A turn a restart or a Stop cut: what it last did may be an ask already answered; what is left is a follow-up.
+  // A turn a restart or a Stop cut: what it last did may be an ask already answered; what is left is a follow-up. A
+  // workflow that stopped for the person may do so before any agent said a word: its Open is filled. Where
+  // an agent only replied or was cut it is not: a filled button marks a decision, and there can be many of these cards.
   const cut = turnCut(t);
+  const flow = ["flagged", "asked"].includes(flowOf(t).waiting ?? "");
   return (
-    <div className="need" data-task={t.id} data-cut={cut ?? undefined}>{head(cut === "interrupted" ? "interrupted" : cut === "stopped" ? "stopped" : "your turn")}<h3 className="text-balance">{t.title}</h3>
-      <div className="what">{cut ? cutWords(t) : activityWords(t.activity) || "The agent's turn ended."}</div>
-      <div className="row">
-        {open("Open")}
-      </div>
-    </div>
+    <WaitCard {...at} data-cut={cut ?? undefined} tone="grey" icon={cut ? CircleStop : MessageSquareText}
+      kind={cut === "interrupted" ? "Interrupted" : cut === "stopped" ? "Stopped" : flow ? "Your turn" : "Agent replied"} actions={open("Open", flow && !cut)}>
+      <What>{cut ? cutWords(t) : activityWords(t.activity) || "The agent's turn ended."}</What>
+    </WaitCard>
   );
 }
+type At = { "data-task": number; project: string; ts: number; title: string };
+type Open = (label: string, main?: boolean, tab?: "changes") => ReactNode;
 // An item whose own workflow ended in a final step, its work not merged: Finish is left, and it is offered here, asked
 // first as everywhere.
-function FinishCard({ t, st, head, open }: { t: Task; st: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
+function FinishCard({ t, st, at, open }: { t: Task; st: any; at: At; open: Open }) {
   const [dialog, finish] = useFinish();
   const base = baseOf(st, t.project_id);
   return (
-    <div className="need" data-task={t.id} data-finish-left>{dialog}{head("finish it", "ok")}<h3 className="text-balance">{t.title}</h3>
-      <div className="what">{finishWords(t, base)}</div>
-      <div className="row">
-        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</button>
-        {open("Review", "changes")}
-      </div>
-    </div>
+    <WaitCard {...at} data-finish-left="" tone="green" icon={CircleCheck} kind="Ready to finish"
+      actions={<><CardButton main className="need-finish" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</CardButton>{open("Review", false, "changes")}</>}>
+      {dialog}
+      <What>{finishWords(t, base)}</What>
+    </WaitCard>
   );
 }
-function AskCard({ t, p, head, open }: { t: Task; p: any; head: (tag: string, cls?: string) => ReactNode; open: (label?: string, tab?: "changes") => ReactNode }) {
+function AskCard({ t, p, at, open }: { t: Task; p: any; at: At; open: Open }) {
   const [busy, ans] = useAnswer(p.id);
-  const [tag, what] = askWhat(p);
-  const more = t.pending > 1 ? <div className="dim small">{`and ${t.pending - 1} more`}</div> : null;
-  if (p.tool === "AskUserQuestion") return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Answer")}</div></div>;
+  const [icon, kind, what] = askWhat(p);
+  const card = { ...at, "data-perm": p.id, tone: "amber" as const, icon, kind };
+  const more = t.pending > 1 ? <div className="text-xs text-muted-foreground">{`and ${t.pending - 1} more`}</div> : null;
+  if (p.tool === "AskUserQuestion") return <WaitCard {...card} actions={open("Answer", true)}>{what}{more}</WaitCard>;
   // A plan is read whole, on the task's page, before work starts on it: no answer from here.
-  if (p.tool === PLAN_TOOL) return <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3>{what}{more}<div className="row">{open("Read the plan")}</div></div>;
+  if (p.tool === PLAN_TOOL) return <WaitCard {...card} actions={open("Read the plan", true)}>{what}{more}</WaitCard>;
   return (
-    <div className="need" data-task={t.id} data-perm={p.id}>{head(tag)}<h3 className="text-balance">{t.title}</h3><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}
-      <div className="row">
-        <button className="primary need-allow" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</button>
-        {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
-          : <button className="need-always" type="button" disabled={busy} title={p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
-            onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" here` : "Always in this task"}</button>}
-        {open("Deny…")}
-      </div>
-    </div>
+    <WaitCard {...card} actions={<>
+      <CardButton main className="need-allow" disabled={busy} onClick={() => ans({ decision: "allow" })}>Allow</CardButton>
+      {COMMAND_TOOLS.includes(p.tool) && !p.prefix ? null
+        : <CardButton className="need-always" disabled={busy} title={p.prefix ? `Allow commands that start with "${p.prefix}" for the rest of this task` : `Allow ${p.tool} for the rest of this task`}
+          onClick={() => ans({ decision: "allow_always", ...(p.prefix ? { prefix: p.prefix } : {}) })}>{p.prefix ? `Always "${p.prefix}" here` : "Always in this task"}</CardButton>}
+      {open("Deny…")}
+    </>}><AskNew p={p} />{what}<AskWrites p={p} busy={busy} ans={ans} />{more}</WaitCard>
   );
 }
 const Empty = ({ text }: { text: string }) => <div className="empty-note">{text}</div>;
 // Messages between agents held for the person (docs/messages.md), oldest first, each waiting for Release or Drop, and
 // the tasks agents proposed, each waiting for Start or Dismiss, and the folders agents asked to read.
 const heldOf = (st: any): any[] => [...(st?.held_messages ?? []), ...proposalsOf(st), ...shareAsksOf(st)];
-function HeldCards({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
-  return <><ShareAskCards st={st} /><ProposalCards st={st} />{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
+function HeldMessages({ st, confirm }: { st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
+  return <>{(st?.held_messages ?? []).map((m: any) => <HeldCard key={`m${m.id}`} m={m} st={st} confirm={confirm} onOpen={() => openTask(m.to_task, "messages")} />)}</>;
 }
 const startOfToday = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime() / 1000; };
 
@@ -331,7 +343,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         <div id="needs-section">
           {confirmDialog}
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length + held)}</span></h4>
-          <div id="needs-cards" className="needs-cards">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
+          <CardGrid id="needs-cards" n={needs.length + held}>{needs.length || held ? <><ShareAskCards st={st} /><ProposalCards st={st} /><HeldMessages st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</CardGrid>
         </div>
         <GoalRows st={st} />
         <Waiting st={st} />
@@ -370,25 +382,63 @@ export function Overview({ el }: { el: HTMLElement }) {
   );
 }
 
+// A group of Needs you, drawn only when it has cards. Groups stand side by side while each has room for a
+// column of cards (two for a group of five or more), and share what is left by how many cards they have; else they stack.
+const GROWS = ["", "grow", "grow-2", "grow-3"];
+function NeedGroup({ name, title, hint, n, children }: { name: string; title: string; hint: string; n: number; children: ReactNode }) {
+  if (!n) return null;
+  return (
+    <section data-group={name} aria-label={title} className={cn("flex min-w-0 flex-col gap-3", n < 5 ? "basis-[min(24rem,100%)]" : "basis-[min(49rem,100%)]", GROWS[n] ?? "grow-4", widest(n))}>
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <h2 className="font-display text-base font-semibold tracking-tight">{title}</h2>
+        <span className="need-group-n wb-num rounded-full bg-muted px-2 text-xs font-semibold leading-5 text-muted-foreground">{n}</span>
+        <span className="text-xs text-muted-foreground">{hint}</span>
+      </div>
+      <CardGrid n={n}>{children}</CardGrid>
+    </section>
+  );
+}
+
 export function NeedsView() {
   const st = useAppState();
   const needs = useMemo(() => needsOf(st), [st]);
   const asks = useAsks(st, needs);
   const [confirmDialog, confirm] = useConfirm();
-  const held = heldOf(st).length;
+  const all = needs.length + heldOf(st).length;
   const running: Task[] = (st?.tasks ?? []).filter((t: Task) => stageOf(t) === "running");
+  const answers = needs.filter((t) => ["asks", "held"].includes(stageOf(t)));
+  const turns = needs.filter((t) => !answers.includes(t));
+  const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />);
   return (
-    <>
+    <Page wide title={<>Needs you <span id="needs-h-n" className="count warn wb-num ml-1 align-middle text-sm" hidden={!all}>{String(all)}</span></>}
+      purpose="Answer an agent, pick up where one stopped, or start a task one suggested.">
       {confirmDialog}
-      <div className="view-head"><div><h1 className="text-balance">Needs you <span id="needs-h-n" className="count warn" hidden={!needs.length && !held}>{String(needs.length + held)}</span></h1><p className="dim">Every agent that waits on you, every message between agents held for you, every task an agent proposed, and every folder an agent asked to read, oldest first.</p></div></div>
-      <div id="needs-list" className="needs-cards column">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
-      <h4 className="sec info spaced">Running · <span id="needs-running-n">{String(running.length)}</span></h4>
-      <div id="needs-running" className="mini-list">{running.length ? running.map((t) => (
-        <button key={t.id} className="mini" type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}>
-          <span className="dot info"></span><span className="t">{t.title}</span><span className="dim">{ago(t.state_ts)}</span>
-        </button>
-      )) : <Empty text="No agent is working." />}</div>
-    </>
+      <div className="grid min-w-0 items-start gap-6 @min-[75rem]/main:grid-cols-[minmax(0,1fr)_20rem]">
+        <div id="needs-list" className="flex min-w-0 flex-wrap items-start gap-x-6 gap-y-8">
+          <NeedGroup name="answer" title="Waiting for your answer" hint="these agents are paused until you reply" n={shareAsksOf(st).length + (st?.held_messages?.length ?? 0) + answers.length}>
+            <ShareAskCards st={st} /><HeldMessages st={st} confirm={confirm} />{cards(answers)}
+          </NeedGroup>
+          <NeedGroup name="turn" title="Your turn" hint="you say what comes next" n={turns.length}>{cards(turns)}</NeedGroup>
+          <NeedGroup name="suggested" title="Suggested tasks" hint="nothing starts until you say so" n={proposalsOf(st).length}><ProposalCards st={st} /></NeedGroup>
+          {all ? null : <div id="needs-none" className="w-full rounded-2xl border border-border bg-card">
+            <EmptyState icon={<CheckCheck className="size-5" />} title="Nothing waits on you" body="When an agent asks you something, ends its turn or suggests a task, it shows here." />
+          </div>}
+        </div>
+        <aside aria-label="Running now" className="wb-lift min-w-0 rounded-2xl border border-border bg-card p-4">
+          <h2 className="flex items-center gap-2 px-2 font-display text-base font-semibold tracking-tight">Running now
+            <span id="needs-running-n" className="wb-num rounded-full bg-muted px-2 text-xs font-semibold leading-5 text-muted-foreground">{String(running.length)}</span></h2>
+          <div id="needs-running" className="mt-2 flex flex-col">{running.length ? running.map((t) => (
+            <button key={t.id} type="button" data-task={t.id} onClick={() => go(`task-${t.id}`)}
+              className="flex min-h-12 min-w-0 items-center gap-3 rounded-lg px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring">
+              <span className="wb-live size-2 flex-none rounded-full bg-wb-bright" aria-hidden />
+              <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium" title={t.title}>{t.title}</span>
+                <span className="block truncate text-xs text-muted-foreground">{projectNameOf(st, t.project_id)}</span></span>
+              <span className="wb-num flex-none text-xs text-muted-foreground">{ago(t.state_ts)}</span>
+            </button>
+          )) : <p className="px-2 py-2 text-sm text-muted-foreground">No agent is working.</p>}</div>
+        </aside>
+      </div>
+    </Page>
   );
 }
 

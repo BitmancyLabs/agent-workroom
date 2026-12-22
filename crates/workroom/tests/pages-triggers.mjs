@@ -125,7 +125,7 @@ try {
   // the hold.
   await w.open("overview");
   await b.wait(`.need[data-task="${made.task}"]`, 10000);
-  ok(/let it in/.test(await b.text(`.need[data-task="${made.task}"]`)), "the held item is in the Overview's Needs you", await b.text(`.need[data-task="${made.task}"]`));
+  ok(/Waits to be let in/.test(await b.text(`.need[data-task="${made.task}"]`)), "the held item is in the Overview's Needs you", await b.text(`.need[data-task="${made.task}"]`));
   await b.goto(`${w.url}#task-${made.task}`);
   await b.wait("#t-flow-release", 20000);
   ok(/Login broken/.test(await b.text("#stream .prompt-preview")) && /waits for you to let it in/.test(await b.text("#stream .chat-empty")),

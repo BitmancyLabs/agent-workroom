@@ -20,9 +20,9 @@ try {
   await w.open("overview");
   const need = `#needs-list .need[data-task='${planned}']`;
   // The row comes first, and what is asked fills it in when the page has read it.
-  await b.until(`/wants to start on its plan/.test(document.querySelector(${JSON.stringify(need)})?.innerText ?? '')`, "the plan in Needs you", 15000).catch(() => {});
+  await b.until(`/Wants to start on its plan/.test(document.querySelector(${JSON.stringify(need)})?.innerText ?? '')`, "the plan in Needs you", 15000).catch(() => {});
   const needText = await b.text(need);
-  ok(/wants to start on its plan/.test(needText) && /Fix the parser/.test(needText) && !/\{\}/.test(needText),
+  ok(/Wants to start on its plan/.test(needText) && /Fix the parser/.test(needText) && !/\{\}/.test(needText),
     "Needs you says the agent wants to start on its plan, and shows its start", needText);
   ok(await b.evaluate(`!document.querySelector("${need} .need-allow") && !document.querySelector("${need} .need-always")`),
     "a plan is not approved from Needs you, unread");
