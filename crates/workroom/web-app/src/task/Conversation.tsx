@@ -219,14 +219,17 @@ function AfterEnd({ b }: { b: Block & { t: "afterEnd" } }) {
   </div>;
 }
 
-// The agent's run of tests in the check's sandbox (run_check): how it went on one line, the command and the end of
-// its output folded below.
+// The agent's own run of a check (run_check): how it went on one line, the command and the end of its output folded
+// below. In words for any project: a check may be a program's tests, or that a summary's numbers match the sheet.
 function Tried({ b }: { b: Block & { t: "tried" } }) {
-  const how = b.state === "running" ? "is running tests in the check's sandbox…"
-    : b.state === "passed" ? "ran tests in the check's sandbox: they passed"
-    : b.state === "failed" ? `ran tests in the check's sandbox: ${b.failing.length ? `${b.failing.length} failed` : "they failed"}`
-    : "tried to run tests in the check's sandbox, and they could not run";
-  return <details className={`event tried ${b.state === "passed" ? "ok" : b.state === "running" ? "" : "bad"}`} data-kind="note">
+  const how = b.state === "waiting" ? "asked for another check: it waits until the one before it is done"
+    : b.state === "running" ? "is checking its work…"
+    : b.state === "passed" ? "checked its work: all good"
+    : b.state === "failed" ? `checked its work: ${b.failing.length ? `${b.failing.length} failed` : "the check failed"}`
+    : b.state === "dropped" ? "finished before its last check could begin, so that check was not run"
+    : "tried to check its work, and the check could not run";
+  const plain = ["waiting", "running", "dropped"].includes(b.state);
+  return <details className={`event tried ${b.state === "passed" ? "ok" : plain ? "" : "bad"}`} data-kind="note">
     <summary>{`The agent ${how}${b.secs != null ? ` · ${spentWords(Math.round(b.secs))}` : ""}`}</summary>
     {b.failing.length ? <ul className="check-failing small">{b.failing.slice(0, 8).map((t) => <li key={t} className="mono">{t}</li>)}</ul> : null}
     <pre className="step-out mono small">{`$ ${b.command}${b.output ? `\n\n${b.output}` : ""}`}</pre>

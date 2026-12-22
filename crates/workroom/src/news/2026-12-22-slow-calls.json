@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "07:10",
+  "kind": "improved",
+  "title": "A slow check no longer holds up the agent",
+  "body": "While an agent's check of its work goes on, the agent can already write a note, read a file or ask you something. If it asks for a second check meanwhile, the conversation shows that this one waits until the first is done.",
+  "open": "",
+  "moved": []
+}

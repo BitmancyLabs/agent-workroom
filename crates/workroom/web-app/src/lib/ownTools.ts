@@ -1,7 +1,8 @@
 // The words of a step that calls one of Workroom's own tools (docs/messages.md): what it did, and what it is doing.
 // Every kind of agent names them mcp__workroom__TOOL.
 const WORDS: Record<string, [done: string, doing: string]> = {
-  run_check: ["Ran tests in the check's sandbox", "running tests in the check's sandbox"],
+  run_check: ["Asked for a check of its work", "checking its work"],
+  wait_for: ["Waited for something it had asked for", "waiting for something it asked for"],
   ask_user: ["Asked you a question", "asking you a question"],
   ask_for_folder: ["Asked for a folder", "asking for a folder"],
   list_peers: ["Looked at the items it can message", "looking at the items it can message"],
@@ -25,7 +26,7 @@ const WORDS: Record<string, [done: string, doing: string]> = {
 
 export function ownToolWords(name: string | undefined, input: any): { done: string; doing: string; cat: string } | null {
   // Antigravity CLI says "MCP Tool run_check".
-  const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=run_check$))(\w+)$/)?.[1] ?? "";
+  const tool = name?.match(/^(?:mcp__workroom__|MCP Tool (?=(?:run_check|wait_for)$))(\w+)$/)?.[1] ?? "";
   if (tool === "send_message") return { done: `Sent a message to item ${input?.to ?? "?"}${input?.needs_reply ? ", asking for an answer" : ""}`, doing: "sending a message", cat: "other" };
   const words = Object.hasOwn(WORDS, tool) ? WORDS[tool] : null;
   return words && { done: words[0], doing: words[1], cat: tool === "run_check" ? "run" : "other" };

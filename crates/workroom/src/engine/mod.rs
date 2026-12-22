@@ -61,6 +61,7 @@ mod chats;
 mod check;
 mod check_ci;
 mod check_fix;
+mod check_line;
 mod composer;
 mod copilot_login;
 mod examples;
@@ -128,6 +129,7 @@ mod tidy;
 mod turn;
 mod turn_line;
 mod update_waits;
+mod wait_for;
 mod warm;
 mod workflows;
 use proxy::Proxy;
@@ -830,6 +832,11 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
+    /// The agents' own runs of a check (`run_check`), a line for each task.
+    check_line: check_line::Lines,
+    /// Held while an agent or the person changes a project's memory or files: a change is looked at, recorded and
+    /// written whole before the next, since calls of one agent, and of several, come side by side.
+    keeping: Mutex<()>,
     /// Tasks with a turn that runs, or has ended while what follows it (the check, the workflow, a waiting message)
     /// has not begun yet, each with how many such turns (`standing.rs`).
     following: Mutex<HashMap<i64, usize>>,
@@ -996,6 +1003,8 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            check_line: check_line::Lines::default(),
+            keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
             offers: Mutex::new(probe::Offers::default()),

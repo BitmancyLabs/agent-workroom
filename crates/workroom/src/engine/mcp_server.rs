@@ -16,6 +16,12 @@
 //! - `project_files`: `project_files`, `project_file_read`, `project_file_save` (a project's files)
 //! - `update_waits`: `bring_in_newest` (the project's newest version, into the task when the turn ends)
 //! - `check_fix`: `run_check` (the project's check, or a command of the agent's, in the check's sandbox)
+//! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
+//!   that they change nothing
+//!
+//! Each request has a thread of its own, here and in the proxy, so no call waits for another in Workroom. What makes
+//! one wait is the agent program, which may keep a call back while another is open (`wait_for.rs`): so a tool that may
+//! take long comes back early.
 
 use super::*;
 use proxy::{LocalAnswer, LocalRequest};
@@ -200,6 +206,12 @@ impl Engine {
             if self.check_tool_for(task_id) {
                 l.push(check_fix::check_tool());
             }
+            let runs = self.check_tool_for(task_id);
+            let asks = l.iter().any(|t| t["name"] == "send_message");
+            if runs || asks {
+                l.push(wait_for::wait_tool(runs, asks, self.wait_most(task_id)));
+            }
+            l.iter_mut().for_each(wait_for::mark);
         }
         json!({"tools": list})
     }
@@ -274,10 +286,25 @@ impl Engine {
                 match ran {
                     // How it ended, for a client that acts on it (`run-check`'s exit code) and not on the words. In
                     // `_meta`, not `structuredContent`, which some MCP clients show the model in place of the text.
-                    Ok((text, state)) => {
+                    Ok((text, state, run)) => {
                         let mut v = said(text, false);
-                        v["_meta"] = json!({ "workroom/state": state });
+                        v["_meta"] = json!({ "workroom/state": state, "workroom/run": run });
                         (v, proxy::Sent::default())
+                    }
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "wait_for" => {
+                let waited = self
+                    .running_turn(sid)
+                    .and_then(|turn_id| self.wait_for(task_id, turn_id, args, caller));
+                match waited {
+                    Ok(w) => {
+                        let mut v = said(w.text, false);
+                        if let Some((run, state)) = w.run {
+                            v["_meta"] = json!({ "workroom/state": state, "workroom/run": run });
+                        }
+                        (v, w.sent)
                     }
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }

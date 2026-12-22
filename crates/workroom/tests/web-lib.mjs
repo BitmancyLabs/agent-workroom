@@ -222,7 +222,20 @@ try {
     assert.equal(words.lower1("MCP Tool fetch"), "MCP Tool fetch");
     assert.equal(words.lower1("Read file"), "read file");
   });
-  check("Workroom's run_check reads as running tests, as either kind of agent names it", () => {
+  check("each of the agent's own checks is one line, though one waits while another goes", () => {
+    const ev = (id, data) => ({ id, kind: "note", ts: id, data: { text: "x", ...data } });
+    const events = [
+      ev(1, { check_try: "running", run: 1, command: "a" }), ev(2, { check_try: "waiting", run: 2, command: "b" }),
+      ev(3, { check_try: "waiting", run: 3, command: "c" }), ev(4, { check_try: "passed", run: 1, command: "a", output: "one", duration_ms: 1000 }),
+      ev(5, { check_try: "running", run: 2, command: "b" }), ev(6, { check_try: "dropped", run: 3, command: "c" }),
+    ];
+    const lines = (list) => convo.buildConversation(list, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "tried").map((b) => [b.command, b.state, b.output]);
+    assert.deepEqual(lines(events), [["a", "passed", "one"], ["b", "running", ""], ["c", "dropped", ""]]);
+    // As conversations from before runs had a number keep them.
+    const old = [ev(1, { check_try: "running", command: "a" }), ev(2, { check_try: "failed", command: "a" }), ev(3, { check_try: "running", command: "b" })];
+    assert.deepEqual(lines(old), [["a", "failed", ""], ["b", "running", ""]]);
+  });
+  check("Workroom's run_check reads as a check of the work, as either kind of agent names it", () => {
     // An ACP call titled with the tool's bare name, or with its command, reads as the file or the program.
     assert.equal(convo.stepWords("read", { path: "src/app.py" }, "acp:read").done, "Read src/app.py");
     assert.equal(convo.stepWords("edit", { path: "src/app.py" }, "acp:edit").done, "Edited src/app.py");
@@ -231,7 +244,7 @@ try {
     assert.equal(convo.stepWords("Read hello.txt", { path: "hello.txt" }, "acp:read").done, "Read hello.txt", "a title of the agent's own stays");
     assert.equal(convo.stepWords("Run the tests", { command: "make test" }, "acp:execute").done, "Run the tests");
     for (const [name, kind] of [["MCP Tool run_check", "acp:other"], ["mcp__workroom__run_check", null]]) {
-      assert.equal(convo.stepWords(name, {}, kind).doing, "running tests in the check's sandbox", name);
+      assert.equal(convo.stepWords(name, {}, kind).doing, "checking its work", name);
     }
   });
   check("a failed check in CI soon after a failed step after Finish is said in that step's block, with who has it", () => {

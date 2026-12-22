@@ -536,6 +536,7 @@ impl Engine {
                     &copy,
                     (repo, head),
                     (prepare, command, &needs),
+                    &|| {},
                 );
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
@@ -561,7 +562,8 @@ impl Engine {
 
     /// `run` names the run's own folders (`c12` for check 12); `back`, the check copy that what the check built is
     /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
-    /// the longest it may run, below the check's own limit.
+    /// the longest it may run, below the check's own limit. `copied` is called once `copy` was read: a change made to it
+    /// after that does not reach the run.
     pub(super) fn check_in_sandbox(
         &self,
         (run, back, most): (&str, Option<&str>, Duration),
@@ -569,6 +571,7 @@ impl Engine {
         copy: &Path,
         (repo, head): (&Path, &str),
         (prepare, command, needs): (&str, &str, &[&str]),
+        copied: &dyn Fn(),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
@@ -579,7 +582,7 @@ impl Engine {
         let dir = self.home.join("checks").join(run);
         // What a run that Workroom's end cut off left behind goes first, as for a setup (`setup.rs`): an agent's runs
         // take the same name each time (`a12` for task 12), and the sandbox refuses a folder that is not empty. Runs
-        // of one name never overlap: the agent's are one at a time (`check_fix.rs`), and a check's name is its own.
+        // of one name never overlap: the agent's stand in a line (`check_line.rs`), and a check's name is its own.
         if let Ok(top) = fence::sys::open_dir_readable(&dir) {
             let _ = fence::remove::empty_dir(&top);
         }
@@ -656,7 +659,9 @@ impl Engine {
             .then(|| self.home.join("check-builds").join(run))
             .filter(|keep| crate::fsutil::private_dir(keep).is_ok());
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
-        let end = match fence.hand_in(copy) {
+        let read = fence.hand_in(copy);
+        copied();
+        let end = match read {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
@@ -1075,7 +1080,7 @@ impl Engine {
     pub(super) fn drop_task_copies(&self, task_id: i64) {
         self.drop_task_check_copy(task_id);
         // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
-        if !super::check_fix::trying(task_id) {
+        if !self.check_line.busy(task_id) {
             remove_tree(&self.home.join("check-builds").join(format!("a{task_id}")));
         }
         self.drop_check_copy(&super::actions::command_copy(task_id));

@@ -221,9 +221,11 @@ A message goes to the agent of the step the item is in, as your own message woul
 
 ## Waiting for an answer
 
-With `needs_reply` and `wait_seconds`, `send_message` waits for the answer and gives it back as the call's result,
-marked as the other agent's words, so the asking agent can carry on in the same turn. The answer starts no turn of its
-own. The wait ends sooner when the other agent waits for you (a permission request, or a step that asks you), when
+With `needs_reply` and `wait_seconds`, an agent waits for the answer and gets it as a call's result, marked as the
+other agent's words, so it can carry on in the same turn. An answer that comes within 3 seconds is the result of
+`send_message` itself. For a later one that call comes back, so that it holds up nothing else the agent asked for, and
+says how to go on waiting: with `wait_for`, when the agent has nothing else to do. An agent that does not go on waiting
+is given the answer as any message is. An answer a waiting call takes starts no turn of its own. The wait ends sooner when the other agent waits for you (a permission request, or a step that asks you), when
 its item has ended, when its turn ends without an answer, or when it could not start on the message. An answer that
 comes after the wait is given as any message is. The wait also ends when the asking agent's turn ends, or when its
 program gives up on the call (its own time ran out, or you stopped the tool call); an answer is given to the call only

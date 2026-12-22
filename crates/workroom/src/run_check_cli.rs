@@ -39,13 +39,14 @@ pub fn main(args: &[String]) -> ExitCode {
     if !command.trim().is_empty() {
         arguments["command"] = json!(command);
     }
-    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "run_check", "arguments": arguments}});
-    let answer = ask(
-        std::path::Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
-        &call.to_string(),
-    );
-    let (text, code) = outcome(answer);
+    let (text, code) = outcome(to_the_end(arguments, |tool, arguments| {
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments}});
+        ask(
+            std::path::Path::new(fence::bwrap::SANDBOX_EGRESS_SOCK),
+            &call.to_string(),
+        )
+    }));
     // How the run ended, passed or failed, is the command's output; that it could not be asked is an error.
     if code < 2 {
         println!("{text}");
@@ -53,6 +54,34 @@ pub fn main(args: &[String]) -> ExitCode {
         eprintln!("{text}");
     }
     ExitCode::from(code)
+}
+
+/// Ask for the run, and wait for it to end: the tool comes back while a long run goes on, or waits in line, and
+/// `wait_for` then gives its result. A shell command is over when its work is, so this one stays; it says on standard
+/// error when its run waits for another, and for which.
+fn to_the_end(
+    arguments: Value,
+    ask: impl Fn(&str, Value) -> Result<Value, String>,
+) -> Result<Value, String> {
+    let mut answer = ask("run_check", arguments)?;
+    let mut told = false;
+    loop {
+        let result = &answer["result"];
+        let state = result["_meta"]["workroom/state"].as_str();
+        let run = &result["_meta"]["workroom/run"];
+        if !matches!(state, Some("running" | "waiting")) || !run.is_i64() {
+            return Ok(answer);
+        }
+        if state == Some("waiting") && !told {
+            told = true;
+            eprintln!(
+                "run-check: {}",
+                result["content"][0]["text"].as_str().unwrap_or("it waits")
+            );
+        }
+        let run = run.clone();
+        answer = ask("wait_for", json!({ "run": run }))?;
+    }
 }
 
 /// The command to run, from this program's words: one word as it is (`run-check "cargo test x"`, a whole command
@@ -160,6 +189,30 @@ mod tests {
         assert!(
             code == 2 && why.contains("inside a Workroom task's sandbox"),
             "{why}"
+        );
+    }
+
+    #[test]
+    fn it_stays_until_its_own_run_ended() {
+        let stands = |state: &str| {
+            json!({"result": {"content": [{"type": "text", "text": state}], "isError": false,
+                "_meta": {"workroom/state": state, "workroom/run": 4}}})
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let states = ["waiting", "running", "failed"];
+        let end = to_the_end(json!({"command": "make"}), |tool, args| {
+            asked.borrow_mut().push((tool.to_string(), args));
+            Ok(stands(states[asked.borrow().len() - 1]))
+        });
+        assert_eq!(outcome(end), ("failed".into(), 1));
+        let wait = ("wait_for".to_string(), json!({"run": 4}));
+        assert_eq!(
+            asked.into_inner(),
+            vec![
+                ("run_check".to_string(), json!({"command": "make"})),
+                wait.clone(),
+                wait
+            ]
         );
     }
 

@@ -176,6 +176,7 @@ impl Engine {
                 format!("a project's file is at most {MAX_FILE} bytes"),
             ));
         }
+        let _one = lock(&self.keeping);
         let dir = self.files_dir(project_id);
         let path = dir.join(&name);
         let there = std::fs::symlink_metadata(&path).ok();

@@ -47,6 +47,7 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         self.say_remote_settings(task_id, sid);
         lock(&live.turn).take();
+        self.drop_waiting_runs(task_id);
         let stopped = live.stop_asked.load(Ordering::SeqCst);
         let lingered = live.lingered.load(Ordering::SeqCst);
         let _ = self.db(|c| {

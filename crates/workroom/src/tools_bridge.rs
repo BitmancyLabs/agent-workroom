@@ -26,9 +26,8 @@ use serde_json::{json, Value};
 
 /// The most of an answer read: a tool's own text is at most some thousands of characters.
 const MOST: u64 = 4 * 1024 * 1024;
-/// Longer than the longest call, `run_check`: the prepare step and the command may each take
-/// `check_fix::RUN_CHECK_LIMIT` (9 minutes), with the sandbox's making around them. Given up sooner, the run would go
-/// on with no one waiting for it.
+/// Longer than the longest call, `ask_user`, which waits 9 minutes for the person (`asking::ASK_WAIT`). Given up
+/// sooner, the answer would reach nobody.
 const WAIT: Duration = Duration::from_secs(25 * 60);
 
 /// Is this program started under the name the sandbox shows it by, not as `workroom`?

@@ -195,6 +195,7 @@ impl Engine {
         if text.len() > MAX_FILE || text.contains('\0') {
             return Err(no(400, format!("text: at most {MAX_FILE} bytes of text")));
         }
+        let _one = lock(&self.keeping);
         let dir = self.memory_dir(project_id);
         let path = dir.join(&name);
         let there = std::fs::symlink_metadata(&path).ok();
@@ -233,6 +234,7 @@ impl Engine {
         if name == INDEX {
             return Err(no(409, format!("{INDEX} stays: save it empty to clear it")));
         }
+        let _one = lock(&self.keeping);
         let path = self.memory_dir(project_id).join(&name);
         match std::fs::symlink_metadata(&path) {
             Ok(m) if m.file_type().is_file() => {}
