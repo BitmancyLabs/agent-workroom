@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-18",
+  "time": "04:06",
+  "title": "Team chats keep the message box in view",
+  "body": "On a laptop or desktop, a team chat keeps its message box at the bottom, with what was said scrolling above it. A message naming an @handle nobody in the chat has is refused, naming each one; put other @words in backticks.",
+  "open": "team",
+  "moved": []
+}

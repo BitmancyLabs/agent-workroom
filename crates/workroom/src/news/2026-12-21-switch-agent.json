@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "23:21",
+  "title": "Switch a task to another agent or account",
+  "body": "The reply box of every task now has an Agent menu beside the model. When an agent reaches its usage limit or loses its sign-in, the task says so and offers another one right there: press Switch and go on, and it takes over the same work and your request.",
+  "open": "",
+  "moved": []
+}
