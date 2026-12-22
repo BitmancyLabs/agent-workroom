@@ -25,7 +25,7 @@ def check(ok, what, detail=""):
 
 
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
-CONSENT = "11"
+CONSENT = "12"
 
 
 class Workroom:

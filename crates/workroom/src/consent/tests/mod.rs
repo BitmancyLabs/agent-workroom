@@ -5,7 +5,7 @@ mod text;
 
 /// The hash of `facts()`'s text. A change to it asks everyone again, so it changes only with VERSION.
 const TEXT_OF_THIS_VERSION: &str =
-    "6fddc62f31c791c391d3aaae42efe2f11a0061487296f11ebfa5e319fcbfeca3";
+    "f0a283350e26f753109cbd3920453c2a4ab8cb32fdedd8940f6d6168a2c0642c";
 
 fn facts() -> Facts {
     Facts {

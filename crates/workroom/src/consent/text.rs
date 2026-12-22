@@ -181,6 +181,26 @@ pub(super) fn choice_line(dir: &str, agent: &AgentEntry) -> String {
     )
 }
 
+/// The agent program's name in a sentence. One the person added themselves (`acp`) has no name that Workroom knows:
+/// [`AgentKind::name`] says what it is, "an ACP agent", which does not read as a name.
+fn program_name(kind: AgentKind) -> &'static str {
+    match kind {
+        AgentKind::Acp => "the agent program",
+        _ => kind.name(),
+    }
+}
+
+/// Who a line of [`Facts::choices`] is, as the text says it: an account of a program the person added is said by the
+/// account. The line itself stays as it is: it is a fact, weighed against the one that was accepted.
+fn who_said(who: &str) -> String {
+    match who.split_once(", account ") {
+        Some((program, id)) if program == AgentKind::Acp.name() => {
+            format!("{} of account {id}", program_name(AgentKind::Acp))
+        }
+        _ => who.to_string(),
+    }
+}
+
 /// The name an account's line (`choice_line`) gives it, without the project it is offered in. "Claude Code, account
 /// qwen-local" is said as the person named the account: "Qwen on this machine (Claude Code)". The id stays in the
 /// details, which are the facts as accepted.
@@ -189,7 +209,12 @@ fn choice_name(line: &str, names: &BTreeMap<String, String>) -> String {
     let name = who.split_once(" in /").map_or(who, |(name, _)| name);
     match name.split_once(", account ") {
         // Labels need not be unique: where two accounts share one, each is told apart by its id.
-        Some((program, id)) => names.get(id).map_or(name.to_string(), |label| {
+        Some((program, id)) => names.get(id).map_or(who_said(name), |label| {
+            let program = if program == AgentKind::Acp.name() {
+                "a program you added"
+            } else {
+                program
+            };
             if names.values().filter(|l| *l == label).count() > 1 {
                 format!("{label} ({program}, account {id})")
             } else {
@@ -242,7 +267,7 @@ fn places_in(line: &str) -> Vec<String> {
 /// What the text's picture draws: the account new work runs as, with the places it reaches, and each other account a
 /// task can run, with its own. The program's own account is named by the program and reaches the network list.
 fn picture(f: &Facts, new_work: Option<&(String, &str)>) -> Value {
-    let own = json!({"name": f.kind.name(), "places": f.network});
+    let own = json!({"name": program_name(f.kind), "places": f.network});
     // A machine with no agent program: the program's own account has none, so no task can run as it.
     let own_runs = !f.program.is_empty();
     let (first, mut others) = match new_work {
@@ -338,7 +363,8 @@ pub(super) const FACT_NAMES: [(&str, &str); 13] = [
 /// The line under the title, in the terminal and on the page.
 pub const INTRO: &str =
     "Workroom runs AI agents for you. Each works shut in a sandbox, a closed-off space on this computer, on a copy \
-                         of your project. Here is what that means on this machine. You only need to read this once.";
+                         of your project. Here is what that means on this machine. Workroom asks you again only if \
+                         agents could do more than you accepted, or if this text changes.";
 
 /// What one of the person's rules says, as the screen shows it: what an agent wants to do, the answer, and the
 /// answer's tone (`ok`, `ask` or `no`).
@@ -465,7 +491,7 @@ impl<'a> Setup<'a> {
         if self.new_work.is_some() {
             format!(
                 " when a task runs as {}'s default account, which you choose for it",
-                self.facts.kind.name()
+                program_name(self.facts.kind)
             )
         } else {
             String::new()
@@ -479,6 +505,62 @@ impl<'a> Setup<'a> {
             .as_ref()
             .is_some_and(|(_, new_work)| choice_id(new_work) == choice_id(line))
     }
+
+    /// Every agent program a task can run: the program's own account, each account offered, and the program of each
+    /// project with settings of its own (`agent.kind` can be another there).
+    fn programs(&self) -> Vec<OnOffer> {
+        let f = self.facts;
+        let mut out = Vec::new();
+        // A program that is not on this computer runs nothing. With nothing else on offer the text still speaks of it.
+        if !f.program.is_empty() || f.choices.is_empty() {
+            out.push(OnOffer {
+                claude: self.claude,
+                name: program_name(f.kind).to_string(),
+                reaches: !f.network.is_empty(),
+            });
+        }
+        out.extend(f.choices.iter().map(|line| {
+            let who = line.split_once(": ").map_or(line.as_str(), |(who, _)| who);
+            let program = who.split_once(" in /").map_or(who, |(name, _)| name);
+            let program = program.split_once(", account ").map_or(program, |(p, _)| p);
+            OnOffer {
+                claude: program == AgentKind::Claude.name(),
+                // Each program the person added is one of its own, told apart by its account.
+                name: if program == AgentKind::Acp.name() {
+                    choice_name(line, &f.names)
+                } else {
+                    program.to_string()
+                },
+                reaches: !places_in(line).is_empty(),
+            }
+        }));
+        for (dir, runs) in &f.each_project {
+            let kind = AgentKind::parse(runs["kind"].as_str()).unwrap_or(f.kind);
+            let program = runs["program"].as_str().unwrap_or("");
+            if program.is_empty() {
+                continue;
+            }
+            out.push(OnOffer {
+                claude: kind == AgentKind::Claude,
+                name: if kind == AgentKind::Acp && (f.kind != kind || f.program != program) {
+                    format!("{} of the project {}", program_name(kind), folder_name(dir))
+                } else {
+                    program_name(kind).to_string()
+                },
+                reaches: runs["network"].as_array().is_some_and(|n| !n.is_empty()),
+            });
+        }
+        out
+    }
+}
+
+/// An agent program that a task can run.
+struct OnOffer {
+    /// It is Claude Code, whichever account it runs as.
+    claude: bool,
+    name: String,
+    /// It has a place on the network.
+    reaches: bool,
 }
 
 /// What agents can and can't do. Each step below says one thing, in either list or in both, and the lists read in
@@ -497,6 +579,7 @@ fn abilities(s: &Setup) -> Abilities {
     say_own_sign_in(s, &mut say);
     say_own_network(s, &mut say);
     say_other_accounts(s, &mut say);
+    say_commands(s, &mut say);
     say_added_folders(s, &mut say);
     say_tools(s, &mut say);
     say_web(s, &mut say);
@@ -539,19 +622,19 @@ fn say_own_sign_in(s: &Setup, say: &mut Abilities) {
         )),
         (Some(_), false) => say.can.push(format!(
             "Run {} with your sign-in{when_chosen}: their work counts against {}",
-            kind.name(),
+            program_name(kind),
             kind.account()
         )),
         (None, _) => say.cannot.push(format!(
             "Use a sign-in of yours on {}'s default account: none is shown to them, so a task that runs as that \
              account is not signed in",
-            kind.name()
+            program_name(kind)
         )),
     }
 }
 
-/// Where the program's own account connects, and whether its commands do too. With no network, the sentence depends
-/// on whether a task can run another account: what that one reaches is said with it (`say_other_accounts`).
+/// Where the program's own account connects. With no network, the sentence depends on whether a task can run another
+/// account: what that one reaches is said with it (`say_other_accounts`).
 fn say_own_network(s: &Setup, say: &mut Abilities) {
     let f = s.facts;
     if !s.own_account_said {
@@ -564,14 +647,6 @@ fn say_own_network(s: &Setup, say: &mut Abilities) {
             and_list(&places),
             s.when_own_account_chosen()
         ));
-        // Only Claude Code's own command sandbox, switched on by the wall, takes the network from its commands.
-        if s.claude {
-            say.cannot
-                .push("Reach the network from a command they run".into());
-        } else {
-            say.can
-                .push("Reach the same places from a command they run".into());
-        }
     } else if f.choices.is_empty() {
         say.cannot.push(
             "Use the network: they have no network at all, so they can't reach their model either"
@@ -581,8 +656,46 @@ fn say_own_network(s: &Setup, say: &mut Abilities) {
         say.cannot.push(format!(
             "Use the network on {}'s default account: it has none. Each other account a task can run reaches only \
              what is listed for it",
-            f.kind.name()
+            program_name(f.kind)
         ));
+    }
+}
+
+/// What a command reaches, by the program that runs it and not by its account. Claude Code's own command sandbox,
+/// which the wall switches on in every sandbox Claude Code is started in (on a model server of the person's own too),
+/// takes the network from its commands (`agent::wall::settings`). No other program has one that Workroom switches on:
+/// their commands run in the program's sandbox, with its network list.
+fn say_commands(s: &Setup, say: &mut Abilities) {
+    const CANNOT: &str = "Reach the network from a command they run";
+    const CAN: &str = "Reach the same places from a command they run";
+    let programs = s.programs();
+    let (claude, others): (Vec<&OnOffer>, Vec<&OnOffer>) = programs.iter().partition(|p| p.claude);
+    if others.is_empty() {
+        if s.own_account_said && !s.facts.network.is_empty() {
+            say.cannot.push(CANNOT.into());
+        }
+        return;
+    }
+    // A program with no place on the network has none its commands could reach.
+    let mut names: Vec<String> = Vec::new();
+    for p in others.iter().filter(|p| p.reaches) {
+        if !names.contains(&p.name) {
+            names.push(p.name.clone());
+        }
+    }
+    let both = !claude.is_empty();
+    if both {
+        say.cannot.push(format!(
+            "{CANNOT}, when {} runs the task",
+            AgentKind::Claude.name()
+        ));
+    }
+    if !names.is_empty() {
+        say.can.push(if both {
+            format!("{CAN}, when {} runs the task", or_list(&names))
+        } else {
+            CAN.into()
+        });
     }
 }
 
@@ -714,18 +827,25 @@ fn sign_in_note(s: &Setup) -> String {
                             away from it, but nobody has yet tested that by trying to get past it."
             .to_string(),
         (Some(_), false) => format!(
-            "The agent program reads your {} sign-in file when it starts. Workroom takes the file out of the \
+            "The agent program reads your {}sign-in file when it starts. Workroom takes the file out of the \
              sandbox before the agent gets your prompt, so its tools and commands should not find it, but nobody \
              has yet tested that with the real program. Where your sign-in and Workroom's data folder are on two \
              different disks, the file stays for the whole turn, and the Sandbox tab says so.",
-            f.kind.name()
+            match f.kind {
+                AgentKind::Acp => String::new(),
+                kind => format!("{} ", kind.name()),
+            }
         ),
         // None is shown, for the first of these reasons that holds. The settings say none: that is what the person
         // asked for, not a sign-in that is missing.
         (None, _) if f.sign_in_none => {
-            let name = if s.claude { "Claude" } else { f.kind.name() };
+            let file = match f.kind {
+                AgentKind::Claude => "Claude sign-in file".to_string(),
+                AgentKind::Acp => "sign-in file of the agent program".to_string(),
+                kind => format!("{} sign-in file", kind.name()),
+            };
             format!(
-                "No {name} sign-in file is shown to agents, because your settings say none \
+                "No {file} is shown to agents, because your settings say none \
                  (agent.login_file): none is meant to be shown, and nothing is missing."
             )
         }
@@ -733,7 +853,7 @@ fn sign_in_note(s: &Setup) -> String {
             "No agent program is on this machine, so no sign-in of one is shown to agents.".to_string()
         }
         (None, true) => {
-            "No Claude sign-in file is shown to agents: none was found, or your settings say none.".to_string()
+            "No Claude sign-in file is shown to agents, because none was found.".to_string()
         }
         (None, false) => {
             "No sign-in file of the agent program was found, so none is shown to agents.".to_string()
@@ -764,8 +884,8 @@ fn good_to_know(s: &Setup) -> Vec<String> {
     {
         good.push(
             "A remote tool is sent whatever the agent passes to it, and its address joins the network list of a \
-             task that uses it: the agent's commands and other tools can reach that address too. Workroom adds no \
-             key or header for it."
+             task that uses it: the agent's other tools can reach that address too, and so can its commands, except \
+             Claude Code's. Workroom adds no key or header for it."
                 .to_string(),
         );
     }
@@ -833,12 +953,17 @@ fn program_detail(s: &Setup) -> Value {
     };
     let label = if s.claude {
         format!("Agent program, unmodified, {signed}")
+    } else if f.kind == AgentKind::Acp {
+        format!("Agent program (over the Agent Client Protocol), unmodified, {signed}")
     } else {
         format!(
             "Agent program ({}, over the Agent Client Protocol), unmodified, {signed}",
             f.kind.name()
         )
     };
+    if f.program.is_empty() {
+        return detail(&label, vec!["none on this computer".into()], false);
+    }
     let program = match &f.args {
         Some(words) => format!(
             "{} {} (words of your own, agent.args)",
@@ -898,6 +1023,7 @@ fn system_folders_detail(s: &Setup) -> Value {
 /// same account offered in a project is still said as offered (unlike `Setup::is_new_work`, which goes by the id).
 fn account_detail(f: &Facts, line: &str) -> Value {
     let (who, rest) = line.split_once(": ").unwrap_or((line, ""));
+    let who = who_said(who);
     let label = if f.new_work.as_deref() == Some(line) {
         format!("New work runs as: {who}")
     } else {
@@ -917,7 +1043,17 @@ fn tool_detail(line: &str) -> Value {
 fn project_detail(line: &str) -> Value {
     let (dir, rest) = line.split_once(": ").unwrap_or((line, ""));
     let mut items = vec![dir.to_string()];
-    items.extend(parts_of(rest));
+    // A program the person added has no name of its own to say (`program_name`). The fact stays as it is.
+    let unnamed = AgentKind::Acp.name();
+    items.extend(parts_of(rest).into_iter().map(|part| {
+        if part == format!("runs {unnamed}") {
+            "runs a program you added".to_string()
+        } else if part == format!("started as {unnamed}'s own words") {
+            format!("started as {}'s own words", program_name(AgentKind::Acp))
+        } else {
+            part
+        }
+    }));
     detail(&format!("Project {}", folder_name(dir)), items, true)
 }
 

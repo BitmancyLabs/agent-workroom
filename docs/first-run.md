@@ -91,12 +91,12 @@ code is 0 when nothing blocks.
 Shown in the terminal by `workroom setup`, or as the first screen of the page if it was not given there. Nothing that
 starts an agent works until it is accepted. It reads as a summary a person can take in at a glance, built from the
 settings this program runs with; the paths and per-project settings it rests on are folded under "Read the details" on
-the page (and printed at the end in the terminal). With the default settings (version 11 of the text, shortened):
+the page (and printed at the end in the terminal). With the default settings (version 12 of the text, shortened):
 
 > **Before you start**
 >
 > Workroom runs AI agents for you. Each works shut in a sandbox, a closed-off space on this computer, on a copy of your project. Here is what that means on this machine.
-> You only need to read this once.
+> Workroom asks you again only if agents could do more than you accepted, or if this text changes.
 >
 > | Agents can | Agents can't |
 > | --- | --- |
@@ -124,7 +124,19 @@ The text above is the one a machine with a Claude sign-in and one place on the n
 accounts that are there: with no sign-in shown, the line about your Claude plan is not there and the right
 column says that no sign-in is shown; and each other account a task can run is said as what it is, a sign-in of
 its own, a [model server of your own](agents.md#local-models) (no sign-in, no key, nothing billed to a plan), or
-an API key (billed to that key's account). When new work runs as one of those accounts (`agent.default`), it is said
+an API key (billed to that key's account).
+
+What a command reaches is said by the program that runs it, not by its account, since a model server of your own can
+run Claude Code too. Claude Code's commands have no network; a command of any other program reaches the same places as
+that program. The table's "Reach the network from a command they run" stands alone only where every agent a task can
+run is Claude Code. Where another program is on offer too (for a task, for new work, or set by a project for itself),
+both are said: agents can't "Reach the network from a command they run, when Claude Code runs the task", and can
+"Reach the same places from a command they run, when GitHub Copilot CLI runs the task", with each other program named.
+Where no agent is Claude Code, agents can "Reach the same places from a command they run". A program you added
+yourself is called "the agent program", or by its account. With no agent program on the computer, the details say
+"none on this computer".
+
+When new work runs as one of those accounts (`agent.default`), it is said
 first, as what a task, quick chat or item that names no other runs as, with the one place it reaches; the program's own
 sign-in and network list are then said as what a task gets when it is chosen for it. That changes the words, not what an
 agent can reach, so picking another account that is already offered does not ask again: what was accepted still holds,
