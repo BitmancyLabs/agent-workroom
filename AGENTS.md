@@ -12,8 +12,13 @@ This repository is public from the first push, and it is being filled piece by p
 - `make setup` once in a clone: it turns the git hooks on.
 - Do not run the whole of `make ci` before a push. Run the quick checks (`make hooks public design test-checks rust`)
   and the long checks of what you changed: its flow parts and page test files, and `make test-web` after a change to
-  the page. Then push, and let CI run every target of `make ci` on the pull request, on GitHub's hosted runners (free
-  for this public repository), in jobs side by side: flow in two shares, page in three, about four minutes in all.
+  the page. Then push. On the pull request CI runs the quick part (the text and secret checks, lint, the unit tests,
+  licences: one job, about three minutes). The merge queue runs every target of `make ci` once, on the pull request
+  merged with `main`, in jobs side by side on GitHub's hosted runners (flow in three shares, page in four, about four
+  minutes in all), so the long checks you did not run yourself fail there, not on the pull request. To see them on a
+  branch that is not ready for the queue, start a full run by hand: `gh workflow run ci.yml --ref BRANCH` (or
+  `gh api -X POST repos/OWNER/REPO/actions/workflows/ci.yml/dispatches -f ref=BRANCH`, or "Run workflow" under
+  Actions, CI).
 - Read the results back instead of waiting for a person to: `gh api repos/OWNER/REPO/commits/SHA/check-runs` lists
   each job and how it ended, and `gh api repos/OWNER/REPO/actions/jobs/JOB/logs` prints a failed job's log. Run the
   failed part locally to reproduce it, fix it, and push again.
@@ -37,7 +42,8 @@ This repository is public from the first push, and it is being filled piece by p
 ## Merging
 
 `main` takes changes only through GitHub's merge queue: it tests each pull request on top of `main` and the pull
-requests queued ahead of it, and merges it when the required checks pass. There is no merge bot. When a pull request
+requests queued ahead of it, and merges it when the required checks pass. That run is the full test of a change; a
+pull request that fails it leaves the queue, and joins again after a fix. There is no merge bot. When a pull request
 is ready (not a draft), turn on auto-merge for it yourself, and it joins the queue once its own checks pass:
 `gh pr merge NUMBER --auto --merge` (or "Enable auto-merge" on the pull request's page).
 
