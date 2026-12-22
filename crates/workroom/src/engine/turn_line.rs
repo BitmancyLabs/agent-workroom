@@ -1153,6 +1153,163 @@ mod tests {
             .collect()
     }
 
+    /// The agents are read with locks held, and any read may be the first to see a changed settings file: what the
+    /// change sets off must not wait for a lock its reader has. First the line's own look, with a task in it whose
+    /// account becomes another program; then a read under each lock there is, but the three it takes itself.
+    #[test]
+    fn a_changed_settings_file_is_read_under_any_lock() {
+        const NAME: &str =
+            "engine::turn_line::tests::a_changed_settings_file_is_read_under_any_lock";
+        const INNER: &str = "WORKROOM_TEST_READ_UNDER_LOCKS";
+        if std::env::var_os(INNER).is_none() {
+            // In a process of its own: where the settings file is comes from the environment, and a read that never
+            // comes back ends with the process.
+            let dir = testdir::TestDir::new("wr", "read-under-locks");
+            let ran = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(INNER, "1")
+                .env("WORKROOM_CONFIG", dir.join("settings.toml"))
+                .env("HOME", dir.join("me"))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&ran.stdout);
+            assert!(
+                ran.status.success() && said.contains("1 passed"),
+                "{said}\n{}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            return;
+        }
+        let file = crate::settings::file_path().unwrap();
+        let dir = file.parent().unwrap().to_path_buf();
+        // The account `a` runs `kind`, and a tool is as it was with that kind.
+        let put = |kind: &str| {
+            let text = format!(
+                "[agent]\nprogram = \"/bin/true\"\nkinds = \"a\"\n[accounts.a]\nkind = \"{kind}\"\n\
+                 program = \"/bin/true\"\nlogin_dir = \"{}\"\n[mcp.tool]\ncommand = \"/opt/{kind}\"\n",
+                dir.join("me/a").display()
+            );
+            std::fs::write(&file, text).unwrap();
+        };
+        put("claude");
+        let settings = crate::settings::Settings::load().unwrap();
+        let home = dir.join("home");
+        let agents = crate::settings::Agents::of(&settings, Some(&dir.join("me")), &home).unwrap();
+        let e = Engine::open(
+            home,
+            Config {
+                fence_bin: PathBuf::from("/bin/true"),
+                program_bin: PathBuf::from("/bin/true"),
+                agents,
+                flags: Vec::new(),
+                settings_at_start: Vec::new(),
+                page_port: None,
+            },
+        )
+        .unwrap();
+        let (t, sid) = task(&e);
+        e.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET kind = 'a', runs_program = 'claude', model = 'opus' WHERE id = ?1",
+                params![t],
+            )
+        })
+        .unwrap();
+        line_up(&e, (t, sid), "go on", "person", composer::Extra::default());
+
+        // `look` in a thread of its own, which has to come back.
+        fn comes_back<T: Send + 'static>(
+            e: &Arc<Engine>,
+            what: &str,
+            look: impl FnOnce(&Engine) -> T + Send + 'static,
+        ) -> T {
+            let (tell, told) = std::sync::mpsc::channel();
+            let e = e.clone();
+            std::thread::spawn(move || tell.send(look(&e)));
+            told.recv_timeout(Duration::from_secs(20))
+                .unwrap_or_else(|_| panic!("{what}: the read never came back"))
+        }
+        assert!(comes_back(&e, "before the edit", |e| e.line_view()).contains_key(&t));
+        put("copilot");
+        assert!(comes_back(&e, "the line's look", |e| e.line_view()).contains_key(&t));
+        // The task is settled all the same, once, and waits at its place.
+        let since = Instant::now();
+        let notes = || {
+            e.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%now runs%'",
+                    params![t],
+                )
+            })
+            .unwrap()
+            .len()
+        };
+        while notes() == 0 && since.elapsed() < Duration::from_secs(20) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let row = e.row("tasks", t).unwrap();
+        assert_eq!(
+            (&row["runs_program"], &row["model"], notes()),
+            (&json!("copilot"), &json!(""), 1)
+        );
+        assert_eq!(order(&e), [t]);
+
+        let mut kind = "copilot";
+        macro_rules! read_under {
+            ($($name:literal: $lock:expr),* $(,)?) => {$({
+                kind = if kind == "copilot" { "claude" } else { "copilot" };
+                // An "always allow" for the tool, so that the record has something to say of its change.
+                e.db(|c| {
+                    db::exec(
+                        c,
+                        "INSERT INTO rules (task_id, tool, created_ts) VALUES (?1, 'mcp__tool__x', 1)",
+                        params![t],
+                    )
+                })
+                .unwrap();
+                let held = $lock;
+                put(kind);
+                let runs = comes_back(&e, concat!("under ", $name), |e| {
+                    e.agent_of_kind("/nonexistent", "a").map(|a| who_runs::program_of(&a))
+                });
+                assert_eq!(runs.as_deref(), Some(kind), "under {}", $name);
+                drop(held);
+            })*};
+        }
+        read_under! {
+            "starting": e.starting.any(),
+            "room": lock(&e.room),
+            "hub": lock(&e.hub),
+            "offers": lock(&e.offers),
+            "awaiting": lock(&e.awaiting),
+            "live": lock(&e.live),
+            "bringing": lock(&e.bringing),
+            "restarting": lock(&e.restarting),
+            "retried": lock(&e.retried),
+            "refusal_told": lock(&e.refusal_told),
+            "cut_off_told": lock(&e.cut_off_told),
+            "verified": lock(&e.verified),
+            "record_checked": lock(&e.record_checked),
+            "consent_word": lock(&e.consent_word),
+            "checking": lock(&e.checking),
+            "keeping": lock(&e.keeping),
+            "following": lock(&e.following),
+            "seeding": lock(&e.seeding),
+            "flowing": lock(&e.flowing),
+            "commands": lock(&e.commands),
+            "making": lock(&e.making),
+            "intake": lock(&e.intake),
+            "firing": lock(&e.firing),
+            "backup_next": lock(&e.backup_next),
+            "tidied": lock(&e.tidied),
+            "lead_settling": lock(&e.lead_settling),
+            "SAVING_SETTINGS": lock(&settings_page::SAVING_SETTINGS),
+            "SAVING_ORG_FILES": lock(&agents_page::SAVING_ORG_FILES),
+        }
+    }
+
     #[test]
     fn of_many_that_race_for_the_last_place_one_gets_it() {
         let (_dir, e) = engine("turn-line-race", "[machine]\nturns = \"1\"\n");

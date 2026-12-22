@@ -1,8 +1,10 @@
 //! A person moves a task to another of the agents its project offers: what it runs as from its next turn on. This is
 //! the fix in place for a task whose agent was turned off or whose account was removed, and works for any task the
 //! person wants another login on. A task is never moved by itself to another agent (`agent_of_task`); only this, by
-//! the person, and `agent.fallback`, which the person set up, move it.
+//! the person, and `agent.fallback`, which the person set up, move it. What must be cleared with a move is decided in
+//! `who_runs.rs`.
 
+use super::who_runs::RunsAs;
 use super::*;
 
 /// The key of the task's kept facts (`workflow_kept`) that holds a move by the person until the next turn has begun,
@@ -112,7 +114,6 @@ impl Engine {
             ));
         }
         let row = self.row("tasks", task_id)?;
-        let own = actions::own_agent_of(&row);
         if let Some(step) = step_agent(&row) {
             return Err(no(
                 409,
@@ -152,36 +153,15 @@ impl Engine {
         if kind == task.kind && from_agent.is_some() {
             return self.task_view(task_id);
         }
-        // Another program, or one whose program is gone: the model and thinking level named the first one's.
-        let other_kind = from_agent.as_ref().is_none_or(|a| a.kind != agent.kind);
         let mode = if task.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny
         {
             "ask"
         } else {
             task.mode.as_str()
         };
-        let own_agent = if task.own_agent.is_empty() {
-            String::new()
-        } else {
-            let mut own = own.clone();
-            own["kind"] = json!(kind);
-            own.to_string()
-        };
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET kind = ?1, mode = ?2, own_agent = ?3, \
-                 model = CASE WHEN ?4 THEN '' ELSE model END, effort = CASE WHEN ?4 THEN '' ELSE effort END, \
-                 agent_report = CASE WHEN ?4 THEN '' ELSE agent_report END WHERE id = ?5",
-                params![kind, mode, own_agent, other_kind, task_id],
-            )?;
-            // The conversation is kept by the account it was had with: the other one starts a new one.
-            db::exec(
-                c,
-                "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE task_id = ?2",
-                params![agent.id, task_id],
-            )
-        })?;
+        // Its workflow gives it back to the agent the person chose, not to the one before.
+        let to = RunsAs::of(&kind, &agent);
+        let other_kind = self.run_task_as(&row, &to, (true, true), Some(mode))?;
         // An agent that is the first to work on the task takes nothing over.
         let begun = self
             .db(|c| {

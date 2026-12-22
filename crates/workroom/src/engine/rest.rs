@@ -228,29 +228,16 @@ impl Engine {
     /// Before a turn: an item whose account rests moves to the account `fallback_to` named, in a new conversation
     /// in the same work. Only the item's row and its conversation change here, which the turn's start gives back as
     /// they were when no turn starts after all (`agent_back`); the move is said (`fallback_said`) once the turn is
-    /// there. To an account of another kind of agent, the item's model and thinking level, which name the first
-    /// program's, are left to the new program's own. Returns whether the kind changed.
-    pub(super) fn fall_back(&self, task_id: i64, sid: i64, from: &str, to: &str) -> R<bool> {
-        let task = self.task(task_id)?;
-        let project = self.project(task.project_id)?;
-        let path = project.path.as_str();
-        let kind = |a: &str| self.agent_of_kind(path, a).map(|e| e.kind);
-        let other_kind = kind(from) != kind(to);
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET kind = ?1, model = CASE WHEN ?3 THEN '' ELSE model END, \
-                 effort = CASE WHEN ?3 THEN '' ELSE effort END WHERE id = ?2",
-                params![to, task_id, other_kind],
-            )?;
-            // The conversation is kept by the account it was had with: the other account starts a new one.
-            db::exec(
-                c,
-                "UPDATE sessions SET agent_session = '', agent_cost = '' WHERE id = ?1",
-                params![sid],
-            )
-        })?;
-        Ok(other_kind)
+    /// there. The agent the item was made to run as (`own_agent`) stays the one the person chose: nobody chose this
+    /// account for it, and `put_step_agent` keeps the item on it. Returns whether it is another agent program.
+    pub(super) fn fall_back(&self, task_id: i64, to: &str) -> R<bool> {
+        let row = self.row("tasks", task_id)?;
+        let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
+        let agent = self
+            .agent_of_kind(&project.path, to)
+            .ok_or_else(|| no(409, format!("the account {to} is not offered here")))?;
+        let to = who_runs::RunsAs::of(to, &agent);
+        self.run_task_as(&row, &to, (true, false), None)
     }
 
     /// What the agent of an item that moved to another account is told first.

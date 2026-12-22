@@ -22,7 +22,7 @@ impl Engine {
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
         let step_agent = step["agent"].as_str().unwrap_or("");
-        let mut now_is: BTreeMap<&str, String> = AGENT_KEYS.iter().map(|k| (*k, text(k))).collect();
+        let mut now_is = who_runs::who_in(task);
         if !step_agent.is_empty() {
             let unusable =
                 |why: String| format!("the step's agent {step_agent:?} cannot be used: {why}");
@@ -46,19 +46,7 @@ impl Engine {
             };
             // What the task was made to run as is kept the first time a step names another.
             if text("own_agent").is_empty() {
-                let own: Value = AGENT_KEYS
-                    .iter()
-                    .map(|k| (k.to_string(), json!(text(k))))
-                    .collect::<serde_json::Map<_, _>>()
-                    .into();
-                self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE tasks SET own_agent = ?1 WHERE id = ?2",
-                        params![own.to_string(), task_id],
-                    )
-                })
-                .map_err(|r| r.text)?;
+                self.keep_own_agent(task).map_err(|r| r.text)?;
             }
             let own_mode = serde_json::from_str::<Value>(&text("own_agent"))
                 .ok()
@@ -81,34 +69,36 @@ impl Engine {
                         a.mode.clone()
                     },
                 ),
+                ("runs_program", who_runs::program_of(&entry)),
             ]);
-        } else if let Ok(own) = serde_json::from_str::<Value>(&text("own_agent")) {
-            for k in AGENT_KEYS {
-                now_is.insert(k, own[k].as_str().unwrap_or("").to_string());
-            }
+        } else if let Some(own) = who_runs::own_in(task) {
+            now_is = own;
         }
+        // The program its model and thinking level are of.
+        let ran = self.program_ran(dir, &now_is);
+        now_is.insert("runs_program", ran.clone().unwrap_or_default());
         // The same agent on the account `agent.fallback` moved the item to, when the one it runs as reached its
         // usage limit, is not another agent: the item stays on that account afterwards, in its conversation
         // (docs/agents.md), and is not put back on the resting account before every turn only to be moved again.
         if now_is.get("named_agent") == Some(&was.1)
             && self.moved_by_fallback(dir, &was.0, now_is.get("kind").map_or("", |k| k.as_str()))
         {
-            now_is.insert("kind", was.0.clone());
+            if let Some(entry) = self.agent_of_kind(dir, &was.0) {
+                // That account's program may be another one, which does not know the model the agent names.
+                let to = who_runs::RunsAs::of(&was.0, &entry);
+                who_runs::put_on(&mut now_is, &to, ran.as_deref());
+            }
         }
         self.independent_check(task_id, step, dir, &now_is)?;
         let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET kind = ?1, named_agent = ?2, agent_name = ?3, agent_notes = ?4, model = ?5, effort = ?6, mode = ?7, agent_tools = ?9, agent_messages = ?10 WHERE id = ?8",
-                params![get("kind"), get("named_agent"), get("agent_name"), get("agent_notes"), get("model"), get("effort"), get("mode"), task_id, get("agent_tools"), get("agent_messages")],
-            )
-        })
-        .map_err(|r| r.text)?;
+        let account = self.agent_of_kind(dir, &get("kind")).map(|a| a.id);
+        let other_program = self
+            .put_agent(task, &now_is, account.as_deref())
+            .map_err(|r| r.text)?;
         // Whoever runs must be offered still: the task does not run with another agent or login instead.
         self.agent_of_task(task_id).map_err(|r| r.text)?;
         Ok(AgentPut {
-            switched: was != (get("kind"), get("named_agent")),
+            switched: other_program || was != (get("kind"), get("named_agent")),
             now_is,
         })
     }
@@ -139,7 +129,7 @@ impl Engine {
         task_id: i64,
         step: &Value,
         dir: &str,
-        now_is: &BTreeMap<&str, String>,
+        now_is: &who_runs::Who,
     ) -> Result<(), String> {
         let Some(steps) = step["independent_of"].as_array() else {
             return Ok(());
@@ -363,25 +353,6 @@ impl Engine {
         to
     }
 
-    /// Another agent than the one that ran last does not go on in that one's conversation: the session's next
-    /// turn starts a new one, as the account that agent runs with.
-    pub(in crate::engine) fn fresh_conversation(
-        &self,
-        task_id: i64,
-        sid: i64,
-    ) -> Result<(), String> {
-        let agent_id = self.agent_id(task_id);
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE sessions SET agent_session = '', agent_cost = '', agent = ?1 WHERE id = ?2",
-                params![agent_id, sid],
-            )
-        })
-        .map(|_| ())
-        .map_err(|r| r.text)
-    }
-
     /// Put the step's agent on the task and begin a turn, as a person's start or follow-up does. Whoever the step
     /// names is one of the organization's named agents as its file is now; a step that names none runs as the
     /// agent the task was made to run as. When no turn starts (its prompt file cannot be read, "Before you start"
@@ -399,34 +370,6 @@ impl Engine {
             self.agent_back(&task, session.as_ref());
         }
         started
-    }
-
-    /// Give an item back the agent its row named, and its conversation, as they were before a start that failed.
-    pub(in crate::engine) fn agent_back(&self, task: &Value, session: Option<&Value>) {
-        let task_id = task["id"].as_i64().unwrap_or(0);
-        let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
-        let _ = self.db(|c| {
-            for k in AGENT_KEYS.iter().chain(&["own_agent"]) {
-                db::exec(
-                    c,
-                    &format!("UPDATE tasks SET {k} = ?1 WHERE id = ?2"),
-                    params![text(task, k), task_id],
-                )?;
-            }
-            if let Some(s) = session {
-                db::exec(
-                    c,
-                    "UPDATE sessions SET agent_session = ?1, agent_cost = ?2, agent = ?3 WHERE id = ?4",
-                    params![
-                        text(s, "agent_session"),
-                        text(s, "agent_cost"),
-                        text(s, "agent"),
-                        s["id"].as_i64().unwrap_or(0)
-                    ],
-                )?;
-            }
-            Ok(())
-        });
     }
 
     pub(super) fn start_step_agent(

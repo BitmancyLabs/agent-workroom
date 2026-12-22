@@ -324,6 +324,10 @@ impl Engine {
         // agent of the step the item is in, or the item's own where the step names none. The agent a step
         // before put on the item does not take it, and does not go on in its conversation.
         let decides = by == "person" || by == "workroom";
+        // First, the settings may run it with another program than its model and its conversation are of: that is no
+        // move of this turn's, and stays when the turn does not start.
+        self.settle_programs(Some(task_id));
+        let (s, task) = (self.row("sessions", sid)?, self.row("tasks", task_id)?);
         // What that puts on the item, and the conversation it clears, are given back as they were when no turn
         // starts after all (a budget or a resting account refuses it, say): the next turn that does start finds the
         // switch still to make, and its agent is told what it takes over. That the agent took the turn is said only
@@ -359,9 +363,9 @@ impl Engine {
         let moved = self.fallback_to(task_id);
         let mut other_kind = false;
         let (s, task) = match &moved {
-            Some((from, to, _)) => {
+            Some((_, to, _)) => {
                 changed.set(true);
-                other_kind = self.fall_back(task_id, sid, from, to).map_err(give_back)?;
+                other_kind = self.fall_back(task_id, to).map_err(give_back)?;
                 (
                     self.row("sessions", sid).map_err(give_back)?,
                     self.row("tasks", task_id).map_err(give_back)?,
@@ -630,6 +634,7 @@ impl Engine {
             json!({"state": TaskState::Working.as_str(), "note": ""}),
         );
         let me = self.clone();
+        let runs_as = who_runs::RunsAs::of("", &agent);
         let (live2, ctx2) = (live.clone(), ctx.clone());
         // The task is not at rest until what follows this turn has begun, also where the turn itself has ended.
         let follows = self.following(task_id);
@@ -647,7 +652,9 @@ impl Engine {
                     let silence = end.parts.silence();
                     // As this turn's end decided it, not as the database says a moment later: a person's
                     // message in between must not make the cut turn's end read as a finished one's.
-                    match me.finish(&live, &ctx, end) {
+                    let after = me.finish(&live, &ctx, end);
+                    me.who_after_turn(ctx.task_id, &runs_as);
+                    match after {
                         TurnAfter::Again {
                             prompt,
                             by,

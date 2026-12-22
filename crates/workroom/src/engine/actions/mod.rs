@@ -303,24 +303,11 @@ impl At {
     }
 }
 
-/// What of an item's row says which agent runs it and how: what a step of its workflow puts on it.
-const AGENT_KEYS: [&str; 9] = [
-    "kind",
-    "named_agent",
-    "agent_name",
-    "agent_notes",
-    "agent_tools",
-    "agent_messages",
-    "model",
-    "effort",
-    "mode",
-];
-
 /// The agent `put_step_agent` put on an item: what the item's row says of it now (`kind`, `named_agent`,
 /// `agent_name` and the rest), and whether it is another agent than the one that ran last.
 pub(super) struct AgentPut {
     pub switched: bool,
-    pub now_is: BTreeMap<&'static str, String>,
+    pub now_is: who_runs::Who,
 }
 
 /// Another agent than the one that ran last, put on an item for a turn (`agent_for_turn`): what it is told before

@@ -12,6 +12,11 @@ impl Engine {
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
     /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
     /// (`agents_problem`).
+    ///
+    /// This is called from everywhere, also with locks held (the line's, the offers', the one for saving the
+    /// settings), and any call may be the first to see a change. So it takes no lock but the agents', the database's
+    /// and the record's, which nobody holds while calling it. What else a change sets off goes to a thread of its own
+    /// (`settle_soon`), never here.
     pub(crate) fn agents(&self) -> Arc<crate::settings::Agents> {
         let file: Vec<PathBuf> = crate::settings::file_path().into_iter().collect();
         let seen = Seen::of(&file);
@@ -48,6 +53,7 @@ impl Engine {
             Ok((agents, crate::settings::word_warnings(&s)))
         });
         now.0 = seen;
+        let read_anew = read.is_ok();
         let mut changed_tools = Vec::new();
         match read {
             Ok((agents, words)) => {
@@ -72,7 +78,11 @@ impl Engine {
         let agents = now.1.clone();
         // After the agents' lock: the database has a lock of its own.
         drop(now);
+        // Done before anyone runs with the changed tool; it takes the database's and the record's lock, no other.
         self.tools_changed_by_hand(&changed_tools);
+        if read_anew {
+            self.settle_soon();
+        }
         agents
     }
 

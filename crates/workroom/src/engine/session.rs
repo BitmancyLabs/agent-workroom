@@ -367,13 +367,7 @@ impl Engine {
         if task.mode != "plan" {
             return Ok(());
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET mode = 'ask' WHERE id = ?1",
-                params![task_id],
-            )
-        })?;
+        self.put_choice(task_id, "mode", "ask")?;
         self.rec(
             "person",
             "task.config",

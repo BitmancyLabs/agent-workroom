@@ -315,7 +315,7 @@ pub const ACTIONS: &[Action] = &[
     ),
     a(
         "session.started_afresh",
-        "forgot the conversation of the account {account}, which became another program",
+        "forgot the conversation had with {from}: {account} runs {to} now",
     ),
     a(
         "session.settings_replaced",

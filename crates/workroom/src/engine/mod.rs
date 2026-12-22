@@ -135,6 +135,7 @@ mod versions;
 mod wait_for;
 mod warm;
 mod web;
+mod who_runs;
 mod workflows;
 use proxy::Proxy;
 
@@ -811,6 +812,12 @@ struct TurnEnd {
 /// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
+/// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
+///   `db`, `record` and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
+///   it takes these three only, one after the other. Nothing that takes another lock may be added to it.
+/// - What a changed file sets off for the tasks (`settle_programs`) acquires `room`, `hub`, the marks in `starting` and
+///   leaf locks. So it is called with no lock held but `starting`; a read of the agents leaves it to a thread that
+///   holds none (`settle_soon`).
 pub struct Engine {
     pub home: PathBuf,
     pub cfg: Config,
@@ -1055,6 +1062,8 @@ impl Engine {
         let cut_turns = engine.cut_turns();
         engine.drop_cut_copies();
         engine.drop_cut_making();
+        // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
+        engine.settle_programs(None);
         engine.flow_recover(None);
         engine.flow_recover_waiting(None);
         engine.rooms_after_restart(None);
