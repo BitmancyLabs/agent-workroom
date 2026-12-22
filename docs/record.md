@@ -125,6 +125,10 @@ prints it as it is. Another document that names an action names one of these.
 | `prompt.queue.edit` | changed a queued message: {text} | Workroom |
 | `prompt.queue.move` | moved a queued message | Workroom |
 | `prompt.unqueue` | took back a queued message | Workroom |
+| `turn.line` | waits in line for room, {ahead} ahead of it | Workroom |
+| `turn.line.first` | let the waiting task go first | Workroom |
+| `turn.line.now` | started the waiting task without waiting for room | Workroom |
+| `turn.line.out` | took the waiting task out of the line | Workroom |
 | `turn.end` | turn ended | Workroom |
 | `session.sandbox` | sandbox up | Workroom |
 | `session.stop` | stopped | Workroom |

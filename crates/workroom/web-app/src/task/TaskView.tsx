@@ -17,7 +17,7 @@ import { queryClient } from "../lib/query";
 import { readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -27,6 +27,7 @@ import { AttachedChip, BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
 import { Details } from "./Details";
 import { FlowBar } from "./FlowBar";
+import { RoomLine } from "./RoomLine";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
@@ -230,7 +231,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   });
   const begin = async (r: Promise<unknown>, words: string, busy: (v: any) => boolean) => {
     const done = await r;
-    if (done) under.current = { id: progress(words), busy, seen: false };
+    // No room now: the page says where it stands in line, and nothing is under way yet.
+    const line = lineOf((done as any)?.task);
+    if (line) toast(`${line.words}. It starts by itself.`);
+    else if (done) under.current = { id: progress(words), busy, seen: false };
     return done;
   };
   const turnBusy = (x: any) => x.task?.state === "working";
@@ -242,6 +246,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Nothing to finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
   const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
   const failed = turnFailed(task);
+  // Its place in the line for room moves with the other tasks', which the app's state follows and this task's view does
+  // not: the view says whether it waits, the state how many are ahead now.
+  const line = lineOf(task) && (lineOf(st?.tasks?.find((t: any) => t.id === id)) ?? lineOf(task));
   // The last turn was cut by a restart or a Stop: a follow-up goes on, and Finish, still offered, is not the first thing.
   const cut = turnCut(task);
   const check = v.check;
@@ -252,7 +259,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // A held item starts nothing until it is let in.
   const own = !!v.workflow && !v.workflow.builtin;
   const show = {
-    start: task.state === "new" && !own, here: task.state === "new" && own && !v.workflow.held, stop: running, retry: failed,
+    start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line, stop: running, retry: failed,
     merge: !chat && ready && !unchanged,
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
@@ -312,7 +319,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
-  const ended = { ...task, chat };
+  const ended = { ...task, chat, line };
   const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
@@ -351,7 +358,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         setPreparing("");
       }
       if (!r) return false;
-      if (r.queued_now) toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
+      if (r.task?.line) toast(`${r.task.line.words}. Your message goes by itself.`);
+      else if (r.queued_now) toast(steersIn(st, task) ? "It goes in when the agent's current step ends." : "Queued: it goes when this turn ends.");
       return true;
     },
     stop: () => void actions.stop(),
@@ -411,7 +419,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           </Button>
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
-        <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={note} /></div>
+        {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
+        <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
           <CheckPill c={check} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}

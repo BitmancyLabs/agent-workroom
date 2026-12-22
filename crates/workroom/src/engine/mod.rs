@@ -126,6 +126,7 @@ use task_agent::*;
 mod tasks;
 mod tidy;
 mod turn;
+mod turn_line;
 mod update_waits;
 mod warm;
 mod workflows;
@@ -307,6 +308,14 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
         "UPDATE tasks SET state = ?1, note = ?2 WHERE id = ?3",
         params![state.as_str(), note, task_id],
     )?;
+    // Nothing more starts on a closed task: it leaves the line of those that wait for room.
+    if state.closed() {
+        db::exec(
+            c,
+            "DELETE FROM turn_line WHERE task_id = ?1",
+            params![task_id],
+        )?;
+    }
     workflows::follow_builtin(c, task_id, state)
 }
 
@@ -783,6 +792,7 @@ struct TurnEnd {
 ///   restart). It may acquire any lock below; none below may acquire `starting`. A turn's start lets it go while its
 ///   task's files are copied, with the task marked (`starting.rs`): then only what is about that task, and a restart,
 ///   waits for it.
+/// - `room` is taken under `starting` or alone, and may acquire `flowing`, `bringing`, and the leaf locks.
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
@@ -800,6 +810,8 @@ pub struct Engine {
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
     bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: starting::Gate,
+    /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
+    room: Mutex<turn_line::Room>,
     /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
@@ -975,6 +987,7 @@ impl Engine {
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
+            room: Mutex::default(),
             restarting: Mutex::new(restart::Restarting::default()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),

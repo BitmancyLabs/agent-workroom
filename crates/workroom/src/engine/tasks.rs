@@ -176,6 +176,10 @@ impl Engine {
                 "this task was started already; send a follow-up instead",
             ));
         }
+        // Started, and waiting in line for room: it starts by itself.
+        if self.in_line(task_id) {
+            return self.task_view(task_id);
+        }
         self.not_while_flowing(task_id)?;
         // An item that came from outside runs nothing until the person has read it and let it in: a start would
         // give its text to an agent all the same.
@@ -188,23 +192,28 @@ impl Engine {
         let sid = self.worktree_and_session(task_id, by)?;
         let prompt = task["prompt"].as_str().unwrap_or("");
         if let Err(e) = self.begin_turn_with(sid, prompt, by, self.task_attached(task_id)) {
-            self.note(
-                task_id,
-                "workroom",
-                "task.start_failed",
-                json!({"session": sid, "why": clip(&e.text, 1000)}),
-            );
-            self.set_task(
-                task_id,
-                TaskState::New,
-                &format!(
-                    "the start failed: {}. Press Start again, or discard the task.",
-                    clip(&e.text, 300)
-                ),
-            );
+            self.start_failed(task_id, sid, &e);
             return Err(e);
         }
         self.task_view(task_id)
+    }
+
+    /// A task's first start failed: the person can press Start again.
+    pub(super) fn start_failed(&self, task_id: i64, sid: i64, e: &Refusal) {
+        self.note(
+            task_id,
+            "workroom",
+            "task.start_failed",
+            json!({"session": sid, "why": clip(&e.text, 1000)}),
+        );
+        self.set_task(
+            task_id,
+            TaskState::New,
+            &format!(
+                "the start failed: {}. Press Start again, or discard the task.",
+                clip(&e.text, 300)
+            ),
+        );
     }
 
     /// The files and images attached to the task's own prompt when it was made: they go with that prompt, at the
@@ -335,6 +344,10 @@ impl Engine {
         if running.is_none() {
             // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
             if self.stop_starting(task_id)? || self.stop_command(task_id)? {
+                return Ok(json!({"ok": true}));
+            }
+            // A turn that waits in line for room does not start.
+            if self.out_of_line(task_id)? {
                 return Ok(json!({"ok": true}));
             }
             // It may have been written between the two looks.
@@ -666,7 +679,6 @@ impl Engine {
                 } else {
                     left
                 };
-                self.emit(task_id, 0, "note", json!({"text": format!("The agent is asked again to combine this task with {base}{}.", in_files(&left)), "combine": left}));
                 (base.to_string(), left, true)
             } else {
                 // Anything Workroom brought back and could not commit goes onto the branch first.
@@ -789,7 +801,6 @@ impl Engine {
                             json!({"base": base, "base_sha": base_tip, "conflicts": files}),
                         )
                         .map_err(|e| no(500, e))?;
-                        self.emit(task_id, 0, "note", json!({"text": format!("{base} and this task both changed: {}. The agent is combining the two versions.", files.join(", ")), "combine": files}));
                         (base.to_string(), files, false)
                     }
                 }
@@ -805,9 +816,54 @@ impl Engine {
             files.join(", "),
             self.due_told(task_id)
         );
+        // The two versions are combined already, and only the command that writes the made files did not work.
+        let only_unmade = ask_instead.is_some();
         let text = ask_instead.unwrap_or(text);
-        let s = self.author_session(task_id)?;
-        self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom")?;
+        let started = self
+            .author_session(task_id)
+            .and_then(|s| self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom"));
+        // Said once it is known whether the agent has begun.
+        let (why, does, to_do) = if only_unmade {
+            let it = files.join(", ");
+            (
+                String::new(),
+                format!("sees to {it}"),
+                format!("see to {it}"),
+            )
+        } else {
+            let why = if again {
+                format!(
+                    "This task is not combined with {base} yet{}. ",
+                    in_files(&files)
+                )
+            } else {
+                format!("{base} and this task both changed: {}. ", files.join(", "))
+            };
+            (
+                why,
+                "combines the two versions".to_string(),
+                "combine the two versions".to_string(),
+            )
+        };
+        let then = match &started {
+            Ok(turn_line::IN_LINE) => Some(format!(
+                "The agent waits in line for room, and {does} when its turn comes."
+            )),
+            Ok(restart::HELD) => Some(format!("The agent {does} once Workroom has restarted.")),
+            // The note on the command said already that the agent is asked.
+            Ok(_) if only_unmade => None,
+            Ok(_) => Some("The agent is combining the two versions.".to_string()),
+            Err(e) => Some(format!("The agent could not start to {to_do}: {}.", e.text)),
+        };
+        if let Some(then) = then {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("{why}{then}"), "combine": files}),
+            );
+        }
+        started?;
         self.task_view(task_id)
     }
 

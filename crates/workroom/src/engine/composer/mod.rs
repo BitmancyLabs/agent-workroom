@@ -19,7 +19,7 @@ pub(super) use offers::{
     acp_choices, acp_offer, claude_context, claude_offer, commands_of, context_size, context_used,
     pin_models, server_vision,
 };
-pub(super) use queue::{queued_back, queued_in, take_queued};
+pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.
 pub(crate) const MAX_ATTACHMENTS: usize = 6;
@@ -76,6 +76,13 @@ pub(super) struct Extra {
     /// The message is about what the agent's next sandbox holds (a folder just shared): while a turn runs it waits for
     /// that turn to end, and is never given to the running turn, whose sandbox does not hold it.
     pub after_turn: bool,
+    /// The turn is a person's message: where it has to wait for room, it waits as a message they can still change
+    /// (`turn_line.rs`).
+    pub message: bool,
+    /// The turn starts from the line of those that wait for room, at its own place in it.
+    pub from_line: bool,
+    /// The turn goes on with one that just ended, started again by Workroom: it waits in front of the others.
+    pub front: bool,
     /// The text files are summaries the project's coordinator handed on with a task it made (`lead_choices.rs`): the
     /// agent is not told that the person attached them.
     pub by_lead: bool,
@@ -135,11 +142,12 @@ impl Extra {
         })
     }
 
-    /// Everything a turn held back until Workroom has restarted is to be started with (`restart.rs`): the attachments,
-    /// and what Workroom tells the agent before the prompt.
+    /// Everything a turn that starts later is to be started with (`restart.rs`, `turn_line.rs`): the attachments, who
+    /// handed them on, and what Workroom tells the agent before the prompt.
     pub(super) fn stored_whole(&self) -> Value {
         let mut v = self.stored();
         v["preface"] = json!(self.preface);
+        v["by_lead"] = json!(self.by_lead);
         v
     }
 
@@ -222,7 +230,10 @@ impl Extra {
             after_restart: None,
             request: String::new(),
             after_turn: v["after_turn"] == json!(true),
-            by_lead: false,
+            message: false,
+            from_line: false,
+            front: false,
+            by_lead: v["by_lead"] == json!(true),
         }
     }
 
@@ -430,9 +441,11 @@ impl Engine {
             && task["state"] != TaskState::New
             && self.task_held(task_id).is_none();
         let running = self.running_session(task_id)?.is_some();
+        // While the task waits in line for room, it waits with what the task is to start with, or after it.
+        let in_line = self.in_line(task_id);
         // Workroom writes the project's made files again: the message goes to the result (`made.rs`).
         let making = self.is_making(task_id);
-        if resting || running || restarts || making {
+        if resting || running || restarts || in_line || making {
             if waiting.len() >= queue::MAX_QUEUED {
                 return Err(no(
                     409,
@@ -444,16 +457,10 @@ impl Engine {
             }
             // With what the agent is told of a task this message reopened: the turn that takes it starts later.
             let stored = extra.stored_whole().to_string();
-            let id = self.db(|c| {
-                db::insert(
-                    c,
-                    "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
-                     (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-                    // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that,
-                    // whatever the item's last turn came to, as the person was told.
-                    params![task_id, text, stored, now(), (resting || restarts || making) && !running],
-                )
-            })?;
+            // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that, whatever
+            // the item's last turn came to, as the person was told.
+            let rest = (resting || restarts || making) && !running && !in_line;
+            let id = self.db(|c| queue_message(c, task_id, &text, &stored, rest))?;
             self.rec(
                 "person",
                 "prompt.queue",
@@ -485,6 +492,7 @@ impl Engine {
             return Err(no(409, "start the agent first"));
         }
         let s = self.author_session(task_id)?;
+        extra.message = true;
         self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
         self.note_referred(task_id, "person", &referred);
         self.task_view(task_id)

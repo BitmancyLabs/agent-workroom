@@ -98,6 +98,10 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used at the next daily backup.",
             "used at the next daily backup",
         ),
+        settings::TURNS_AT_ONCE | settings::MACHINE_TURNS | settings::MACHINE_FREE_MEMORY => (
+            "It is used from now on: what waits in line and has room now starts within a few seconds. A turn that runs is not stopped.",
+            "used from now on",
+        ),
         settings::BASE_CHECK_REMOTE => (
             "It is used when the next task starts, and at the next Update from the base.",
             "used when the next task starts",

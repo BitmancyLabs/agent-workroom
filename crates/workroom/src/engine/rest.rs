@@ -472,7 +472,8 @@ impl Engine {
                    r.held, r.extra, r.cut_turn, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
-                 FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1",
+                 FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
+                 ORDER BY r.held, r.since, r.rowid",
                 params![now],
             )
         }) else {
@@ -504,6 +505,7 @@ impl Engine {
                 state == TaskState::Idle.as_str() || held && state == TaskState::New.as_str();
             if !waits
                 || gone_on
+                || self.in_line(task_id)
                 || lock(&self.live)
                     .get(&sid)
                     .is_some_and(|l| lock(&l.turn).is_some())
@@ -552,6 +554,8 @@ impl Engine {
             let extra = composer::Extra {
                 after_limit: (!restart).then(|| cut.clone()),
                 after_restart: restart.then_some(cut),
+                // One a restart cut was under way before all that wait in line for room; a held one never began.
+                front: restart && !held,
                 request: request.clone(),
                 ..composer::Extra::whole_in(&r)
             };
@@ -563,9 +567,12 @@ impl Engine {
                 actions::with_principal(&principal, start)
             };
             match started {
+                // It waits in line for room, which the task says, and goes on from there.
+                Ok(turn_line::IN_LINE) => {}
                 // Another restart was asked for between the look above and here: the turn is held for that one.
                 Ok(super::restart::HELD) => {}
-                Ok(_) => {
+                Ok(turn) => {
+                    self.asked_again_in(task_id, turn);
                     let said = if held {
                         "Workroom started the turn it had kept while it waited to restart."
                     } else if restart {

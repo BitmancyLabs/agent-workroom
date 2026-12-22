@@ -47,6 +47,7 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running"], about: "Its agent is taking a turn" },
+  { id: "line", words: "Waiting in line", tone: "muted", icon: Clock, stages: ["line"], about: "Its next turn starts by itself when there is room for it" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
   { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Nothing waits on you: resting until its account's limit resets, or done with nothing to finish" },
   { id: "finished", words: "Finished", tone: "muted", icon: CircleCheck, stages: ["finished"], about: "Its work was added to the base branch" },
@@ -70,7 +71,8 @@ function TaskRow({ t }: { t: Task }) {
         onClick={() => { logAction("project.task", { id: t.id }); go(`task-${t.id}`); }}>
         <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</span>
-        {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill> : null}
+        {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
+          : t.line ? <span className="flex-none text-xs text-muted-foreground" title={t.line.why}>{t.line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
         <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num" title="Since it last changed">{ago(t.state_ts ?? t.created_ts)}</span>
       </button>

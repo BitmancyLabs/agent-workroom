@@ -79,7 +79,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const pending = v.permissions.length;
   const ended = { ...task, pending, chat: !!v.chat };
   const stage = stageOf(ended);
-  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], running: ["working", "ok"], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
+  const agentWords: [string, string] = ({ asks: ["waiting on you", "warn"], held: ["waits to be let in", "warn"], failed: ["turn failed", "bad"], resting: [restWords(task), ""], line: ["waits in line", ""], running: ["working", "ok"], yours: ["your turn", "warn"], finish: ["done in its workflow", ""], ended: ["done in its workflow", ""], finished: ["finished", ""], chat: ["answered", ""], new: ["not started", ""], other: [task.state, ""] } as Record<string, [string, string]>)[stage];
   const denied = v.events.filter((e: any) => e.kind === "answer" && e.data?.decision === "deny").length;
   const a = st?.agent ?? {};
   // The places this task's own account reaches, as the server makes its sandbox: a task on a model server of the
@@ -94,7 +94,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   const c = v.check;
   // Where it stands, in a sentence a first-time person reads at a glance; the pill in the task's head says it short.
   const standing: Record<string, string> = { asks: "Waiting for your answer", held: "Waiting to be let in", failed: "The last turn failed",
-    resting: task.starts_after_restart ? "Starts once Workroom has restarted" : `Its account is ${restWords(task)}`, running: "Working on it", yours: chat ? "Answered, your turn" : "Waiting for you to look it over",
+    resting: task.starts_after_restart ? "Starts once Workroom has restarted" : `Its account is ${restWords(task)}`, line: "Waiting in line to start", running: "Working on it", yours: chat ? "Answered, your turn" : "Waiting for you to look it over",
     finish: "Done in its workflow", ended: "Done in its workflow", finished: "Finished", chat: "Answered", new: "Not started yet", other: task.state };
   const checkWords = !project.check_command ? "none set (the project's settings)" : !c ? "not run yet"
     : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier work)"}`;

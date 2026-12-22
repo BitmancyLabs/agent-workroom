@@ -492,6 +492,14 @@ impl Engine {
             json!({"text": format!("Started the task “{title}” in {}.", project["name"].as_str().unwrap_or("")), "task": id}),
         );
         Ok(match started {
+            Ok(view) if view["task"]["line"].is_object() => format!(
+                "Made task {id} \u{201c}{title}\u{201d}. {}: {}. That is no error: it starts by itself when there is room, so do not start it again. You hear when its turn ends.",
+                view["task"]["line"]["words"].as_str().unwrap_or(""),
+                view["task"]["line"]["why"].as_str().unwrap_or("")
+            ),
+            Ok(view) if view["task"]["starts_after_restart"] == true => format!(
+                "Made task {id} \u{201c}{title}\u{201d}. Workroom waits to restart: the task starts by itself once it has, so do not start it again. You hear when its turn ends."
+            ),
             Ok(_) => format!("Made task {id} \u{201c}{title}\u{201d} and started it. You hear when its turn ends."),
             Err(e) => format!("Made task {id} \u{201c}{title}\u{201d}, but it could not start: {}. The person can start it from the task.", e.text),
         })
@@ -539,6 +547,7 @@ impl Engine {
             .collect();
         let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
+        let in_line = self.line_view();
         for t in rows.iter().take(MAX_STATUS) {
             let id = t["id"].as_i64().unwrap_or(0);
             let done = self.has_ended(t);
@@ -547,6 +556,13 @@ impl Engine {
                 t["title"].as_str().unwrap_or(""),
                 state_words(t, done)
             );
+            if let Some(l) = in_line.get(&id) {
+                line.push_str(&format!(
+                    "; {} ({}); it starts by itself",
+                    l["words"].as_str().unwrap_or(""),
+                    l["why"].as_str().unwrap_or("")
+                ));
+            }
             if !done {
                 if let Some(why) = self.waits_for_person(id) {
                     line.push_str(&format!("; {why}"));

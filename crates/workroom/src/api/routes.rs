@@ -165,6 +165,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "queued", q, "drop"]) => {
             engine.queued_drop(id_of(id)?, id_of(q)?)
         }
+        // A task that waits in line for room (`engine::turn_line`), and the person's three acts on it.
+        ("POST", ["api", "tasks", id, "line", "first"]) => engine.line_first(id_of(id)?),
+        ("POST", ["api", "tasks", id, "line", "now"]) => engine.line_now(id_of(id)?),
+        ("POST", ["api", "tasks", id, "line", "out"]) => engine.line_out(id_of(id)?),
         ("POST", ["api", "tasks", id, "stop"]) => engine.stop(id_of(id)?),
         // Messages between agents (`engine::messages`): an item's, and the person's two acts on a held one.
         ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),

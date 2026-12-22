@@ -17,13 +17,14 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finishWords, turnFailed } from "../lib/words";
+import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finishWords, lineOf, turnFailed } from "../lib/words";
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { FinishBadge, useFinish } from "../task/finish";
+import { RoomLine } from "../task/RoomLine";
 import { attachWords } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
 import { pasteKeys, shortcutWords } from "../chat/screenshot";
@@ -51,6 +52,8 @@ export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): Ca
   const state = app?.state ?? card.state;
   if (state === "discarded") return "discarded";
   if (state === "merged") return "done";
+  // It waits in line for room, also where its workflow waits for the turn's end already.
+  if (lineOf(app) && !(app.pending > 0)) return "queued";
   if (card.status.busy || state === "working") return "running";
   if (app && turnFailed(app)) return "failed";
   // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
@@ -150,6 +153,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               {(card.status.needs_person || card.status.held || card.status.waiting) && card.status.why && (
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>
               )}
+              {lineOf(v?.task) && <RoomLine id={card.id} line={v.task.line} onDone={() => void q.refetch()} />}
               {state === "finish" && (
                 <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-finish-why">
                   {finishWords({ ended_in: v?.task?.ended_in ?? { name: card.status.step.name || card.step } }, base)}

@@ -286,6 +286,13 @@ pub const ACTIONS: &[Action] = &[
     a("prompt.queue.edit", "changed a queued message: {text}"),
     a("prompt.queue.move", "moved a queued message"),
     a("prompt.unqueue", "took back a queued message"),
+    a("turn.line", "waits in line for room, {ahead} ahead of it"),
+    a("turn.line.first", "let the waiting task go first"),
+    a(
+        "turn.line.now",
+        "started the waiting task without waiting for room",
+    ),
+    a("turn.line.out", "took the waiting task out of the line"),
     a("turn.end", "turn ended"),
     a("session.sandbox", "sandbox up"),
     a("session.stop", "stopped"),

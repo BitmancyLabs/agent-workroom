@@ -27,6 +27,8 @@ pub enum Shape {
     },
     /// The ids of accounts, in order ([`fallback_ok`]).
     Accounts,
+    /// Accounts, each with a number: `ID=N`, split at commas ([`turns_words`]).
+    AccountTurns,
     /// A list, its items joined by this mark.
     List(&'static str),
     /// A word or a path, checked where it is used.
@@ -322,7 +324,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 5] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 31] = [
+pub const SETTINGS: [Setting; 34] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -558,6 +560,52 @@ pub const SETTINGS: [Setting; 31] = [
         "Accounts to go on with at a usage limit",
         "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset.",
     ),
+    // The three limits turns wait in line for (`engine::turn_line`). Off by default: nothing waits.
+    Setting::new(
+        TURNS_AT_ONCE,
+        "WORKROOM_AGENT_TURNS_AT_ONCE",
+        Shape::AccountTurns,
+        "how many turns may run at once on an account or model server, each as ID=N, split at commas (qwen=1,claude=3); more wait in line, oldest first. Accounts on one model server of your own share its smallest number; turns that only read count, quick chats never wait (default none: no limit)",
+    )
+    .page(
+        "agent",
+        "Turns at once on an account",
+        "How many turns may run at once on an account or model server: its id, =, and the number, such as qwen=1. More wait in line and start by themselves, oldest first. Turns that only read count too; quick chats and coordinators never wait. An account not named has no limit.",
+    ),
+    Setting::new(
+        MACHINE_TURNS,
+        "WORKROOM_MACHINE_TURNS",
+        Shape::Count {
+            most: 1000,
+            unit: "turns",
+            zero: "no limit",
+        },
+        "how many turns may run at once on this machine; more wait in line, oldest first. Turns that only read, quick chats and coordinators do not count (default 0: no limit)",
+    )
+    .default("0")
+    .page(
+        "agent",
+        "Turns at once on this machine",
+        "How many turns may run at once on this machine. More wait in line and start by themselves, oldest first. Turns that only read, quick chats and coordinators do not count. 0: no limit.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        MACHINE_FREE_MEMORY,
+        "WORKROOM_MACHINE_FREE_MEMORY",
+        Shape::Count {
+            most: 65_536,
+            unit: "GB",
+            zero: "no limit",
+        },
+        "how many GB of this machine's memory must be free for a turn to start; while less is free, turns wait in line, and they start one after another. Turns that only read, quick chats and coordinators do not wait for it (default 0: no limit)",
+    )
+    .default("0")
+    .page(
+        "agent",
+        "Memory that must stay free",
+        "GB of this machine's memory that must be free for a turn to start. While less is free, turns wait in line, and they start one after another. A turn that runs is not stopped. Turns that only read, quick chats and coordinators do not wait for it. 0: no limit.",
+    )
+    .empty_is_default(),
     // Long enough by default for a build or a test run that prints nothing; a day at most.
     Setting::new(
         QUIET_MINUTES,
@@ -808,7 +856,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 21] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 23] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].
@@ -823,6 +871,9 @@ pub(super) fn check_value(s: &Setting, v: &str) -> Result<(), String> {
             .map(|_| ())
             .map_err(|_| format!("{key} is not a port number: {v}")),
         Shape::Accounts => fallback_ok(v).map_err(|why| format!("{key}: {why}")),
+        Shape::AccountTurns => turns_words(v)
+            .map(|_| ())
+            .map_err(|why| format!("{key}: {why}")),
         Shape::Count { most, unit, zero } => v
             .parse::<u64>()
             .ok()

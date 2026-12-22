@@ -309,7 +309,8 @@ export function Overview({ el }: { el: HTMLElement }) {
   const hasProjects = (st?.projects ?? []).length > 0;
   const today = startOfToday();
   const col: Record<string, Task[]> = {
-    new: tasks.filter((t) => stageOf(t) === "new"), needs, running,
+    // One that waits in line for room has not started its turn either, and its card says so.
+    new: tasks.filter((t) => ["new", "line"].includes(stageOf(t))), needs, running,
     finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
@@ -372,7 +373,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? plainWhy(failWords(t.last_turn)).head : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.line ? ` · ${t.line.words}` : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>

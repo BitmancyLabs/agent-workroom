@@ -40,6 +40,8 @@ const OLD: u64 = 946_684_800;
 const KEPT: usize = 4000;
 /// How often the command runs again because the base moved while it ran.
 const ROUNDS: usize = 3;
+/// How the agent is asked to see to a command that failed: a turn that waits with this is known by it.
+const UNMADE_ASK: &str = "Workroom combined your work with the newest ";
 
 /// What the person set: the files and folders, and the command that writes them.
 pub(super) struct MadeFiles {
@@ -232,6 +234,21 @@ pub(super) struct AtFinish {
     pub merged: Option<String>,
     /// The command did not write them, and why: the finish goes on as for any project.
     pub failed: Option<String>,
+}
+
+/// A waiting turn's prompt without what it asks about a command that failed, asked once or more: what was joined to it
+/// in line, or nothing. None when it does not ask that.
+fn without_unmade_ask(prompt: &str) -> Option<&str> {
+    let mut left = prompt.strip_prefix(UNMADE_ASK)?;
+    loop {
+        left = left
+            .split_once(turn_line::THEN)
+            .map_or("", |(_, rest)| rest);
+        match left.strip_prefix(UNMADE_ASK) {
+            Some(more) => left = more,
+            None => return Some(left),
+        }
+    }
 }
 
 /// Some files in words: at most four are named.
@@ -693,6 +710,7 @@ impl Engine {
                     }
                     worktree::forward(wt, &work, &w.commit).map_err(|e| no(409, e))?;
                     self.keep_due(task_id, &Due::default());
+                    self.unmade_no_more(task_id);
                     let other = other_side(project);
                     let it = them(&w.files);
                     let files = some(&w.files);
@@ -781,7 +799,7 @@ impl Engine {
     pub(super) fn unmade_told(&self, files: &[String], project: &Value, no: &Unmade) -> String {
         let command = project["made_command"].as_str().unwrap_or("").trim();
         format!(
-            "Workroom combined your work with the newest {}, and then ran `{command}` to write {} again. It did not \
+            "{UNMADE_ASK}{}, and then ran `{command}` to write {} again. It did not \
              work: {}.\n\nWhat it printed last:\n{}\n\nUntil it does, {} {} from before your work and not of the combined \
              files. If something in the combined files makes the command fail, put that right and end your turn: \
              Workroom runs the command again then. If the command cannot work in Workroom's sandbox, write {} yourself \
@@ -794,6 +812,57 @@ impl Engine {
             if files.len() == 1 { "is" } else { "are" },
             them(files),
         )
+    }
+
+    /// The command has written the files now. A turn that was to see to its failure ([`Engine::unmade_told`]) and has
+    /// not begun, in line for room or held for a restart, is not needed: it goes, and only what was joined to it
+    /// stays. Where a workflow waits for that turn's end, the turn stays too, and is told that this is done.
+    fn unmade_no_more(&self, task_id: i64) {
+        let waits = self.db(|c| {
+            db::one(
+                c,
+                "SELECT prompt FROM turn_line WHERE task_id = ?1 AND how = 'turn' \
+                 UNION ALL SELECT prompt FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
+                params![task_id],
+            )
+        });
+        let Ok(Some(row)) = waits else {
+            return;
+        };
+        let Some(left) = without_unmade_ask(row["prompt"].as_str().unwrap_or("")) else {
+            return;
+        };
+        let left = if left.is_empty() && self.flow_starts(task_id) {
+            "The files a command writes are written again now: nothing is left to do about them. Go on from where you \
+             were, and end your turn as your step asks."
+        } else {
+            left
+        };
+        if left.is_empty() {
+            // What the person wrote meanwhile was to go after that turn: it goes now.
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE queued SET rest = 1 WHERE task_id = ?1",
+                    params![task_id],
+                )
+            });
+            self.leave_line(task_id);
+            self.drop_resume(task_id);
+            return;
+        }
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turn_line SET prompt = ?1 WHERE task_id = ?2",
+                params![left, task_id],
+            )?;
+            db::exec(
+                c,
+                "UPDATE resume_after_limit SET prompt = ?1 WHERE task_id = ?2 AND held = 1",
+                params![left, task_id],
+            )
+        });
     }
 
     // ------------------------------------------------------------------ the end of the agent's turn
@@ -1142,6 +1211,18 @@ mod tests {
         assert_eq!(Due::of(&json!({"made_due": due.text()})), due);
         assert_eq!(Due::default().text(), "");
         assert_eq!(Due::of(&json!({"made_due": ""})), Due::default());
+    }
+
+    #[test]
+    fn a_waiting_turn_keeps_only_what_was_joined_to_the_failed_command() {
+        let (ask, then) = (format!("{UNMADE_ASK}main, and so on"), turn_line::THEN);
+        assert_eq!(without_unmade_ask(&ask), Some(""));
+        assert_eq!(without_unmade_ask(&format!("{ask}{then}{ask}")), Some(""));
+        assert_eq!(
+            without_unmade_ask(&format!("{ask}{then}{ask}{then}say more")),
+            Some("say more")
+        );
+        assert_eq!(without_unmade_ask("say more"), None);
     }
 
     #[test]

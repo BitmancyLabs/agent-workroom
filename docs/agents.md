@@ -332,6 +332,34 @@ To let the agents of one server run side by side, start it with more slots. With
 agents together fill it, a llama.cpp build of December 2026 ends every request that was being answered with a context
 error, not only the largest.
 
+### How many turns run at once
+
+By default as many as you start. Two limits, each off until you set it (Settings, the agent's part), make the rest
+wait in line:
+
+- **On an account or model server**, `agent.turns_at_once`: an account's id and a number, such as `qwen=1, claude=3`.
+  Every turn on it counts, one that only reads too. Accounts on one model server of your own (with no key) share its
+  room, and the smallest of their numbers holds.
+- **On this machine**, `machine.turns` (how many turns) and `machine.free_memory` (how many GB must stay free). A turn
+  that only reads does not count and never waits for these: it builds nothing. With a memory limit, turns start one
+  after another, 15 seconds apart at least, so that each has taken its memory before the next is let in.
+
+There is one line, oldest first, for everything that starts a turn: your message, another agent's, a workflow's step, a
+schedule, a failed check sent back, the coordinator, and a turn a restart cut (which keeps its place, and is put first
+where it must wait). A turn may pass one that waits for another limit; those that wait for the same one keep their
+order. The next starts by itself when a turn ends, when you change a limit, or when memory comes free. The line
+survives a restart, and starts nothing while Workroom waits to restart.
+
+The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
+task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
+too. A message you take out of the line is kept in the task and not sent. A paused project, or an account that rests
+after its usage limit, keeps its tasks' places and holds up nobody behind them. A budget is asked when the task's turn
+comes, and refuses it then as it would any start.
+
+Quick chats, team chats and a project's coordinator never wait, and do not count on the machine. An answer to an
+agent's question goes into the turn that asked, which has its place already. A task's helpers (subagents) and the
+project's check are not turns, and are not counted.
+
 ### API keys
 
 An account can have an API key in place of a login: a provider's, or the key of a gateway of your own. The agent

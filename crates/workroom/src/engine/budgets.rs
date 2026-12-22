@@ -66,7 +66,10 @@ fn refused_measure(agent: &AgentEntry, measure: Measure) -> Option<String> {
 }
 
 /// The agent an account id names, among those offered for tasks now.
-fn agent_of_account<'a>(agents: &'a crate::settings::Agents, id: &str) -> Option<&'a AgentEntry> {
+pub(super) fn agent_of_account<'a>(
+    agents: &'a crate::settings::Agents,
+    id: &str,
+) -> Option<&'a AgentEntry> {
     std::iter::once(&agents.every)
         .chain(agents.projects.values())
         .chain(agents.choices.values())
