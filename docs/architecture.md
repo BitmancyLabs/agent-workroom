@@ -276,7 +276,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project's command as it is set now runs on the merge commit of the task's last Finish, read from the record's
    `task.merge`, and is refused while a run of the task has not ended.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
-   events a task's conversation is read from stay.
+   events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is
+   not stored a second time (`engine/repeats.rs`): the request, its answer and every line that is no piece of that
+   conversation are. Earlier versions stored it; those lines are cleared once, in small batches, and the space goes
+   back to the disk with `VACUUM` (`engine/space.rs`). Neither begins before the page has been open for a minute.
+   `VACUUM` waits until no turn, check or backup runs and nothing was said for a minute, does not begin while another
+   program reads the database or without room for two copies of what it holds, and stops for a write of this program
+   (`store::giving_way`); then it is tried again. No backup starts meanwhile. Both are in the record
+   (`workroom.clear_repeats`, `workroom.give_space_back`).
 
 Each step goes into the record. [record.md](record.md) lists every action an entry can name, with what the page says
 for it.

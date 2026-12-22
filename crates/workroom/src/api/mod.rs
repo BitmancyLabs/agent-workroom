@@ -708,6 +708,7 @@ fn start(words: &[String]) -> Result<(), String> {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
     let open = Arc::new(Slots::default());
+    engine.page_opened();
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         // Over the cap, the connection is closed unanswered: answering would take the thread it has no room for.

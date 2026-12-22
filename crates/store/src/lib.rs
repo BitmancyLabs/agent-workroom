@@ -8,6 +8,8 @@ use std::path::Path;
 use ledger::{AnchorCopy, Intent};
 use rusqlite::{Connection, OpenFlags};
 
+pub mod giving_way;
+
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ledger_index (seq INTEGER PRIMARY KEY, hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS ledger_intent (one INTEGER PRIMARY KEY CHECK (one = 1), seq INTEGER NOT NULL,
     hash TEXT NOT NULL, line TEXT NOT NULL);";
@@ -23,9 +25,8 @@ fn err(e: rusqlite::Error) -> String {
 impl Store {
     /// Open (or make) the database for writing.
     pub fn open(path: &Path) -> Result<Store, String> {
-        let conn = Connection::open(path).map_err(err)?;
-        conn.busy_timeout(std::time::Duration::from_millis(5000))
-            .map_err(err)?;
+        let mut conn = Connection::open(path).map_err(err)?;
+        giving_way::wait_politely(&mut conn).map_err(err)?;
         conn.pragma_update(None, "journal_mode", "WAL")
             .map_err(err)?;
         conn.execute_batch(SCHEMA).map_err(err)?;

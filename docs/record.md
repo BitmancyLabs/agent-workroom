@@ -22,6 +22,8 @@ prints it as it is. Another document that names an action names one of these.
 | `workroom.recover` | picked up after a restart | Workroom |
 | `workroom.backup` | made the backup {name} | Workroom |
 | `workroom.tidy` | tidied up after finished tasks | Workroom |
+| `workroom.clear_repeats` | cleared {lines} stored lines that agents had sent again ({megabytes} MB) | Workroom |
+| `workroom.give_space_back` | gave {megabytes} MB of the database's free space back to the disk | Workroom |
 | `record.repair` | finished the record's last entry after a stop cut it short | the record |
 | `page.password_chosen` | chose the page password | Workroom |
 | `page.sign_in` | signed in to the page | Workroom |
