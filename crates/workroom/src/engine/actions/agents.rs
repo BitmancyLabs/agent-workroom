@@ -647,7 +647,11 @@ impl Engine {
                     "started",
                     &format!(
                         "{} {}",
-                        if turn == restart::HELD { "starts, once Workroom has restarted," } else { "started" },
+                        match turn {
+                            turn_line::IN_LINE => "waits in line for room to start",
+                            restart::HELD => "starts, once Workroom has restarted,",
+                            _ => "started",
+                        },
                         if get("agent_name").is_empty() { "the task's agent".to_string() } else { get("agent_name") }
                     ),
                     json!({"turn": turn, "session": sid, "agent": get("named_agent"), "runs": self.agent_id(task_id),

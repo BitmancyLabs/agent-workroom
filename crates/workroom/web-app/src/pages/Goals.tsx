@@ -34,7 +34,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 // Where an open task of a goal stands, in a word, as the Overview's board says it.
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
-  finish: ["finish it", "green"], running: ["running", "primary"], new: ["not started", "muted"],
+  finish: ["finish it", "green"], running: ["running", "primary"], line: ["waits in line", "muted"], new: ["not started", "muted"],
 };
 
 // The projects of an organization: a new task of one of its goals is made in the first, and can be moved in the form.

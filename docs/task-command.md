@@ -106,7 +106,7 @@ The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `waits_for_items` (tasks it made), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `in_line` (it waits for room to start), `waits_for_items` (tasks it made), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
 | ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started` |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |

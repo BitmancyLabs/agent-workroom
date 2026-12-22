@@ -234,9 +234,14 @@ impl Engine {
                 s["id"].as_i64().unwrap_or(0),
                 &request,
                 "person",
-                composer::Extra::default(),
+                composer::Extra {
+                    message: true,
+                    ..Default::default()
+                },
             )?;
         }
+        // Where it waits in line for room, it waits for the room of the account it has now.
+        self.line_moved(task_id, &agent.id);
         self.task_view(task_id)
     }
 

@@ -88,6 +88,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "https.serve",
             "intake.hooks_start",
             "intake.schedules",
+            "machine.free_memory",
+            "machine.turns",
             "messages.reach",
             "port",
             "restart.wait_minutes",
@@ -271,6 +273,55 @@ fn every_setting_with_words_to_choose_refuses_another_when_saved() {
         s.put(one.key, Some("many"));
         let why = check_all(&s, Some(one.key)).unwrap_err();
         assert!(why.contains("whole number"), "{}: {why}", one.key);
+    }
+}
+
+#[test]
+fn the_limits_turns_wait_in_line_for_are_off_and_name_accounts_that_are_there() {
+    if [
+        "WORKROOM_AGENT_TURNS_AT_ONCE",
+        "WORKROOM_MACHINE_TURNS",
+        "WORKROOM_MACHINE_FREE_MEMORY",
+    ]
+    .iter()
+    .any(|v| std::env::var_os(v).is_some())
+    {
+        return;
+    }
+    let none = from("").unwrap();
+    assert_eq!(
+        (
+            none.turns_at_once(),
+            none.machine_turns(),
+            none.machine_free_memory()
+        ),
+        (Vec::new(), 0, 0)
+    );
+    let set = from(
+        "[agent]\nturns_at_once = \"qwen=1, claude = 3\"\n[machine]\nturns = \"2\"\nfree_memory = \"8\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        set.turns_at_once(),
+        [("qwen".to_string(), 1), ("claude".to_string(), 3)]
+    );
+    assert_eq!((set.machine_turns(), set.machine_free_memory()), (2, 8));
+    let t = AccountCli::new();
+    let save = |v: &str| {
+        let mut s = t.settings();
+        s.put(TURNS_AT_ONCE, Some(v));
+        check_all(&s, Some(TURNS_AT_ONCE))
+    };
+    save("claude=2").unwrap();
+    for bad in [
+        "claude",
+        "claude=0",
+        "claude=many",
+        "=2",
+        "claude=1,claude=2",
+        "nobody-here=1",
+    ] {
+        assert!(save(bad).unwrap_err().contains(TURNS_AT_ONCE), "{bad}");
     }
 }
 

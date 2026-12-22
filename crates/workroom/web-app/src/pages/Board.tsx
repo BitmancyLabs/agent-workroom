@@ -356,6 +356,7 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       {(card.status.needs_person || card.status.held) && card.status.why && (
         <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{card.status.why}</p>
       )}
+      {app?.line && <p data-in-line className="mt-1.5 line-clamp-3 text-xs text-muted-foreground">{`${app.line.words} · ${app.line.why}`}</p>}
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
         {s === "discarded"

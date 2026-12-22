@@ -34,10 +34,12 @@ impl Engine {
             if only.map_or_else(|| self.bringing_back(task_id), |t| t != task_id) {
                 continue;
             }
+            // So does a turn that waits in line for room: it is there still.
             if running["action"] == "start_agent"
-                && self
-                    .author_session(task_id)
-                    .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0)))
+                && (self.in_line(task_id)
+                    || self
+                        .author_session(task_id)
+                        .is_ok_and(|s| self.goes_on_after_restart(s["id"].as_i64().unwrap_or(0))))
             {
                 continue;
             }

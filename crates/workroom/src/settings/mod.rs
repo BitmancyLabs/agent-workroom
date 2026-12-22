@@ -138,6 +138,13 @@ pub const SESSIONS_REACH: &str = "sessions.reach";
 /// `engine::rest`). None by default: an item waits for its own account's reset.
 pub const FALLBACK: &str = "agent.fallback";
 
+/// How many turns may run at once on each account or model server ([`Settings::turns_at_once`]), on this machine, and
+/// how much of its memory must be free for one to start: what turns wait in line for (`engine::turn_line`). None and
+/// 0, the defaults: no limit.
+pub const TURNS_AT_ONCE: &str = "agent.turns_at_once";
+pub const MACHINE_TURNS: &str = "machine.turns";
+pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
+
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
@@ -249,6 +256,29 @@ fn fallback_ok(v: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The words of [`TURNS_AT_ONCE`]: each account's id or kind word with its number, `ID=N`, none twice and none 0 (an
+/// account nothing may run on is one to take out of `agent.kinds`, not a line that never moves).
+fn turns_words(v: &str) -> Result<Vec<(String, u64)>, String> {
+    let mut out: Vec<(String, u64)> = Vec::new();
+    for word in fallback_words(v) {
+        let (id, n) = word
+            .split_once('=')
+            .map(|(id, n)| (id.trim(), n.trim()))
+            .ok_or_else(|| format!("{word:?} is not an account with its number, such as qwen=1"))?;
+        let n = n
+            .parse::<u64>()
+            .ok()
+            .filter(|n| (1..=1000).contains(n))
+            .ok_or_else(|| format!("{word:?}: the number of turns is from 1 to 1000"))?;
+        fallback_ok(id)?;
+        if id.is_empty() || out.iter().any(|(known, _)| known == id) {
+            return Err(format!("{word:?} names no account, or one named already"));
+        }
+        out.push((id.to_string(), n));
+    }
+    Ok(out)
 }
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
@@ -436,6 +466,24 @@ impl Settings {
     pub fn fallback_alone(&self) -> bool {
         self.get(FALLBACK)
             .is_some_and(|(v, _)| fallback_ok(&v).is_ok() && fallback_words(&v).len() == 1)
+    }
+
+    /// How many turns may run at once on each account the person named ([`TURNS_AT_ONCE`]). A list the file check would
+    /// refuse reads as none.
+    pub fn turns_at_once(&self) -> Vec<(String, u64)> {
+        self.get(TURNS_AT_ONCE)
+            .and_then(|(v, _)| turns_words(&v).ok())
+            .unwrap_or_default()
+    }
+
+    /// How many turns may run at once on this machine, 0 for no limit ([`MACHINE_TURNS`]).
+    pub fn machine_turns(&self) -> u64 {
+        self.count(MACHINE_TURNS)
+    }
+
+    /// How many GB of memory must be free for a turn to start, 0 for no limit ([`MACHINE_FREE_MEMORY`]).
+    pub fn machine_free_memory(&self) -> u64 {
+        self.count(MACHINE_FREE_MEMORY)
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
@@ -722,6 +770,17 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         None => env(name),
     };
     let accounts = accounts_of(settings, user_home.as_deref(), &home, &[])?;
+    // Only where it is being set: an account taken out later leaves a number nothing counts against, which refuses
+    // no other save.
+    if file_key == Some(TURNS_AT_ONCE) {
+        for (id, _) in turns_words(&pick(TURNS_AT_ONCE).unwrap_or_default())? {
+            if AgentKind::parse(Some(&id)).is_err() && !accounts.iter().any(|a| a.id == id) {
+                return Err(format!(
+                    "{TURNS_AT_ONCE}: there is no account {id:?} (Accounts shows each one's id)"
+                ));
+            }
+        }
+    }
     let kept = kept_places(&accounts, &global);
     mcp_of(settings, user_home.as_deref(), &home, &kept)?;
     agent::entry::agent_from_lookup(user_home.as_deref(), &home, &global, &kept)?;

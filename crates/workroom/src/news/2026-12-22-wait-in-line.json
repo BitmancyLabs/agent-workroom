@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "04:40",
+  "kind": "new",
+  "title": "Agents wait in line when the machine is full",
+  "body": "Set how many turns run at once on an account or on this machine, or how much memory stays free. The rest wait in line and start by themselves, and each task says its place.",
+  "open": "settings",
+  "moved": []
+}

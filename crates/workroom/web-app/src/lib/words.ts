@@ -43,7 +43,12 @@ export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not sta
 // at `resumes_at`. Nor is one kept while Workroom waits to restart: it starts by itself once it has
 // (`starts_after_restart`). Nothing waits on the person meanwhile.
 export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!t.starts_after_restart);
-export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t);
+// A task whose next turn waits in line for room on its account or on the machine (the server's turn_line.rs): how many
+// are ahead of it, what it waits for (`for`: `held` for something else than room), and both in words. It starts by
+// itself, so nothing waits on the person.
+export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
+export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
+export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !isResting(t) && !t.line;
 export const restWords = (t: any) => (t.starts_after_restart ? "starts after the restart" : `resting until ${restEnds(t.resumes_at)}`);
 /** What a resting item waits for, as a sentence. */
 export const restWhy = (t: any) => (t.starts_after_restart ? "Workroom waits to restart and starts no turn until then. This item's next turn starts by itself after it."
@@ -52,7 +57,7 @@ export const restWhy = (t: any) => (t.starts_after_restart ? "Workroom waits to 
 // or by a Stop (`stopped`). The item waits for a follow-up to go on, not as one whose turn ended, and a Finish would
 // take half-done work.
 export const turnCut = (t: any): "interrupted" | "stopped" | null =>
-  t?.state === "idle" && !isResting(t) && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
+  t?.state === "idle" && !isResting(t) && !t.line && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
 export const INTERRUPTED: [string, string] = ["interrupted by a restart", "warn"];
 // A turn cut on purpose says why (`cut_why`: for an update, after so long a wait); any other end of Workroom has no reason to give.
 export const cutWords = (t: any) => (turnCut(t) === "interrupted"
@@ -81,6 +86,7 @@ export const finishTitle = (base: string) => `Adds the task's work to ${base} in
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
+  if (lineOf(t)) return "line";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).

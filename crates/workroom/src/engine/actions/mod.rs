@@ -508,6 +508,7 @@ impl Engine {
                 self.flow_put(task_id, |f| {
                     f["running"] = Value::Null;
                     f["asked_again"]["times"] = json!(times);
+                    f["asked_again"]["turn"] = Value::Null;
                 });
                 AskedAgain::Failed(refused.text)
             }
@@ -821,8 +822,27 @@ impl Engine {
         self.flow_state(at.task_id);
     }
 
+    /// Does the workflow wait for the end of a turn it started, or asked to start?
+    pub(super) fn flow_starts(&self, task_id: i64) -> bool {
+        self.row("tasks", task_id)
+            .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent")
+    }
+
+    /// A turn that waited in line for room, or for a restart, has begun: when it is the one that asks the agent again for
+    /// its outcome ([`Self::flow_ask_again`]), its number is known only now.
+    pub(super) fn asked_again_in(&self, task_id: i64, turn: i64) {
+        self.flow_put(task_id, |f| {
+            if matches!(
+                f["asked_again"]["turn"].as_i64(),
+                Some(turn_line::IN_LINE | restart::HELD)
+            ) {
+                f["asked_again"]["turn"] = json!(turn);
+            }
+        });
+    }
+
     /// The same where there is no step to speak of: a fault of Workroom's own.
-    fn flow_stuck(&self, task_id: i64, why: &str) {
+    pub(super) fn flow_stuck(&self, task_id: i64, why: &str) {
         self.flow_put(task_id, |f| {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);

@@ -60,6 +60,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    an edit on either side does not reach; elsewhere the bytes are copied.
    Tasks are copied side by side; what is about the same task (another start, Finish, Discard, a move) and a restart
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
+   Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
+   is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at

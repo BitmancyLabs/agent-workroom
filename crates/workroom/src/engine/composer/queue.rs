@@ -33,6 +33,9 @@ impl Engine {
             if live.is_none_or(|live| self.steer(&live, Some(id)) == 0) {
                 self.stop(task_id)?;
             }
+        } else if self.in_line(task_id) {
+            // The one that goes when the task's place comes, and the person does not wait for room for it.
+            self.line_now(task_id)?;
         } else {
             self.send_queued(task_id);
         }
@@ -58,6 +61,7 @@ impl Engine {
             return Err(no(404, "that message is not waiting any more"));
         };
         self.db(|c| db::exec(c, "DELETE FROM queued WHERE id = ?1", params![id]))?;
+        self.line_message_dropped(task_id)?;
         self.rec(
             "person",
             "prompt.unqueue",
@@ -164,6 +168,28 @@ impl Engine {
         }
         // An update from the base asked for while the turn ran goes first: the message goes to the updated files.
         self.update_waiting(task_id);
+        // The task waits in line for room: its messages go from there, or after what it waits with.
+        if !self.in_line(task_id) {
+            self.send_waiting(task_id, None);
+        }
+    }
+
+    /// The task's place in the line for room has come (`turn_line.rs`), with the person's message `queued` and what the
+    /// agent is told before it: that message goes, or, where they took it back meanwhile, the first that waits.
+    pub(in crate::engine) fn send_from_line(
+        self: &Arc<Self>,
+        task_id: i64,
+        queued: i64,
+        preface: &str,
+    ) {
+        self.send_waiting(task_id, Some((queued, preface)));
+        let none_left = self.queued(task_id).is_ok_and(|q| q.is_empty());
+        if none_left && self.leave_line(task_id) {
+            self.line_soon();
+        }
+    }
+
+    fn send_waiting(self: &Arc<Self>, task_id: i64, from_line: Option<(i64, &str)>) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -185,8 +211,9 @@ impl Engine {
         let Ok(Some(next)) = self.db(|c| {
             db::one(
                 c,
-                "SELECT * FROM queued WHERE task_id = ?1 ORDER BY now DESC, pos, id LIMIT 1",
-                params![task_id],
+                "SELECT * FROM queued WHERE task_id = ?1 AND (held = 0 OR now = 1) \
+                 ORDER BY now DESC, id = ?2 DESC, pos, id LIMIT 1",
+                params![task_id, from_line.map_or(0, |(q, _)| q)],
             )
         }) else {
             return;
@@ -197,7 +224,8 @@ impl Engine {
             .and_then(|t| t["state"].as_str())
             .unwrap_or("done")
             .to_string();
-        let now = next["now"].as_i64() == Some(1);
+        // One that waited in line was sent by the person already, or was due: what held it back is behind it.
+        let now = next["now"].as_i64() == Some(1) || from_line.is_some();
         // One that waited for the account's reset goes after it, also when the cut turn that was to go first was
         // not started again, failed or was stopped: the person was told it goes by itself.
         let after_rest = next["rest"].as_i64() == Some(1);
@@ -223,6 +251,10 @@ impl Engine {
             let Ok(claim) = self.flow_claim(task_id) else {
                 return;
             };
+            // What the list starts asks for room itself.
+            if from_line.is_some() {
+                self.leave_line(task_id);
+            }
             // What goes is the message as it is when it leaves the line, with any change the person made till then.
             let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) else {
                 return;
@@ -239,10 +271,24 @@ impl Engine {
         }
         // The message leaves the line as its turn begins (`begin_turn_with`), not before.
         extra.queued = Some(id);
+        if let Some((_, preface)) = from_line {
+            extra.from_line = true;
+            // Else what the message was kept with, if anything.
+            if !preface.is_empty() {
+                extra.preface = preface.to_string();
+            }
+        }
         let started = self.author_session(task_id).and_then(|s| {
             self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)
         });
         if let Err(e) = started {
+            // Taken out of the line meanwhile, which keeps the message; else the task leaves the line with it.
+            if from_line.is_some() {
+                if !self.leave_line(task_id) {
+                    return;
+                }
+                self.line_soon();
+            }
             // Given back to the person, as it is now, unless another turn took it or the person dropped it meanwhile.
             if let Ok(Some(taken)) = self.db(|c| take_queued(c, id)) {
                 let text = taken["text"].as_str().unwrap_or("");
@@ -253,6 +299,22 @@ impl Engine {
             self.emit(task_id, 0, "queue", json!({"queued": q}));
         }
     }
+}
+
+/// Keep a message as the last that waits in a task. `rest`: it waits for the account's reset (`rest.rs`).
+pub(in crate::engine) fn queue_message(
+    c: &Connection,
+    task_id: i64,
+    text: &str,
+    stored: &str,
+    rest: bool,
+) -> Result<i64, String> {
+    db::insert(
+        c,
+        "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
+         (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
+        params![task_id, text, stored, now(), rest],
+    )
 }
 
 /// Take a waiting message out of the line, and give its row as it was then: `None` when it is not waiting any more.
@@ -269,7 +331,7 @@ pub(in crate::engine) fn take_queued(c: &Connection, id: i64) -> Result<Option<V
 pub(in crate::engine) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
     db::exec(
         c,
-        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos, rest) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos, rest, held) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
             row["id"].as_i64(),
             row["task_id"].as_i64(),
@@ -278,7 +340,8 @@ pub(in crate::engine) fn queued_back(c: &Connection, row: &Value) -> Result<(), 
             row["now"].as_i64().unwrap_or(0),
             row["created_ts"].as_i64().unwrap_or(0),
             row["pos"].as_i64().unwrap_or(0),
-            row["rest"].as_i64().unwrap_or(0)
+            row["rest"].as_i64().unwrap_or(0),
+            row["held"].as_i64().unwrap_or(0)
         ],
     )
     .map(|_| ())
@@ -288,7 +351,7 @@ pub(in crate::engine) fn queued_back(c: &Connection, row: &Value) -> Result<(), 
 pub(in crate::engine) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
     let rows = db::rows(
         c,
-        "SELECT id, text, extra, now, created_ts FROM queued WHERE task_id = ?1 ORDER BY pos, id",
+        "SELECT id, text, extra, now, held, created_ts FROM queued WHERE task_id = ?1 ORDER BY pos, id",
         params![task_id],
     )?;
     Ok(rows

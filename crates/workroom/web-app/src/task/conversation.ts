@@ -326,7 +326,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // block (the newest), not on a line of its own; one sent offers its button no more.
         const c = lastCheck();
         if (c) {
-          c.who = d.check_fix ? `The agent has it: Workroom sent it to fix (${d.check_fix} of ${d.of ?? d.check_fix} in a row).` : String(d.text ?? "");
+          c.who = d.check_fix && !d.waits ? `The agent has it: Workroom sent it to fix (${d.check_fix} of ${d.of ?? d.check_fix} in a row).` : String(d.text ?? "");
           if (d.check_fix || d.send === false) c.sent = true;
         } else alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.check_fix_done) {

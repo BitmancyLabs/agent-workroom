@@ -160,6 +160,17 @@ pub(super) fn begin_in_db(
         "UPDATE sessions SET state = 'running' WHERE id = ?1",
         params![row.sid],
     )?;
+    // It waits in line no more, and the messages kept when it was taken out of the line go after this turn.
+    db::exec(
+        &tx,
+        "DELETE FROM turn_line WHERE task_id = ?1",
+        params![row.task_id],
+    )?;
+    db::exec(
+        &tx,
+        "UPDATE queued SET held = 0 WHERE task_id = ?1 AND held = 1",
+        params![row.task_id],
+    )?;
     super::task_state(&tx, row.task_id, TaskState::Working, "")?;
     let answered = row.by_person && answer_wait(&tx, row.task_id)?;
     let n = db::one(
@@ -373,6 +384,34 @@ impl Engine {
         self.budget_gate(&task, &agent, by).map_err(give_back)?;
         // An account resting after its usage limit refuses the turn too, saying until when.
         self.rest_gate(task_id, &agent.id).map_err(give_back)?;
+        // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
+        // copied: a turn there is no room for waits in line, and what was put on the item for it is given back.
+        let place = self
+            .place(task_id, &agent.id, read_only, &extra)
+            .map_err(give_back)?;
+        let Some(_place) = place else {
+            give_back(no(409, ""));
+            self.line_up(&turn_line::Waiting {
+                sid,
+                task_id,
+                prompt: text,
+                by,
+                preface: &given_preface,
+                extra: &extra,
+                account: &agent.id,
+                read_only,
+            })?;
+            // Stopped while it was on its way here: it does not wait in line either.
+            let stopped = start.written();
+            drop(start);
+            if stopped {
+                self.out_of_line(task_id)?;
+            }
+            return Ok(turn_line::IN_LINE);
+        };
+        // Said of this start alone: the turn, started again later, is no message and in no line.
+        extra.message = false;
+        extra.from_line = false;
         // The sandbox, with the work copied in, which can take a minute: the lock is let go meanwhile, so that other
         // tasks go on. Whatever is about this task (another start, Finish, Discard, a move) and a restart wait for it
         // still (`starting.rs`).
@@ -623,6 +662,7 @@ impl Engine {
                             if new_conversation && extra.preface.is_empty() {
                                 extra.preface = ctx.switch_told.clone();
                             }
+                            extra.front = true;
                             let start = || me.begin_turn_with(ctx.sid, &prompt, &by, *extra);
                             let started = match &ctx.principal {
                                 Some(p) => actions::with_principal(p, start),
@@ -663,6 +703,8 @@ impl Engine {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
                     me.room_turn_lost(ctx.task_id, ctx.turn_id, "Workroom hit a fault of its own in this turn");
                 }
+                // The place it had is free: the next turn that waits in line for it starts.
+                me.line_soon();
             });
         if let Err(e) = started {
             self.messages_back(turn_id, &handed);

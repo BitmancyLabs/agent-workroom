@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { doneNothingLeft, finishLeft, plural, short } from "../lib/words";
+import { doneNothingLeft, finishLeft, lineOf, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
 
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
@@ -128,7 +128,9 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (asked.combine) {
       if (!(await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" }))) return false;
       const v: any = await act(() => api("POST", `/api/tasks/${id}/update`, {}), null);
-      if (v) toast(v.task?.state === "working" ? "The agent is combining the two versions. Finish again when it is done." : "The task has the newest version now. You can finish it.");
+      if (v) toast(v.task?.state === "working" ? "The agent is combining the two versions. Finish again when it is done."
+        : lineOf(v.task) || v.task?.starts_after_restart ? "The agent combines the two versions when its turn comes. Finish again when it is done."
+        : "The task has the newest version now. You can finish it.");
       return false;
     }
     if (merged || !asked.files) return !!merged;
@@ -140,6 +142,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.
 export function TaskStatePill({ task, id, base }: { task: any; id?: string; base?: string }) {
+  if (lineOf(task)) return <StatePill id={id} task={task} />;
   if (!task.pending && finishLeft(task)) {
     return <span id={id} className="pill ok" data-finish-left title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; Finish merges its work into ${base || "the base branch"}`}>done: finish to merge</span>;
   }

@@ -20,7 +20,13 @@ const CHECK_END: usize = 4000;
 /// The words for where a task stands, each with whether it goes on by itself (`true`: a wait goes on too).
 /// Those that wait on the person are [`NEEDS_YOU`]; `not_started`, `ended`, `answered`, `finished` and `discarded` wait
 /// on nobody.
-const GOES_ON: &[&str] = &["working", "resting", "waits_for_items", "finishing"];
+const GOES_ON: &[&str] = &[
+    "working",
+    "resting",
+    "in_line",
+    "waits_for_items",
+    "finishing",
+];
 const NEEDS_YOU: &[&str] = &[
     "asks",
     "held",
@@ -135,6 +141,9 @@ impl Engine {
         })?;
         if resumes.is_some() {
             return Ok("resting");
+        }
+        if self.in_line(task_id) {
+            return Ok("in_line");
         }
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
