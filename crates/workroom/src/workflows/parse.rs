@@ -809,7 +809,7 @@ fn check_text(text: &str) -> Result<(), Vec<Said>> {
         let why = format!("the file is longer than {} KB", MAX_TEXT >> 10);
         return Err(vec![of_file(0, why)]);
     }
-    let secrets: Vec<Said> = secret_lines(text)
+    let refused: Vec<Said> = secret_lines(text)
         .into_iter()
         .map(|line| {
             of_file(
@@ -819,10 +819,10 @@ fn check_text(text: &str) -> Result<(), Vec<Said>> {
             )
         })
         .collect();
-    if secrets.is_empty() {
+    if refused.is_empty() {
         Ok(())
     } else {
-        Err(secrets)
+        Err(refused)
     }
 }
 
