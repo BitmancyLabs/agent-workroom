@@ -210,6 +210,24 @@ impl Engine {
         )
     }
 
+    /// Whether a note with `mark` in its data (such as `"no_check":true`) was said in any task of the project, for
+    /// what is said once a project. When that cannot be read it counts as not said.
+    pub(in crate::engine) fn told_in_project(&self, project_id: i64, mark: &str) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
+                 WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE ?2",
+                params![project_id, format!("%{mark}%")],
+            )
+        })
+        .ok()
+        .flatten()
+        .and_then(|r| r["n"].as_i64())
+        .unwrap_or(0)
+            > 0
+    }
+
     /// Tell the person, when a task's first turn starts, of each language version its project asks for that agents
     /// lack, with the folder of this machine that has one. Once a project for each language.
     pub(in crate::engine) fn runtime_notice(&self, ctx: &TurnCtx) {
@@ -224,23 +242,8 @@ impl Engine {
             return;
         };
         for gap in gaps {
-            let told = self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
-                         WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE ?2",
-                        params![
-                            task.project_id,
-                            format!("%\"runtime\":\"{}\"%", gap.need.kind)
-                        ],
-                    )
-                })
-                .ok()
-                .flatten()
-                .and_then(|r| r["n"].as_i64())
-                .unwrap_or(0);
-            if told > 0 {
+            let mark = format!("\"runtime\":\"{}\"", gap.need.kind);
+            if self.told_in_project(task.project_id, &mark) {
                 continue;
             }
             self.emit(
@@ -308,20 +311,7 @@ impl Engine {
             return;
         }
         // Once a project: the first task that starts without a check says it, and the next ones do not repeat it.
-        let earlier = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
-                     WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE '%\"no_check\":true%'",
-                    params![task.project_id],
-                )
-            })
-            .ok()
-            .flatten()
-            .and_then(|r| r["n"].as_i64())
-            .unwrap_or(0);
-        if earlier > 0 {
+        if self.told_in_project(task.project_id, "\"no_check\":true") {
             return;
         }
         self.emit(

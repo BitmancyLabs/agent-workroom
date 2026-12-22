@@ -76,27 +76,13 @@ impl Engine {
         if project.after_finish == command {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
-                params![command, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+            params![command, project_id],
             "project.after_finish",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "command": command}),
         )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// Start the project's after-finish command for a task just merged, when the project has one. Says so in the task's

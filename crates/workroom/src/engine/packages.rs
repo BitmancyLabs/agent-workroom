@@ -673,20 +673,7 @@ impl Engine {
         {
             return;
         }
-        let earlier = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT COUNT(*) AS n FROM events e JOIN tasks t ON t.id = e.task_id \
-                     WHERE t.project_id = ?1 AND e.kind = 'note' AND e.data LIKE '%\"packages\":true%'",
-                    params![task.project_id],
-                )
-            })
-            .ok()
-            .flatten()
-            .and_then(|r| r["n"].as_i64())
-            .unwrap_or(0);
-        if earlier > 0 {
+        if self.told_in_project(task.project_id, "\"packages\":true") {
             return;
         }
         self.emit(

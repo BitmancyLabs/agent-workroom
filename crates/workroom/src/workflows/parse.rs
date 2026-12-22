@@ -380,6 +380,8 @@ impl Reader {
         whole.then_some(s)
     }
 
+    /// One step: its id, its other keys in the file's order, then the keys it lacks. A step it names is only read
+    /// as a word here: whether it is there is looked at when every step is read (`check_named_steps`).
     fn step(&mut self, item: &Item) -> Option<Step> {
         let entries = self.map(item, "a step")?;
         let mut step = Step {
@@ -391,180 +393,346 @@ impl Reader {
             ..Step::default()
         };
         // The id first, so everything else that is wrong is said with the step it is in.
-        if let Some(e) = entries.iter().find(|e| e.key == "id") {
-            step.id = self.word(&e.value, "a step's id").unwrap_or_default();
-        } else {
-            self.no(item.line, "a step needs an id");
+        match entry(entries, "id") {
+            Some(e) => step.id = self.word(&e.value, "a step's id").unwrap_or_default(),
+            None => self.no(item.line, "a step needs an id"),
         }
         self.step = step.id.clone();
         self.keys(entries, &STEP_KEYS, "a step");
         for e in entries {
-            let v = &e.value;
-            match e.key.as_str() {
-                "name" => step.name = self.line(v, "name", MAX_NAME).unwrap_or_default(),
-                "about" => step.about = self.line(v, "about", MAX_ABOUT).unwrap_or_default(),
-                "category" => match self.text(v, "category") {
-                    Some(c) if CATEGORIES.contains(&c.as_str()) => step.category = c,
-                    Some(c) => self.no(
-                        v.line,
-                        format!("category {c:?} is not one of {}", CATEGORIES.join(", ")),
-                    ),
-                    None => {}
-                },
-                "agent" => match self.text(v, "agent") {
-                    Some(a) if agent_files::id_ok(&a) => step.agent = a,
-                    Some(a) => self.no(
-                        v.line,
-                        format!("agent {a:?} must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
-                    ),
-                    None => {}
-                },
-                "prompt" => {
-                    if let Some(p) = self.text(v, "prompt") {
-                        match prompt_path_ok(&p) {
-                            Ok(()) => step.prompt = p,
-                            Err(why) => self.no(v.line, why),
-                        }
-                    }
-                }
-                "access" => match self.text(v, "access") {
-                    Some(a) if ACCESS.contains(&a.as_str()) => step.access = a,
-                    Some(a) => self.no(
-                        v.line,
-                        format!("access {a:?} is not one of {}", ACCESS.join(", ")),
-                    ),
-                    None => {}
-                },
-                "show" => {
-                    let Some(words) = self.list(v, "show") else {
-                        continue;
-                    };
-                    for w in words {
-                        match self.text(w, "a word of show") {
-                            Some(t) if !SHOWS.contains(&t.as_str()) => self.no(
-                                w.line,
-                                format!("show {t:?} is not one of {}", SHOWS.join(", ")),
-                            ),
-                            Some(t) if step.show.contains(&t) => {
-                                self.no(w.line, format!("show has {t:?} twice"))
-                            }
-                            Some(t) => step.show.push(t),
-                            None => {}
-                        }
-                    }
-                }
-                "independent_of" => {
-                    let Some(words) = self.list(v, "independent_of") else {
-                        continue;
-                    };
-                    if words.len() > MAX_LIST {
-                        self.no(v.line, format!("independent_of names at most {MAX_LIST} steps"));
-                    }
-                    for w in words {
-                        match self.word(w, "a step of independent_of") {
-                            Some(t) if step.independent_of.contains(&t) => {
-                                self.no(w.line, format!("independent_of names {t:?} twice"))
-                            }
-                            Some(t) => step.independent_of.push(t),
-                            None => {}
-                        }
-                    }
-                }
-                "max_visits" => {
-                    step.max_visits = self
-                        .whole(v, "max_visits", 1, MAX_VISITS)
-                        .unwrap_or(DEFAULT_MAX_VISITS)
-                }
-                "on_cap" => step.on_cap = self.word(v, "on_cap").unwrap_or_default(),
-                "stall_after" => {
-                    if let Some(text) = self.text(v, "stall_after") {
-                        match stall_secs(&text) {
-                            Some(secs) => (step.stall_after, step.stall_secs) = (text, secs),
-                            None => self.no(v.line, format!("stall_after {text:?} must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d")),
-                        }
-                    }
-                }
-                "on_stall" => step.on_stall = self.word(v, "on_stall").unwrap_or_default(),
-                "ask_again" => {
-                    step.ask_again = self
-                        .whole(v, "ask_again", 0, MAX_ASK_AGAIN)
-                        .unwrap_or(DEFAULT_ASK_AGAIN)
-                }
-                "manual" => match v.node {
-                    Node::Bool(b) => step.manual = b,
-                    _ => self.no(v.line, "manual must be true or false"),
-                },
-                "on" => {
-                    let Some(triggers) = self.map(v, "on") else {
-                        continue;
-                    };
-                    for t in triggers {
-                        if !TRIGGERS.contains(&t.key.as_str()) {
-                            self.no(
-                                t.line,
-                                format!("{:?} is not a trigger ({})", t.key, TRIGGERS.join(", ")),
-                            );
-                            continue;
-                        }
-                        let Some(actions) = self.list(&t.value, &format!("on.{}", t.key)) else {
-                            continue;
-                        };
-                        if actions.len() > MAX_LIST {
-                            self.no(t.line, format!("on.{} has too many actions", t.key));
-                            continue;
-                        }
-                        let read: Vec<Action> =
-                            actions.iter().filter_map(|a| self.action(a)).collect();
-                        step.on.push((t.key.clone(), read));
-                    }
-                }
-                "outcomes" => {
-                    let Some(words) = self.map(v, "outcomes") else {
-                        continue;
-                    };
-                    if words.len() > MAX_LIST {
-                        self.no(v.line, "outcomes has too many words");
-                        continue;
-                    }
-                    for w in words {
-                        if !word_ok(&w.key) {
-                            self.no(
-                                w.line,
-                                format!("the outcome word {:?} must be {WORD_RULE}", w.key),
-                            );
-                            continue;
-                        }
-                        if let Some(to) = self.word(&w.value, "an outcome's step") {
-                            step.outcomes.push((w.key.clone(), to));
-                        }
-                    }
-                }
-                _ => {}
-            }
+            self.step_key(e, &mut step);
         }
-        if step.name.trim().is_empty() && entries.iter().all(|e| e.key != "name") {
-            self.no(item.line, "a step needs a name");
-        } else if step.name.trim().is_empty()
-            && !self.wrong.iter().any(|w| w.text.starts_with("name"))
-        {
-            self.no(item.line, "a step's name is empty");
-        }
-        let has = |k: &str| entries.iter().any(|e| e.key == k);
-        if has("stall_after") != has("on_stall") {
-            self.no(
-                item.line,
-                "stall_after and on_stall go together: how long an item may stay here with nothing running, and the step it then goes to",
-            );
-        }
-        if entries.iter().all(|e| e.key != "category") {
-            self.no(
-                item.line,
-                format!("a step needs a category ({})", CATEGORIES.join(", ")),
-            );
-        }
+        self.step_lacks(entries, &step);
         self.step.clear();
         Some(step)
     }
+
+    /// One key of a step, read into it. A value that is refused leaves what the step has when it does not say.
+    fn step_key(&mut self, e: &Entry, step: &mut Step) {
+        let v = &e.value;
+        match e.key.as_str() {
+            "name" => step.name = self.line(v, "name", MAX_NAME).unwrap_or_default(),
+            "about" => step.about = self.line(v, "about", MAX_ABOUT).unwrap_or_default(),
+            "category" => {
+                step.category = self.one_of(v, "category", &CATEGORIES).unwrap_or_default()
+            }
+            "agent" => step.agent = self.agent_id(v).unwrap_or_default(),
+            "prompt" => step.prompt = self.prompt_path(v).unwrap_or_default(),
+            "access" => {
+                if let Some(access) = self.one_of(v, "access", &ACCESS) {
+                    step.access = access;
+                }
+            }
+            "show" => step.show = self.show(v),
+            "independent_of" => step.independent_of = self.independent_of(v),
+            "max_visits" => {
+                step.max_visits = self
+                    .whole(v, "max_visits", 1, MAX_VISITS)
+                    .unwrap_or(DEFAULT_MAX_VISITS)
+            }
+            "on_cap" => step.on_cap = self.word(v, "on_cap").unwrap_or_default(),
+            "stall_after" => {
+                (step.stall_after, step.stall_secs) = self.stall_after(v).unwrap_or_default()
+            }
+            "on_stall" => step.on_stall = self.word(v, "on_stall").unwrap_or_default(),
+            "ask_again" => {
+                step.ask_again = self
+                    .whole(v, "ask_again", 0, MAX_ASK_AGAIN)
+                    .unwrap_or(DEFAULT_ASK_AGAIN)
+            }
+            "manual" => match v.node {
+                Node::Bool(b) => step.manual = b,
+                _ => self.no(v.line, "manual must be true or false"),
+            },
+            "on" => step.on = self.triggers(v),
+            "outcomes" => step.outcomes = self.outcomes(v),
+            // The id is read already, and a key that is not known is refused already.
+            _ => {}
+        }
+    }
+
+    /// The keys a step must have, and the two that go together.
+    fn step_lacks(&mut self, entries: &[Entry], step: &Step) {
+        let has = |key: &str| entry(entries, key).is_some();
+        if !has("name") {
+            self.no(step.line, "a step needs a name");
+        } else if step.name.trim().is_empty() && !self.name_refused() {
+            self.no(step.line, "a step's name is empty");
+        }
+        if has("stall_after") != has("on_stall") {
+            self.no(
+                step.line,
+                "stall_after and on_stall go together: how long an item may stay here with nothing running, and the step it then goes to",
+            );
+        }
+        if !has("category") {
+            self.no(
+                step.line,
+                format!("a step needs a category ({})", CATEGORIES.join(", ")),
+            );
+        }
+    }
+
+    /// Was a name refused already? Then one that came out empty is not said to be empty too. This looks at all
+    /// that was said so far, of the whole file and not of one step: after a refused name, no later step's empty
+    /// name is said.
+    fn name_refused(&self) -> bool {
+        self.wrong.iter().any(|w| w.text.starts_with("name"))
+    }
+
+    /// One of the words Workroom has for a key.
+    fn one_of(&mut self, item: &Item, what: &str, known: &[&str]) -> Option<String> {
+        let text = self.text(item, what)?;
+        if known.contains(&text.as_str()) {
+            return Some(text);
+        }
+        self.no(
+            item.line,
+            format!("{what} {text:?} is not one of {}", known.join(", ")),
+        );
+        None
+    }
+
+    fn agent_id(&mut self, item: &Item) -> Option<String> {
+        let id = self.text(item, "agent")?;
+        if agent_files::id_ok(&id) {
+            return Some(id);
+        }
+        self.no(
+            item.line,
+            format!("agent {id:?} must be the id of a named agent of this organization: lower-case letters, digits and dashes"),
+        );
+        None
+    }
+
+    fn prompt_path(&mut self, item: &Item) -> Option<String> {
+        let path = self.text(item, "prompt")?;
+        match prompt_path_ok(&path) {
+            Ok(()) => Some(path),
+            Err(why) => {
+                self.no(item.line, why);
+                None
+            }
+        }
+    }
+
+    /// A time limit as the file writes it, and in seconds.
+    fn stall_after(&mut self, item: &Item) -> Option<(String, i64)> {
+        let text = self.text(item, "stall_after")?;
+        match stall_secs(&text) {
+            Some(secs) => Some((text, secs)),
+            None => {
+                self.no(item.line, format!("stall_after {text:?} must be a whole number of minutes, hours or days, such as 45m, 2h or 3d, from 1m to 30d"));
+                None
+            }
+        }
+    }
+
+    /// The words of `show` that are known, each once.
+    fn show(&mut self, item: &Item) -> Vec<String> {
+        let mut show = Vec::new();
+        for w in self.list(item, "show").unwrap_or_default() {
+            match self.text(w, "a word of show") {
+                Some(t) if !SHOWS.contains(&t.as_str()) => self.no(
+                    w.line,
+                    format!("show {t:?} is not one of {}", SHOWS.join(", ")),
+                ),
+                Some(t) if show.contains(&t) => self.no(w.line, format!("show has {t:?} twice")),
+                Some(t) => show.push(t),
+                None => {}
+            }
+        }
+        show
+    }
+
+    /// The steps of `independent_of`, each once.
+    fn independent_of(&mut self, item: &Item) -> Vec<String> {
+        let mut steps = Vec::new();
+        let words = self.list(item, "independent_of").unwrap_or_default();
+        if words.len() > MAX_LIST {
+            self.no(
+                item.line,
+                format!("independent_of names at most {MAX_LIST} steps"),
+            );
+        }
+        for w in words {
+            match self.word(w, "a step of independent_of") {
+                Some(t) if steps.contains(&t) => {
+                    self.no(w.line, format!("independent_of names {t:?} twice"))
+                }
+                Some(t) => steps.push(t),
+                None => {}
+            }
+        }
+        steps
+    }
+
+    /// The triggers of `on`, each with its actions.
+    fn triggers(&mut self, item: &Item) -> Vec<(String, Vec<Action>)> {
+        let mut on = Vec::new();
+        for t in self.map(item, "on").unwrap_or_default() {
+            if !TRIGGERS.contains(&t.key.as_str()) {
+                self.no(
+                    t.line,
+                    format!("{:?} is not a trigger ({})", t.key, TRIGGERS.join(", ")),
+                );
+                continue;
+            }
+            let Some(actions) = self.list(&t.value, &format!("on.{}", t.key)) else {
+                continue;
+            };
+            if actions.len() > MAX_LIST {
+                self.no(t.line, format!("on.{} has too many actions", t.key));
+                continue;
+            }
+            let read = actions.iter().filter_map(|a| self.action(a)).collect();
+            on.push((t.key.clone(), read));
+        }
+        on
+    }
+
+    /// The outcome words, each with the step it leads to.
+    fn outcomes(&mut self, item: &Item) -> Vec<(String, String)> {
+        let mut outcomes = Vec::new();
+        let words = self.map(item, "outcomes").unwrap_or_default();
+        if words.len() > MAX_LIST {
+            self.no(item.line, "outcomes has too many words");
+            return outcomes;
+        }
+        for w in words {
+            if !word_ok(&w.key) {
+                self.no(
+                    w.line,
+                    format!("the outcome word {:?} must be {WORD_RULE}", w.key),
+                );
+                continue;
+            }
+            if let Some(to) = self.word(&w.value, "an outcome's step") {
+                outcomes.push((w.key.clone(), to));
+            }
+        }
+        outcomes
+    }
+
+    /// The whole file: its keys in this order, whatever the file's own is.
+    fn workflow(&mut self, stem: &str, entries: &[Entry]) -> Workflow {
+        self.keys(entries, &KEYS, "a workflow");
+        self.schema(entry(entries, "schema"));
+        let id = self.workflow_id(entry(entries, "id"), stem);
+        let name = self.workflow_name(entry(entries, "name"));
+        let about = entry(entries, "about")
+            .and_then(|e| self.line(&e.value, "about", MAX_ABOUT))
+            .unwrap_or_default();
+        let start = self.start(entry(entries, "start"));
+        let steps = self.steps(entry(entries, "steps"));
+        let schedules = self.schedules(entry(entries, "schedules"));
+        Workflow {
+            id,
+            name,
+            about,
+            start,
+            steps,
+            schedules,
+        }
+    }
+
+    fn schema(&mut self, e: Option<&Entry>) {
+        match e {
+            Some(e) if e.value.node == Node::Int(SCHEMA) => {}
+            Some(e) => self.no(
+                e.value.line,
+                format!("schema must be {SCHEMA}: this Workroom reads no other"),
+            ),
+            None => self.no(0, format!("the file has no schema (schema: {SCHEMA})")),
+        }
+    }
+
+    fn workflow_id(&mut self, e: Option<&Entry>, stem: &str) -> String {
+        let Some(e) = e else {
+            self.no(0, "the file has no id (the file's name without .yaml)");
+            return String::new();
+        };
+        let Some(id) = self.word(&e.value, "id") else {
+            return String::new();
+        };
+        if id != stem {
+            self.no(
+                e.value.line,
+                format!("id is {id:?} and the file is {stem}.yaml: they must be the same"),
+            );
+        }
+        id
+    }
+
+    fn workflow_name(&mut self, e: Option<&Entry>) -> String {
+        let Some(e) = e else {
+            self.no(0, "the file has no name");
+            return String::new();
+        };
+        let name = self.line(&e.value, "name", MAX_NAME).unwrap_or_default();
+        if name.trim().is_empty() && !self.name_refused() {
+            self.no(e.value.line, "a workflow's name is empty");
+        }
+        name
+    }
+
+    fn start(&mut self, e: Option<&Entry>) -> String {
+        let Some(e) = e else {
+            self.no(
+                0,
+                "the file has no start (the id of the step a new item is in)",
+            );
+            return String::new();
+        };
+        self.word(&e.value, "start").unwrap_or_default()
+    }
+
+    fn steps(&mut self, e: Option<&Entry>) -> Vec<Step> {
+        let Some(e) = e else {
+            self.no(0, "the file has no steps");
+            return Vec::new();
+        };
+        let Some(items) = self.list(&e.value, "steps") else {
+            return Vec::new();
+        };
+        if items.is_empty() {
+            self.no(e.value.line, "a workflow needs at least one step");
+        }
+        if items.len() > MAX_STEPS {
+            self.no(e.value.line, format!("more than {MAX_STEPS} steps"));
+        }
+        items
+            .iter()
+            .take(MAX_STEPS)
+            .filter_map(|item| self.step(item))
+            .collect()
+    }
+
+    fn schedules(&mut self, e: Option<&Entry>) -> Vec<Schedule> {
+        let mut schedules: Vec<Schedule> = Vec::new();
+        let Some(e) = e else {
+            return schedules;
+        };
+        let items = self.list(&e.value, "schedules").unwrap_or_default();
+        if items.len() > MAX_SCHEDULES {
+            self.no(e.value.line, format!("more than {MAX_SCHEDULES} schedules"));
+        }
+        for item in items.iter().take(MAX_SCHEDULES) {
+            let Some(s) = self.schedule(item) else {
+                continue;
+            };
+            if schedules.iter().any(|x| x.id == s.id) {
+                self.no(s.line, format!("the schedule id {:?} is there twice", s.id));
+            }
+            schedules.push(s);
+        }
+        schedules
+    }
+}
+
+/// The key of a map, where it is there. No key is there twice: `yaml::load` refuses that.
+fn entry<'a>(entries: &'a [Entry], key: &str) -> Option<&'a Entry> {
+    entries.iter().find(|e| e.key == key)
 }
 
 /// A workflow that was read, and what is worth a word about it.
@@ -587,47 +755,16 @@ pub(super) fn secret_lines(text: &str) -> Vec<usize> {
 
 /// Read a workflow file. `stem` is the file's name without `.yaml`, which the file's own `id` must equal. This
 /// looks at the text alone: whether its agents and prompts are there is `check_in`.
+///
+/// 1. The text as a whole (`check_text`, `load`): what is wrong here ends the reading.
+/// 2. Its keys (`Reader::workflow`): each value by itself, and the keys that are lacking.
+/// 3. The steps that are named (`check_named_steps`), which needs all of them read.
+///
+/// What 2 and 3 find is told together, by its line. Things on one line stay in the order they were found, so the
+/// order of the checks is part of what a person reads.
 pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
-    let whole = |text: String| {
-        vec![Said {
-            line: 0,
-            step: String::new(),
-            text,
-        }]
-    };
-    if text.len() > MAX_TEXT {
-        return Err(whole(format!(
-            "the file is longer than {} KB",
-            MAX_TEXT >> 10
-        )));
-    }
-    // Before the file is read at all: a text with a key in it is refused whatever else it says.
-    let secrets = secret_lines(text);
-    if !secrets.is_empty() {
-        return Err(secrets
-            .into_iter()
-            .map(|line| Said {
-                line,
-                step: String::new(),
-                text: "the text looks like a key, a token or a password; keep it out of the workflow file, which \
-                       travels with the organization's folder"
-                    .into(),
-            })
-            .collect());
-    }
-    let doc = yaml::load(text).map_err(|why| {
-        // The reader says "line N: ..." itself.
-        let (line, rest) = why
-            .strip_prefix("line ")
-            .and_then(|r| r.split_once(": "))
-            .and_then(|(n, rest)| Some((n.parse().ok()?, rest.to_string())))
-            .unwrap_or((0, why.clone()));
-        vec![Said {
-            line,
-            step: String::new(),
-            text: rest,
-        }]
-    })?;
+    check_text(text)?;
+    let doc = load(text)?;
     let mut r = Reader {
         wrong: Vec::new(),
         step: String::new(),
@@ -635,187 +772,168 @@ pub fn parse(stem: &str, text: &str) -> Result<Parsed, Vec<Said>> {
     let Some(entries) = r.map(&doc, "a workflow file") else {
         return Err(r.wrong);
     };
-    r.keys(entries, &KEYS, "a workflow");
-    let mut w = Workflow::default();
-    let get = |key: &str| entries.iter().find(|e| e.key == key);
-    match get("schema") {
-        Some(e) if e.value.node == Node::Int(SCHEMA) => {}
-        Some(e) => r.no(
-            e.value.line,
-            format!("schema must be {SCHEMA}: this Workroom reads no other"),
-        ),
-        None => r.no(0, format!("the file has no schema (schema: {SCHEMA})")),
+    let workflow = r.workflow(stem, entries);
+    let start_line = entry(entries, "start").map_or(0, |e| e.value.line);
+    let mut wrong = r.wrong;
+    check_named_steps(&workflow, start_line, &mut wrong);
+    if !wrong.is_empty() {
+        wrong.sort_by_key(|s| s.line);
+        return Err(wrong);
     }
-    match get("id") {
-        Some(e) => {
-            if let Some(id) = r.word(&e.value, "id") {
-                if id != stem {
-                    r.no(
-                        e.value.line,
-                        format!("id is {id:?} and the file is {stem}.yaml: they must be the same"),
-                    );
-                }
-                w.id = id;
-            }
-        }
-        None => r.no(0, "the file has no id (the file's name without .yaml)"),
+    let warnings = workflow.warnings();
+    Ok(Parsed { workflow, warnings })
+}
+
+/// Something wrong that is of no step.
+fn of_file(line: usize, text: impl Into<String>) -> Said {
+    Said {
+        line,
+        step: String::new(),
+        text: text.into(),
     }
-    match get("name") {
-        Some(e) => {
-            w.name = r.line(&e.value, "name", MAX_NAME).unwrap_or_default();
-            if w.name.trim().is_empty() && r.wrong.iter().all(|s| !s.text.starts_with("name")) {
-                r.no(e.value.line, "a workflow's name is empty");
-            }
-        }
-        None => r.no(0, "the file has no name"),
+}
+
+/// Something wrong with a step that was read, said on the line the step starts on.
+fn of_step(step: &Step, text: impl Into<String>) -> Said {
+    Said {
+        line: step.line,
+        step: step.id.clone(),
+        text: text.into(),
     }
-    if let Some(e) = get("about") {
-        w.about = r.line(&e.value, "about", MAX_ABOUT).unwrap_or_default();
+}
+
+/// What is looked at before the file is read at all: how long it is, and that no key is in it. A text with a key
+/// in it is refused whatever else it says.
+fn check_text(text: &str) -> Result<(), Vec<Said>> {
+    if text.len() > MAX_TEXT {
+        let why = format!("the file is longer than {} KB", MAX_TEXT >> 10);
+        return Err(vec![of_file(0, why)]);
     }
-    let start = get("start");
-    match start {
-        Some(e) => w.start = r.word(&e.value, "start").unwrap_or_default(),
-        None => r.no(
-            0,
-            "the file has no start (the id of the step a new item is in)",
-        ),
+    let secrets: Vec<Said> = secret_lines(text)
+        .into_iter()
+        .map(|line| {
+            of_file(
+                line,
+                "the text looks like a key, a token or a password; keep it out of the workflow file, which \
+                 travels with the organization's folder",
+            )
+        })
+        .collect();
+    if secrets.is_empty() {
+        Ok(())
+    } else {
+        Err(secrets)
     }
-    match get("steps") {
-        Some(e) => {
-            if let Some(items) = r.list(&e.value, "steps") {
-                if items.is_empty() {
-                    r.no(e.value.line, "a workflow needs at least one step");
-                }
-                if items.len() > MAX_STEPS {
-                    r.no(e.value.line, format!("more than {MAX_STEPS} steps"));
-                }
-                for item in items.iter().take(MAX_STEPS) {
-                    if let Some(step) = r.step(item) {
-                        w.steps.push(step);
-                    }
-                }
-            }
-        }
-        None => r.no(0, "the file has no steps"),
+}
+
+/// The text as YAML. `yaml::load` says "line N: ..." itself: the line is taken out of its words.
+fn load(text: &str) -> Result<Item, Vec<Said>> {
+    yaml::load(text).map_err(|why| {
+        let (line, rest) = why
+            .strip_prefix("line ")
+            .and_then(|r| r.split_once(": "))
+            .and_then(|(n, rest)| Some((n.parse().ok()?, rest)))
+            .unwrap_or((0, why.as_str()));
+        vec![of_file(line, rest)]
+    })
+}
+
+/// Every step that is named is there and is one that may be named in that place, and no id is there twice.
+/// `start_line` is the line of the file's `start`, which a `Workflow` does not keep.
+fn check_named_steps(w: &Workflow, start_line: usize, wrong: &mut Vec<Said>) {
+    check_ids_once(w, wrong);
+    if !is_there(w, &w.start) {
+        wrong.push(of_file(start_line, not_there("start", &w.start)));
     }
-    r.step = String::new();
-    if let Some(e) = get("schedules") {
-        if let Some(items) = r.list(&e.value, "schedules") {
-            if items.len() > MAX_SCHEDULES {
-                r.no(e.value.line, format!("more than {MAX_SCHEDULES} schedules"));
-            }
-            for item in items.iter().take(MAX_SCHEDULES) {
-                if let Some(s) = r.schedule(item) {
-                    if w.schedules.iter().any(|x| x.id == s.id) {
-                        r.no(s.line, format!("the schedule id {:?} is there twice", s.id));
-                    }
-                    w.schedules.push(s);
-                }
-            }
-        }
-    }
-    // Every step that is named is there, and no id is there twice.
+    check_schedule_steps(w, wrong);
+    check_steps_lead_somewhere(w, wrong);
+    check_time_limits(w, wrong);
+    check_independent_of_others(w, wrong);
+}
+
+/// Is a named step there? No name is none to look for: it was not given, or was refused when it was read.
+fn is_there(w: &Workflow, id: &str) -> bool {
+    id.is_empty() || w.step(id).is_some()
+}
+
+fn not_there(what: &str, id: &str) -> String {
+    format!("{what} names the step {id:?}, which is not there")
+}
+
+fn check_ids_once(w: &Workflow, wrong: &mut Vec<Said>) {
     let mut seen = BTreeSet::new();
     for s in &w.steps {
-        if !s.id.is_empty() && !seen.insert(s.id.clone()) {
-            r.wrong.push(Said {
-                line: s.line,
-                step: s.id.clone(),
-                text: format!("the step id {:?} is there twice", s.id),
-            });
+        if !s.id.is_empty() && !seen.insert(&s.id) {
+            wrong.push(of_step(s, format!("the step id {:?} is there twice", s.id)));
         }
     }
-    let known = |id: &str| id.is_empty() || seen.contains(id);
-    if !known(&w.start) {
-        r.no(
-            start.map_or(0, |e| e.value.line),
-            format!("start names the step {:?}, which is not there", w.start),
-        );
-    }
-    // A schedule's step is one a person could move an item into: there, not final, and not one only a move of the
-    // workflow's own leads to.
-    for sc in &w.schedules {
-        if sc.step.is_empty() {
-            continue;
-        }
-        match w.steps.iter().find(|s| s.id == sc.step) {
-            None => r.no(
-                sc.line,
-                format!("the schedule {:?} names the step {:?}, which is not there", sc.id, sc.step),
+}
+
+/// A schedule's step is one a person could move an item into: there, not final, and not one only a move of the
+/// workflow's own leads to.
+fn check_schedule_steps(w: &Workflow, wrong: &mut Vec<Said>) {
+    for sc in w.schedules.iter().filter(|sc| !sc.step.is_empty()) {
+        let why = match w.step(&sc.step) {
+            None => not_there(&format!("the schedule {:?}", sc.id), &sc.step),
+            Some(s) if !s.manual || s.is_final() => format!(
+                "the schedule {:?} makes its items in {:?}, a step {}: name a step an item may be moved into",
+                sc.id,
+                sc.step,
+                if s.manual { "that ends the work" } else { "only the workflow's own moves lead to (manual: false)" }
             ),
-            Some(s) if !s.manual || s.is_final() => r.no(
-                sc.line,
-                format!(
-                    "the schedule {:?} makes its items in {:?}, a step {}: name a step an item may be moved into",
-                    sc.id,
-                    sc.step,
-                    if s.manual { "that ends the work" } else { "only the workflow's own moves lead to (manual: false)" }
-                ),
-            ),
-            Some(_) => {}
-        }
+            Some(_) => continue,
+        };
+        wrong.push(of_file(sc.line, why));
     }
+}
+
+/// Every step another step names is there.
+fn check_steps_lead_somewhere(w: &Workflow, wrong: &mut Vec<Said>) {
     for s in &w.steps {
-        let mut missing = |what: String, to: &str| {
-            if !known(to) {
-                r.wrong.push(Said {
-                    line: s.line,
-                    step: s.id.clone(),
-                    text: format!("{what} names the step {to:?}, which is not there"),
-                });
+        let mut named = |what: &str, to: &str| {
+            if !is_there(w, to) {
+                wrong.push(of_step(s, not_there(what, to)));
             }
         };
-        missing("on_cap".into(), &s.on_cap);
-        missing("on_stall".into(), &s.on_stall);
+        named("on_cap", &s.on_cap);
+        named("on_stall", &s.on_stall);
         for to in &s.independent_of {
-            missing("independent_of".into(), to);
+            named("independent_of", to);
         }
         for (word, to) in &s.outcomes {
-            missing(format!("the outcome {word}"), to);
+            named(&format!("the outcome {word}"), to);
         }
         for (trigger, actions) in &s.on {
             for a in actions {
                 if let Action::MoveTo(to) = a {
-                    missing(format!("move_to in on.{trigger}"), to);
+                    named(&format!("move_to in on.{trigger}"), to);
                 }
             }
         }
     }
-    for s in &w.steps {
-        let why = if s.on_stall.is_empty() {
-            None
-        } else if s.is_final() {
-            Some("a final step has no time limit: an item that has ended stays where it is")
+}
+
+/// A step with a time limit is not final, and sends an item to another step than itself.
+fn check_time_limits(w: &Workflow, wrong: &mut Vec<Said>) {
+    for s in w.steps.iter().filter(|s| !s.on_stall.is_empty()) {
+        if s.is_final() {
+            wrong.push(of_step(
+                s,
+                "a final step has no time limit: an item that has ended stays where it is",
+            ));
         } else if s.on_stall == s.id {
-            Some("on_stall names the step itself: name the step an item goes to when it has stayed here too long")
-        } else {
-            None
-        };
-        if let Some(why) = why {
-            r.wrong.push(Said {
-                line: s.line,
-                step: s.id.clone(),
-                text: why.into(),
-            });
+            wrong.push(of_step(s, "on_stall names the step itself: name the step an item goes to when it has stayed here too long"));
         }
     }
+}
+
+fn check_independent_of_others(w: &Workflow, wrong: &mut Vec<Said>) {
     for s in w.steps.iter().filter(|s| s.independent_of.contains(&s.id)) {
-        r.wrong.push(Said {
-            line: s.line,
-            step: s.id.clone(),
-            text: "independent_of names the step itself: name the steps whose agent may not take a turn here"
-                .into(),
-        });
+        wrong.push(of_step(
+            s,
+            "independent_of names the step itself: name the steps whose agent may not take a turn here",
+        ));
     }
-    if !r.wrong.is_empty() {
-        r.wrong.sort_by_key(|s| s.line);
-        return Err(r.wrong);
-    }
-    let warnings = w.warnings();
-    Ok(Parsed {
-        workflow: w,
-        warnings,
-    })
 }
 
 /// The longest `stall_after` may be, in seconds: 30 days.
