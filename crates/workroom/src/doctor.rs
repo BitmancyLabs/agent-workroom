@@ -168,7 +168,7 @@ fn sandbox_trial(fence_bin: &Path, bwrap: &Path, base: &Path) -> Result<(), Stri
         start.bwrap = Some(bwrap.to_path_buf());
         let mut session = Session::start(start).map_err(|e| e.to_string())?;
         let mut run = session
-            .command(&["/usr/bin/true".into()], crate::engine::now())
+            .command(&["/usr/bin/true".into()], crate::clock::now())
             .map_err(|e| e.to_string())?;
         let out = run
             .command
@@ -890,7 +890,7 @@ fn install_checks(checks: &[Check]) -> Vec<Check> {
             .parent()
             .map(|d| d.display().to_string())
             .unwrap_or_default();
-        match crate::service::on_path() {
+        match crate::installed::on_path() {
             Some(p) if p == *this => {}
             Some(p) => out.push(check(
                 "install",
@@ -909,7 +909,7 @@ fn install_checks(checks: &[Check]) -> Vec<Check> {
             )),
         }
     }
-    let service = crate::service::summary("workroom");
+    let service = crate::installed::summary("workroom");
     if let Some(s) = &service {
         let ours = s.words.contains(": active");
         if ours

@@ -5,7 +5,7 @@ and B, straight or through others, uses A, a change in either can break the othe
 moved alone. A loop is easy to make by accident: a small helper is written where it was first needed, and the next part
 that wants it reaches up for it. The cure is nearly always to move the helper to a part of its own below both.
 
-`KNOWN` holds the loops that are there still. A part is never added to it; a loop that is gone is taken out.
+`KNOWN` holds the loops that are there still: none. A part is never added to it; a loop that is gone is taken out.
 """
 
 import re
@@ -14,7 +14,7 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src"
 
-KNOWN = [{"backup", "doctor", "engine", "service"}]
+KNOWN: list[set[str]] = []
 
 # Strings (plain, raw), the characters that could be read as the start of one, and comments: none holds a use.
 NOT_CODE = re.compile(r'''r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|//[^\n]*|/\*.*?\*/''', re.S)

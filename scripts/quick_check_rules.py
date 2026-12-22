@@ -128,6 +128,7 @@ RULES = [
     (SRC + "setup.rs", "flow:first_install"),
     (SRC + "doctor.rs", "flow:first_install flow:walk"),
     (SRC + "checks.rs", "flow:first_install flow:walk"),
+    (SRC + "installed.rs", "flow:first_install flow:walk"),
     (SRC + "first_project.rs", "flow:walk flow:kept page:folders"),
     (SRC + "folders.rs", "flow:walk page:folders page:network"),
     (SRC + "runtimes.rs", "flow:first_install"),
