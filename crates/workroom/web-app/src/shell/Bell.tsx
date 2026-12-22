@@ -127,10 +127,12 @@ function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) 
   const list = q.data?.notices ?? [];
   const open = (n: Notice) => {
     logAction("notice.open", { id: n.id, kind: n.kind });
-    if (!n.read) void mark("read", { ids: [n.id] });
     close();
-    // What's new is a window of its own, not a place in the page.
-    if (n.open === "news") openNews(); else go(n.open);
+    // What's new is a window of its own, not a place in the page. It marks its notification read itself, once it has
+    // the list, which says what is new by the notification still being unread.
+    if (n.open === "news") return openNews();
+    if (!n.read) void mark("read", { ids: [n.id] });
+    go(n.open);
   };
   return (
     <div id="notices" className="flex min-h-0 flex-col">

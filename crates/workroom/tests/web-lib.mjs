@@ -300,6 +300,27 @@ try {
     assert.deepEqual(cmp.rowDiff(null, [["a"]]).map((r) => r.was), ["same"]);
     assert.deepEqual([1, 26, 27, 52, 703].map(cmp.columnName), ["A", "Z", "AA", "AZ", "AAA"]);
   });
+  const news = await load("news");
+  const change = (id, at, kind = "new", more = {}) => ({ id, date: at.slice(0, 10), time: at.slice(11), kind, highlight: false, version: "", ...more });
+  check("What's new: an entry merged late, with an older time than the newest version, waits for the next version and is not from before them", () => {
+    const entries = [change("late", "2025-03-04 09:00"), change("b", "2025-03-05 08:00", "new", { version: "0.0.2" }), change("a", "2025-03-02 08:00", "new", { version: "0.0.1" }), change("old", "2025-03-02 07:00")];
+    const versions = [["0.0.3", "2025-03-06"], ["0.0.2", "2025-03-05"], ["0.0.1", "2025-03-03"]].map(([version, date]) => ({ version, date, time: "12:00" }));
+    const got = news.newsGroups(entries, versions);
+    assert.deepEqual(got.map((g) => `${g.key}:${g.entries.map((e) => e.id)}`), ["next-2025-03-04:late", "0.0.2:b", "0.0.1:a", "before-2025-03-02:old"], "a version with nothing in it is left out");
+    assert.equal(got.at(-1).head, "Before versions");
+    assert.match(got[0].name, /2025/, "a day of another year says which");
+    assert.deepEqual(news.newsGroups(entries.slice(0, 1), []).map((g) => g.key), ["next-2025-03-04"]);
+  });
+  check("What's new: the few that show first have two of each kind, or the first six of one", () => {
+    const of = (kind, n) => Array.from({ length: n }, (_, i) => change(`${kind}${i}`, "2025-03-04 09:00", kind));
+    const ids = (l) => l.map((e) => e.id).join();
+    const mixed = news.newsOrder([...of("fixed", 5), ...of("new", 6)]);
+    assert.equal(ids(mixed.lead), "new0", "with no highlight, the first change in full");
+    assert.equal(ids(mixed.few), "new1,new2,new3,new4,fixed0,fixed1");
+    assert.equal(mixed.rest.length, 10);
+    assert.equal(ids(news.newsOrder(of("fixed", 12)).few), "fixed1,fixed2,fixed3,fixed4,fixed5,fixed6");
+    assert.equal(news.newsOrder(of("fixed", 9)).few.length, 8, "a few more than that all show");
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
