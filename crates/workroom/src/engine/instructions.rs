@@ -36,27 +36,13 @@ impl Engine {
         if project.instructions == text {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET instructions = ?1 WHERE id = ?2",
-                params![text, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET instructions = ?1 WHERE id = ?2",
+            params![text, project_id],
             "project.instructions",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "text": text, "sha256": ledger::hex::sha256_hex(&text)}),
         )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// Rename a project, or set the one line that says what it is for (its goal), or both: `{"name", "about"}`, each
@@ -99,27 +85,13 @@ impl Engine {
         if project.name == name && project.about == about {
             return self.row("projects", project_id);
         }
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE projects SET name = ?1, about = ?2 WHERE id = ?3",
-                params![name, about, project_id],
-            )
-        })?;
-        self.rec(
-            "person",
+        self.save_project_setting(
+            project_id,
+            "UPDATE projects SET name = ?1, about = ?2 WHERE id = ?3",
+            params![name, about, project_id],
             "project.describe",
-            &format!("project/{project_id}"),
             json!({"project": project_id, "name": name, "was": project.name, "about": about}),
         )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
-        self.emit(0, 0, "state", json!({"project": project_id}));
-        self.row("projects", project_id)
     }
 
     /// The project's instructions as they are now, for the agent of a turn on it.
