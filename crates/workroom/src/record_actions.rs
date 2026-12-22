@@ -75,6 +75,14 @@ pub const ACTIONS: &[Action] = &[
     a("workroom.recover", "picked up after a restart"),
     a("workroom.backup", "made the backup {name}"),
     a("workroom.tidy", "tidied up after finished tasks"),
+    a(
+        "workroom.clear_repeats",
+        "cleared {lines} stored lines that agents had sent again ({megabytes} MB)",
+    ),
+    a(
+        "workroom.give_space_back",
+        "gave {megabytes} MB of the database's free space back to the disk",
+    ),
     by_record(
         "record.repair",
         "finished the record's last entry after a stop cut it short",

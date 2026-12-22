@@ -103,6 +103,7 @@ mod push_refused;
 mod reading;
 mod recover;
 mod referred;
+mod repeats;
 mod requests;
 mod rest;
 pub mod restart;
@@ -116,6 +117,7 @@ mod settings_page;
 mod setup;
 mod shares;
 mod shell;
+mod space;
 mod standing;
 mod starting;
 mod task_agent;
@@ -844,6 +846,8 @@ pub struct Engine {
     backup_next: Mutex<i64>,
     /// A backup is being made now.
     backing_up: AtomicBool,
+    /// The one-time clearing of lines agents had sent again, and the space given back (`space.rs`).
+    space: space::Space,
     /// What the clock thread has done lately (`intake.rs`): when it last got on, whether a look is under way, and
     /// how many looks in a row failed. `health` reads it.
     clock_seen: health::ClockSeen,
@@ -986,6 +990,7 @@ impl Engine {
             awaiting: Mutex::new(messages::Awaiting::default()),
             backup_next: Mutex::new(0),
             backing_up: AtomicBool::new(false),
+            space: space::Space::default(),
             clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),

@@ -82,6 +82,7 @@ from flow_goals import goals
 from flow_warm_turns import warm_turns
 from flow_links import links
 from flow_https import https
+from flow_repeats import repeats
 from flow_requests import requests
 from flow_session_reading import session_reading
 from flow_shares import shares
@@ -149,7 +150,7 @@ LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "pi_flow", "model_chat", "same_tools", "first_install", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "kept", "archive", "health", "backups", "live_stream", "base_remote", "past_task",
          "attachments", "after_finish", "git_view", "goals", "links", "https", "requests", "warm_turns", "session_reading", "check_fix", "check_ci",
-         "shares", "task_setup", "instructions", "leads", "lead_choices", "memory", "project_controls", "project_files", "stall", "allow_lapse", "guidance", "packages", "venv_links", "combine", "waiting_asks", "task_command", "starts"]
+         "shares", "task_setup", "instructions", "leads", "lead_choices", "memory", "project_controls", "project_files", "stall", "allow_lapse", "guidance", "packages", "venv_links", "combine", "waiting_asks", "task_command", "starts", "repeats"]
 # How long each part took in CI, so the slowest start first and the shares of --shard take about the same time.
 DURATIONS = json.loads((HERE / "durations.json").read_text())["flow"]
 

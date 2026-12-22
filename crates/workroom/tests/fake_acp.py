@@ -72,7 +72,8 @@ three seconds before it answers `initialize`, so a test can change the settings 
 `--no-images`, it says at `initialize` that it takes no images (`promptCapabilities.image` false), as an agent on a
 model that reads none does. Started with
 `--empty-mcp-config`, it writes an empty `.gemini/config/mcp_config.json` in its home folder as it starts, as
-Antigravity CLI does each time.
+Antigravity CLI does each time. Started with `--asks-on-load`, it sends its commands and a request of its own
+(`fs/read_text_file`) after the conversation it sends again and before its answer to `session/load`.
 """
 import json, os, subprocess, sys, time, uuid
 
@@ -571,10 +572,19 @@ def handle(msg):
             return
         conversation = json.load(open(path))
         conversation["loaded"] = True
-        # The earlier conversation is sent again, as the protocol asks, before the answer.
-        for p in conversation["prompts"]:
+        # The earlier conversation is sent again, as the protocol asks, before the answer: every kind of piece it has.
+        for n, p in enumerate(conversation["prompts"]):
             update(sid, {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": p}})
+            update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "an earlier thought, sent again"}})
+            update(sid, {"sessionUpdate": "plan", "entries": [{"content": "an earlier plan, sent again", "status": "completed", "priority": "medium"}]})
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": f"again_{n}", "title": "an earlier call, sent again", "kind": "read", "status": "pending", "rawInput": {}})
+            done(sid, f"again_{n}", "an earlier result, sent again")
             say(sid, "an earlier answer, sent again")
+        if "--asks-on-load" in args:
+            # What comes in the middle of it and is no repeat: how things are now, and a request of its own.
+            commands()
+            out({"jsonrpc": "2.0", "id": "while-loading", "method": "fs/read_text_file", "params": {"sessionId": sid, "path": "/x"}})
+            read()
         out({"jsonrpc": "2.0", "id": mid, "result": offer()})
         commands()
     elif method == "session/set_config_option":

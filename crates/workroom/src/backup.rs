@@ -244,7 +244,7 @@ fn room_for_copy(db: &Path, dir: &Path) -> Result<(), String> {
 
 /// Whether `needed` bytes and a margin (a tenth, and 64 MiB at least) fit in `free`; an unknown free space does not
 /// stop the copy.
-fn room_for(needed: u64, free: Option<u64>) -> Result<(), String> {
+pub(crate) fn room_for(needed: u64, free: Option<u64>) -> Result<(), String> {
     let want = needed.saturating_add((needed / 10).max(64 << 20));
     match free {
         Some(free) if free < want => Err(format!(

@@ -9,7 +9,11 @@ impl Engine {
     /// Make a backup when the last one is a day old (or there is none), unless `backup.keep` is 0.
     pub(super) fn backup_tick(self: &Arc<Self>, now: i64) {
         let keep = self.agents().backup_keep;
-        if keep == 0 || self.backing_up.load(Ordering::Relaxed) {
+        // While the database is written anew to give space back (`space.rs`), a backup that is due waits for the end.
+        if keep == 0
+            || self.backing_up.load(Ordering::Relaxed)
+            || self.space.giving_back.load(Ordering::Relaxed)
+        {
             return;
         }
         {

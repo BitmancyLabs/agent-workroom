@@ -19,7 +19,8 @@
 //!
 //! The same daily look forgets the lines that went to and came from an agent's program (`frames`) once they are
 //! older than `FRAMES_KEEP_SECS`. Nothing in Workroom reads them back: they are kept to look into a turn by hand.
-//! What a turn said is in its events, which stay. For the same time it keeps the folder of each run of a project's
+//! What a turn said is in its events, which stay. (The lines agents had sent again, kept by earlier versions, are
+//! cleared apart from this look, once and later after a start: `space.rs`.) For the same time it keeps the folder of each run of a project's
 //! command for after Finish (`after-finish/tN-TIME/`, with all that the command printed) once its end was said; the
 //! end of what it printed is in the record and the task's conversation. And it takes away the read-only views of
 //! the repository (`git-views/sN`) of sessions whose task was merged or discarded: a session makes its view again

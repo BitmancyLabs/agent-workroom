@@ -32,8 +32,11 @@ use serde_json::{json, Map, Value};
 /// may still set off. `room_members` holds each agent of a room with its quick chat and the last line it was shown;
 /// `room_lines` what was said in it, by the person, an agent or Workroom. `notices` holds what the page's bell
 /// lists (`engine::notices`): each once by its key, with when the person read and cleared it. `news_told` holds
-/// the entries of What's new already told (`engine::news`).
+/// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
+/// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done').
 pub const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS upkeep (name TEXT PRIMARY KEY, stage TEXT NOT NULL, lines INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
   from_actor TEXT NOT NULL, from_name TEXT NOT NULL, to_task INTEGER NOT NULL, text TEXT NOT NULL,
   needs_reply INTEGER NOT NULL DEFAULT 0, reply_to INTEGER NOT NULL DEFAULT 0, chain INTEGER NOT NULL DEFAULT 0,
@@ -168,9 +171,8 @@ fn err(e: rusqlite::Error) -> String {
 }
 
 pub fn open(path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open(path).map_err(err)?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000))
-        .map_err(err)?;
+    let mut conn = Connection::open(path).map_err(err)?;
+    store::giving_way::wait_politely(&mut conn).map_err(err)?;
     conn.pragma_update(None, "journal_mode", "WAL")
         .map_err(err)?;
     conn.execute_batch(SCHEMA).map_err(err)?;

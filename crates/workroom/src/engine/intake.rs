@@ -258,6 +258,9 @@ impl Engine {
                     // The daily backup, on the same clock (which the flow check can move).
                     engine.backup_tick(clock());
                     seen.stamp(now());
+                    // Once for an installation: lines agents had sent again go, and their space with them.
+                    engine.space_tick(now());
+                    seen.stamp(now());
                     // Items that stayed in a step with a time limit longer than it allows.
                     engine.stall_tick(clock());
                     seen.stamp(now());

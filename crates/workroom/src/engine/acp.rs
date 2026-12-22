@@ -47,7 +47,8 @@ pub(super) struct AcpTurn {
     session: String,
     /// The working folder as the agent sees it inside the fence.
     cwd: String,
-    /// While an earlier conversation is loaded, the agent sends it again. That is not new, so it is not shown.
+    /// While an earlier conversation is loaded, the agent sends it again. That is not new, so it is neither shown nor
+    /// stored.
     replaying: bool,
     /// Text of the agent's message and of its thinking, gathered from their parts until something else comes.
     message: String,
@@ -482,8 +483,13 @@ impl Engine {
         }
         // Before anything is stored or shown: a sign-in token an agent printed goes no further than this line.
         let line = &*redact(line);
+        let read = serde_json::from_str::<Value>(line);
+        // The earlier conversation, sent again while it is loaded, is stored from when it was said (`repeats.rs`).
+        if end.acp.replaying && read.as_ref().is_ok_and(repeats::sent_again) {
+            return;
+        }
         self.frame(ctx, "in", line);
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+        let Ok(v) = read else {
             self.emit(
                 ctx.task_id,
                 ctx.sid,
