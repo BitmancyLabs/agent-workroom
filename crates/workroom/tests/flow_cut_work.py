@@ -18,6 +18,8 @@ def cut_work(base, others):
         slow, stopped, quick = cut("Slow"), cut("Stopped"), cut("Quick")
         for t in (slow, stopped, quick):
             until(lambda: list((h.home / "sessions").glob(f"s*/work/{h.task(t)['task']['title'].lower()}.txt")), "each agent to have written its file", 30, 0.1)
+            # And Workroom to have heard it: one cut before its conversation is known starts it anew, and sleeps again.
+            h.wait(t, says)
         h.kill(signal.SIGTERM)
         # What a copy that a stop cut had staged, beside the worktrees.
         staged = h.home / "worktrees" / ".workroom-incoming-1-1"

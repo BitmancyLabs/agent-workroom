@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "17:55",
+  "kind": "fixed",
+  "title": "Newer versions of Pi start again",
+  "body": "An agent on a newer version of Pi ended at once, on every task. It now starts and has Workroom's tools. If a part of Pi's install is missing, the task says so and how to install it again.",
+  "open": "",
+  "moved": []
+}

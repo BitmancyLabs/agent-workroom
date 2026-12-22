@@ -23,6 +23,8 @@ const NEW: i64 = 3;
 const PROMPT: i64 = 4;
 /// The first id of the requests that set the task's model, thinking level and mode, one after another, before the prompt.
 const CHOICE: i64 = 10;
+/// How a turn's error begins when the agent refused to open a conversation, for another reason than its sign-in.
+pub(super) const NOT_OPENED: &str = "the agent did not open a conversation";
 /// A JSON-RPC error: the method is not offered.
 pub(super) const NO_SUCH_METHOD: i64 = -32601;
 
@@ -109,6 +111,11 @@ pub(super) struct AcpKept {
 }
 
 impl AcpTurn {
+    /// No conversation was opened or loaded in the turn.
+    pub(super) fn never_opened(&self) -> bool {
+        self.session.is_empty()
+    }
+
     /// What a kept program's next turn goes on from.
     pub(super) fn kept(&self) -> AcpKept {
         AcpKept {
@@ -696,7 +703,7 @@ impl Engine {
                         if sign_in {
                             format!("the agent is not signed in: {why}. If you have not signed in, do it once with the program itself in a terminal; if you have, the program could not renew its sign-in from the sandbox, and its own log says why. Then send a follow-up")
                         } else {
-                            format!("the agent did not open a conversation: {why}")
+                            format!("{NOT_OPENED}: {why}")
                         },
                     );
                 }

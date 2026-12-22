@@ -540,11 +540,27 @@ def commands():
         {"name": "tidy", "description": "Tidy the imports"}]})
 
 
+def pi_ended():
+    """As Pi's adapter: a conversation starts the launcher. When that ends with an error, its words go to standard
+    error, and the answer says only that it ended."""
+    launcher = os.environ.get("PI_ACP_PI_COMMAND")
+    if not launcher:
+        return False
+    pi = subprocess.run([launcher, "--mode", "rpc", "--no-themes"], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    for line in pi.stderr.splitlines():
+        sys.stderr.write(f"[pi 1] {line}\n")
+    sys.stderr.flush()
+    return pi.returncode != 0
+
+
 def handle(msg):
     global conversation, offered, mcp_given
     method, mid = msg.get("method"), msg.get("id")
     if method in ("session/new", "session/load"):
         mcp_given = msg["params"].get("mcpServers", [])
+        if pi_ended():
+            out({"jsonrpc": "2.0", "id": mid, "error": {"code": -32603, "message": "Internal error: pi process exited"}})
+            return
     if method == "initialize":
         offered = msg["params"].get("clientCapabilities", {})
         if "--slow-init" in args:
