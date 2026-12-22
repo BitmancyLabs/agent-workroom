@@ -1014,7 +1014,8 @@ try {
   const away = url.replace("127.0.0.1", "workroom.localhost");
   const before = b.errors.length;
   await b.evaluate(`location.href = ${JSON.stringify(away)}`);
-  await b.until("!!document.querySelector('#signin')", "the sign-in page", 20000);
+  // Complete, not only there: the form does nothing until the page's script, the last thing it loads, has run.
+  await b.until("!!document.querySelector('#signin') && document.readyState === 'complete'", "the sign-in page", 20000);
   ok(/Page password/.test(await b.text("main")), "a browser that is not this user's own on the machine gets the sign-in page", await b.text("main"));
   await b.viewport(390, 844);
   ok(await b.evaluate("parseFloat(getComputedStyle(document.querySelector('#password')).fontSize) >= 16"), "on a phone the sign-in field is at least 16px, so Safari does not zoom the page in");
