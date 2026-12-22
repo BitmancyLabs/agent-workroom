@@ -40,6 +40,13 @@ setting in the file or organization of your own), so one updated from before the
 notice it today; inner changes and fixes nobody would notice stay in the changelog. Each entry says whether it is
 new, improved or fixed, and belongs to a version once one is made with it.
 
+The window lists the versions, newest first, and by day the entries that are in none: those that wait for the next
+version above them, those from before versions below. The highlights show their words in full; the others are a line
+each that opens. A list beside the notes, or above them in a narrow window, goes to a version or a day and marks where
+you are, and the buttons at the top show one kind of change. What the notification told of is marked "New since you
+last looked". Opening the window marks the notification read once the list has come; the marks stay until the window is
+closed.
+
 Browser notifications, turned on in Settings, are separate: they announce asks and ready items while the page is
 open in a tab you are not looking at.
 
