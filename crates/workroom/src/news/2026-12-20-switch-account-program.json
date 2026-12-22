@@ -1,6 +1,7 @@
 {
   "date": "2026-12-20",
   "time": "21:24",
+  "kind": "new",
   "title": "Switch an account to another program",
   "body": "Editing an account that items use and choosing another program (Pi in place of Claude Code, say) now asks what to do: switch anyway, and each of those items starts a new conversation, or add a new account for the other program and keep this one.",
   "open": "",

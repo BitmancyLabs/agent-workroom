@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "06:42",
+  "kind": "improved",
   "title": "Fewer choices made for you",
   "body": "A project's coordinator now proposes tasks until you let it start them itself. Example workflows for any kind of work come first and run as your default login. A project with no check is no longer shown as a warning.",
   "open": "",

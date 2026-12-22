@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "07:33",
+  "kind": "improved",
   "title": "A project's check is in its settings",
   "body": "The check command, its prepare step and the folders it carries in are now changed in the project's settings, under Check after each turn. The Projects table under Tasks shows the check in short, with Change.",
   "open": "tasks",

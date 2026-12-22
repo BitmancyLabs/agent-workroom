@@ -1,6 +1,7 @@
 {
   "date": "2026-12-20",
   "time": "20:08",
+  "kind": "new",
   "title": "Choose the model for a project's new tasks",
   "body": "A project's page has a New tasks card: the agent, model and thinking level that its new tasks run with when nobody chooses. Choosing in New task still wins for that task.",
   "open": "",

@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "23:20",
+  "kind": "fixed",
   "title": "Archive clears a task from Needs you",
   "body": "A task you archive now leaves Needs you too, not only its project's list. It comes back there when its agent asks you something or finishes new work. The cards also say what an agent said in plain words.",
   "open": "needs",

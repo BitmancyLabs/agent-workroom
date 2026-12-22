@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "04:08",
+  "kind": "new",
   "title": "Sign out of the page",
   "body": "A browser signed in with the page password now has Sign out in the page's menu, so you can leave a borrowed device signed out.",
   "open": "",

@@ -1,6 +1,8 @@
 {
   "date": "2026-12-19",
   "time": "19:26",
+  "kind": "new",
+  "highlight": true,
   "title": "Let an agent read another folder",
   "body": "An agent that needs another project's code or a folder of yours asks on a card, in Needs you and in its conversation. Pick the folder, allow it for the task or the whole project, and the agent reads it, read-only, from its next turn. A task's Details and a project's settings list shared folders.",
   "open": "needs",

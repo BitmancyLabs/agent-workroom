@@ -1,6 +1,7 @@
 {
   "date": "2026-12-20",
   "time": "21:50",
+  "kind": "new",
   "title": "A setup before the agent starts",
   "body": "A project's settings have a setup: a command such as npm ci that runs on a task's copy before its agent starts, in a sandbox of its own with no network. The agent has the packages from its first turn and need not ask for them.",
   "open": "",

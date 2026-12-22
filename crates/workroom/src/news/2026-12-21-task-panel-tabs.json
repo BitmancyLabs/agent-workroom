@@ -1,6 +1,8 @@
 {
   "date": "2026-12-21",
   "time": "15:28",
+  "kind": "improved",
+  "highlight": true,
   "title": "Read a task's changes beside its conversation",
   "body": "The panel beside a task now has tabs: Overview, Changes, Record and Messages. The conversation stays in view while you read the changes or the record beside it, and you can still reply. Hide the panel and the tabs move back above the conversation.",
   "open": "",

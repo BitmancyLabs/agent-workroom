@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "08:03",
+  "kind": "new",
   "title": "ACP agents ask you questions",
   "body": "Antigravity, Copilot, Hermes and other ACP agents can now ask you a question while they work. It shows on the same card as Claude Code's questions, and your answer goes back to the agent in the same turn.",
   "open": "",

@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "15:38",
+  "kind": "new",
   "title": "See where each setting comes from",
   "body": "Each project's settings now start with Where each value comes from: every setting from Workroom's default, through this computer and the organization, to the project, with the one in use marked. An organization can set limits that only make things stricter.",
   "open": "orgs",

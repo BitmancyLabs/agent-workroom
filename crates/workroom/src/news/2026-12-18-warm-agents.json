@@ -1,6 +1,7 @@
 {
   "date": "2026-12-18",
   "time": "21:44",
+  "kind": "new",
   "title": "Keep agents ready between turns",
   "body": "Settings, Agent, Keep agents ready between turns for: an agent's program stays after its turn, held still in its sandbox, so your next message is answered without starting it again. Off until you set the minutes.",
   "open": "",

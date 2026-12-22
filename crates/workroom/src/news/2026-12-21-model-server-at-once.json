@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "14:48",
+  "kind": "new",
   "title": "See how many agents your model server runs at once",
   "body": "Accounts now says how many agents your own model server answers at once. A task that has to wait for other tasks on it tells you it will be slower, and why. Its agent learns that helpers it starts take turns.",
   "open": "accounts",

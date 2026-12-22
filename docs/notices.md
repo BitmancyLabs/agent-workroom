@@ -37,7 +37,8 @@ first start tells what is new since the last start with one notification (one en
 count with their titles). A new install is told nothing: everything there is new to you, and the first-run steps
 show it. An install counts as new only while nothing was made or set in it (no project, item, team chat, account,
 setting in the file or organization of your own), so one updated from before the list is told even with no item. The window never opens by itself. A change goes in the list when someone who used Workroom yesterday would
-notice it today; fixes and inner changes stay in the changelog.
+notice it today; inner changes and fixes nobody would notice stay in the changelog. Each entry says whether it is
+new, improved or fixed, and belongs to a version once one is made with it.
 
 Browser notifications, turned on in Settings, are separate: they announce asks and ready items while the page is
 open in a tab you are not looking at.
@@ -49,4 +50,4 @@ open in a tab you are not looking at.
 | `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
 | `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}` |
 | `POST /api/notices/clear` | Clear: the same body |
-| `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty) and `moved` (`was`, `now`) |
+| `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty), `moved` (`was`, `now`), `kind` (`new`, `improved` or `fixed`), `highlight` (whether it is one of the few big ones), `version` (empty when it is in none yet) and `unseen` (whether a What's new notification that you have neither read nor cleared tells of it); and `versions`, newest first by number, each with `version`, `date` and `time` (UTC) |

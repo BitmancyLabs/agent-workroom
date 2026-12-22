@@ -1,6 +1,8 @@
 {
   "date": "2026-12-21",
   "time": "04:52",
+  "kind": "new",
+  "highlight": true,
   "title": "Any folder can be a project, no git needed",
   "body": "Add a folder of documents, plans or notes and Workroom keeps its history for you, without putting anything in the folder. Your own edits are saved before each task starts and are never overwritten when you keep an agent's work. Those projects say Keep the work and Bring in my newest files.",
   "open": "",

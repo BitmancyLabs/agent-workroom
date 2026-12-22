@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "23:22",
+  "kind": "new",
   "title": "Finish has the agent combine newer work",
   "body": "When newer work changed the same files as a task, Finish says so and offers one button: Let the agent combine them. When it is done, finish as usual. Always allow now also lets requests that already waited go ahead.",
   "open": "",

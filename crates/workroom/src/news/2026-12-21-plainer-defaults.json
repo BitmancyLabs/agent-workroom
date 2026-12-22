@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "12:41",
+  "kind": "improved",
   "title": "Plainer starting settings",
   "body": "A new agent runs as your default login, or the first one you're signed in to. Agents read other tasks of their own project only, unless you widen it. Settings and the project page now say how many times an agent retries a failed check before it waits for you.",
   "open": "",

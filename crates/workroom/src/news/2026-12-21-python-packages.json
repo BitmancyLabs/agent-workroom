@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "14:47",
+  "kind": "new",
   "title": "Download a project's Python packages once",
   "body": "A project that lists the Python packages it needs has a Download packages button in its settings. Workroom fetches exactly those versions once, and agents and checks, which have no network, install them from there, so the project's tests can run.",
   "open": "",

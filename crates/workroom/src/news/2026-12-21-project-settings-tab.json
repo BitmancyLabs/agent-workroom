@@ -1,6 +1,7 @@
 {
   "date": "2026-12-21",
   "time": "17:12",
+  "kind": "improved",
   "title": "Find a project's settings in its Settings tab",
   "body": "A project's page now has a Settings tab beside Tasks and Files. It lists every part of the project's settings, has Download packages when the project lists Python packages, and shows where each value comes from.",
   "open": "",
