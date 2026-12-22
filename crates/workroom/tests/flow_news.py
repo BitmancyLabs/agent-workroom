@@ -6,7 +6,10 @@ import signal
 import sqlite3
 from flowlib import check, new_repo, Workroom
 
-NEWS = json.loads((pathlib.Path(__file__).resolve().parent.parent / "src" / "news.json").read_text())
+# Each entry is a file whose name is its id; newest first is by the date and time each says, then by id.
+NEWS = sorted(({"id": p.stem, **json.loads(p.read_text(encoding="utf-8"))}
+               for p in (pathlib.Path(__file__).resolve().parent.parent / "src" / "news").glob("*.json")),
+              key=lambda e: (e["date"], e["time"], e["id"]), reverse=True)
 
 
 def news(base, others):

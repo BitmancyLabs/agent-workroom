@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-21",
+  "time": "17:16",
+  "title": "Items made by an item work as their maker",
+  "body": "When a workflow step makes new items, each now runs as the item that made it, with the same agent, model, thinking level and mode, unless a step names its own agent.",
+  "open": "",
+  "moved": []
+}

@@ -69,8 +69,9 @@ request that is too big to read in one sitting.
   list item, as in `CHANGELOG.md`; docs/changes/README.md), not a line in `CHANGELOG.md`: two pull requests then never
   conflict over it. `python3 scripts/changelog.py fold` moves the notes into the changelog before a release.
 - A change someone who used Workroom yesterday would notice on the page today (a new place, something that moved) also
-  gets an entry, newest first, in `crates/workroom/src/news.json`: the What's new window and its one notification
-  after an update read it (docs/notices.md).
+  gets an entry, a new file `crates/workroom/src/news/YYYY-MM-DD-SHORT-NAME.json` with the date and time (UTC) you
+  write it, which give its place in the list (crates/workroom/src/news/README.md): the What's new window and its one
+  notification after an update read it (docs/notices.md).
 - For any change to the page, follow `crates/workroom/web/design/AI_RULES.md`: build from the kit in
   `web-app/src/components/workbench` and shadcn/ui, style with semantic classes, no literal colours. The theme and the
   kit are copies from the design source; change them there and export again (`crates/workroom/web/design/README.md`).

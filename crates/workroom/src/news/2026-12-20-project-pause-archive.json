@@ -1,0 +1,8 @@
+{
+  "date": "2026-12-20",
+  "time": "20:09",
+  "title": "Pause or archive a whole project",
+  "body": "A project's settings can pause it (its turns stop, nothing starts until you resume) or archive it (it leaves the side column with its tasks). Its page then shows Resume or Unarchive.",
+  "open": "",
+  "moved": []
+}
