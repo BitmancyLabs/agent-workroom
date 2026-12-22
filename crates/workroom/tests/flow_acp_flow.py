@@ -511,6 +511,12 @@ def acp_flow(base, others):
         text = json.dumps(w.ok("GET", "/api/consent"))
         check("started as `acp --profile fast --sign-in" in text and "sign-in " + str(me / ".fast" / "token.json") in text and "started as `acp --profile slow`" in text and "fast.example.com:443" in text,
               "\"Before you start\" names each profile with its own words and network", text[:800])
+        page = w.ok("GET", "/api/consent")["text"]
+        check("Reach the network from a command they run, when Claude Code runs the task" in page["cannot"]
+              and "Reach the same places from a command they run, when the agent program of account fast runs the task" in page["can"]
+              and "ACP agent" not in json.dumps(page),
+              "\"Before you start\" says what a command reaches by the program that runs it, and gives an added program no name it does not have",
+              json.dumps([page["can"], page["cannot"]])[:1500])
         said = {}
         for i in ("fast", "slow"):
             t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": i, "prompt": "argv\nexists /run/workroom-login/credentials.json", "kind": i})["id"]

@@ -82,7 +82,8 @@ fn no_sign_in_says_which_of_the_two_it_is() {
     let (row, good) = said(false);
     assert_eq!(row, "none found");
     assert!(
-        good.contains("none was found, or your settings say none"),
+        good.contains("No Claude sign-in file is shown to agents, because none was found.")
+            && !good.contains("your settings say none"),
         "{good}"
     );
     // A file that is there names it, whichever the settings say.
@@ -754,6 +755,224 @@ fn new_works_account_offered_in_a_project_too_is_said_once_and_keeps_both_detail
     );
 }
 
+/// The sentences on what a command reaches, of both lists: those agents can, then those they can't.
+fn on_commands(f: &Facts) -> (Vec<String>, Vec<String>) {
+    let t = text(f);
+    let of = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|l| l.as_str())
+            .filter(|l| l.contains("from a command they run"))
+            .map(str::to_string)
+            .collect()
+    };
+    (of(&t["can"]), of(&t["cannot"]))
+}
+
+const OWN_SERVER: &str =
+    "no sign-in file; connects only to your own model server http://127.0.0.1:1 (model m)";
+const CLAUDE_CANNOT: &str =
+    "Reach the network from a command they run, when Claude Code runs the task";
+
+#[test]
+fn where_every_agent_is_claude_code_no_command_reaches_the_network() {
+    let whole = (
+        vec![],
+        vec!["Reach the network from a command they run".to_string()],
+    );
+    let mut f = facts();
+    assert_eq!(on_commands(&f), whole);
+    // An account on a model server of the person's own runs Claude Code too, for new work as well.
+    f.choices = vec![format!("Claude Code, account local: /c; {OWN_SERVER}")];
+    assert_eq!(on_commands(&f), whole);
+    f.new_work = f.choices.first().cloned();
+    assert_eq!(on_commands(&f), whole);
+}
+
+#[test]
+fn what_a_command_reaches_is_said_of_each_program_beside_claude_code() {
+    let both = |names: &str| {
+        (
+            vec![format!(
+                "Reach the same places from a command they run, when {names} runs the task"
+            )],
+            vec![CLAUDE_CANNOT.to_string()],
+        )
+    };
+    let copilot = "GitHub Copilot CLI: /c; no sign-in file; connects only to a.example:443";
+    let mut f = facts();
+    f.choices = vec![copilot.into()];
+    assert_eq!(on_commands(&f), both("GitHub Copilot CLI"));
+    f.new_work = Some(copilot.into());
+    assert_eq!(on_commands(&f), both("GitHub Copilot CLI"), "as new work");
+    // Each program once, however many accounts and projects it is offered in.
+    f.new_work = None;
+    f.choices = vec![
+        copilot.into(),
+        copilot.replacen(": ", " in /srv/game: ", 1),
+        copilot.replacen(": ", ", account team: ", 1),
+        format!("Hermes Agent, account h: /h; {OWN_SERVER}"),
+        format!("Model only, account m: /m; {OWN_SERVER}"),
+        format!("Claude Code, account local: /c; {OWN_SERVER}"),
+    ];
+    assert_eq!(
+        on_commands(&f),
+        both("GitHub Copilot CLI, Hermes Agent or Model only")
+    );
+    // A program with no place on the network has none for its commands either.
+    f.choices = vec!["Antigravity CLI: /a; no sign-in file; no network at all".into()];
+    assert_eq!(on_commands(&f), (vec![], vec![CLAUDE_CANNOT.to_string()]));
+}
+
+#[test]
+fn what_a_command_reaches_is_said_the_other_way_round_too() {
+    let mut f = facts();
+    f.kind = AgentKind::Copilot;
+    f.program = "/usr/local/bin/copilot".into();
+    let same = "Reach the same places from a command they run";
+    assert_eq!(on_commands(&f), (vec![same.to_string()], vec![]));
+    // Claude Code beside it, by its own login or on a model server of the person's own.
+    for line in [
+        "Claude Code: /c; sign-in /s; connects only to api.anthropic.com:443".to_string(),
+        format!("Claude Code, account local: /c; {OWN_SERVER}"),
+    ] {
+        f.choices = vec![line];
+        assert_eq!(
+            on_commands(&f),
+            (
+                vec![format!("{same}, when GitHub Copilot CLI runs the task")],
+                vec![CLAUDE_CANNOT.to_string()]
+            )
+        );
+    }
+    // No agent program on the computer: only the account that runs counts, and it is not Claude Code.
+    let mut f = facts();
+    f.program = String::new();
+    f.sign_in = None;
+    f.network.clear();
+    f.choices = vec![format!("Model only, account m: /m; {OWN_SERVER}")];
+    f.new_work = f.choices.first().cloned();
+    assert_eq!(on_commands(&f), (vec![same.to_string()], vec![]));
+}
+
+/// A project can run another program than every other one (`agent.kind` of its own), with none offered for a task.
+#[test]
+fn what_a_command_reaches_counts_the_program_a_project_sets_for_itself() {
+    let mut f = facts();
+    let project = |kind: &str, program: &str| json!({"kind": kind, "program": program, "network": ["a.example:443"]});
+    f.each_project = BTreeMap::from([("/srv/site".to_string(), project("claude", "/c"))]);
+    assert_eq!(
+        on_commands(&f).1,
+        ["Reach the network from a command they run"]
+    );
+    f.each_project = BTreeMap::from([
+        ("/srv/game".to_string(), project("copilot", "/c")),
+        ("/srv/shop".to_string(), project("acp", "/opt/goose")),
+    ]);
+    let (can, cannot) = on_commands(&f);
+    assert_eq!(
+        can,
+        ["Reach the same places from a command they run, when GitHub Copilot CLI or the agent program of the \
+          project shop runs the task"]
+    );
+    assert_eq!(cannot, [CLAUDE_CANNOT]);
+}
+
+#[test]
+fn a_remote_tools_address_is_out_of_reach_of_claude_codes_commands_only() {
+    let mut f = facts();
+    f.mcp = vec!["docs: the remote server https://docs.example/mcp".into()];
+    let good = text(&f)["good_to_know"].to_string();
+    assert!(
+        good.contains(
+            "the agent's other tools can reach that address too, and so can its commands, except Claude Code's. \
+             Workroom adds no key or header for it."
+        ),
+        "{good}"
+    );
+}
+
+/// A program the person added has no name Workroom knows: no sentence puts "an ACP agent" where a name belongs.
+#[test]
+fn a_program_the_person_added_is_never_named_an_acp_agent() {
+    let account = |id: &str| {
+        format!("an ACP agent, account {id}: /opt/{id}; no sign-in file; connects only to a.example:443")
+    };
+    let mut f = facts();
+    f.kind = AgentKind::Acp;
+    f.program = "/opt/agent".into();
+    f.choices = vec![
+        account("goose"),
+        account("other"),
+        account("third"),
+        format!("Claude Code, account local: /c; {OWN_SERVER}"),
+    ];
+    f.names = BTreeMap::from([("goose".to_string(), "Goose".to_string())]);
+    f.projects = vec![
+        "/srv/game: runs an ACP agent; program /opt/x; started as an ACP agent's own words".into(),
+    ];
+    let mut seen = Vec::new();
+    let mut look = |f: &Facts| {
+        let said = text(f).to_string();
+        assert!(!said.contains("ACP agent"), "{said}");
+        seen.push(said);
+    };
+    look(&f);
+    // New work as another account, and no network of the program's own.
+    f.new_work = Some(account("third"));
+    look(&f);
+    f.network.clear();
+    look(&f);
+    // No sign-in: none found, then none by the settings.
+    f.sign_in = None;
+    look(&f);
+    f.sign_in_none = true;
+    look(&f);
+    for (at, sentence) in [
+        (0, "Run the agent program with your sign-in: their work counts"),
+        (0, "The agent program reads your sign-in file when it starts."),
+        (0, "Agent program (over the Agent Client Protocol), unmodified, signed in as you"),
+        (0, "Run Goose (a program you added), the agent program of account other or the agent program of account third instead"),
+        (0, "when the agent program, Goose (a program you added), the agent program of account other or the agent program of account third runs the task"),
+        (0, "Also offered for a task: the agent program of account goose"),
+        (0, "runs a program you added"),
+        (0, "started as the agent program's own words"),
+        (1, "when a task runs as the agent program's default account, which you choose for it"),
+        (1, "Run the agent program of account third for new work"),
+        (2, "Use the network on the agent program's default account"),
+        (3, "Use a sign-in of yours on the agent program's default account"),
+        (4, "No sign-in file of the agent program is shown to agents, because your settings say none"),
+    ] {
+        assert!(seen[at].contains(sentence), "{sentence}: {}", seen[at]);
+    }
+}
+
+#[test]
+fn with_no_agent_program_the_details_say_none_on_this_computer() {
+    let row = |f: &Facts| text(f)["details"][0].clone();
+    let mut f = facts();
+    assert_eq!(row(&f)["items"], json!(["/usr/local/bin/claude"]));
+    f.program = String::new();
+    assert!(row(&f)["label"]
+        .as_str()
+        .unwrap()
+        .starts_with("Agent program"));
+    assert_eq!(row(&f)["items"], json!(["none on this computer"]));
+}
+
+#[test]
+fn the_intro_says_when_workroom_asks_again() {
+    let intro = text(&facts())["intro"].to_string();
+    assert!(
+        intro.contains(
+            "on this machine. Workroom asks you again only if agents could do more than you accepted, or if this \
+             text changes."
+        ) && !intro.contains("read this once"),
+        "{intro}"
+    );
+}
+
 /// The whole order of the two lists, where each step has something to say.
 #[test]
 fn what_agents_can_and_cannot_do_is_said_in_one_order() {
@@ -786,11 +1005,11 @@ fn what_agents_can_and_cannot_do_is_said_in_one_order() {
             "Look back through",
             "Run GitHub Copilot CLI with your sign-in",
             "Connect to api.anthropic.com",
-            "Reach the same places",
             "Run Claude Code, account work instead",
             "Run Claude Code, account lost instead",
             "Run Pi, account mine instead",
             "Run Pi, account gate instead",
+            "Reach the same places from a command they run, when GitHub Copilot CLI or Pi runs the task",
             "Read the tool and other folders",
             "Use the tools (MCP servers)",
             "Ask Workroom to search the web",
@@ -805,6 +1024,7 @@ fn what_agents_can_and_cannot_do_is_said_in_one_order() {
             "See your home folder",
             "Use a sign-in of yours",
             "Use the network on GitHub Copilot CLI's default account",
+            "Reach the network from a command they run, when Claude Code runs the task",
             "Change your project's own files",
             "Push your work",
             "Change your rules",
