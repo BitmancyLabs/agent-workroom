@@ -156,7 +156,7 @@ impl Engine {
     }
 
     /// At a start: a task whose blockers all ended while Workroom was stopped gets its `unblocked`.
-    pub(in crate::engine) fn unblocked_recover(&self) {
+    pub(in crate::engine) fn unblocked_recover(&self, not_now: &dyn Fn(i64) -> bool) {
         let Some(me) = self.me() else {
             return;
         };
@@ -172,7 +172,7 @@ impl Engine {
             .unwrap_or_default();
         for b in blocked {
             let id = b["id"].as_i64().unwrap_or(0);
-            if me.unblocked_due(id) {
+            if !not_now(id) && me.unblocked_due(id) {
                 let me = me.clone();
                 let _ = std::thread::Builder::new()
                     .name(format!("flow-{id}"))

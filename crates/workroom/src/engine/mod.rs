@@ -786,6 +786,8 @@ pub struct Engine {
     record: Mutex<(Record, Store)>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
+    /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
+    bringing: Mutex<HashMap<i64, recover::Bringing>>,
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
     retried: Mutex<HashSet<i64>>,
@@ -949,6 +951,7 @@ impl Engine {
             record: Mutex::new((record, store)),
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
+            bringing: Mutex::new(HashMap::new()),
             starting: Mutex::new(()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
@@ -987,17 +990,24 @@ impl Engine {
         )?;
         let cut_checks = engine.forget_running_checks();
         engine.drop_base_check_leftovers();
-        engine.recover();
-        engine.flow_recover();
-        engine.flow_recover_waiting();
-        engine.rooms_after_restart();
+        // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
+        // here, and each has it done once its own work is back (`recover.rs`).
+        let cut_turns = engine.cut_turns();
+        engine.drop_cut_copies();
+        engine.flow_recover(None);
+        engine.flow_recover_waiting(None);
+        engine.rooms_after_restart(None);
         engine.after_finish_resume();
         engine.drop_open_grants();
         engine.news_sync();
         engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
-        engine.checks_after_restart(cut_checks);
+        let (theirs, others) = cut_checks
+            .into_iter()
+            .partition(|(task_id, _)| engine.bringing_back(*task_id));
+        engine.checks_after_restart(others);
+        engine.bring_back(cut_turns, theirs);
         // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
         let warm = Arc::clone(&engine);
         let _ = std::thread::Builder::new()

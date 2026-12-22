@@ -12,8 +12,9 @@ impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left
     /// where it is, waiting for the person. Nothing of the workflow is run again. A turn the workflow had started
     /// that the restart cut goes on by itself (`recover.rs`, after which this runs): the workflow waits for its end
-    /// as it did, and carries out what follows it then.
-    pub(in crate::engine) fn flow_recover(&self) {
+    /// as it did, and carries out what follows it then. With `only`, that task alone, once its cut turn's work is
+    /// back; without, every task but those whose work is still to come.
+    pub(in crate::engine) fn flow_recover(&self, only: Option<i64>) {
         let rows = self
             .db(|c| {
                 db::rows(
@@ -30,6 +31,9 @@ impl Engine {
                 continue;
             }
             let task_id = task["id"].as_i64().unwrap_or(0);
+            if only.map_or_else(|| self.bringing_back(task_id), |t| t != task_id) {
+                continue;
+            }
             if running["action"] == "start_agent"
                 && self
                     .author_session(task_id)
@@ -70,17 +74,19 @@ impl Engine {
     /// before the stop, before its maker was looked at), gets its `children_done`. An idle item with a message that
     /// wakes it (one that asks for an answer, or answers its own question) is started on it, after a message the person
     /// queued for it. Each is what the workflow or the message says should happen once; none of it was run before, so
-    /// none of it is run again.
-    pub(in crate::engine) fn flow_recover_waiting(&self) {
+    /// none of it is run again. With `only`, for that task alone, once its cut turn's work is back; without, for every
+    /// task but those whose work is still to come.
+    pub(in crate::engine) fn flow_recover_waiting(&self, only: Option<i64>) {
         let Some(me) = self.me() else {
             return;
         };
+        let not_now = |id: i64| only.map_or_else(|| self.bringing_back(id), |t| t != id);
         let parents = self
             .db(|c| db::rows(c, WAITING_FOR_ITEMS, []))
             .unwrap_or_default();
         for p in parents {
             let id = p["id"].as_i64().unwrap_or(0);
-            if me.children_due(id) {
+            if !not_now(id) && me.children_due(id) {
                 let me = me.clone();
                 let _ = std::thread::Builder::new()
                     .name(format!("flow-{id}"))
@@ -88,7 +94,7 @@ impl Engine {
             }
         }
         // A task whose blockers all ended meanwhile gets its `unblocked`, as above.
-        self.unblocked_recover();
+        self.unblocked_recover(&not_now);
         // A message still open for an item that has ended (it ended while Workroom was stopped, or under a version
         // that left its messages open) is closed now, with why, as it is when an item ends: it would otherwise sit in
         // Needs you, where Release is refused, and a sender that asked would never hear.
@@ -120,6 +126,9 @@ impl Engine {
             .unwrap_or_default();
         for m in items {
             let id = m["id"].as_i64().unwrap_or(0);
+            if not_now(id) {
+                continue;
+            }
             let cut = self
                 .author_session(id)
                 .is_ok_and(|s| self.waits_for_reset(s["id"].as_i64().unwrap_or(0)));

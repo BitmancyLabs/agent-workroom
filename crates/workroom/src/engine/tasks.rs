@@ -728,6 +728,10 @@ impl Engine {
         let sid = s["id"].as_i64().unwrap_or(0);
         let live = lock(&self.live).get(&sid).cloned();
         let Some(live) = live else {
+            // Cut by the last stop, and its work still on the way back: it does not go on by itself then.
+            if self.stop_bringing_back(task_id)? {
+                return Ok(json!({"ok": true}));
+            }
             return Err(no(409, "the session is not running in this Workroom"));
         };
         // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
