@@ -106,8 +106,11 @@ class Picks(unittest.TestCase):
             self.assertEqual([n for n in names if f"fn {n}(" not in text], [], "they are still there by that name")
 
     def test_a_changed_test_that_never_runs_here_is_named(self):
-        for path in ("crates/workroom/tests/page.mjs", "crates/fence/tests/live.py"):
+        for path in ("crates/workroom/tests/page.mjs", "crates/fence/tests/live.py", "tests/install/service_live.py"):
             self.assertIn(path, qc.pick([path], []).not_here)
+        # `install` runs the files called test_*.py beside it, not this one.
+        self.assertNotIn("install", qc.pick(["tests/install/service_live.py"], []).why)
+        self.assertIn("install", qc.pick(["tests/install/test_install_sh.py"], []).why)
 
     def test_every_test_a_rule_names_is_there_and_every_test_there_is_led_to(self):
         tests = set(qc.all_tests(ROOT))
@@ -283,6 +286,20 @@ class Runs(unittest.TestCase):
         said, ends, _, _ = self.run_all({"flow:a": "print('ok     one'); print('NOT RUN: this machine has no address')"})
         self.assertEqual(ends, {"flow:a": "ok"})
         self.assertIn("NOT RUN: this machine has no address", said[-1][1])
+
+    def test_a_python_file_whose_tests_were_all_skipped_did_not_run(self):
+        head = "import unittest\nclass T(unittest.TestCase):\n"
+        skipped = "    @unittest.skip('no node here')\n    def test_{0}(self): pass\n"
+        run = "    def test_run(self): pass\n"
+        scripts = {
+            "checks:all": head + skipped.format("a") + skipped.format("b") + "unittest.main()",
+            "checks:one": head + skipped.format("a") + run + "unittest.main()",
+            "checks:none_skipped": head + run + "unittest.main()"}
+        _, ends, runs, _ = self.run_all(scripts)
+        self.assertEqual(ends, {"checks:all": "not run", "checks:one": "ok", "checks:none_skipped": "ok"})
+        code, end = self.finish(list(scripts), ends, runs, why=self.why)
+        self.assertEqual(code, 2)
+        self.assertIn("not run: checks:all: all of its tests were skipped (2)", end)
 
     def test_a_test_that_prints_a_failure_failed_whatever_it_ends_with(self):
         _, ends, runs, _ = self.run_all({"flow:a": "print('FAILED two is three')"})

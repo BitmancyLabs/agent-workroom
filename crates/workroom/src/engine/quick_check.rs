@@ -43,7 +43,7 @@ pub(super) struct Given<'a> {
     lists: PathBuf,
     /// Hears what the command prints, as it comes.
     pub(super) hear: check::Hear,
-    /// Set when the run is to end now ([`Engine::stop_quick_check`]).
+    /// Set when the run is to end now: the flag it has in the task's line ([`Engine::end_runs`]).
     pub(super) stop: Arc<AtomicBool>,
     /// How many files are listed as changed and as removed, once they are.
     counts: Mutex<(usize, usize)>,
@@ -233,25 +233,6 @@ impl PassedOn {
     }
 }
 
-/// The quick checks that run now, by their task, each with what ends it (`Engine::quick_checks`).
-pub(super) type Running = Mutex<HashMap<i64, Arc<AtomicBool>>>;
-
-/// One of them, from its start until this is dropped.
-struct Going<'a>(&'a Engine, i64);
-
-impl<'a> Going<'a> {
-    fn begin(engine: &'a Engine, task_id: i64, stop: Arc<AtomicBool>) -> Going<'a> {
-        lock(&engine.quick_checks).insert(task_id, stop);
-        Going(engine, task_id)
-    }
-}
-
-impl Drop for Going<'_> {
-    fn drop(&mut self) {
-        lock(&self.0.quick_checks).remove(&self.1);
-    }
-}
-
 impl Engine {
     /// The quick check a request sets, checked before anything is changed; none when it says nothing of it.
     pub(super) fn quick_check_sent(body: &Value) -> R<Option<String>> {
@@ -288,9 +269,13 @@ impl Engine {
         self.home.join("quick-checks").join(format!("t{task_id}"))
     }
 
-    /// Remove it, with the task's other copies ([`Engine::drop_task_copies`]).
+    /// Remove it, with the task's other copies ([`Engine::drop_task_copies`]). It may hold a whole build, and the
+    /// caller holds the lock every task's start goes through, so its files are deleted after.
     pub(super) fn drop_quick_check_dir(&self, task_id: i64) {
-        check::remove_tree(&self.quick_check_dir(task_id));
+        self.remove_kept(
+            &self.quick_check_dir(task_id),
+            &format!("t{task_id}-quick-check"),
+        );
     }
 
     /// Remove the folders of tasks that were merged or discarded, or that Workroom has no task for: their removal is
@@ -331,13 +316,6 @@ impl Engine {
         }
     }
 
-    /// End the quick check this task's agent runs, if one does: its turn was stopped, or is over.
-    pub(super) fn stop_quick_check(&self, task_id: i64) {
-        if let Some(stop) = lock(&self.quick_checks).get(&task_id) {
-            stop.store(true, Ordering::SeqCst);
-        }
-    }
-
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its place on the machine (`check_line.rs`), so its time begins here.
@@ -373,10 +351,9 @@ impl Engine {
             kept,
             lists,
             hear: passed_on.hear(),
-            stop: Arc::new(AtomicBool::new(false)),
+            stop: self.check_line.stop_of(task_id, n),
             counts: Mutex::new((0, 0)),
         };
-        let _going = Going::begin(self, task_id, given.stop.clone());
         let clock = std::time::Instant::now();
         let mut end = self.check_in_sandbox(
             (&format!("a{task_id}"), None, limit),

@@ -109,11 +109,26 @@ impl Engine {
     }
 
     /// Delete a build folder kept outside a task's copy (`big_copy.rs`) as a worktree's files are deleted: moved
-    /// beside the worktrees at once, its files after.
-    pub(super) fn remove_aside(&self, kept: &Path, task: &str) {
+    /// beside the worktrees at once, its files after. False when it could not be moved, and is where it was.
+    pub(super) fn remove_aside(&self, kept: &Path, task: &str) -> bool {
         let aside = aside_of(&self.home.join("worktrees").join(task));
-        if std::fs::rename(kept, &aside).is_ok() {
+        let moved = std::fs::rename(kept, &aside).is_ok();
+        if moved {
             delete_aside(aside);
+        }
+        moved
+    }
+
+    /// Take away a folder Workroom kept for a task's runs, so that nothing waits while its files go
+    /// ([`Engine::remove_aside`]). What cannot be moved aside (a link, or a folder on another disk) is removed here and
+    /// now; one that is not there is no error. `name` is what it is called while its files go.
+    pub(super) fn remove_kept(&self, kept: &Path, name: &str) {
+        let folder = std::fs::symlink_metadata(kept).is_ok_and(|m| m.is_dir());
+        let aside = folder
+            && crate::fsutil::private_dir(&self.home.join("worktrees")).is_ok()
+            && self.remove_aside(kept, name);
+        if !aside {
+            check::remove_tree(kept);
         }
     }
 

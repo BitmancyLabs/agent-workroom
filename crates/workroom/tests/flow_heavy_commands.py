@@ -99,6 +99,13 @@ def heavy_commands(base, others):
     until(lambda: not waits(t), "the stopped quick check to leave the line")
     check(w["words"] == "The agent's quick check waits for room: it is next" and quick(t) == ["room", "dropped"] and not tries(t)
           and not record_of(h, t, "check.quick"), "a quick check waits for room and says so, and a stop ends its wait", json.dumps([w, quick(t), tries(t)]))
+    # A check of the agent's own that waits for room is ended by a stop as well.
+    own = h.new_task(p, 'wrs [["run_check", {"command": "echo one"}]]\nwrs [["wait_for", {"run": 1, "seconds": 18}]]', title="Own", start=True)
+    until(lambda: any(said in x for x in says(h.task(own))), "the agent to be told that its check waits")
+    stop(own)
+    h.wait(own, idle)
+    until(lambda: not waits(own), "the stopped check to leave the line")
+    check(tries(own) == ["room", "dropped"] and not record_of(h, own, "check.tried"), "a stop ends the wait of an agent's own check, and it is not run", str(tries(own)))
     h.prompt(t, asks % 2)
     until(lambda: waits(t), "the second quick check to wait")
     time.sleep(8)

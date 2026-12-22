@@ -1,6 +1,6 @@
 """The flow check's `quick_check` part, in a Workroom of its own: `flow.py WORKROOM --only quick_check` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, subprocess, time
+import json, os, pathlib, signal, subprocess, time
 from flowlib import answer_all, check, git, idle, new_repo, record_of, says, Workroom, WORKROOM
 
 QUICK = '{"quick": true}'
@@ -139,3 +139,28 @@ def quick_check(base, others):
     v = h.wait(failed, lambda v: idle(v) and len(v["turns"]) >= 6, secs=60)
     check(noted(v, 7) == [("check_quick", "waiting"), ("check_quick", "dropped")] and len(record_of(h, failed, "check.quick")) == made + 1,
           "one that still waits when the turn ends is not made, and that is said", json.dumps(noted(v, 7)))
+
+    # A stop ends the quick check that goes, and what the agent asked for behind it does not begin in its place.
+    h.wait(failed, lambda v: noted(v, 6)[-1:] == [("check_try", "passed")])
+    h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo began; sleep 300"})
+    h.prompt(failed, "wrs " + json.dumps([["run_check", {"quick": True}], ["run_check", {"command": "echo behind"}]]) + '\nwrs [["wait_for", {"run": 8, "seconds": 60}]]')
+    h.wait(failed, lambda v: noted(v, 8)[-1:] == [("check_quick", "running")] and noted(v, 9) == [("check_try", "waiting")])
+    h.ok("POST", f"/api/tasks/{failed}/stop")
+    v = h.wait(failed, lambda v: idle(v) and noted(v, 8)[-1][1] == "error", secs=20)
+    time.sleep(1)
+    v = h.task(failed)
+    check(noted(v, 9) == [("check_try", "waiting"), ("check_try", "dropped")] and not [e for e in record_of(h, failed, "check.tried") if e["command"] == "echo behind"],
+          "a stop drops the run that waits behind a quick check", json.dumps([noted(v, 8), noted(v, 9)]))
+
+    # A restart that cuts a run leaves its line unfinished. The next run has a number of its own, so its end is not put there.
+    h.prompt(failed, f"wr run_check {QUICK}")
+    h.wait(failed, lambda v: noted(v, 10) == [("check_quick", "running")])
+    # For what the turn asks for when it goes on by itself after the restart, too.
+    h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo looked"})
+    h.kill(signal.SIGKILL)
+    h.start()
+    h.wait(failed, idle, secs=60)
+    before = noted(h.task(failed), 10)
+    h.prompt(failed, f"wr run_check {QUICK}")
+    v = h.wait(failed, lambda v: idle(v) and noted(v, 11)[-1:] == [("check_quick", "nothing")], secs=60)
+    check(noted(v, 10) == before and noted(v, 1).count(("check_quick", "running")) == 1, "after a restart the numbers of the runs go on", json.dumps([noted(v, n) for n in (1, 10, 11)]))

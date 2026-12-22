@@ -159,7 +159,8 @@ fn a_file_that_became_a_folder_is_gone_and_a_link_is_never_followed_to_a_changed
 
 /// The names the agent program's command sandbox covers are left out of `git status`, but a file the agent wrote
 /// under one of them is a change like any other. Only an empty file that cannot be written, which is what the
-/// program puts there itself, is not; nor is one the repository's own exclude file leaves out.
+/// program puts there itself, is not; nor is one the repository's own exclude file leaves out, or one in a folder a
+/// build leaves.
 #[test]
 fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholder_is_not() {
     use std::os::unix::fs::PermissionsExt;
@@ -172,6 +173,8 @@ fn a_new_file_under_a_name_the_agent_program_covers_is_listed_and_its_placeholde
     let made = view(&temp.join("view"), &wt, &work, "task/t1", &base).unwrap();
     for name in [
         ".claude/skills/a/SKILL.md",
+        ".claude/skills/a/__pycache__/look.pyc",
+        ".claude/skills/a/node_modules/p/index.js",
         ".vscode/tasks.json",
         ".idea/x.xml",
         ".idea/mine.xml",

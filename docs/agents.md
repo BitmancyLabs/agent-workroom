@@ -386,7 +386,7 @@ One command alone always starts, whatever is free, so none waits for ever for me
 nothing set and memory free nothing waits. The rest wait oldest first and start by themselves, within a second. A wait
 uses none of the time a command may take. The task says which command waits, its place and what for ("The project's
 check waits for room: 1 ahead of it"). An agent whose `run_check` waits is told at once and can go on with other work;
-a run that still waits when its turn ends is not made. Stop ends the wait of a setup, of a workflow's
+a run that still waits when its turn ends, or when you stop it, is not made. Stop also ends the wait of a setup, of a workflow's
 command and of the command that writes files again (the Update or Finish it was for then changes nothing), and finishing
 or discarding a task ends its check's. A restart that waits lets any of these that waits have its turn first; one that
 cuts treats it as one that ran.

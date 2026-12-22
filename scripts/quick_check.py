@@ -118,7 +118,7 @@ def is_test(path):
     name = pathlib.PurePosixPath(path).name
     return (path.startswith(TESTS) and (name.startswith(("flow_", "pages-")) or name in ("web-lib.mjs", "pi-tools.mjs", "page.mjs", "phone.mjs"))
             or path.startswith(("tests/checks/test_", "tests/install/test_")) or path.startswith("crates/") and path.endswith(".rs") and "/tests" in path
-            or path in NEVER and "/tests/" in path)
+            or path in NEVER and "/tests/" in f"/{path}")
 
 
 def ruled(path, root):
@@ -476,6 +476,8 @@ class Run:
     # `pages-x: NOT RUN, there is no Chromium` is said of the whole test, which then ends with 0; `NOT RUN: ...` of one
     # part of it.
     NOT_RUN = re.compile(r"^([\w.-]+: )?NOT RUN\b[,:]? *(.*)")
+    # The last line of Python's unittest when nothing failed, with how many tests it skipped.
+    ALL_FINE = re.compile(r"^(?:OK|NO TESTS RAN)(?: \((?:.*\b)?skipped=(\d+).*\)| \(.*\))?$")
 
     def __init__(self, test, commands, env, out):
         self.test, self.commands, self.env, self.out = test, commands, env, out
@@ -498,7 +500,7 @@ class Run:
                     except OSError as e:
                         self.why = f"{pathlib.Path(command[0]).name} could not be started: {e.strerror or e}"
                         break
-                last = collections.deque(maxlen=3)
+                last, ran = collections.deque(maxlen=3), None
                 for line in self.lines(printed):
                     if line.strip():
                         last.append(line.rstrip())
@@ -507,6 +509,13 @@ class Run:
                             self.why = m.group(2).strip() or "it said so itself"
                         else:
                             self.parts.append(line.strip())
+                    if m := re.match(r"Ran (\d+) tests? in ", line):
+                        ran = int(m.group(1))
+                    # Python's unittest ends with 0 also when it skipped all it found.
+                    elif ran is not None and (m := self.ALL_FINE.match(line)):
+                        skipped = int(m.group(1) or 0)
+                        if skipped >= ran:
+                            self.why = f"all of its tests were skipped ({skipped})" if skipped else "it holds no test"
                     if "--exact" not in command and (m := re.match(r"test result: \w+\. (\d+) passed", line)):
                         self.passed += int(m.group(1))
                     if self.SAID.match(line) and not self.stopped:

@@ -303,7 +303,7 @@ RULES = [
     ("scripts/ci_install_sandbox.sh", "none"),
     ("scripts/merge_main.sh", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
-    ("tests/install/*", "install"),
+    ("tests/install/test_*", "install"),
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
     ("docs/record.md", "unit:workroom"),
@@ -344,5 +344,6 @@ NEVER = {
     TESTS + "phone.mjs": "every place of the page at phone sizes: minutes",
     "clippy": "it builds everything a second time; the check runs it",
     "crates/fence/tests/live.py": "make test-fence",
+    "tests/install/service_live.py": "it installs a service of this person's systemd, which a check's sandbox has not; make test-install",
     "scripts/check_public_text.py": "about 25 s; the hooks run it",
 }

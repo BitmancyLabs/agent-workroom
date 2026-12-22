@@ -1131,7 +1131,10 @@ impl Engine {
         self.drop_task_check_copy(task_id);
         // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
         if !self.check_line.busy(task_id) {
-            remove_tree(&self.home.join("check-builds").join(format!("a{task_id}")));
+            self.remove_kept(
+                &self.home.join("check-builds").join(format!("a{task_id}")),
+                &format!("t{task_id}-check-build"),
+            );
             self.drop_quick_check_dir(task_id);
         }
         self.drop_check_copy(&super::actions::command_copy(task_id));

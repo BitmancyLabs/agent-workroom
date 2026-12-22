@@ -130,21 +130,22 @@ pub fn changed_in_view(view: &Path, work: &Path, base: &str) -> Result<ChangedFi
     }
     let rust = std::fs::symlink_metadata(work.join("Cargo.toml")).is_ok_and(|m| m.is_file());
     let mut tracked: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-    for name in ask(&["ls-files", "--others", "--exclude-standard", "-z"])? {
-        if let Some(folder) = build_folder(&name.to_string_lossy(), rust) {
-            let own = match tracked.get(&folder) {
-                Some(own) => *own,
-                None => {
-                    let own = !ask(&["ls-files", "-z", "--", &folder])?.is_empty();
-                    tracked.insert(folder, own);
-                    own
-                }
-            };
-            if !own {
-                continue;
-            }
+    // Whether a new file is in a folder of build output that the project tracks nothing in.
+    let mut built = |name: &OsString| -> Result<bool, String> {
+        let Some(folder) = build_folder(&name.to_string_lossy(), rust) else {
+            return Ok(false);
+        };
+        if let Some(own) = tracked.get(&folder) {
+            return Ok(!*own);
         }
-        there.insert(name);
+        let own = !ask(&["ls-files", "-z", "--", &folder])?.is_empty();
+        tracked.insert(folder, own);
+        Ok(!own)
+    };
+    for name in ask(&["ls-files", "--others", "--exclude-standard", "-z"])? {
+        if !built(&name)? {
+            there.insert(name);
+        }
     }
     // The view leaves some names out of `git status`, for what the agent program puts there while a command runs
     // (`PLACEHOLDER_NAMES`). A file the agent wrote under one of them is the task's work all the same.
@@ -167,7 +168,7 @@ pub fn changed_in_view(view: &Path, work: &Path, base: &str) -> Result<ChangedFi
         // Git walked to it and enters no link, so its folders are the work copy's own.
         let placeholder = std::fs::symlink_metadata(work.join(&name))
             .is_ok_and(|m| m.is_file() && m.len() == 0 && m.permissions().mode() & 0o222 == 0);
-        if !placeholder {
+        if !placeholder && !built(&name)? {
             there.insert(name);
         }
     }
