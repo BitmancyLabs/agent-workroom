@@ -442,7 +442,7 @@ impl Engine {
         let made = self.create_task_by(
             &body,
             &actor,
-            Some(tasks::Made {
+            Some(new_task::Made {
                 parent: 0,
                 principal: &principal,
                 source: &source,

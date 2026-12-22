@@ -81,6 +81,7 @@ mod mcp_server;
 mod memory;
 mod messages;
 mod model_server;
+mod new_task;
 mod news;
 mod notices;
 mod office;

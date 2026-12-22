@@ -99,7 +99,7 @@ impl Engine {
                     body[key] = json!(value);
                 }
             }
-            let by = || tasks::Made {
+            let by = || new_task::Made {
                 parent: task_id,
                 principal: &chain.cause.principal,
                 source: "",

@@ -471,7 +471,7 @@ impl Engine {
         if !f.s.step.is_empty() {
             body["step"] = json!(f.s.step);
         }
-        let by = tasks::Made {
+        let by = new_task::Made {
             parent: 0,
             principal,
             source: &who,
@@ -925,7 +925,7 @@ impl Engine {
         if !hook.workflow.is_empty() {
             task_body["workflow"] = json!(hook.workflow);
         }
-        let by = tasks::Made {
+        let by = new_task::Made {
             parent: 0,
             principal: &who,
             source: &who,
