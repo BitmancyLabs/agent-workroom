@@ -22,9 +22,9 @@
 //!   of the agent's message, a command's end, a person's choice) leads only where the step's `outcomes` say. A
 //!   word the step does not have, or none, moves nothing: the task stays and waits for the person, with the
 //!   reason. Nothing is guessed.
-//! - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by itself, a workflow
-//!   moves one task at most `MAX_AUTO_MOVES` times, and at most `MAX_CHAIN` moves follow one another with no
-//!   turn of an agent between them. Made items go `MAX_ITEM_DEPTH` deep, `MAX_ITEMS_PER_ACTION` an action and
+//! - **What runs by itself ends by itself.** A step takes a task at most `max_visits` times by itself in a
+//!   round, which only a person's own decision begins (`limits.rs`), a workflow moves one task at most
+//!   `MAX_AUTO_MOVES` times, and at most `MAX_CHAIN` moves follow one another with no turn of an agent between them. Made items go `MAX_ITEM_DEPTH` deep, `MAX_ITEMS_PER_ACTION` an action and
 //!   `MAX_CHILDREN` an item. At each limit the task stops and waits for the person.
 //! - **Everything it does is in the record**, by the actor `workflow:ORG/ID`, with the person or event that set
 //!   it off as `principal`: each action (`workflow.action`), each move (`task.move`), each stop that needs the
@@ -49,6 +49,7 @@ mod agents;
 mod blocked;
 mod children;
 mod command;
+mod limits;
 mod outcomes;
 mod stall;
 pub(super) mod status;
@@ -167,6 +168,8 @@ pub(super) struct Chain {
     comment: Option<(String, composer::Extra)>,
     /// How the task came to the step it is in, for the agent that is started there.
     came: Option<String>,
+    /// The limit that sent the task to the step it is in, and what went wrong before, for the person who is asked there.
+    capped: Option<String>,
     /// The ends of the commands this run of actions ran, in order, for the agent that is started after them.
     command: Option<String>,
 }
@@ -182,6 +185,7 @@ impl Chain {
             may_ask_again: false,
             comment: None,
             came: None,
+            capped: None,
             command: None,
         }
     }
@@ -216,11 +220,12 @@ impl Flow {
         self.0.to_string()
     }
 
-    /// The same with no wait and nothing running: the task was put somewhere.
+    /// The same with no wait, no limit reached and nothing running: the task was put somewhere.
     pub(super) fn rested(mut self) -> Flow {
         self.0["waiting"] = json!("");
         self.0["why"] = json!("");
         self.0["running"] = Value::Null;
+        self.0["limit"] = json!(false);
         self
     }
 
@@ -1125,9 +1130,14 @@ impl Engine {
                         words.join(", ")
                     )
                 };
+                // Where a limit sent the item here, the person is told that first: it is what they decide about.
+                let told = match &chain.capped {
+                    Some(capped) => format!("{capped} Now {why}"),
+                    None => why.clone(),
+                };
                 self.flow_put(at.task_id, |f| {
                     f["waiting"] = json!("asked");
-                    f["why"] = json!(why);
+                    f["why"] = json!(told);
                     f["running"] = Value::Null;
                 });
                 self.flow_log(at, chain, name, "waiting", &why, json!({"offered": words}));
@@ -1168,7 +1178,8 @@ impl Engine {
     }
 
     /// The workflow moves the task into a step: unless a limit is reached. A step that has taken the task as often
-    /// as its `max_visits` allows sends it to its `on_cap` step instead. The move is in the record before it is made.
+    /// as its `max_visits` allows, since the person last decided how it goes on (`limits.rs`), sends it to its `on_cap`
+    /// step instead. The move is in the record before it is made.
     fn flow_enter(&self, at: &At, to: &str, word: &str, chain: &mut Chain) -> Result<(), String> {
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
         let _one_at_a_time = self.starting.of(at.task_id);
@@ -1200,23 +1211,28 @@ impl Engine {
         let been = |visits: &Value, id: &str| visits[id].as_i64().unwrap_or(0);
         let (mut to, mut target) = (to.to_string(), step(to)?);
         let mut capped = Value::Null;
-        if !crate::workflows::within_cap(&target, been(&visits, &to)) {
-            let said = format!(
-                "the item has been in the step {} {} times, the most its max_visits allows",
-                at.name_of(&to),
-                been(&visits, &to)
-            );
+        let mut limit = None;
+        let tries = flow.tries(&visits, &to);
+        if !crate::workflows::within_cap(&target, tries) {
+            let said = self.capped_said(at, &to, word, tries, been(&visits, &to));
+            // Also where the item stays: the page shows such a reason whole.
+            self.flow_put(at.task_id, |f| f["limit"] = json!(true));
             let Some(cap) = target["on_cap"].as_str().map(str::to_string) else {
-                return Err(format!("{said}, and the step names no on_cap"));
+                return Err(format!(
+                    "{} The workflow names no step for what comes then, so the item stays here.",
+                    said.whole()
+                ));
             };
             let cap_step = step(&cap)?;
-            if !crate::workflows::within_cap(&cap_step, been(&visits, &cap)) {
+            if !crate::workflows::within_cap(&cap_step, flow.tries(&visits, &cap)) {
                 return Err(format!(
-                    "{said}, and its on_cap step {} has taken it as often as it may too",
+                    "{} It would go to the step “{}” then, which has had all its tries too, so the item stays here.",
+                    said.whole(),
                     at.name_of(&cap)
                 ));
             }
-            capped = json!({"wanted": to, "visits": been(&visits, &to), "max_visits": target["max_visits"]});
+            capped = json!({"wanted": to, "visits": tries, "max_visits": target["max_visits"]});
+            limit = Some(said);
             (to, target) = (cap, cap_step);
         }
         let from = at.step_id().to_string();
@@ -1236,6 +1252,16 @@ impl Engine {
         let moves = flow.moves() + 1;
         let mut flow = flow.rested();
         flow.0["moves"] = json!(moves);
+        flow.0["limit"] = json!(limit.is_some());
+        // A step that says nothing of what happens on entering asks nobody: an item a limit sent there waits for the
+        // person all the same, with why.
+        if let Some(limit) = &limit {
+            let silent = target["on"]["enter"].as_array().is_none_or(Vec::is_empty);
+            if silent && target["final"] != json!(true) {
+                flow.0["waiting"] = json!("asked");
+                flow.0["why"] = json!(limit.whole());
+            }
+        }
         self.db(|c| {
             db::exec(
                 c,
@@ -1244,24 +1270,24 @@ impl Engine {
             )
         })
         .map_err(|r| r.text)?;
-        let how = match (word.is_empty(), capped.is_null()) {
-            (_, false) => format!(
-                " (in place of {}, which has taken it as often as it may)",
-                at.name_of(capped["wanted"].as_str().unwrap_or(""))
-            ),
-            (true, _) => String::new(),
-            (false, _) => format!(" ({word})"),
+        let how = if word.is_empty() || limit.is_some() {
+            String::new()
+        } else {
+            format!(" ({word})")
         };
-        let said = format!(
+        let mut said = format!(
             "Moved from {} to {} by the workflow{how}.",
             at.step_name(),
             at.name_of(&to)
         );
+        if let Some(limit) = &limit {
+            said = format!("{said} {}", limit.whole());
+        }
         self.emit(
             at.task_id,
             0,
             "note",
-            json!({"text": said, "moved": {"from": from, "to": to, "word": word, "by": "workflow"}}),
+            json!({"text": said, "moved": {"from": from, "to": to, "word": word, "by": "workflow", "trigger": at.trigger}}),
         );
         self.flow_state(at.task_id);
         chain.moves += 1;
@@ -1270,6 +1296,10 @@ impl Engine {
             at.name_of(&to),
             at.step_name()
         ));
+        if let (Some(came), Some(limit)) = (&mut chain.came, &limit) {
+            came.push_str(&format!(" {}", limit.limit));
+        }
+        chain.capped = limit.map(|l| l.whole());
         Ok(())
     }
 

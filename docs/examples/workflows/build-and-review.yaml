@@ -25,7 +25,7 @@ steps:
     agent: builder
     prompt: prompts/build.md
     show: [last_message]           # when the change comes back: what the reviewer wrote
-    max_visits: 3                  # at most three builds by the workflow's own moves
+    max_visits: 3                  # at most three builds, counted from your last decision
     on_cap: needs-me               # after that the item comes to you
     on:
       enter:    [start_agent]

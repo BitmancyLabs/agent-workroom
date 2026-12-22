@@ -13,7 +13,7 @@
   "acp_flow": 34,
   "account_fallback": 33,
   "quiet_turns": 33,
-  "step_options": 25, "stall": 20, "allow_lapse": 20, "guidance": 25, "packages": 25,
+  "step_options": 25, "stall": 20, "fresh_rounds": 25, "allow_lapse": 20, "guidance": 25, "packages": 25,
   "restart_sweeps": 24,
   "cut_work": 20,
   "restart_waits": 45,

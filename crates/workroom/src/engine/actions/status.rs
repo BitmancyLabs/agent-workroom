@@ -182,6 +182,8 @@ impl Engine {
             // It came from outside and its first step has not run: `POST /api/tasks/N/release` lets it.
             "held": own && open && flow.waiting() == "held",
             "why": if own && open { flow.0["why"].clone() } else { json!("") },
+            // A step's limit on tries brought it here: `why` says which, and what went wrong before (`limits.rs`).
+            "limit": own && open && flow.0["limit"] == json!(true),
             "offered": offered,
             // The workflow is acting on it now: an agent it started, a command, or a list of actions.
             "busy": acting || flow.0["running"].is_object(),

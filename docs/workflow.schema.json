@@ -87,9 +87,9 @@
           "minimum": 1,
           "maximum": 50,
           "default": 3,
-          "description": "How often one item may come into this step."
+          "description": "How often one item may come into this step before it goes to on_cap, counted from the person's last decision about it."
         },
-        "on_cap": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has been here max_visits times." },
+        "on_cap": { "$ref": "#/$defs/word", "description": "The step an item goes to when it has been here max_visits times since the person last decided." },
         "ask_again": {
           "type": "integer",
           "minimum": 0,

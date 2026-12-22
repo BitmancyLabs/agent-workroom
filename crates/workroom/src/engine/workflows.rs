@@ -118,11 +118,21 @@ pub(super) fn follow_builtin(c: &Connection, task_id: i64, state: TaskState) -> 
 /// The step an item of a workflow of the person's own goes back to when a message reopens it from the final step
 /// `from`: where that step's `reopen` word leads, when the file gives it one (as `simple` does); else the last step
 /// the item was in where work is done, an `active` step whose agent may change the work (`been` is the steps it
-/// came to, oldest first); else the first such step in the file. None where the workflow has no such step. A
+/// came to, oldest first), so not one that acts by itself as an item comes in and starts no agent (a command, the
+/// tests): a message there would reach nobody whose work goes on from it; else the first such step in the file. None where the workflow has no such step. A
 /// review or a check is never assumed: the item goes where its own workflow does its work, and on from there.
 pub(super) fn reopen_step(parsed: &Value, from: &str, been: &[String]) -> Option<String> {
+    let has_agent = |s: &Value| {
+        let lists = |on: &str| s["on"][on].as_array().into_iter().flatten();
+        s["agent"].as_str().is_some_and(|a| !a.is_empty())
+            || lists("enter").next().is_none()
+            || lists("enter")
+                .chain(lists("comment"))
+                .any(|a| a == "start_agent")
+    };
     let works = |s: &Value| {
         s["category"] == "active"
+            && has_agent(s)
             && s["access"] != workflows::ACCESS_READ
             && s["final"] != json!(true)
     };
@@ -855,9 +865,14 @@ impl Engine {
             self.require_consent()?;
         }
         let mut visits = visits_of(&task);
+        // A person's move ends a wait and begins a round: the task is where they put it, with every step's tries.
+        let flow = actions::Flow::of(&task)
+            .rested()
+            .fresh_round(&visits)
+            .text();
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
         visits[to.as_str()] = json!(count);
-        let mut detail = json!({"from": from, "to": to, "again": again, "workflow": workflow, "workflow_sha": sha,
+        let mut detail = json!({"from": from, "to": to, "again": again, "fresh_round": true, "workflow": workflow, "workflow_sha": sha,
             "visits": count, "category": step["category"], "head": super::actions::head_of_task(&task)});
         if !message.is_empty() {
             detail["message"] = json!(message);
@@ -870,8 +885,6 @@ impl Engine {
                 format!("the move could not be written to the record ({e}), so the task was not moved"),
             )
         })?;
-        // A person's move ends a wait: the task is where they put it.
-        let flow = actions::Flow::of(&task).rested().text();
         self.db(|c| {
             db::exec(
                 c,
@@ -928,7 +941,7 @@ impl Engine {
     }
 
     /// The moves an item made, oldest first, as its conversation says each: `from`, `to` and `by`.
-    fn moves_of(&self, task_id: i64) -> Vec<Value> {
+    pub(super) fn moves_of(&self, task_id: i64) -> Vec<Value> {
         self.db(|c| {
             db::rows(
                 c,
@@ -952,10 +965,23 @@ impl Engine {
             .collect()
     }
 
+    /// Whether a closed item stands in a step of its own workflow that is not final (merged or discarded where it was):
+    /// a message that reopens it leaves it in that step, and begins a round there.
+    pub(super) fn reopens_in_place(&self, task: &Value) -> bool {
+        Self::on_own_workflow(task)
+            && self
+                .version(task["workflow_sha"].as_str().unwrap_or(""))
+                .is_ok_and(|p| {
+                    step_of(&p, task["step"].as_str().unwrap_or(""))
+                        .is_none_or(|s| s["final"] != json!(true))
+                })
+    }
+
     /// A message reopens an item that stands in a final step of a workflow of the person's own: it goes back to the
     /// step where its work is done (`reopen_step`), by the person's hand, as a move like any other in the record
     /// (`task.move`, `"by": "reopen"`). The step's `enter` list does not run: the message is the work, and goes to
-    /// that step as a message does. Gives the step's name when the item moved. The caller holds `starting`.
+    /// that step as a message does. Either way every step has its full number of tries again (`actions/limits.rs`).
+    /// Gives the step's name when the item moved. The caller holds `starting`.
     pub(super) fn reopen_in_workflow(&self, task_id: i64) -> R<Option<String>> {
         let task = self.row("tasks", task_id)?;
         if !Self::on_own_workflow(&task) {
@@ -965,6 +991,17 @@ impl Engine {
         let (workflow, sha, from) = (text("workflow"), text("workflow_sha"), text("step"));
         let parsed = self.version(&sha)?;
         let Some(left) = step_of(&parsed, &from).filter(|s| s["final"] == json!(true)) else {
+            // Merged or discarded where it stood: it goes on from that step, whose present visit is the round's first.
+            let mut before = visits_of(&task);
+            before[from.as_str()] = json!((before[from.as_str()].as_i64().unwrap_or(0) - 1).max(0));
+            let flow = actions::Flow::of(&task).fresh_round(&before).text();
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+                    params![flow, task_id],
+                )
+            })?;
             return Ok(None);
         };
         // A choice kept on the way into the final step ("The person chose approve: ...") was about the round that
@@ -989,6 +1026,10 @@ impl Engine {
         };
         let step = step_of(&parsed, &to).cloned().unwrap_or(Value::Null);
         let mut visits = visits_of(&task);
+        let flow = actions::Flow::of(&task)
+            .rested()
+            .fresh_round(&visits)
+            .text();
         let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
         visits[to.as_str()] = json!(count);
         // The record first: a move that is not in it does not happen.
@@ -996,7 +1037,7 @@ impl Engine {
             "person",
             "task.move",
             &subject(task_id),
-            json!({"from": from, "to": to, "by": "reopen", "workflow": workflow, "workflow_sha": sha,
+            json!({"from": from, "to": to, "by": "reopen", "fresh_round": true, "workflow": workflow, "workflow_sha": sha,
                 "visits": count, "category": step["category"], "head": actions::head_of_task(&task)}),
         )
         .map_err(|e| {
@@ -1005,7 +1046,6 @@ impl Engine {
                 format!("the move could not be written to the record ({e}), so the item stays in {}", name(left)),
             )
         })?;
-        let flow = actions::Flow::of(&task).rested().text();
         self.db(|c| {
             db::exec(
                 c,
@@ -1196,6 +1236,16 @@ impl Engine {
 mod tests {
     use super::*;
 
+    /// The example with a step that runs a command between its build and its review.
+    fn with_check_of(text: &str) -> String {
+        let out = text.replace(
+            "  - id: review\n",
+            "  - id: check\n    name: Checking\n    category: active\n    on:\n      enter:\n        - run_command: { run: [\"make\", \"test\"] }\n    outcomes:\n      ok: review\n      failed: build\n\n  - id: review\n",
+        );
+        assert_ne!(out, text);
+        out
+    }
+
     fn parsed(stem: &str, text: &str) -> Value {
         crate::workflows::parse(stem, text).unwrap().workflow.json()
     }
@@ -1211,6 +1261,24 @@ mod tests {
                 &p,
                 "finished",
                 &been(&["build", "review", "approval", "finished"])
+            ),
+            Some("build".into())
+        );
+        // Nor a step that only runs the tests, whether the item came through it last or it is all that is known.
+        let tested = with_check_of(text);
+        assert_eq!(
+            reopen_step(
+                &parsed("build-and-review", &tested),
+                "finished",
+                &been(&["build", "check", "review", "approval", "finished"])
+            ),
+            Some("build".into())
+        );
+        assert_eq!(
+            reopen_step(
+                &parsed("build-and-review", &tested),
+                "finished",
+                &been(&["check"])
             ),
             Some("build".into())
         );

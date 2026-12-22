@@ -923,14 +923,14 @@ impl Engine {
                 params![base_sha, head, task_id],
             )
         })?;
-        self.rec(
-            "person",
-            "task.reopen",
-            &subject(task_id),
-            json!({"was": state, "branch": branch, "base": base, "base_sha": base_sha, "head": head,
-                "worktree_made_again": brought_back, "conflicts": conflicts}),
-        )
-        .map_err(|e| no(500, e))?;
+        let mut detail = json!({"was": state, "branch": branch, "base": base, "base_sha": base_sha, "head": head,
+            "worktree_made_again": brought_back, "conflicts": conflicts});
+        // An item that stays in its step has no move to say that a round begins with this message: the reopening does.
+        if self.reopens_in_place(&task) {
+            detail["fresh_round"] = json!(true);
+        }
+        self.rec("person", "task.reopen", &subject(task_id), detail)
+            .map_err(|e| no(500, e))?;
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         if state == TaskState::Merged {
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.

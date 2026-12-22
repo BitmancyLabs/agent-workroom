@@ -57,7 +57,7 @@ steps:
     agent: builder
     prompt: prompts/do-the-work.md
     show: [notes, command_output]  # the plan, and the checker's findings when the work comes back
-    max_visits: 2                  # one redo by the workflow's own moves
+    max_visits: 2                  # the build and one redo, counted from your last decision
     on_cap: needs-me               # after that the item comes to you
     on:
       enter:    [start_agent]
