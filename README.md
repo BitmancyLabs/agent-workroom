@@ -252,7 +252,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.fallback` | `WORKROOM_AGENT_FALLBACK` | Accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset (default none) | |
 | `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never) | |
 | `agent.warm_minutes` | `WORKROOM_AGENT_WARM_MINUTES` | How many minutes an agent's program is kept ready after its turn, held still in its sandbox, so that the next message in the same task goes on in it instead of starting it again; it is ended sooner when the task's settings, account, model or base change, or the task is finished (default 0: off) | |
-| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (its database, the record, the settings folder; not keys) to keep in the backups folder of the data folder (default 7; 0: none are made) | |
+| `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (its database, the record, the settings folder; not keys, passwords or sign-ins) to keep in the backups folder of the data folder (default 7; 0: none are made) | |
 | `base.check_remote` | `WORKROOM_BASE_CHECK_REMOTE` | Whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it, with a button that moves it forward (on, the default); update moves the base forward by itself first, only as a fast-forward (never when the base has commits of its own, or a change not committed would be overwritten); off fetches nothing; never for a plain folder Workroom keeps: on, update or off (default on) | |
 | `rules.edits` | `WORKROOM_RULES_EDITS` | When an agent asks to change a file: allow, ask or deny (default ask) | yes |
 | `rules.commands` | `WORKROOM_RULES_COMMANDS` | When an agent asks to run a command: allow, ask or deny (default ask) | yes |
@@ -267,7 +267,12 @@ where it comes from. An environment variable of the same meaning wins over the f
 <!-- end of settings -->
 
 Each daily backup (`backup.keep`) is a data folder of its own: `workroom record verify --home` it checks it, and its
-`README.txt` says how to go back to it.
+`README.txt` says how to go back to it. No key, password or sign-in is in it: not the accounts' and webhooks' keys, nor,
+of the settings folder, the page's password and sign-ins, the `https` folder, the key `https.key` names, agents'
+sign-in files, or another file that is a private key or a sign-in by its name (`.pem`, `.key`, `.env`) or by what it
+holds. If they were lost too, choose the password again (`workroom password set`) and put your own certificate's key
+back; Workroom makes its own https certificates again by itself, and each device that trusted the old one must trust
+the new one.
 
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
