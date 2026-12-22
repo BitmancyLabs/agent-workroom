@@ -454,8 +454,8 @@ impl Engine {
             settings::PROJECT_INTAKE => return self.set_project_intake(project_id, value),
             _ => {}
         }
-        let project = self.row("projects", project_id)?;
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let project = self.project(project_id)?;
+        let dir = project.path.clone();
         // An empty rule is no rule of its own: the project has the one every project has.
         let value = value.filter(|v| !v.is_empty() || !key.starts_with("rules."));
         if !PROJECT_KEYS.contains(&key) {
@@ -519,11 +519,11 @@ impl Engine {
     /// Give a project the word a workflow's schedule names it by (`intake = "WORD"` in its table), or (none) take
     /// it away, as `workroom config project DIR set intake WORD` does.
     fn set_project_intake(self: &Arc<Self>, project_id: i64, word: Option<&str>) -> R<Value> {
-        let project = self.row("projects", project_id)?;
-        if project["kind"] == super::chats::CHATS {
+        let project = self.project(project_id)?;
+        if project.is_chats() {
             return Err(no(400, "quick chats are not made by a schedule"));
         }
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.path.clone();
         let new = word.map(str::trim).filter(|w| !w.is_empty());
         if let Some(w) = new.filter(|w| !crate::workflows::word_ok(w)) {
             return Err(no(

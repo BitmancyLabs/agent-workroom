@@ -255,8 +255,8 @@ impl Engine {
     /// of that project see. Its real path, or why not.
     fn shareable(&self, project_id: i64, text: &str) -> R<String> {
         let folder = real_folder(text).map_err(|e| no(400, e))?;
-        let project = self.row("projects", project_id)?;
-        let agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let project = self.project(project_id)?;
+        let agent = self.agent_for(project.path.as_str());
         agent.check_bind(&folder, &self.home).map_err(|why| {
             no(
                 400,
@@ -354,10 +354,10 @@ impl Engine {
     /// Send the task a message that its folder is shared, as the person's: they allowed it. A task that has ended
     /// is not reopened for it. Says what came of it: `true`, or why not.
     fn tell_shared(self: &Arc<Self>, task_id: i64, what: &str, at: &str, scope: &str) -> Value {
-        let Ok(task) = self.row("tasks", task_id) else {
+        let Ok(task) = self.task(task_id) else {
             return json!("the task is gone");
         };
-        if TaskState::is_closed(&task) {
+        if task.is_closed() {
             return json!("the task has ended, so it was not sent a message");
         }
         let text = format!(
@@ -417,7 +417,7 @@ impl Engine {
             (self.task(task_id)?.project_id, "task")
         } else {
             let p = body["project_id"].as_i64().unwrap_or(0);
-            self.row("projects", p)?;
+            self.project(p)?;
             (p, "project")
         };
         if scope == "project" && self.is_chats_project(project_id) {
@@ -466,8 +466,7 @@ impl Engine {
     }
 
     fn is_chats_project(&self, project_id: i64) -> bool {
-        self.row("projects", project_id)
-            .is_ok_and(|p| p["kind"] == chats::CHATS)
+        self.project(project_id).is_ok_and(|p| p.is_chats())
     }
 
     /// The person takes a share back: gone from each task's sandbox from its next turn.
@@ -533,7 +532,7 @@ impl Engine {
 
     /// The folders every task of a project is shown, for its settings.
     pub fn project_shares(&self, project_id: i64) -> R<Value> {
-        self.row("projects", project_id)?;
+        self.project(project_id)?;
         let rows = self.task_shares_rows(project_id, 0)?;
         Ok(json!({"shares": self.with_at(rows), "root": SHARE_ROOT}))
     }

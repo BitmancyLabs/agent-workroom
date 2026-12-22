@@ -23,7 +23,7 @@ export const git = (cwd, ...args) => execFileSync("git", ["-C", cwd, ...args], {
 // `env` changes the program's environment: each name with its value, or with undefined to leave the name out (a
 // machine with no agent program, say).
 export async function bootWorkroom(name, { files = {}, accept = true, env: more = {} } = {}) {
-  const bin = process.argv[2];
+  let bin = process.argv[2];
   // Not under /tmp, which the sandbox replaces.
   const base = fs.mkdtempSync(`/var/tmp/workroom-${name}-`);
   const repo = `${base}/repo`; fs.mkdirSync(repo);
@@ -73,11 +73,13 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
   return {
     bin, url, base, repo, env, project, ok, get, post, turn, out: () => out,
     get server() { return server; },
-    // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address.
-    async restart(between) {
+    // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
+    // `program`: another one in its place from now on, as an update puts it there.
+    async restart(between, program) {
       const gone = new Promise((r) => server.once("exit", r));
       server.kill("SIGTERM"); await gone;
       if (between) await between(`${base}/data`);
+      if (program) bin = program;
       if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${out.slice(-500)}`);
     },
     // Stops the program and removes its folder.

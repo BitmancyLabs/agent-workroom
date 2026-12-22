@@ -1,4 +1,4 @@
-//! Typed rows of the tables read most often: `tasks` and `turns`. A row read as a JSON object (`db::rows`) gives
+//! Typed rows of the tables read most often: `projects`, `tasks` and `turns`. A row read as a JSON object (`db::rows`) gives
 //! null for a column whose name is written wrong, and the code reading it goes on as if the column were empty. A
 //! row read here names each column once, as a field: a name the table does not have is an error at the read, and
 //! a field the code names wrong does not compile.
@@ -7,6 +7,8 @@
 //! What the page is sent is not read through these: the API still answers with the rows as JSON objects.
 
 use rusqlite::Row;
+
+use crate::task_state::TaskState;
 
 /// A struct with one field per column, each read by its own name, and the list of those names.
 macro_rules! row_struct {
@@ -83,6 +85,65 @@ row_struct! {
 }
 
 row_struct! {
+    /// A row of `projects`: a folder of the person's that tasks work on, with what the person set for it. What each
+    /// column holds is said where it is added (`db::migrate`); an empty text is "none set" in all of them.
+    #[allow(dead_code)]
+    Project {
+        id: i64,
+        name: String,
+        path: String,
+        base_branch: String,
+        created_ts: i64,
+        check_command: String,
+        check_carry: String,
+        check_prepare: String,
+        check_when: String,
+        check_fix: String,
+        check_needs: String,
+        check_ci: String,
+        after_finish: String,
+        task_setup: String,
+        instructions: String,
+        about: String,
+        task_kind: String,
+        task_model: String,
+        task_effort: String,
+        lead_agent: String,
+        lead_may: String,
+        lead_seen: String,
+        kind: String,
+        history: String,
+        lead_on: i64,
+        lead_task: i64,
+        lead_wakes: i64,
+        paused_ts: i64,
+        archived_ts: i64,
+    }
+}
+
+/// The `kind` of the project that holds the quick chats.
+pub const CHATS: &str = "chats";
+
+impl Project {
+    /// The one project Workroom keeps for quick chats, not a project of the person's.
+    pub fn is_chats(&self) -> bool {
+        self.kind == CHATS
+    }
+
+    /// A plain folder whose history Workroom keeps itself (`engine/kept.rs`), not a git repository of the person's.
+    pub fn is_kept(&self) -> bool {
+        !self.history.is_empty()
+    }
+}
+
+impl Task {
+    /// Merged or discarded: nothing more runs on it until it is reopened.
+    pub fn is_closed(&self) -> bool {
+        TaskState::parse(&self.state).is_some_and(TaskState::closed)
+    }
+}
+
+row_struct! {
     /// A row of `turns`: one turn of an agent in a session.
     #[allow(dead_code)]
     Turn {
@@ -136,7 +197,11 @@ mod tests {
     #[test]
     fn each_struct_names_the_columns_of_its_table_and_no_other() {
         let conn = fresh();
-        for (table, named) in [("tasks", Task::COLUMNS), ("turns", Turn::COLUMNS)] {
+        for (table, named) in [
+            ("projects", Project::COLUMNS),
+            ("tasks", Task::COLUMNS),
+            ("turns", Turn::COLUMNS),
+        ] {
             let mut have = columns(&conn, table);
             let mut named: Vec<String> = named.iter().map(|s| s.to_string()).collect();
             have.sort();
@@ -202,6 +267,33 @@ mod tests {
             .unwrap(),
             None
         );
+    }
+
+    #[test]
+    fn a_project_says_whether_it_holds_the_chats_and_whether_its_folder_is_kept() {
+        let conn = fresh();
+        let project = |name: &str, kind: &str, history: &str| {
+            let id = db::insert(
+                &conn,
+                "INSERT INTO projects (name, path, base_branch, created_ts, kind, history) \
+                 VALUES (?1, '/tmp/' || ?1, 'main', 1, ?2, ?3)",
+                params![name, kind, history],
+            )
+            .unwrap();
+            db::typed_one(
+                &conn,
+                "SELECT * FROM projects WHERE id = ?1",
+                params![id],
+                Project::from_row,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        let own = project("site", "", "");
+        assert!(!own.is_chats() && !own.is_kept());
+        assert_eq!((own.path.as_str(), own.lead_wakes), ("/tmp/site", 24));
+        assert!(project("chats", CHATS, "").is_chats());
+        assert!(project("notes", "", "/data/history/notes.git").is_kept());
     }
 
     /// The point of the structs: where a JSON row gives null for a column name written wrong, a typed read refuses.
