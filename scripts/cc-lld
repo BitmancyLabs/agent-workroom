@@ -1,0 +1,11 @@
+#!/bin/sh
+# Link as `cc` does, with the fast linker that comes with Rust (rust-lld) when it is there.
+#
+# On x86-64 Linux Rust links with it by itself. On ARM (aarch64) it still takes the system's linker, and stable Rust has
+# no flag to choose, so `.cargo/config.toml` names this script there. rustc puts the folder of its own tools on the PATH
+# of the linker it starts. It also reads from this file's name that it takes a C compiler's options: keep the "cc".
+#
+# Without that folder, or where the C compiler cannot use the linker in it, this is plain `cc`.
+own=$(command -v rust-lld) && lld=${own%/*}/gcc-ld && [ -x "$lld/ld.lld" ] &&
+    cc -B"$lld" -fuse-ld=lld -Wl,--version >/dev/null 2>&1 && exec cc -B"$lld" -fuse-ld=lld "$@"
+exec cc "$@"
