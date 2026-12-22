@@ -5,7 +5,7 @@
 use std::fs::{DirBuilder, OpenOptions, Permissions};
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// How [`write_atomic`] writes.
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,6 +32,19 @@ impl WriteOpts<'_> {
         fsync: true,
         temp_in: None,
     };
+}
+
+/// A path in `dir` that nothing is at: `name`, or `name-2`, `name-3` and so on when that is taken, also by a link that
+/// leads nowhere. For a folder set aside under a name made from the time, which two in one second share.
+pub fn free_name(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if first.symlink_metadata().is_err() {
+        return first;
+    }
+    (2u32..)
+        .map(|n| dir.join(format!("{name}-{n}")))
+        .find(|p| p.symlink_metadata().is_err())
+        .unwrap_or(first)
 }
 
 /// Write `bytes` to `path` whole: to a new file named with this process's id (made fresh, never one that was
@@ -100,6 +113,21 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .filter(|n| n.ends_with(".new"))
             .collect()
+    }
+
+    #[test]
+    fn a_name_that_is_taken_gets_a_number_and_what_has_it_stays() {
+        let dir = temp("free-name");
+        assert_eq!(free_name(&dir, "s1-kept-7"), dir.join("s1-kept-7"));
+        std::fs::create_dir_all(dir.join("s1-kept-7/work")).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.join("s1-kept-7-2")).unwrap();
+        std::fs::create_dir(dir.join("s1")).unwrap();
+        let free = free_name(&dir, "s1-kept-7");
+        assert_eq!(free, dir.join("s1-kept-7-3"));
+        // A folder moves there, where the taken name would have refused it.
+        assert!(std::fs::rename(dir.join("s1"), dir.join("s1-kept-7")).is_err());
+        std::fs::rename(dir.join("s1"), &free).unwrap();
+        assert!(dir.join("s1-kept-7/work").is_dir() && free.is_dir());
     }
 
     #[test]

@@ -601,10 +601,10 @@ impl Engine {
         if dir.exists() && !pending.is_empty() {
             // The last attempt to bring this session's work out failed, so the folder holds the only copy of it.
             // It is set aside, whole, and the session gets a new folder.
-            let aside = self
-                .home
-                .join("sessions")
-                .join(format!("s{sid}-kept-{}", now()));
+            let aside = crate::fsutil::free_name(
+                &self.home.join("sessions"),
+                &format!("s{sid}-kept-{}", now()),
+            );
             std::fs::rename(&dir, &aside).map_err(|e| {
                 fail(
                     "the session folder with work still in it cannot be set aside",
