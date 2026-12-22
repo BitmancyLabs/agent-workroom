@@ -286,13 +286,17 @@ impl Engine {
             "person",
             "workflow.stop",
             &subject(task_id),
-            json!({"what": "run_command"}),
+            json!({"what": if self.is_making(task_id) { "made_files" } else { "run_command" }}),
         )
         .map_err(|e| no(500, e))?;
         self.tell(
             task_id,
             0,
-            "Stop asked by a person. The workflow's command is ended.",
+            if self.is_making(task_id) {
+                "Stop asked by a person. The command that writes files again is ended."
+            } else {
+                "Stop asked by a person. The workflow's command is ended."
+            },
         );
         Ok(true)
     }

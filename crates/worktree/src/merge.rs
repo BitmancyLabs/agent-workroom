@@ -241,28 +241,41 @@ pub fn merge(
     commit: &str,
     message: &str,
 ) -> Result<String, NotMerged> {
-    let (_, email) = person_identity(repo);
     let own = own_change(repo, was, base, commit)?;
-    let since = match &own {
-        Some(_) => was.to_string(),
-        None => format!("refs/heads/{base}"),
-    };
-    let others = authors_besides(repo, &since, commit, &email).unwrap_or_default();
-    let message = if others.is_empty() {
-        message.to_string()
-    } else {
-        let lines: Vec<String> = others
-            .iter()
-            .map(|a| format!("Co-Authored-By: {a}"))
-            .collect();
-        format!("{message}\n\n{}", lines.join("\n"))
-    };
+    let message = finish_message(repo, base, was, commit, message)?;
     let how = match own {
         Some(_) => How::Pick,
         None => How::Squash,
     };
     let what = own.as_deref().unwrap_or(commit);
     merge_with(repo, base, what, &message, "finish again", how)
+}
+
+/// The message of the commit [`merge`] makes: `message`, and a `Co-Authored-By` line for each author of the task's
+/// commits but the person.
+pub(crate) fn finish_message(
+    repo: &Path,
+    base: &str,
+    was: &str,
+    commit: &str,
+    message: &str,
+) -> Result<String, String> {
+    let (_, email) = person_identity(repo);
+    let tip = head_of(repo, base)?;
+    let since = if base_let_go_of(repo, was, &tip, commit)? {
+        was
+    } else {
+        &tip
+    };
+    let others = authors_besides(repo, since, commit, &email).unwrap_or_default();
+    if others.is_empty() {
+        return Ok(message.to_string());
+    }
+    let lines: Vec<String> = others
+        .iter()
+        .map(|a| format!("Co-Authored-By: {a}"))
+        .collect();
+    Ok(format!("{message}\n\n{}", lines.join("\n")))
 }
 
 /// Why a merge into the project did not happen. Nothing changed there.
@@ -345,15 +358,9 @@ pub(crate) fn merge_in(
     merge_with(repo, base, commit, message, again, How::Merge)
 }
 
-/// [`merge`] (one new commit on the base) or [`merge_in`] (a merge commit).
-fn merge_with(
-    repo: &Path,
-    base: &str,
-    commit: &str,
-    message: &str,
-    again: &str,
-    how: How,
-) -> Result<String, NotMerged> {
+/// Whether the project's own folder can take `commit` onto `base` now: the base is checked out there, and nothing of
+/// the person's is in progress or in the way. `again`: what they are told to do once it is clear.
+pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Result<(), NotMerged> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit").into());
     }
@@ -376,6 +383,19 @@ fn merge_with(
     if let Some(why) = in_the_way(repo, &format!("HEAD...{commit}"), again)? {
         return Err(NotMerged::Other(why));
     }
+    Ok(())
+}
+
+/// [`merge`] (one new commit on the base) or [`merge_in`] (a merge commit).
+fn merge_with(
+    repo: &Path,
+    base: &str,
+    commit: &str,
+    message: &str,
+    again: &str,
+    how: How,
+) -> Result<String, NotMerged> {
+    takes_a_merge(repo, base, commit, again)?;
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
     // A pick goes onto what is staged and would commit that with it, where a merge refuses: so it is refused here.

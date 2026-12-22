@@ -329,6 +329,8 @@ mod in_name;
 pub use in_name::*;
 mod keeping;
 pub use keeping::*;
+mod made;
+pub use made::*;
 mod merge;
 pub use merge::*;
 mod remote;

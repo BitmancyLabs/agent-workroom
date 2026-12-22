@@ -11,6 +11,9 @@ pub(super) struct KeptWork {
     /// What went wrong with the work itself. It fails the turn: "finished" is never said over work that did not come
     /// back or was not committed.
     pub problem: Option<String>,
+    /// What the agent is told in a turn of its own: the command that writes the project's made files did not work on
+    /// what it combined (`made.rs`).
+    pub follow_up: Option<String>,
 }
 
 /// What came out of the sandbox at a turn's end.
@@ -114,7 +117,16 @@ impl Engine {
                 self.drop_live(sid, true);
             }
         }
-        KeptWork { commit, problem }
+        // The files a command writes, where the turn combined the others.
+        let mut follow_up = None;
+        if problem.is_none() {
+            (commit, follow_up) = self.made_after_turn(ctx, commit, &live.stop_asked);
+        }
+        KeptWork {
+            commit,
+            problem,
+            follow_up,
+        }
     }
 
     /// Take the turn's work out of the sandbox into the task's worktree, and say what came and what did not.

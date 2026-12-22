@@ -114,7 +114,7 @@ pub fn keep_work(
 }
 
 /// Settle one file both sides changed, in the merge in progress, as the person chose.
-fn settle(folder: &Path, file: &str, choice: Choice) -> Result<(), String> {
+pub(crate) fn settle(folder: &Path, file: &str, choice: Choice) -> Result<(), String> {
     let (mine, agents) = (side(folder, file, 2)?, side(folder, file, 3)?);
     let at = folder.join(file);
     let mut staged = vec![file.to_string()];

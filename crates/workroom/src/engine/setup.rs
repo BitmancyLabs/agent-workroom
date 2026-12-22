@@ -199,14 +199,61 @@ impl Engine {
             output: String::new(),
         };
         let dir = self.home.join("setups").join(format!("t{task_id}"));
+        // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
+        // agent's to see, as it would be had the agent run the command.
+        let ran = self.run_on_copy(&dir, "setup", agent, work, &[command], stop, |_| {}, |_| {});
+        let (mut ends, back) = match ran {
+            Ok(ran) => ran,
+            Err(why) => return failed(why),
+        };
+        let mut end = ends
+            .pop()
+            .unwrap_or_else(|| failed("it was stopped by a person".into()));
+        match back {
+            Err(e) => {
+                end.ok = false;
+                end.why =
+                    format!("what it wrote could not be brought back into the work copy: {e}");
+            }
+            // An install is made of links (`node_modules/.bin`, pnpm's whole tree, a Python `.venv`). The take-back
+            // brings those that stay put (inside the copy, or into the system's or a tool's folder:
+            // `fence::copy::link_may_come_back`) and leaves out any other.
+            Ok(receipt) => {
+                let kept = receipt.report().linked.len();
+                if kept > 0 {
+                    end.output.push_str(&format!(
+                        "\n[Workroom] {kept} links the setup made are kept in the work copy."
+                    ));
+                }
+            }
+        }
+        end
+    }
+
+    /// Run `commands`, one after another, on a copy of the folder `work` in a sandbox made for this and nothing else
+    /// at `dir` (which is emptied before and after), and bring what they changed back into `work`. The sandbox is the
+    /// check's: the project's tool folders and read-only folders, no login folder, no sign-in and no network. A stop
+    /// asked for ends the one that runs, and the ones after it do not start. `before` and `after` are given the
+    /// sandbox's copy when nothing runs in it. Gives how each that started ended, and what came back; an error when
+    /// none could be started.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_on_copy(
+        &self,
+        dir: &Path,
+        what: &str,
+        agent: &AgentEntry,
+        work: &Path,
+        commands: &[&str],
+        stop: &AtomicBool,
+        before: impl FnOnce(&Path),
+        after: impl FnOnce(&Path),
+    ) -> Result<(Vec<SetupEnd>, Result<fence::session::Receipt, String>), String> {
         // What a run that Workroom's end cut off left behind goes first.
-        if let Ok(top) = fence::sys::open_dir_readable(&dir) {
+        if let Ok(top) = fence::sys::open_dir_readable(dir) {
             let _ = fence::remove::empty_dir(&top);
         }
-        if let Err(e) = crate::fsutil::private_dir(&dir) {
-            return failed(e);
-        }
-        let mut start = Start::new(Backend::Bwrap, "setup", &dir, &self.cfg.fence_bin);
+        crate::fsutil::private_dir(dir)?;
+        let mut start = Start::new(Backend::Bwrap, what, dir, &self.cfg.fence_bin);
         start.limits.link_roots = agent::entry::LINK_ROOTS;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -235,47 +282,35 @@ impl Engine {
             });
         }
         start.now = now();
-        let mut fence = match Session::start(start) {
-            Ok(f) => f,
-            Err(e) => return failed(format!("the sandbox could not be made: {e}")),
-        };
-        let argv = shell::argv(command);
-        let mut end = match fence.hand_in(work) {
-            Err(e) => failed(format!(
+        let mut fence =
+            Session::start(start).map_err(|e| format!("the sandbox could not be made: {e}"))?;
+        if let Err(e) = fence.hand_in(work) {
+            let _ = fence.discard();
+            let _ = std::fs::remove_dir(dir);
+            return Err(format!(
                 "the work copy could not be handed to the sandbox: {e}"
-            )),
-            Ok(_) => setup_end(self.run_in_fence(
+            ));
+        }
+        before(fence.work_copy());
+        let mut ends = Vec::new();
+        for command in commands {
+            if !ends.is_empty() && stop.load(Ordering::SeqCst) {
+                break;
+            }
+            ends.push(setup_end(self.run_in_fence(
                 &mut fence,
-                &argv,
+                &shell::argv(command),
                 SETUP_TIMEOUT,
                 MAX_SETUP_OUTPUT,
                 Some(stop),
-            )),
-        };
-        fence.stop();
-        // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
-        // agent's to see, as it would be had the agent run the command.
-        match fence.take_back() {
-            Err(e) => {
-                end.ok = false;
-                end.why =
-                    format!("what it wrote could not be brought back into the work copy: {e}");
-            }
-            // An install is made of links (`node_modules/.bin`, pnpm's whole tree, a Python `.venv`). The take-back
-            // brings those that stay put (inside the copy, or into the system's or a tool's folder:
-            // `fence::copy::link_may_come_back`) and leaves out any other.
-            Ok(receipt) => {
-                let kept = receipt.report().linked.len();
-                if kept > 0 {
-                    end.output.push_str(&format!(
-                        "\n[Workroom] {kept} links the setup made are kept in the work copy."
-                    ));
-                }
-            }
+            )));
         }
+        fence.stop();
+        after(fence.work_copy());
+        let back = fence.take_back().map_err(|e| e.to_string());
         let _ = fence.discard();
-        let _ = std::fs::remove_dir(&dir);
-        end
+        let _ = std::fs::remove_dir(dir);
+        Ok((ends, back))
     }
 }
 

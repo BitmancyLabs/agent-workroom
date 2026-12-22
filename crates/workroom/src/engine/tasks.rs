@@ -405,8 +405,17 @@ impl Engine {
                 "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
             ));
         };
-        // The same lock a turn starts under: no turn of this task starts while it is being merged.
-        let _one_at_a_time = self.starting.of(task_id);
+        let ran = std::cell::Cell::new(false);
+        let done = self.merge_seen(task_id, seen, choices, &ran);
+        if ran.get() {
+            self.after_making(task_id);
+        }
+        done
+    }
+
+    /// The task at rest, with the commit the person looked at as its work: what a finish needs. Its row, and its
+    /// project's.
+    pub(super) fn ready_to_finish(&self, task_id: i64, seen: &str) -> R<(Value, Value)> {
         let task = self.row("tasks", task_id)?;
         let state = task["state"].as_str().unwrap_or("");
         if state != TaskState::Idle {
@@ -439,6 +448,21 @@ impl Engine {
             ));
         }
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        Ok((task, project))
+    }
+
+    /// [`Engine::merge`] of the commit `seen`. `ran` is set when the command that writes the project's made files ran.
+    fn merge_seen(
+        &self,
+        task_id: i64,
+        seen: &str,
+        choices: Option<&Value>,
+        ran: &std::cell::Cell<bool>,
+    ) -> R<Value> {
+        // The same lock a turn starts under: no turn of this task starts while it is being merged.
+        let one_at_a_time = self.starting.of(task_id);
+        let (task, project) = self.ready_to_finish(task_id, seen)?;
+        let head = seen.to_string();
         let (branch, base) = (
             task["branch"].as_str().unwrap_or(""),
             project["base_branch"].as_str().unwrap_or(""),
@@ -450,22 +474,52 @@ impl Engine {
         // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
         self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
         let folder = Path::new(project["path"].as_str().unwrap_or(""));
-        let sha = if kept::is_kept(&project) {
-            let choices = kept::choices(choices)?;
-            worktree::keep_work(folder, base, &head, &message, &choices).map_err(kept::refused)?
-        } else if choices.is_some_and(|c| !c.is_null()) {
+        let plain = kept::is_kept(&project);
+        if !plain && choices.is_some_and(|c| !c.is_null()) {
             return Err(no(
                 400,
                 "`choices` is only for a plain folder whose history Workroom keeps",
             ));
+        }
+        let choices = kept::choices(choices)?;
+        // Files a command of the person's writes, which both sides changed: written again from the two together.
+        let (_one_at_a_time, made) = self.made_at_finish(
+            one_at_a_time,
+            &task,
+            &project,
+            &head,
+            &message,
+            &choices,
+            ran,
+        )?;
+        let with_why = |mut refused: Refusal| {
+            if let Some(why) = &made.failed {
+                refused.text = format!("{} {why}", refused.text);
+                if let Some(ask) = refused.api.as_mut().and_then(|a| a.get_mut("combine")) {
+                    ask["why"] = json!(why);
+                }
+            }
+            refused
+        };
+        let sha = if let (true, Some(sha)) = (plain, &made.merged) {
+            sha.clone()
+        } else if plain {
+            worktree::keep_work(folder, base, &head, &message, &choices)
+                .map_err(kept::refused)
+                .map_err(with_why)?
         } else {
-            let sha = self.merge_repo(
-                folder,
-                base,
-                task["base_sha"].as_str().unwrap_or(""),
-                &head,
-                &message,
-            )?;
+            let sha = match made.merged {
+                Some(sha) => sha,
+                None => self
+                    .merge_repo(
+                        folder,
+                        base,
+                        task["base_sha"].as_str().unwrap_or(""),
+                        &head,
+                        &message,
+                    )
+                    .map_err(with_why)?,
+            };
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
             if let Err(e) = worktree::keep_finished(folder, &name, &head) {
@@ -555,12 +609,28 @@ impl Engine {
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
     pub(super) fn update_by(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
+        let ran = std::cell::Cell::new(false);
+        let done = self.update_now(task_id, by, &ran);
+        if ran.get() {
+            self.after_making(task_id);
+        }
+        done
+    }
+
+    /// [`Engine::update_by`]. `ran` is set when the command that writes the project's made files ran.
+    fn update_now(
+        self: &Arc<Self>,
+        task_id: i64,
+        by: &str,
+        ran: &std::cell::Cell<bool>,
+    ) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
         // Before the merge: an update with conflicts starts the author, and a refusal after the merge would leave
         // the worktree in a merge nobody concludes.
         self.require_consent()?;
-        let (base, files, again) = {
-            let _one_at_a_time = self.starting.of(task_id);
+        let mut ask_instead = None;
+        let (base, files, again) = 'merged: {
+            let one_at_a_time = self.starting.of(task_id);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
             // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
@@ -575,6 +645,10 @@ impl Engine {
                     409,
                     format!("a task is updated when its work is at rest; this task is {state}"),
                 ));
+            }
+            // Nothing of it changes while files a command writes are written again.
+            if self.is_making(task_id) {
+                self.not_while_flowing(task_id)?;
             }
             // Asked for now, it no longer waits.
             self.update_waits_no_more(task_id);
@@ -605,13 +679,48 @@ impl Engine {
                 let base_tip =
                     worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
                         .map_err(|e| no(409, e))?;
-                let outcome = worktree::merge_base_in(
-                    wt,
-                    task["base_sha"].as_str().unwrap_or(""),
-                    base,
-                    &format!("Merge {base} into {branch} (Workroom)"),
-                )
-                .map_err(|e| no(409, e))?;
+                let message = format!("Merge {base} into {branch} (Workroom)");
+                // Files a command of the person's writes, which both sides changed: written again from the two
+                // together, with no turn of the agent's where nothing else clashes (`made.rs`).
+                let (_one_at_a_time, made) = self.made_at_update(
+                    one_at_a_time,
+                    &task,
+                    &project,
+                    &base_tip,
+                    by,
+                    &message,
+                    ran,
+                )?;
+                if matches!(made, made::AtUpdate::TurnRuns) {
+                    return self.update_when_turn_ends(task_id, &task, by);
+                }
+                // The base may have moved while the command ran.
+                let mut base_tip =
+                    worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
+                        .map_err(|e| no(409, e))?;
+                let mut wrote = None;
+                let outcome = match &made {
+                    made::AtUpdate::Wrote(sha, tip, note) => {
+                        base_tip = tip.clone();
+                        wrote = Some(note.clone());
+                        worktree::Updated::Merged(sha.clone())
+                    }
+                    _ => worktree::merge_base_in(
+                        wt,
+                        task["base_sha"].as_str().unwrap_or(""),
+                        base,
+                        &message,
+                    )
+                    .map_err(|e| no(409, e))?,
+                };
+                // Files an earlier update left to be written, which the command does not write: the agent sees to it.
+                let due = made::Due::of(&self.row("tasks", task_id)?);
+                let unmade = match &made {
+                    made::AtUpdate::Failed(why) if !due.files.is_empty() => {
+                        Some(self.unmade_told(&due.files, &project, why))
+                    }
+                    _ => None,
+                };
                 match first {
                     Some(Value::Null) => {}
                     Some(note) => {
@@ -629,6 +738,10 @@ impl Engine {
                     ),
                 }
                 match outcome {
+                    worktree::Updated::UpToDate if unmade.is_some() => {
+                        ask_instead = unmade;
+                        (base.to_string(), due.files, false)
+                    }
                     worktree::Updated::UpToDate => {
                         self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from this project's {base}.")}));
                         return self.task_view(task_id);
@@ -650,14 +763,25 @@ impl Engine {
                             json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
                         )
                         .map_err(|e| no(500, e))?;
-                        self.emit(task_id, 0, "note", json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])}));
+                        self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": format!("Merged {base} into the task's branch: {}. The agent's next turn starts from the updated files.", &sha[..sha.len().min(10)])})));
                         self.set_task(task_id, TaskState::Idle, &format!("updated from {base}"));
+                        if unmade.is_some() {
+                            ask_instead = unmade;
+                            break 'merged (base.to_string(), due.files, false);
+                        }
                         // What the merge made is new: the last check was of the work before it.
                         self.check_after_turn(task_id);
                         return self.task_view(task_id);
                     }
                     worktree::Updated::Conflicts(files) => {
                         self.drop_task_lives(task_id);
+                        // The agent is asked only about the files that need a mind, unless the command does not work.
+                        let files = if matches!(made, made::AtUpdate::Others) {
+                            self.made_after_the_rest(&task, &project, files)
+                        } else {
+                            self.keep_due(task_id, &made::Due::default());
+                            files
+                        };
                         self.rec(
                             by,
                             "task.update",
@@ -676,10 +800,12 @@ impl Engine {
              In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
              conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
              Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-             Do not run git: Workroom concludes the merge when your turn ends.",
+             Do not run git: Workroom concludes the merge when your turn ends.{}",
             if again { "it is not concluded yet: " } else { "" },
-            files.join(", ")
+            files.join(", "),
+            self.due_told(task_id)
         );
+        let text = ask_instead.unwrap_or(text);
         let s = self.author_session(task_id)?;
         self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom")?;
         self.task_view(task_id)
@@ -942,7 +1068,7 @@ fn in_files(files: &[String]) -> String {
 /// Finish refused because the base has newer work on the same files: the two have to be combined in the task first,
 /// which its agent does at an Update. The answer's `api.combine` says so to the page, which asks the person there and
 /// then, with one button, instead of naming another button to look for.
-fn combine_first(base: &str, files: &[String], under_way: bool) -> Refusal {
+pub(super) fn combine_first(base: &str, files: &[String], under_way: bool) -> Refusal {
     Refusal {
         status: 409,
         text: if under_way {

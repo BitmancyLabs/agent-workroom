@@ -47,6 +47,8 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "named_agent.add": (d) => `added the agent ${d.name ?? d.id ?? ""}`, "named_agent.change": (d) => `changed the agent ${d.name ?? d.id ?? ""}`,
   "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
   "project.task_setup": (d) => (d.command ? `set the setup before an agent starts to ${d.command}` : "took the setup before an agent starts away"),
+  "project.made_files": (d) => (d.command ? `set the files a command writes to ${d.files}, written by ${d.command}` : "took the files a command writes away"),
+  "task.made_files": (d) => (d.ok ? `wrote ${d.files} again with ${d.command ?? ""}` : `could not write ${d.files} again with ${d.command ?? ""}: ${d.why ?? ""}`),
   "task.setup": (d) => `ran the project's setup${d.ok ? "" : ", which did not end with 0"}: ${d.command ?? ""}`,
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
   "project.check_fix": (d) => (String(d.rounds) === "0" ? "let a failed check go back to the agent never" : `let a failed check go back to the agent ${d.rounds} times in a row`),

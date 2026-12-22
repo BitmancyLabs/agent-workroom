@@ -430,7 +430,9 @@ impl Engine {
             && task["state"] != TaskState::New
             && self.task_held(task_id).is_none();
         let running = self.running_session(task_id)?.is_some();
-        if resting || running || restarts {
+        // Workroom writes the project's made files again: the message goes to the result (`made.rs`).
+        let making = self.is_making(task_id);
+        if resting || running || restarts || making {
             if waiting.len() >= queue::MAX_QUEUED {
                 return Err(no(
                     409,
@@ -447,9 +449,9 @@ impl Engine {
                     c,
                     "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
                      (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-                    // Waiting for the account's reset or for the restart, not for a turn: it goes after that, whatever
-                    // the item's last turn came to, as the person was told.
-                    params![task_id, text, stored, now(), (resting || restarts) && !running],
+                    // Waiting for the account's reset, the restart or a command, not for a turn: it goes after that,
+                    // whatever the item's last turn came to, as the person was told.
+                    params![task_id, text, stored, now(), (resting || restarts || making) && !running],
                 )
             })?;
             self.rec(

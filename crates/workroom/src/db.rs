@@ -246,6 +246,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),
+        // the files and folders a command writes (a built page, a lock file), one a line, and that command of the
+        // person's: Workroom runs it, in a sandbox of its own, when a task and the base both changed any of them
+        // (`engine/made.rs`); both empty is none
+        ("projects", "made_files"),
+        ("projects", "made_command"),
         // the person's standing instructions for every agent that works on the project, written on the page; empty is
         // none (`engine/instructions.rs`)
         ("projects", "instructions"),
@@ -325,6 +330,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // who asked for an update from the base while a turn ran (`person`), to be made when that turn ends
         // (`engine::update_waits`); empty is none
         ("tasks", "update_after"),
+        // the files a command writes that are still to be written again once the task's agent has combined the others,
+        // as JSON (`engine::made`); empty is none
+        ("tasks", "made_due"),
         // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
         // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
         // the branch is still there

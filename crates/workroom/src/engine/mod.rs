@@ -78,6 +78,7 @@ mod lead_choices;
 mod leads;
 mod levels;
 mod links;
+mod made;
 mod mcp;
 mod mcp_server;
 mod memory;
@@ -786,7 +787,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
 /// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `intake`,
+/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
@@ -833,6 +834,9 @@ pub struct Engine {
     flowing: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
+    /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
+    /// `commands` too, and this tells it from a workflow's.
+    making: Mutex<HashSet<i64>>,
     /// Schedules' next times and hooks' counts, in memory (`intake.rs`).
     intake: Mutex<intake::Intake>,
     /// Held while a schedule or a hook makes an item: one at a time.
@@ -913,6 +917,7 @@ impl Engine {
             "commands",
             "sign-in",
             "history",
+            "made",
         ] {
             crate::fsutil::private_dir(&home.join(sub))?;
         }
@@ -984,6 +989,7 @@ impl Engine {
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
+            making: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
             me: std::sync::OnceLock::new(),
@@ -1014,6 +1020,7 @@ impl Engine {
         // here, and each has it done once its own work is back (`recover.rs`).
         let cut_turns = engine.cut_turns();
         engine.drop_cut_copies();
+        engine.drop_cut_making();
         engine.flow_recover(None);
         engine.flow_recover_waiting(None);
         engine.rooms_after_restart(None);
