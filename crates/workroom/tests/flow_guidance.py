@@ -98,10 +98,10 @@ def guidance(base, others):
           "the person is told once a project, and never for a plain folder, whose agent is not sent to git's log",
           json.dumps([no_check_notes(again), told_p[-700:]])[:1200])
 
-    # An ACP agent is told of Workroom's tools (run_check, the memory's) only when it takes them: one that takes no
-    # remote tools is not given them, so it is not told of them either.
-    for args, has in (("acp --mcp-http", True), ("acp", False)):
-        name = "with" if has else "without"
+    # An ACP agent is given Workroom's tools (run_check, the memory's) and told of them, whether it takes remote tools
+    # or not.
+    for args, remote in (("acp --mcp-http", True), ("acp", False)):
+        name = "with" if remote else "without"
         w = Workroom(base / f"h-guidance-acp-{name}", {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP,
                      "WORKROOM_AGENT_ARGS": args, "WORKROOM_AGENT_EGRESS": "", "WORKROOM_MESSAGES_REACH": "off",
                      "WORKROOM_SESSIONS_REACH": "off",
@@ -111,14 +111,13 @@ def guidance(base, others):
         w.ok("POST", f"/api/projects/{pa}/check-command", {"command": "true"})
         t = w.new_task(pa, "preamble", title="Tools", start=True)
         pre = next((x for x in "\n".join(says(w.wait(t, idle))).splitlines() if x.startswith("preamble: ")), "")
-        check(("run_check" in pre) == has and ("memory_write" in pre) == has and "`true`" in pre
-              and "find out why it is there" in pre,
-              f"an ACP agent {name} remote tools is {'told' if has else 'not told'} of Workroom's run_check and memory "
-              "tools, and is told to look before it judges either way", pre[-1500:])
-        if not has:
-            # It is told of the command instead, which its sandbox has first on the PATH: the same run_check, from its
-            # shell, ending with 0 when the run passed and 1 when it failed.
-            check("run `run-check COMMAND` in your shell" in pre, "an ACP agent without remote tools is told of the run-check command", pre[-1500:])
+        check("run_check tool" in pre and "memory_write" in pre and "`true`" in pre and "find out why it is there" in pre
+              and "ask with Workroom's ask_user tool" in pre,
+              f"an ACP agent {name} remote tools is told of Workroom's run_check, memory and question tools, and to look "
+              "before it judges", pre[-1500:])
+        if not remote:
+            # Its sandbox also has run_check as a command, first on the PATH, for its shell: it ends with 0 when the run
+            # passed and 1 when it failed.
             w.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash run-check sh -c 'echo ran-in-check; exit 3'; echo exit=$?; run-check true; echo exit=$?"})
             v = w.wait(t, lambda v: v["permissions"] or idle(v))
             for p in v["permissions"]:

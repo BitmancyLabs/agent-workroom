@@ -3,7 +3,8 @@
 //! input and output: each prompt is added to the conversation, the whole conversation is sent to the account's model
 //! server, and the answer comes back as it is written. Over the OpenAI chat API it gives the model tools (`tools.rs`):
 //! it reads, searches and changes the work copy's files and runs commands there, in the sandbox, asking Workroom
-//! before a change or a command as every ACP agent does. A server that does not take tools (llama.cpp started
+//! before a change or a command as every ACP agent does; and it has the task's own tools, Workroom's among them, from
+//! the tool servers it is told of (`servers.rs`). A model server that does not take tools (llama.cpp started
 //! without `--jinja`, say), and one that speaks only Anthropic's Messages API, gets the conversation alone, and the
 //! answer's thinking says so once.
 //!
@@ -30,7 +31,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
+mod servers;
 mod tools;
+
+use servers::Servers;
 
 /// The server's address as the sandbox reaches it.
 pub const BASE_VAR: &str = "WORKROOM_CHAT_BASE_URL";
@@ -99,11 +103,13 @@ struct Chat {
     cwd: Option<String>,
     /// False once the server refused tools: it is not offered them again in this conversation.
     no_tools: bool,
+    /// The person was told that the model takes too little for the task's tool servers' tools.
+    few_tools: bool,
 }
 
 impl Chat {
     fn to_json(&self) -> Value {
-        json!({"style": self.style.map(Style::word), "messages": self.messages, "cwd": self.cwd, "no_tools": self.no_tools})
+        json!({"style": self.style.map(Style::word), "messages": self.messages, "cwd": self.cwd, "no_tools": self.no_tools, "few_tools": self.few_tools})
     }
     fn of_json(v: &Value) -> Chat {
         Chat {
@@ -115,6 +121,7 @@ impl Chat {
             messages: v["messages"].as_array().cloned().unwrap_or_default(),
             cwd: v["cwd"].as_str().map(str::to_string),
             no_tools: v["no_tools"].as_bool().unwrap_or(false),
+            few_tools: v["few_tools"].as_bool().unwrap_or(false),
         }
     }
 }
@@ -208,6 +215,8 @@ pub fn main(_args: &[String]) -> ExitCode {
         });
     }
     let mut waiting: std::collections::VecDeque<String> = Default::default();
+    // The tool servers of the conversation that is open: Workroom opens one for each start of this program.
+    let mut servers = Servers::default();
     loop {
         let line = match waiting.pop_front() {
             Some(l) => l,
@@ -239,6 +248,7 @@ pub fn main(_args: &[String]) -> ExitCode {
                     cwd: params["cwd"].as_str().filter(|c| c.starts_with('/')).map(str::to_string),
                     ..Chat::default()
                 };
+                servers = Servers::start(&params["mcpServers"]);
                 match save(&setup.dir, &sid, &chat) {
                     Ok(()) => out.answer(&id, json!({"sessionId": sid})),
                     Err(why) => out.refuse(&id, -32603, &why),
@@ -248,6 +258,7 @@ pub fn main(_args: &[String]) -> ExitCode {
                 let sid = params["sessionId"].as_str().unwrap_or("");
                 match load(&setup.dir, sid) {
                     Some(chat) => {
+                        servers = Servers::start(&params["mcpServers"]);
                         // What was said, again, as a program that loads a conversation sends it.
                         // Only the words: a tool's call and result were shown when they ran.
                         for m in chat.messages.iter().filter(|m| m["role"] != "tool") {
@@ -268,7 +279,10 @@ pub fn main(_args: &[String]) -> ExitCode {
                 };
                 let text = prompt_text(&params["prompt"]);
                 chat.messages.push(json!({"role": "user", "content": text}));
-                let ended = answer(&setup, &mut chat, &sid, &out, &rx, &mut waiting);
+                for problem in std::mem::take(&mut servers.problems) {
+                    out.update(&sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!("({problem})\n")}}));
+                }
+                let ended = answer(&setup, &mut chat, &mut servers, &sid, &out, &rx, &mut waiting);
                 match ended {
                     Ok(stop) => {
                         if let Err(why) = save(&setup.dir, &sid, &chat) {
@@ -384,12 +398,12 @@ fn prompt_text(blocks: &Value) -> String {
 
 /// The messages sent for `chat`: all of them when no size is known, else the newest that fit in `context` tokens with
 /// room for the answer, counted at about three characters a token. The newest message is always sent. Gives how many
-/// were left out too.
-fn fitting(messages: &[Value], context: Option<u64>) -> (Vec<Value>, usize) {
+/// were left out too. `taken` tokens of the room are used by something else.
+fn fitting(messages: &[Value], context: Option<u64>, taken: u64) -> (Vec<Value>, usize) {
     let Some(context) = context else {
         return (messages.to_vec(), 0);
     };
-    let room = context.saturating_sub(answer_room(Some(context)));
+    let room = context.saturating_sub(answer_room(Some(context)) + taken);
     let cost = |m: &Value| {
         (m["content"]
             .as_str()
@@ -436,13 +450,14 @@ struct Asked {
 fn answer(
     setup: &Setup,
     chat: &mut Chat,
+    servers: &mut Servers,
     sid: &str,
     out: &Out,
     rx: &mpsc::Receiver<Event>,
     waiting: &mut std::collections::VecDeque<String>,
 ) -> Result<&'static str, String> {
     for step in 0..tools::MOST_STEPS {
-        let asked = ask(setup, chat, sid, out, rx, waiting)?;
+        let asked = ask(setup, chat, servers, sid, out, rx, waiting)?;
         if !asked.text.is_empty() || !asked.calls.is_empty() {
             let mut m = json!({"role": "assistant", "content": asked.text});
             if !asked.calls.is_empty() {
@@ -470,7 +485,7 @@ fn answer(
             } else {
                 call.id.clone()
             };
-            let (said, failed) = match use_tool(call, &id, &cwd, sid, out, rx, waiting) {
+            let (said, failed) = match use_tool(call, servers, &id, &cwd, sid, out, rx, waiting) {
                 Used::Gave(text) => (text, false),
                 Used::Failed(why) => (why, true),
                 Used::Cancelled => {
@@ -517,6 +532,7 @@ enum Used {
 #[allow(clippy::too_many_arguments)]
 fn use_tool(
     call: &tools::Call,
+    servers: &mut Servers,
     id: &str,
     cwd: &Path,
     sid: &str,
@@ -524,7 +540,14 @@ fn use_tool(
     rx: &mpsc::Receiver<Event>,
     waiting: &mut std::collections::VecDeque<String>,
 ) -> Used {
-    let shown = match tools::shown(call, cwd) {
+    // One of the task's tool servers' tools, with what it was given; else one of this program's own.
+    let given = tools::args_of(call).unwrap_or(Value::Null);
+    let from_server = servers.shown(&call.name, &given);
+    let served = from_server.is_some();
+    let shown = match from_server.map_or_else(
+        || tools::shown(call, cwd),
+        |s| tools::args_of(call).map(|_| s),
+    ) {
         Ok(s) => s,
         Err(why) => {
             out.update(sid, json!({"sessionUpdate": "tool_call", "toolCallId": id, "title": format!("{} (not run)", call.name),
@@ -562,7 +585,11 @@ fn use_tool(
         }
         cancelled.get()
     };
-    let ran = tools::run(call, cwd, &stop);
+    let ran = if served {
+        servers.call(&call.name, &given, &stop)
+    } else {
+        tools::run(call, cwd, &stop)
+    };
     *waiting = held.into_inner();
     if cancelled.get() {
         return Used::Cancelled;
@@ -639,12 +666,33 @@ fn permission(
 fn ask(
     setup: &Setup,
     chat: &mut Chat,
+    servers: &Servers,
     sid: &str,
     out: &Out,
     rx: &mpsc::Receiver<Event>,
     waiting: &mut std::collections::VecDeque<String>,
 ) -> Result<Asked, String> {
-    let (mut sent, left_out) = fitting(&chat.messages, setup.context);
+    // The servers' tools go with every request, so that much less room is left for the conversation. A model that
+    // takes so little that they would fill a third of it is given the built-in tools alone.
+    let size = Value::from(servers.offered.clone()).to_string().len() as u64 / 3;
+    let fits = setup.context.is_none_or(|most| size <= most / 3);
+    let (offered, about): (&[Value], &str) = if fits {
+        (&servers.offered, &servers.about)
+    } else {
+        (&[], "")
+    };
+    if !fits && !chat.few_tools && chat.cwd.is_some() && !chat.no_tools {
+        chat.few_tools = true;
+        out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!(
+            "(This model takes {} tokens, too few for Workroom's own tools, such as asking you a question: it has only those for files and commands.)\n",
+            setup.context.unwrap_or(0))}}));
+    }
+    let taken = if fits && chat.cwd.is_some() && !chat.no_tools {
+        size
+    } else {
+        0
+    };
+    let (mut sent, left_out) = fitting(&chat.messages, setup.context, taken);
     if left_out > 0 {
         out.update(sid, json!({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": format!(
             "(The oldest {left_out} message{} of this conversation {} left out of this request, to fit the model's {} tokens.)\n",
@@ -680,7 +728,10 @@ fn ask(
         if tooled {
             let cwd = Path::new(chat.cwd.as_deref().unwrap_or("."));
             if sent.first().is_none_or(|m| m["role"] != "system") {
-                sent.insert(0, json!({"role": "system", "content": tools::guide(cwd)}));
+                sent.insert(
+                    0,
+                    json!({"role": "system", "content": tools::guide(cwd) + about}),
+                );
             }
         } else if sent.first().is_some_and(|m| m["role"] == "system") {
             sent.remove(0);
@@ -691,7 +742,7 @@ fn ask(
             &plain_for(style, tooled, &sent),
             setup.context,
             usage,
-            tooled,
+            tooled.then_some(offered),
         );
         let (tx, parts) = mpsc::channel::<Part>();
         let stop = Arc::new(AtomicBool::new(false));
@@ -871,7 +922,7 @@ fn request_body(
     messages: &[Value],
     context: Option<u64>,
     usage: bool,
-    tooled: bool,
+    with_tools: Option<&[Value]>,
 ) -> Value {
     match style {
         Style::OpenAi => {
@@ -879,8 +930,12 @@ fn request_body(
             if usage {
                 body["stream_options"] = json!({"include_usage": true});
             }
-            if tooled {
-                body["tools"] = tools::definitions();
+            if let Some(more) = with_tools {
+                let mut all = tools::definitions();
+                if let Some(list) = all.as_array_mut() {
+                    list.extend(more.iter().cloned());
+                }
+                body["tools"] = all;
             }
             body
         }
@@ -1328,18 +1383,23 @@ mod tests {
             m("assistant", 300),
             m("user", 30),
         ];
-        assert_eq!(fitting(&all, None).1, 0);
+        assert_eq!(fitting(&all, None, 0).1, 0);
         // 4096 tokens, 1024 kept for the answer: about 9000 characters fit. The second message does, but a request
         // starts with a person's message, so it is left out with the first.
-        let (sent, left) = fitting(&all, Some(4096));
+        let (sent, left) = fitting(&all, Some(4096), 0);
         assert_eq!(left, 2);
         assert_eq!(sent[0]["role"], "user");
         // A newest message larger than everything is still sent, alone.
         let (sent, left) = fitting(
             &[m("user", 3000), m("assistant", 10), m("user", 90_000)],
             Some(4096),
+            0,
         );
         assert_eq!((sent.len(), left), (1, 2));
+        // Room the tools take is the conversation's no more.
+        let two = [m("user", 6000), m("user", 30)];
+        assert_eq!(fitting(&two, Some(4096), 0).1, 0);
+        assert_eq!(fitting(&two, Some(4096), 2000).1, 1);
     }
 
     #[test]

@@ -457,7 +457,7 @@ impl ModelServer {
         self.scheme == Scheme::Http || self.key.is_some()
     }
 
-    /// The server as the proxy joins plain requests to it with nothing added: only a plain HTTP server without a
+    /// The server as the proxy joins plain requests to it, with no key to add: only a plain HTTP server without a
     /// key is reached that way.
     pub fn joined(&self) -> Option<(String, u16)> {
         (self.scheme == Scheme::Http && self.key.is_none()).then(|| (self.host.clone(), self.port))
@@ -528,6 +528,7 @@ impl ModelServer {
                 "ANTHROPIC_DEFAULT_HAIKU_MODEL",
                 "ANTHROPIC_DEFAULT_SONNET_MODEL",
                 "ANTHROPIC_DEFAULT_OPUS_MODEL",
+                "ANTHROPIC_DEFAULT_FABLE_MODEL",
             ]
         };
         for name in models {

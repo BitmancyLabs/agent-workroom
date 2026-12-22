@@ -451,18 +451,17 @@ def acp_flow(base, others):
         check("(its AGENTS.md), which you follow:" in told and "acp-agents-rule" in told,
               "a project's AGENTS.md is passed to an ACP agent ahead of its first prompt, named as such", told[-300:])
         # The project's note on its work goes again into a conversation that goes on, once, when it changed: here the
-        # person gives the project a check. This agent takes no remote tools, so it has no run_check and is not told of
-        # one (the `guidance` part checks an agent that takes them is).
+        # person gives the project a check.
         preambles = lambda v: [x for x in "\n".join(says(v)).splitlines() if x.startswith("preamble: ")]
         h.ok("POST", f"/api/projects/{pn}/check-command", {"command": "sh acp-notes-check.sh"})
         h.prompt(t, "preamble")
         again = preambles(h.wait(t, lambda v: idle(v) and len(preambles(v)) >= 2))[-1]
         h.prompt(t, "preamble")
         third = preambles(h.wait(t, lambda v: idle(v) and len(preambles(v)) >= 3))[-1]
-        check("changed since this conversation began" in again and "`sh acp-notes-check.sh`" in again and "run_check" not in again
+        check("changed since this conversation began" in again and "`sh acp-notes-check.sh`" in again and "run_check" in again
               and "acp-agents-rule" not in again and third == "preamble: preamble",
-              "a conversation that goes on is told the project's note on its work again when it changed (a check, with "
-              "no run_check for an agent that takes no remote tools), once, and not the rest of what its first prompt had", f"{again[-400:]} | {third}")
+              "a conversation that goes on is told the project's note on its work again when it changed (a check, and "
+              "the tool that runs it), once, and not the rest of what its first prompt had", f"{again[-400:]} | {third}")
 
     def caches():
         """a read-only bind of a tool's packages in the sandbox's home folder reaches an ACP agent's commands (#260)"""

@@ -12,7 +12,8 @@ def stand_in_pi(me):
     `node` runs it. Pi's own folder holds a sign-in, as Pi keeps one. Returns the launcher and the folder for PATH."""
     launcher = me / "src" / "pi-launch" / "bin" / "pi-launch"
     launcher.parent.mkdir(parents=True)
-    launcher.write_text("#!/usr/bin/env node\nconsole.log('the stand-in launcher is not started by the stand-in adapter');\n")
+    # It says the words it was started with, for the stand-in adapter to find the tools it was given (`workroom_call`).
+    launcher.write_text("#!/usr/bin/env node\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n")
     launcher.chmod(0o755)
     (me / "src" / "pi-launch" / "node_modules").mkdir()
     package = me / "npm" / "lib" / "node_modules" / "pi-acp"
@@ -61,7 +62,7 @@ def pi_flow(base, others):
               "\"Before you start\" names the adapter and the folders shown for Pi", text[:900])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
         node_dir = me / "tools" / "node" / "bin"
-        prompt = "\n".join(["argv", "env HOME", "env PATH", "env PI_ACP_PI_COMMAND", "env PI_LOCAL_BASE_URL", "env PI_LOCAL_MODEL",
+        prompt = "\n".join(["argv", "mcp", "wr list", "env HOME", "env PATH", "env PI_ACP_PI_COMMAND", "env PI_LOCAL_BASE_URL", "env PI_LOCAL_MODEL",
                             "env PI_LOCAL_CTX", "env PI_LOCAL_API_KEY", "env PI_OFFLINE", "env PI_SKIP_VERSION_CHECK", "env PI_SANDBOX",
                             f"exists {launcher}", f"exists {me / '.pi' / 'agent' / 'auth.json'}", f"exists {node_dir / 'node'}",
                             "bash cat ~/.pi/agent/models.json ~/.pi/agent/settings.json",
@@ -74,8 +75,10 @@ def pi_flow(base, others):
         login = home / "login" / f"s{sid}"
         ran = "\n".join(e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result")
         check("turn 1 of this conversation" in said and f"HOME={login}" in said and f"PATH={node_dir}:" in said
-              and f"PI_ACP_PI_COMMAND={launcher}" in said,
-              "the adapter runs in the sandbox with the session's own folder, the runtime first on PATH and the launcher named",
+              and "PI_ACP_PI_COMMAND=/opt/workroom/pi/launch" in said and "mcp servers: none" in said
+              and "ask_user" in said and "send_message" in said and "propose_task" in said,
+              "the adapter runs in the sandbox with the session's own folder and the runtime first on PATH, and the "
+              "launcher is started with Workroom's tools, which the adapter does not pass on",
               said[:900])
         check("PI_LOCAL_BASE_URL=http://127.0.0.1:8080/v1" in said and "PI_LOCAL_MODEL=stand-in-qwen" in said
               and "PI_LOCAL_CTX=65536" in said and "PI_LOCAL_API_KEY=workroom-local-model-no-key" in said

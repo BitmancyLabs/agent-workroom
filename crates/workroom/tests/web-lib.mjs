@@ -35,6 +35,18 @@ function check(what, fn) {
 }
 
 try {
+  const { ownToolWords } = await load("ownTools");
+  check("a call of Workroom's own tools is said in plain words, whichever agent makes it", () => {
+    // The tools as the program names them: one with no words here would be shown by its raw name.
+    const engine = fileURLToPath(new URL("../src/engine/", import.meta.url));
+    const tools = new Set(readdirSync(engine, { recursive: true }).filter((f) => f.endsWith(".rs"))
+      .flatMap((f) => [...readFileSync(join(engine, f), "utf8").split("#[cfg(test)]")[0].matchAll(/"name": "([a-z_]+)",\s*"description"/g)].map((m) => m[1])));
+    assert.ok(tools.size >= 15, [...tools].join());
+    for (const tool of tools) assert.ok(ownToolWords(`mcp__workroom__${tool}`, {}), tool);
+    assert.equal(ownToolWords("MCP Tool run_check", {}).cat, "run");
+    assert.equal(ownToolWords("mcp__docs__run_check", {}), null);
+    assert.equal(ownToolWords("Bash", {}), null);
+  });
   const wf = await load("workflowText");
   const long = "Read every change the agent made and say what it broke";
   check("a new id from a long name is at most 40 characters, as the program takes ids", () => {
@@ -180,7 +192,7 @@ try {
     assert.deepEqual(plain.plainWhy(""), { head: "", more: false });
     assert.deepEqual(plain.plainWhy(undefined), { head: "", more: false });
   });
-  const convo = await load("conversation", { "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";", "../lib/plain": 'export * from "./plain.mjs";' }, "src/task");
+  const convo = await load("conversation", { "../lib/ownTools": 'export * from "./ownTools.mjs";', "../lib/words": 'export * from "./words.mjs";', "../lib/figures": "export const cost = () => \"\";", "../lib/plain": 'export * from "./plain.mjs";' }, "src/task");
   check("a check that could not run says its reason's line, and keeps the whole reason for Details", () => {
     const blocks = convo.buildConversation([{ id: 1, kind: "check", ts: 10, data: { state: "error", by: "workroom", why: dump, command: "make ci", head: "eef0431", duration_ms: 40200 } }], {}, undefined, { task: 19, project: 1 });
     const c = blocks.find((b) => b.t === "check");

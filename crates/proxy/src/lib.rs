@@ -8,9 +8,10 @@
 //! program asked to reach `http://` through a proxy sends the whole address to the proxy and no `CONNECT`). With one
 //! set, a connection that opens with a plain request to this proxy itself (`POST /v1/messages HTTP/1.1`, a path and
 //! no host) is joined to that server, whatever the request says: the fenced program names no place, so it cannot
-//! choose another. A request that names a place (`GET http://other/`) is refused as before. Nothing is added to or
-//! taken from what passes, the `Host` line included, and the connection is counted under the server's name like a
-//! tunnel. The server's name is joined to an address as a listed name is: never to one of this machine's own unless
+//! choose another. A request that names a place (`GET http://other/`) is refused as before. When the account names
+//! its model, each request is read and one that asks for another model, or manages the server's models, is refused
+//! ([`Server`], `server.rs`); without one, nothing is added to or taken from what passes. The `Host` line passes as it
+//! was, and the connection is counted under the server's name like a tunnel. The server's name is joined to an address as a listed name is: never to one of this machine's own unless
 //! the name is an address or `localhost` ([`is_inner`]). Without a model server set, such a request is refused as it
 //! always was.
 //!
@@ -70,6 +71,8 @@ mod keyed;
 pub use keyed::*;
 mod local;
 pub use local::*;
+mod server;
+pub use server::*;
 
 const MAX_HEAD: usize = 8192;
 /// The longest line of a chunked body: a chunk's size, or a trailer.
@@ -111,8 +114,8 @@ fn host_is_plain(host: &str) -> bool {
 
 /// The one place a session's plain requests go, when it has one.
 enum Way {
-    /// A model server that speaks plain HTTP and wants no key: joined as it is.
-    Plain(String, u16),
+    /// A model server that speaks plain HTTP and wants no key.
+    Plain(Server),
     Keyed(Keyed),
 }
 
@@ -354,48 +357,11 @@ fn serve_one(
     let (host, port) = match parse_request_line(line) {
         Ask::Connect(host, port) => (host, port),
         Ask::Other(_) if server.is_some() && asks_this_place(line) => {
-            let (host, port) = match server {
-                Some(Way::Plain(host, port)) => (host, port),
-                Some(Way::Keyed(keyed)) => return serve_keyed(conn, &head, keyed, counts),
-                None => return,
+            return match server {
+                Some(Way::Plain(server)) => serve_server(conn, &head, server, counts),
+                Some(Way::Keyed(keyed)) => serve_keyed(conn, &head, keyed, counts),
+                None => (),
             };
-            let place = format!("{host}:{port}");
-            // The same rule as a listed place: a name is never joined to an address of this machine. Workroom's page
-            // trusts this user's programs, and a name whose DNS answer turned to 127.0.0.1 would reach it.
-            let mut far = match reach_listed(host, *port) {
-                Ok(far) => far,
-                Err(why) => {
-                    count(counts, &place, false);
-                    return if why.starts_with("refused") {
-                        refuse(
-                            &conn,
-                            "403 Forbidden",
-                            &format!(
-                                "refused: the model server's name {host} resolves to an address of this machine or a \
-                                 link-local one; write the address itself in the account's base_url if that is meant"
-                            ),
-                        )
-                    } else {
-                        refuse(
-                            &conn,
-                            "502 Bad Gateway",
-                            &format!("the model server {place} could not be reached"),
-                        )
-                    };
-                }
-            };
-            // The head goes on as it was read: nothing in it chose the place, and nothing is added to it.
-            if far.write_all(&head).is_err() {
-                count(counts, &place, false);
-                return refuse(
-                    &conn,
-                    "502 Bad Gateway",
-                    &format!("the model server {place} closed the connection"),
-                );
-            }
-            count(counts, &place, true);
-            let _ = conn.set_read_timeout(None);
-            return join(conn, far);
         }
         Ask::Other(why) => {
             count(counts, NOT_A_TUNNEL, false);
@@ -476,7 +442,13 @@ impl Proxy {
         Proxy::start_way(
             sock,
             allow,
-            server.map(|(host, port)| Way::Plain(host, port)),
+            server.map(|(host, port)| {
+                Way::Plain(Server {
+                    host,
+                    port,
+                    model: None,
+                })
+            }),
         )
     }
 
@@ -495,13 +467,13 @@ impl Proxy {
     pub fn start_local(
         sock: &Path,
         allow: Vec<(String, u16)>,
-        server: Option<(String, u16)>,
+        server: Option<Server>,
         keyed: Option<Keyed>,
         local: Option<Local>,
     ) -> std::io::Result<Proxy> {
         let way = match keyed {
             Some(keyed) => Some(Way::Keyed(keyed)),
-            None => server.map(|(host, port)| Way::Plain(host, port)),
+            None => server.map(Way::Plain),
         };
         Proxy::start_way_local(sock, allow, way, local)
     }

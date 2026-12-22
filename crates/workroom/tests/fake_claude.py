@@ -175,6 +175,9 @@ def workroom_call(url, name, arguments):
         status, _ = post({"jsonrpc": "2.0", "method": "notifications/initialized"})
         if status != 202:
             return True, f"notice: {status}"
+        if name == "list":
+            status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            return False, "tools: " + ", ".join(t["name"] for t in said["result"]["tools"])
         status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
         result = (said or {}).get("result") or {}
         return bool(result.get("isError")), "".join(p.get("text", "") for p in result.get("content", [])) or f"{status} {said}"
@@ -186,6 +189,8 @@ def wr(name, arguments):
     server = mcp_servers().get("workroom")
     if server is None or server.get("type") != "http":
         return "no workroom server is loaded"
+    if name == "list":
+        return "workroom " + workroom_call(server["url"], name, arguments)[1]
     tid, ok, got = tool(f"mcp__workroom__{name}", arguments, ask=True)
     if not ok:
         result_of(tid, got, True); return f"not allowed to use the tool: {got}"

@@ -82,7 +82,7 @@ pub fn tls_config(more: Option<&Path>) -> Result<(Arc<rustls::ClientConfig>, Roo
 
 /// Where the body of a request ends.
 #[derive(Debug, PartialEq, Eq)]
-enum Body {
+pub(super) enum Body {
     None,
     Length(u64),
     Chunked,
@@ -105,14 +105,20 @@ fn header_value_ok(value: &str) -> bool {
         && value.bytes().all(|b| b == b' ' || b.is_ascii_graphic())
 }
 
-/// The head of a request as it goes to a place with a key, and where the request's body ends.
-///
-/// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
-/// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
-/// as it was. A head that could be read two ways is refused with why: a line that is not `name: value`, a folded
-/// line, a bare line feed, a header's name with `_` (which some servers read as `-`), two lengths, a length with
-/// `chunked`, a transfer coding other than `chunked` or on HTTP/1.0, or a version other than HTTP/1.1 and 1.0.
-fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
+/// The head of a request, read.
+pub(super) struct Head<'a> {
+    /// The request line.
+    pub first: &'a str,
+    /// Each header's name in lower case, and its whole line as it was sent.
+    pub lines: Vec<(String, &'a [u8])>,
+    /// Where the request's body ends.
+    pub body: Body,
+}
+
+/// Read a request's head. One that could be read two ways is refused with why: a line that is not `name: value`, a
+/// folded line, a bare line feed, a header's name with `_` (which some servers read as `-`), two lengths, a length
+/// with `chunked`, a transfer coding other than `chunked` or on HTTP/1.0, or a version other than HTTP/1.1 and 1.0.
+pub(super) fn parse_head(head: &[u8]) -> Result<Head<'_>, String> {
     let text = head
         .strip_suffix(b"\r\n\r\n")
         .ok_or("the head does not end with an empty line")?;
@@ -146,16 +152,7 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
             "TRACE asks a server to send the request's headers back, and is refused".into(),
         );
     }
-    let default_port = if keyed.tls.is_some() { 443 } else { 80 };
-    let host = if keyed.port == default_port {
-        keyed.host.clone()
-    } else {
-        format!("{}:{}", keyed.host, keyed.port)
-    };
-    let mut out = Vec::with_capacity(head.len() + 256);
-    out.extend_from_slice(
-        format!("{first}\r\nHost: {host}\r\n{}: {value}\r\n", keyed.header).as_bytes(),
-    );
+    let mut kept = Vec::new();
     let (mut length, mut chunked) = (None, false);
     for line in lines {
         let colon = line
@@ -197,13 +194,8 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
             }
             _ => {}
         }
-        if NEVER_PASSED.contains(&name.as_str()) || name == keyed.header {
-            continue;
-        }
-        out.extend_from_slice(line);
-        out.extend_from_slice(b"\r\n");
+        kept.push((name, line));
     }
-    out.extend_from_slice(b"\r\n");
     if chunked && version == "HTTP/1.0" {
         return Err("an HTTP/1.0 request has no transfer coding".into());
     }
@@ -213,7 +205,43 @@ fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Bod
         (Some(0), false) | (None, false) => Body::None,
         (Some(n), false) => Body::Length(n),
     };
-    Ok((out, body))
+    Ok(Head {
+        first,
+        lines: kept,
+        body,
+    })
+}
+
+/// The head of a request as it goes to a place with a key, and where the request's body ends ([`parse_head`]).
+///
+/// The request line stays. `Host` names the place; the key's header is set to `value`; the headers of
+/// [`NEVER_PASSED`] and any header of the key's own name that the program sent are left out. Everything else passes
+/// as it was.
+fn rewrite_head(head: &[u8], keyed: &Keyed, value: &str) -> Result<(Vec<u8>, Body), String> {
+    let read = parse_head(head)?;
+    let default_port = if keyed.tls.is_some() { 443 } else { 80 };
+    let host = if keyed.port == default_port {
+        keyed.host.clone()
+    } else {
+        format!("{}:{}", keyed.host, keyed.port)
+    };
+    let mut out = Vec::with_capacity(head.len() + 256);
+    out.extend_from_slice(
+        format!(
+            "{}\r\nHost: {host}\r\n{}: {value}\r\n",
+            read.first, keyed.header
+        )
+        .as_bytes(),
+    );
+    for (name, line) in &read.lines {
+        if NEVER_PASSED.contains(&name.as_str()) || *name == keyed.header {
+            continue;
+        }
+        out.extend_from_slice(line);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"\r\n");
+    Ok((out, read.body))
 }
 
 /// The far side of a connection to a place with a key: TLS, or for this crate's tests a plain connection.
@@ -434,7 +462,7 @@ fn pass_exact(from: &mut impl BufRead, far: &Far, mut n: u64) -> std::io::Result
 /// Read one line of a chunked body: a chunk's size, or the empty line that ends a chunk or the body. Given without
 /// its CR LF. A line that a server could read another way is refused: one that ends with a line feed alone, or
 /// holds anything but visible ASCII (a carriage return, a NUL, a space or a tab, as in a folded line).
-fn chunk_line(from: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
+pub(super) fn chunk_line(from: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
     let bad = || std::io::Error::from(std::io::ErrorKind::InvalidData);
     let mut line = Vec::new();
     from.take(MAX_CHUNK_LINE as u64)
@@ -449,6 +477,16 @@ fn chunk_line(from: &mut impl BufRead) -> std::io::Result<Vec<u8>> {
     Ok(line)
 }
 
+/// How many bytes the chunk has that `line` begins.
+pub(super) fn chunk_size(line: &[u8]) -> std::io::Result<u64> {
+    let size = line.split(|b| *b == b';').next().unwrap_or_default();
+    std::str::from_utf8(size)
+        .ok()
+        .filter(|s| !s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|s| u64::from_str_radix(s, 16).ok())
+        .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
 /// Pass a request's body on, to where it ends. Each line of a chunked body is checked before it is passed on. A
 /// trailer (a header after the last chunk) is refused: it would be read by the place as a header that the head's
 /// rewriting never saw.
@@ -459,12 +497,7 @@ fn pass_body(from: &mut impl BufRead, far: &Far, body: Body) -> std::io::Result<
         Body::Length(n) => pass_exact(from, far, n),
         Body::Chunked => loop {
             let mut line = chunk_line(from)?;
-            let size = line.split(|b| *b == b';').next().unwrap_or_default();
-            let size = std::str::from_utf8(size).map_err(|_| bad())?;
-            if size.is_empty() || size.len() > 15 || !size.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(bad());
-            }
-            let size = u64::from_str_radix(size, 16).map_err(|_| bad())?;
+            let size = chunk_size(&line)?;
             line.extend_from_slice(b"\r\n");
             if size == 0 {
                 // No trailers: the body ends with the empty line that follows.

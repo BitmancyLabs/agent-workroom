@@ -104,7 +104,7 @@ pub(super) struct Shown {
     pub ask: bool,
 }
 
-fn args_of(call: &Call) -> Result<Value, String> {
+pub(super) fn args_of(call: &Call) -> Result<Value, String> {
     let text = if call.args.trim().is_empty() {
         "{}"
     } else {

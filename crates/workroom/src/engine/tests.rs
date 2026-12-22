@@ -346,6 +346,21 @@ fn a_plain_folders_agent_is_told_of_no_branch_merge_or_diff() {
 }
 
 #[test]
+fn an_agent_with_the_question_tool_is_told_to_ask_with_it() {
+    let with = with_decide(AUTHOR_NOTE_ACP, true);
+    assert!(
+        with.contains("ask with Workroom's ask_user tool."),
+        "{with}"
+    );
+    let without = with_decide(AUTHOR_NOTE_ACP, false);
+    assert!(
+        without.contains("say so in your reply and end your turn.")
+            && !without.contains("{decide}"),
+        "{without}"
+    );
+}
+
+#[test]
 fn the_agent_is_told_the_network_its_sandbox_reaches() {
     // A note that said "closed except for your own model" while the list held GitHub made an agent tell the person
     // it could not reach GitHub, without trying.

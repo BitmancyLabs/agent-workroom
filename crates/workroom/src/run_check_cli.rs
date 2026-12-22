@@ -11,10 +11,8 @@
 //! agent and passes nowhere. So it can do nothing an agent with Workroom's tools cannot, and outside a task's sandbox
 //! there is no such socket and it sends nothing anywhere. It prints what the tool says and ends with 0 when the run
 //! passed, 1 when it failed, and 2 when it could not run or could not be asked.
-use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -22,11 +20,6 @@ use serde_json::{json, Value};
 pub const FENCED_RUN_CHECK: &str = "/opt/workroom/bin/run-check";
 /// The folder put first on the sandbox's PATH, so `run-check` is found by its name.
 pub const FENCED_BIN_DIR: &str = "/opt/workroom/bin";
-/// Longer than the longest run: the prepare step and the command may each take `check_fix::RUN_CHECK_LIMIT` (9
-/// minutes), with the sandbox's making around them. Given up sooner, the run would go on with no one waiting for it.
-const WAIT: Duration = Duration::from_secs(25 * 60);
-/// The most of an answer read: the tool's own text is at most some thousands of characters.
-const MOST: u64 = 4 * 1024 * 1024;
 const USAGE: &str = "usage: run-check [COMMAND...]   (no command: the project's whole check)";
 
 /// Is this program started under the name `run-check` (the sandbox's bind), not `workroom`?
@@ -122,35 +115,10 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
     (text, code)
 }
 
-/// One POST of `body` to Workroom's own path through the relay socket at `sock`, and the JSON it answered.
+/// The answer to `body`, asked through the relay socket at `sock`.
 fn ask(sock: &std::path::Path, body: &str) -> Result<Value, String> {
-    let mut conn = UnixStream::connect(sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-    let authority = proxy::LOCAL_AUTHORITY;
-    conn.set_read_timeout(Some(WAIT))
-        .map_err(|e| e.to_string())?;
-    let head = format!(
-        "POST {}mcp HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nAccept: application/json\r\n\
-         Content-Length: {}\r\nConnection: close\r\n\r\n",
-        proxy::LOCAL_PATH,
-        body.len()
-    );
-    conn.write_all(head.as_bytes())
-        .and_then(|()| conn.write_all(body.as_bytes()))
-        .map_err(|e| format!("could not send: {e}"))?;
-    let mut got = Vec::new();
-    conn.take(MOST)
-        .read_to_end(&mut got)
-        .map_err(|e| format!("no answer: {e}"))?;
-    let at = got
-        .windows(4)
-        .position(|w| w == b"\r\n\r\n")
-        .ok_or("an answer with no end to its head")?;
-    let status = String::from_utf8_lossy(&got[..at]);
-    let line = status.lines().next().unwrap_or_default();
-    if line.split(' ').nth(1) != Some("200") {
-        return Err(format!("the answer was {line}"));
-    }
-    serde_json::from_slice(&got[at + 4..]).map_err(|e| format!("an answer that is not JSON: {e}"))
+    let conn = UnixStream::connect(sock).map_err(|e| format!("{}: {e}", sock.display()))?;
+    crate::tools_bridge::post(conn, body)
 }
 
 #[cfg(test)]

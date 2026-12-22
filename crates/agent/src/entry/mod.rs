@@ -405,6 +405,21 @@ impl AgentEntry {
         out
     }
 
+    /// What the agent is told it can reach: [`AgentEntry::reaches`] without a model server behind the bridge. The
+    /// sandbox reaches that one only through its own end of the bridge, where the agent program is pointed already;
+    /// at the server's own address nothing answers in there, and an agent told of it tried it and told the person
+    /// that its model server was down.
+    pub fn told_reaches(&self) -> Vec<String> {
+        let mut out = self.reaches();
+        if let Some(server) = self.server.as_ref().filter(|s| s.bridged()) {
+            let (place, listed) = (server.place(), self.egress.iter());
+            if !listed.map(|(h, p)| format!("{h}:{p}")).any(|l| l == place) {
+                out.retain(|p| *p != place);
+            }
+        }
+        out
+    }
+
     pub fn protocol(&self) -> Protocol {
         self.kind.protocol()
     }

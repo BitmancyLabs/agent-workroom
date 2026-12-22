@@ -185,12 +185,12 @@ pub(in crate::engine) fn for_folder(note: &str, kept: bool) -> String {
 /// Where the notes above say what the sandbox's network reaches: [`network_note`] of the agent's own list.
 const NETWORK_MARK: &str = "{network}";
 
-/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::reaches`): a
+/// What the agent is told of the network, from the very list its sandbox is given (`AgentEntry::told_reaches`): a
 /// sentence that said "closed except for your model" while the list held GitHub made an agent tell the person it
 /// could not reach what it could.
 pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
     if reaches.is_empty() {
-        "The network is closed: no place outside the sandbox can be reached.".to_string()
+        "The network is closed: no place outside the sandbox can be reached, by you or by a command you run.".to_string()
     } else {
         format!(
             "The network is closed except for these places, which you can reach: {}. Nothing else can be reached; \
@@ -198,6 +198,22 @@ pub(in crate::engine) fn network_note(reaches: &[String]) -> String {
             reaches.join(", ")
         )
     }
+}
+
+/// Where [`AUTHOR_NOTE_ACP`] says how the agent gets a decision from the person.
+const DECIDE_MARK: &str = "{decide}";
+
+/// The note for an agent spoken to over the Agent Client Protocol, with how it gets a decision from the person: with
+/// Workroom's `ask_user` when it has that tool, else by ending its turn with the question.
+pub(in crate::engine) fn with_decide(note: &str, asks: bool) -> String {
+    note.replace(
+        DECIDE_MARK,
+        if asks {
+            "ask with Workroom's ask_user tool"
+        } else {
+            "say so in your reply and end your turn"
+        },
+    )
 }
 
 /// The note for an agent, with what its network reaches.
@@ -217,7 +233,7 @@ that a command or test makes elsewhere, such as in /tmp, is its own. Do not comm
 person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
 then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. {network} Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
-from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
+from them, {decide}. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
 rule for edits applies to it, while shell commands follow their rule for commands.";
 

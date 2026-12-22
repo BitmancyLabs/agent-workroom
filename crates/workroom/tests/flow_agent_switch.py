@@ -45,7 +45,7 @@ def agent_switch(base, others):
               "an item's first turn on a step that names no agent is its own agent's, told nothing more than its prompt", json.dumps(says(v)))
         h.move(b, "second")
         h.wait(b, rested)
-        h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 1, "period": "day"})
+        h.ok("POST", "/api/budgets", {"id": "per-item", "scope": "item", "measure": "turns", "limit": 1, "period": "total"})
         status, said = h.call("POST", f"/api/tasks/{b}/prompt", {"text": "heard"})
         v = h.task(b)
         check(status == 409 and "per-item" in said.get("error", "") and len(v["turns"]) == 1

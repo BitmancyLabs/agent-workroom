@@ -169,19 +169,43 @@ def offer():
 
 
 def workroom_call(name, arguments, timeout):
-    """One call of a tool on the `workroom` server it was given; what to say."""
-    import http.client, urllib.parse
-    server = next((s for s in mcp_given if s.get("name") == "workroom" and s.get("type") == "http"), None)
+    """One call of a tool on the `workroom` server it was given, over HTTP or as a program, or (as Pi's adapter, which
+    passes no server on) that the launcher it starts was given; what to say."""
+    import http.client, select, subprocess, urllib.parse
+    given = mcp_given
+    launcher = os.environ.get("PI_ACP_PI_COMMAND")
+    if launcher and not given:
+        # The stand-in launcher says the words it was started with: the extension that brings the tools is one.
+        words = json.loads(subprocess.run([launcher, "--mode", "rpc"], capture_output=True, text=True).stdout or "[]")
+        if "-e" in words:
+            with open(os.path.join(os.path.dirname(words[words.index("-e") + 1]), "servers.json")) as f:
+                given = json.load(f)
+    server = next((s for s in given if s.get("name") == "workroom"), None)
     if server is None:
         return "no workroom server was given"
-    where = urllib.parse.urlsplit(server["url"])
-    conn = http.client.HTTPConnection(where.hostname, where.port, timeout=timeout)
     headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
-    def post(body):
-        conn.request("POST", where.path, json.dumps(body), headers)
-        r = conn.getresponse()
-        data = r.read()
-        return r.status, (json.loads(data) if data else None)
+    if server.get("type") == "http":
+        where = urllib.parse.urlsplit(server["url"])
+        conn = http.client.HTTPConnection(where.hostname, where.port, timeout=timeout)
+        close = conn.close
+        def post(body):
+            conn.request("POST", where.path, json.dumps(body), headers)
+            r = conn.getresponse()
+            data = r.read()
+            return r.status, (json.loads(data) if data else None)
+    else:
+        env = {**os.environ, **{v["name"]: v["value"] for v in server["env"]}}
+        program = subprocess.Popen([server["command"], *server["args"]], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        def close():
+            program.stdin.close(); program.wait()
+        def post(body):
+            program.stdin.write(json.dumps(body).encode() + b"\n"); program.stdin.flush()
+            if "id" not in body:
+                return 202, None
+            if not select.select([program.stdout], [], [], timeout)[0]:
+                raise OSError("timed out")
+            line = program.stdout.readline()
+            return (200, json.loads(line)) if line else (0, None)
     try:
         status, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
                              "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}}})
@@ -199,7 +223,7 @@ def workroom_call(name, arguments, timeout):
     except (OSError, ValueError) as e:
         return f"gave up on the call: {e}"
     finally:
-        conn.close()
+        close()
 
 
 def stop_on_no(sid, prompt):

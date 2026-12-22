@@ -190,7 +190,8 @@ try {
   // conversation says instead of asking it to be moved to a step.
   await post("/api/orgs/text-tools/workflows", { text: "schema: 1\nid: auto\nname: Auto\nstart: todo\nsteps:\n  - id: todo\n    name: To do\n    category: backlog\n"
     + "  - id: build\n    name: Building\n    category: active\n    on:\n      enter: [start_agent]\n  - id: done\n    name: Done\n    category: done\n" });
-  await post("/api/budgets", { id: "used-up", scope: "org:text-tools", measure: "turns", limit: "1", period: "day" });
+  // Of all time, not of the day: a run over midnight would find the day's turns unused again.
+  await post("/api/budgets", { id: "used-up", scope: "org:text-tools", measure: "turns", limit: "1", period: "total" });
   const flagged = await post("/api/tasks", { project_id: w.project.id, title: "Flagged", prompt: "say built", workflow: "auto" });
   await post(`/api/tasks/${flagged.id}/move`, { step: "build" });
   await until(`fetch('/api/tasks/${flagged.id}').then((r) => r.json()).then((v) => v.workflow.needs_person)`, "the item to be flagged", 30000);

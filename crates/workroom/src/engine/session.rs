@@ -691,6 +691,14 @@ impl Engine {
                 crate::run_check_cli::FENCED_RUN_CHECK.to_string(),
             ));
         }
+        // Workroom's own tools as a program (`tools_bridge.rs`), shown the same way: whether the agent program takes
+        // remote tools is known only once it runs.
+        if !claude && messages {
+            start.ro_binds.push((
+                self.cfg.program_bin.to_string_lossy().into_owned(),
+                agent::mcp::WORKROOM_BRIDGE.to_string(),
+            ));
+        }
         // The project's check uses a browser: so may the agent, with the same read-only browsers (`check_fix.rs`).
         let shown_browsers = if browsers {
             check_fix::BrowserParts::find(&self.home)
@@ -767,6 +775,43 @@ impl Engine {
             login_folder(&login, ".hermes-install-state", true)
                 .map_err(|e| no(500, format!("cannot make {}: {e}", hermes_state.display())))?;
         }
+        // Pi: the task's tools, through an extension of Workroom's own, since its adapter passes none on. From a folder
+        // of Workroom's that the sandbox cannot write.
+        let pi_tools = match &agent.pi {
+            Some(install) => {
+                let (servers, _) = agent::mcp::acp_servers(&agent.mcp, false, messages);
+                if !servers.is_empty() {
+                    let shown = self.home.join("pi").join(format!("s{sid}"));
+                    crate::fsutil::private_dir(&shown)
+                        .and_then(|()| {
+                            install.tools_files(&servers).iter().try_for_each(
+                                |(name, text, program)| {
+                                    let file = shown.join(name);
+                                    use std::os::unix::fs::PermissionsExt;
+                                    let mode = if *program { 0o700 } else { 0o600 };
+                                    std::fs::write(&file, text)
+                                        .and_then(|()| {
+                                            std::fs::set_permissions(
+                                                &file,
+                                                std::fs::Permissions::from_mode(mode),
+                                            )
+                                        })
+                                        .map_err(|e| {
+                                            format!("cannot write {}: {e}", file.display())
+                                        })
+                                },
+                            )
+                        })
+                        .map_err(|e| fail("the agent's tools could not be written", e))?;
+                    start.ro_binds.push((
+                        shown.to_string_lossy().into_owned(),
+                        agent::pi::FENCED_TOOLS_DIR.to_string(),
+                    ));
+                }
+                !servers.is_empty()
+            }
+            None => false,
+        };
         // Pi: told the account's server as the sandbox reaches it. Its model list and settings say the same, written
         // in its own folder before each turn ([`Engine::write_pi_files`]).
         let pi_base_url = match (&agent.pi, &agent.server) {
@@ -872,7 +917,7 @@ impl Engine {
         if let (Some(install), Some(base_url), Some(server)) =
             (&agent.pi, &pi_base_url, &agent.server)
         {
-            for (name, value) in install.env() {
+            for (name, value) in install.env(pi_tools) {
                 env.insert(name.to_string(), value);
             }
             for (name, value) in agent::pi::server_env(server, base_url) {
@@ -961,7 +1006,11 @@ impl Engine {
             // path is answered by Workroom's message tools, as this session's agent.
             let server = match keyed {
                 Some(_) => None,
-                None => agent.server.as_ref().and_then(|s| s.joined()),
+                None => agent.server.as_ref().and_then(|s| {
+                    let (host, port) = s.joined()?;
+                    let model = Some(s.model.clone()).filter(|m| !m.is_empty());
+                    Some(proxy::Server { host, port, model })
+                }),
             };
             let local = messages.then(|| self.workroom_local(sid));
             let started = Proxy::start_local(&sock, agent.egress.clone(), server, keyed, local);
@@ -1023,8 +1072,7 @@ impl Engine {
         if self.check_tool_for(task_id) {
             let command = if run_check_cmd {
                 format!(
-                    "; the same as a command at {} (`run-check [COMMAND]`), for an agent program that takes no \
-                     remote tools",
+                    "; the same as a command at {} (`run-check [COMMAND]`)",
                     crate::run_check_cli::FENCED_RUN_CHECK
                 )
             } else {

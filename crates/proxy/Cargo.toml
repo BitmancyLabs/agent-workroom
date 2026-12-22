@@ -11,6 +11,9 @@ rustls = { version = "0.23.49", default-features = false, features = ["ring", "s
 rustls-native-certs = "0.8.5"
 # Already in the build (fence, ledger, workroom): a look at a connection that takes nothing off it (MSG_PEEK).
 rustix = { version = "1.1.6", default-features = false, features = ["std", "net"] }
+# Already in the build (every crate of Workroom's): a request to a model server is read for the model it names.
+serde = "1.0.229"
+serde_json = "1.0.151"
 
 [dev-dependencies]
 rcgen = "0.14.12"

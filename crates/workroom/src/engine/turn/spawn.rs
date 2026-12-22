@@ -175,7 +175,7 @@ impl Engine {
             "{}{}",
             with_network(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
-                &agent.reaches()
+                &agent.told_reaches()
             ),
             self.chat_note(ctx.task_id)
         );

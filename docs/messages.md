@@ -26,9 +26,10 @@ The same server gives three tools that only read the other items' sessions, with
 
 Claude Code's calls of these tools are not asked about: they are Workroom's own, and a message gives the other
 agent nothing it may do. A tool of another server whose name only looks like Workroom's is asked about as before.
-An agent that speaks the Agent Client Protocol (Antigravity CLI, Copilot CLI, Hermes Agent) is given the server
-only when it says it takes servers over HTTP, and its calls go by its rules like any tool's: ACP names a tool
-call by its kind, not its server, so Workroom cannot yet tell them apart.
+Every other kind of agent is given the same tools, over HTTP or as a program in its sandbox
+([agents.md](agents.md#tools-mcp-servers)). The calls of one that speaks the Agent Client Protocol (Antigravity CLI,
+Copilot CLI, Hermes Agent) go by its rules like any tool's: ACP names a tool call by its kind, not its server, so
+Workroom cannot yet tell them apart.
 
 The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
 there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
@@ -55,8 +56,7 @@ program gives up sooner, the turn ends or the time runs out, the card is taken a
 the agent is told to ask in its reply instead. An answer sent after that is refused, as one to any request that no
 longer waits. Your answer is words for the agent, like a message of yours: it allows nothing.
 
-The agent is given the server only when it says it takes servers over HTTP, as for the message tools. Claude Code is
-not given `ask_user`.
+Every kind of agent is given it but Claude Code, which has a question tool of its own.
 
 ### A follow-up task: `propose_task`
 

@@ -76,7 +76,7 @@ def account_fallback(base, others):
             step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Piece, workflow: piece}]", "start_agent"],
                                                            "children_done": ["move_to: end"]}),
             step_yaml("end", "End", "done")))
-        h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "day"})
+        h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "total"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         mk = h.new_task(project, "sleep 4\nlimit 600 sign-in of b\nsay after", title="Maker", workflow="maker")
         v = h.wait(mk, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])
@@ -124,7 +124,7 @@ def other_refuses(base, others):
     the end."""
     h, project = two_accounts(base, "fallback3", others)
     h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b"})
-    h.ok("POST", "/api/budgets", {"id": "b-turns", "scope": "account:b", "measure": "turns", "limit": 1, "period": "day", "tz": "UTC"})
+    h.ok("POST", "/api/budgets", {"id": "b-turns", "scope": "account:b", "measure": "turns", "limit": 1, "period": "total", "tz": "UTC"})
     h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
     used = h.new_task(project, "say the one turn of b", title="Uses b", kind="b", start=True)
     h.wait(used, lambda v: idle(v) and v["turns"])
