@@ -122,7 +122,14 @@ try {
   const line = await b.evaluate(`[...document.querySelectorAll("#queue .qi")].map((e) => e.dataset.queued + ":" + e.innerText.split("\\n")[0])`);
   ok(line.length === 1 && !line[0].startsWith("sending"), "then it waits in Workroom's own line, once", JSON.stringify(line));
   await stop();
-  await b.until(`/After the nap/.test((${sent}).join(" ")) && document.querySelector('#t-state')?.textContent === 'ready for you'`, "the waiting message's turn", 60000);
+  // The turn is over when the server has written its last event. The page's own word is late at both ends: the message
+  // and its answer can be in the conversation while the page still says the task is ready from the turn before.
+  await waitFor(async () => {
+    const { events } = await get(`/api/tasks/${t}`);
+    const last = events.at(-1);
+    return last.kind === "state" && last.data.state === "idle" && events.some((e) => e.kind === "prompt" && /After the nap/.test(e.data.text));
+  }, "the waiting message's turn to end", 60000);
+  await b.until(`/After the nap/.test((${sent}).join(" ")) && document.querySelector('#t-state')?.textContent === 'ready for you'`, "the page to show it", 20000);
 
   // Following the task read only its new events after the first read, gzipped; the conversation still has it all.
   const reads = await b.evaluate("window.__reads");
