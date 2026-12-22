@@ -113,6 +113,7 @@ mod session_reading;
 mod settings_page;
 mod setup;
 mod shares;
+mod shell;
 mod standing;
 mod task_agent;
 use task_agent::*;

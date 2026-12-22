@@ -23,7 +23,8 @@ def task_setup(base, others):
     proxy = "(env | grep -qi proxy && echo PROXY-SET || echo no-proxy)"
     gitseen = '( (test -e .git || test -n "$GIT_DIR") && echo GIT-SEEN || echo no-git)'
     links = "mkdir -p deps/real && echo linked > deps/real/x.txt && ln -s real/x.txt deps/link.txt && ln -s /etc/hostname deps/out.txt"
-    setup = (f"mkdir -p deps && echo installed-by-setup > deps/lib.txt && {links} && {net} && {signin} && {proxy} && {gitseen}"
+    # It needs bash (pipefail): dash would end at its first words.
+    setup = (f"set -o pipefail && mkdir -p deps && echo installed-by-setup > deps/lib.txt && {links} && {net} && {signin} && {proxy} && {gitseen}"
              " && test -d /var/tmp && echo var-tmp-there")
     got = h.ok("POST", f"/api/projects/{project}/setup", {"command": setup})
     set_by = h.entries("project.task_setup")

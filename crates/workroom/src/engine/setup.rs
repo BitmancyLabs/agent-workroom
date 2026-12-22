@@ -239,10 +239,7 @@ impl Engine {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),
         };
-        let argv: Vec<OsString> = ["/bin/sh", "-c", command]
-            .iter()
-            .map(OsString::from)
-            .collect();
+        let argv = shell::argv(command);
         let mut end = match fence.hand_in(work) {
             Err(e) => failed(format!(
                 "the work copy could not be handed to the sandbox: {e}"
