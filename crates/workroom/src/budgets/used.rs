@@ -46,7 +46,7 @@ impl Status {
 pub const NOT_STARTED: &str = "not_started";
 
 fn window(b: &Budget, item: Option<i64>, start: i64, end: Option<i64>) -> (String, Vec<Sql>) {
-    let (scope, mut values) = b.scope.condition(item);
+    let (scope, mut values) = condition(&b.scope, item);
     values.push(Sql::Integer(start));
     values.push(Sql::Integer(end.unwrap_or(i64::MAX)));
     (
@@ -79,7 +79,7 @@ pub fn status(
     )?
     .unwrap_or_else(|| json!({}));
     let mut unknown = Vec::new();
-    if let Some(why) = b.measure.why_column() {
+    if let Some(why) = why_column(b.measure) {
         // A turn that still runs has not reported yet; that is not the same as reporting nothing.
         for row in db::rows(
             conn,
