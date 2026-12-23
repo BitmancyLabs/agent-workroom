@@ -99,6 +99,7 @@ mod model_server;
 mod new_task;
 mod news;
 mod notices;
+mod offers;
 mod office;
 mod opening;
 mod org_examples;

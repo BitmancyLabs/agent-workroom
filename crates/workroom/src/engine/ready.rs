@@ -924,7 +924,7 @@ impl Engine {
         command_of(project)?;
         let ready = self.ready_dir(project["id"].as_i64()?);
         let bytes = about(&ready)?["bytes"].as_u64().unwrap_or(0);
-        if big_copy::disk_short(&self.home, bytes) {
+        if crate::disk::disk_short(&self.home, bytes) {
             self.tell(
                 task_id,
                 0,
@@ -1272,7 +1272,7 @@ impl Engine {
                 .unwrap_or_default()
         };
         // While it is made the disk holds the one before as well.
-        if big_copy::disk_short(&self.home, of("bytes")) {
+        if crate::disk::disk_short(&self.home, of("bytes")) {
             return failed(
                 "the disk has too little room for it; the one before stays".into(),
                 "",
@@ -1357,7 +1357,7 @@ impl Engine {
         let last = behind.pop();
         for task_id in behind {
             let _held = lock(&self.ready);
-            if !big_copy::disk_short(&self.home, of("bytes")) {
+            if !crate::disk::disk_short(&self.home, of("bytes")) {
                 self.give_ready(task_id, &ready.join(BUILD), Self::copy_build);
             }
         }
@@ -1376,7 +1376,7 @@ impl Engine {
             std::fs::rename(&new, &ready).inspect_err(|_| {
                 let _ = std::fs::rename(&old, &ready);
             })?;
-            if let Some(task_id) = last.filter(|_| !big_copy::disk_short(&self.home, 0)) {
+            if let Some(task_id) = last.filter(|_| !crate::disk::disk_short(&self.home, 0)) {
                 self.give_ready(task_id, &old.join(BUILD), Self::move_build);
             }
             Ok(())

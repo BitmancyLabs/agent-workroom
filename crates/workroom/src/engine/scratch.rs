@@ -16,9 +16,9 @@
 use std::sync::{Condvar, OnceLock, Weak};
 use std::time::Instant;
 
-use super::big_copy::free_now;
 use super::*;
 use crate::copy_size::bytes_words;
+use crate::disk::free_now;
 
 /// The longest and the shortest time between two looks.
 const LOOK_FAR: Duration = Duration::from_secs(2);

@@ -291,7 +291,7 @@ fn ask_claude(program: &mut RunningAgent, answer_time: Duration) -> Result<Value
             let reason = answer["error"].as_str().unwrap_or("no reason given");
             return Err(format!("it refused: {}", clip(reason, 300)));
         }
-        return Ok(composer::claude_offer(&answer["response"]));
+        return Ok(offers::claude_offer(&answer["response"]));
     }
 }
 
@@ -362,7 +362,7 @@ fn ask_acp(
                     offer["why"] = json!(clip(reason, 200));
                     return Ok(offer);
                 }
-                put_over(&mut offer, &composer::acp_offer(result));
+                put_over(&mut offer, &offers::acp_offer(result));
                 updates_until = Some(Instant::now() + COMMANDS_TIME);
             }
             _ => {}
@@ -552,7 +552,7 @@ impl Engine {
                 .and_then(|r| serde_json::from_str::<Value>(r["agent_report"].as_str()?).ok());
             if let Some(old) = old {
                 let mut next = merged_offer(None, &old);
-                composer::pin_models(&mut next, agent);
+                offers::pin_models(&mut next, agent);
                 next["agent"] = json!(agent.id);
                 self.keep_offer(&mut offers, offer_key(agent), next);
             }
@@ -569,7 +569,7 @@ impl Engine {
         let mut offers = lock(&self.offers);
         let before = lock(&self.offered).get(&key).cloned();
         let mut next = merged_offer(before.as_ref(), offer);
-        composer::pin_models(&mut next, &entry);
+        offers::pin_models(&mut next, &entry);
         next["agent"] = json!(entry.id);
         next["probed"] = json!(true);
         if before.as_ref() != Some(&next) {
@@ -638,11 +638,11 @@ impl Engine {
             Ok(mut report) => {
                 // A model server is asked whether its model reads pictures, here, before any lock is held.
                 if let Some(server) = agent.server.as_ref() {
-                    composer::server_vision(server);
+                    offers::server_vision(server);
                 }
                 // Asked with no server, the program lists its own models: an account that fixes its model offers
                 // that one.
-                composer::pin_models(&mut report, agent);
+                offers::pin_models(&mut report, agent);
                 let key = offer_key(agent);
                 let mut offers = lock(&self.offers);
                 // What the program said now wins; what it could not say without a sign-in (its models, once a turn

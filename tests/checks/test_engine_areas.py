@@ -27,19 +27,21 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", "acting glance mod office org_files per_turn repeats said shell starting task_facts work_file parts/"),
+    ("Base", """acting glance mod office org_files per_turn push_refused repeats said shell starting task_facts work_file
+        parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
-        launchers model_server probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
+        launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish push_refused tasks tidy
-        update_waits versions"""),
-    ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
+    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy update_waits
+        versions"""),
+    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests session_reading wait_for
+        messages/"""),
     ("Workflow", "chat_files intake rooms workflows actions/"),
-    ("Turns", """acp asking gate lapses own_lists recover referred restart session standing turn_line warm waits turn/
+    ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
         composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
@@ -56,29 +58,23 @@ accounts Engine::save_settings
 accounts Engine::settings_view
 actions/agents Engine::begin_turn_with
 actions/agents composer::Extra::add
-actions/agents composer::offers::fixed_model
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
 actions/outcomes composer::Extra::shown
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
-agents_page Engine::reports_by_agent
 agents_page orgs::usable
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
 check Engine::task_view
 check actions::command_copy
-check big_copy::too_big
 check_ci publish::plain
-check_ci push_refused::explain
-check_ci push_refused::hook_words
 check_fix Engine::begin_turn
 check_fix Engine::big_words
 check_fix Engine::lead_news
 check_fix Engine::prompt_or_queue
 check_fix Engine::queued
-check_fix big_copy::too_big
 check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
@@ -93,9 +89,7 @@ lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
 leads Engine::line_view
-leads Engine::note_referred
 leads Engine::starts_no_turns
-leads Engine::task_summary
 links Engine::unblocked_soon
 made Engine::flow_claim
 made Engine::flow_starts
@@ -139,18 +133,12 @@ notices actions::Flow::why
 probe Engine::acp_first
 probe acp::commands_offered
 probe acp::takes_images
-probe composer::offers::acp_offer
-probe composer::offers::claude_offer
-probe composer::offers::pin_models
-probe composer::offers::server_vision
 project_controls Engine::stop_running
 project_controls composer::valid_choice
-proposals Engine::note_referred
 quick_check Engine::remove_kept
 reading Engine::flow_view
 reading Engine::line_view
 reading Engine::open_proposals
-reading Engine::reports_by_agent
 reading Engine::requests_now
 reading Engine::restart_view
 reading Engine::say_line
@@ -160,8 +148,6 @@ reading composer::Extra::stored_in
 reading composer::queue::queued_in
 ready Engine::remove_kept
 ready Engine::starts_no_turns
-ready big_copy::disk_short
-requests Engine::task_summary
 rest Engine::asked_again_in
 rest Engine::begin_turn_with
 rest Engine::bringing_back
@@ -186,8 +172,6 @@ runs_as Engine::line_moved
 runs_as Engine::not_while_flowing
 runs_as Engine::task_view
 runs_as actions::own_agent_of
-scratch big_copy::free_now
-session_reading Engine::task_summary
 settings_page Engine::project_workflow_view
 settings_page Engine::require_consent
 settings_page Engine::set_project_workflow
@@ -201,7 +185,6 @@ task_agent Engine::record_lines
 task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
-task_agent composer::offers::fixed_model
 tasks Engine::after_making
 tasks Engine::begin_turn
 tasks Engine::begin_turn_with

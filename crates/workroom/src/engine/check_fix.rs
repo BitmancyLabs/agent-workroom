@@ -1000,7 +1000,7 @@ impl Engine {
         end: &mut check::CheckEnd,
         (repo, work): (&Path, &Path),
     ) {
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return;
         }
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
