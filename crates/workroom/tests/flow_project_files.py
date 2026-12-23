@@ -99,7 +99,7 @@ def project_files(base, others):
     prices = turn(t, "wr project_file_read " + json.dumps({"name": "Prices.xlsx"}))
     broken = turn(t, "wr project_file_read " + json.dumps({"name": "broken.docx"}))
     check(any("Launch brief.docx" in x and ", text, added" in x for x in listing) and any("Launch on Tuesday" in x for x in brief)
-          and any("Sheet: Shop" in x and "Refill\t14" in x.replace("\\t", "\t") for x in prices) and any("not text" in x for x in broken),
+          and any("(1 of 1)" in x and "1\tRefill\t14" in x.replace("\\t", "\t") for x in prices) and any("not text" in x for x in broken),
           "an agent reads what a Word document and an Excel workbook of the project's files say; one that is broken is refused",
           json.dumps([listing, brief, prices, broken])[:1500])
 

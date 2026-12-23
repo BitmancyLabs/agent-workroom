@@ -760,6 +760,9 @@ fn said_beside(format: &str) -> usize {
     quoted + named * 8
 }
 
+/// How many characters fit across a sheet of paper that stands upright.
+const ACROSS: usize = 85;
+
 #[allow(clippy::too_many_arguments)]
 fn page(
     n: usize,
@@ -890,6 +893,16 @@ fn page(
             rows.push_str(&format!("<row r=\"{}\">{cells}</row>", r + 1));
         }
     }
+    // Printed as wide as the paper, however many pages long: Excel would print the columns that do not fit on pages of
+    // their own.
+    let across: usize = widest.iter().map(|w| (w + 2).clamp(NARROW, WIDE + 2)).sum();
+    let turned = if across > ACROSS {
+        "landscape"
+    } else {
+        "portrait"
+    };
+    let printed =
+        format!("<pageSetup orientation=\"{turned}\" fitToWidth=\"1\" fitToHeight=\"0\"/>");
     let widths: String = widest
         .iter()
         .enumerate()
@@ -910,8 +923,8 @@ fn page(
     };
     let open = if n == 0 { " tabSelected=\"1\"" } else { "" };
     format!(
-        "{XML}<worksheet xmlns=\"{S}\"><sheetViews><sheetView{open} workbookViewId=\"0\">{stays}</sheetView></sheetViews>\
-         {widths}<sheetData>{rows}</sheetData></worksheet>"
+        "{XML}<worksheet xmlns=\"{S}\"><sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetViews><sheetView{open} workbookViewId=\"0\">{stays}</sheetView></sheetViews>\
+         {widths}<sheetData>{rows}</sheetData>{printed}</worksheet>"
     )
 }
 

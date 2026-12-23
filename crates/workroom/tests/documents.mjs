@@ -20,9 +20,15 @@ function zipOf(files) {
   return Buffer.concat([...parts, cd, end]);
 }
 const esc = (t) => t.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+// A paragraph is its text, { h: 1, text } for a heading, or { row: [...] } for a table's row.
+const run = (t) => `<w:r><w:t xml:space="preserve">${esc(t)}</w:t></w:r>`;
+const block = (p) => (typeof p === "string" ? `<w:p>${run(p)}</w:p>`
+  : p.row ? `<w:tr>${p.row.map((c) => `<w:tc><w:p>${run(c)}</w:p></w:tc>`).join("")}</w:tr>` : `<w:p><w:pPr><w:outlineLvl w:val="${p.h - 1}"/></w:pPr>${run(p.text)}</w:p>`);
 export const docx = (paragraphs) => zipOf({ "[Content_Types].xml": "<Types/>", "word/document.xml":
-  `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>${paragraphs.map((p) => `<w:p><w:r><w:t xml:space="preserve">${esc(p)}</w:t></w:r></w:p>`).join("")}</w:body></w:document>` });
+  `<?xml version="1.0"?><w:document xmlns:w="w"><w:body>${paragraphs.map(block).join("").replace(/(<w:tr>.*<\/w:tr>)/, "<w:tbl>$1</w:tbl>")}</w:body></w:document>` });
+// A cell is a number, a text, or { day: 46392 } for a number shown as a day.
 export const xlsx = (rows) => zipOf({ "xl/workbook.xml": `<workbook><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/></sheets></workbook>`,
   "xl/_rels/workbook.xml.rels": `<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>`,
-  "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => typeof v === "number"
+  "xl/styles.xml": `<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`,
+  "xl/worksheets/sheet1.xml": `<worksheet><sheetData>${rows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => v.day ? `<c r="${String.fromCharCode(65 + j)}${i + 1}" s="1"><v>${v.day}</v></c>` : typeof v === "number"
     ? `<c r="${String.fromCharCode(65 + j)}${i + 1}"><v>${v}</v></c>` : `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="inlineStr"><is><t>${esc(v)}</t></is></c>`).join("")}</row>`).join("")}</sheetData></worksheet>` });
