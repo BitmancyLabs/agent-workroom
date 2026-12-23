@@ -33,15 +33,14 @@ AREAS = [
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
         copilot_login launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
-        office_files org_examples orgs packages project_controls project_files prompts services/table settings_page
-        shares web"""),
-    ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
+        office_files org_examples orgs packages project_controls project_files prompts services/table settings_page shares web"""),
+    ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
         find_said services/ session_reading wait_for messages/"""),
-    ("Workflow", "chat_files intake room_project rooms starts_after workflows writer actions/"),
+    ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
     ("Turns", """acp asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
         turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "21:00",
+  "kind": "improved",
+  "title": "A small setup no longer waits for a big gap",
+  "body": "Before an agent starts, Workroom runs your project's setup, such as installing packages. On a busy computer that could wait many minutes, since as much memory was kept free for it as for a full test run. Workroom now remembers how much it took, and a small one starts as soon as that little is free.",
+  "open": "",
+  "moved": []
+}

@@ -54,7 +54,8 @@ def bench(base, others, name):
 # seconds: 25
 def heavy_commands(base, others):
     """Heavy commands wait for each other, not the agents: a project's check, its setup, an agent's run_check and a
-    workflow's command start one after another where the machine has room for no more, oldest first, and say so. A wait
+    workflow's command start one after another where the machine has room for no more, oldest first, and say so. A setup
+    that took little the last time waits for little. A wait
     uses none of a command's time. A stop, the end of a turn and Discard leave nothing waiting."""
     w = bench(base, others, "hc")
     h, p, cfg, free, waits, stop, state, started, tries, let_go, occupy, written = (
@@ -80,6 +81,61 @@ def heavy_commands(base, others):
     free(40)
     until(lambda: state(t) == "passed", "the check to start by itself")
     check(not waits(t) and started(long) and h.task(long)["workflow"]["busy"], "it starts by itself when memory comes free, beside the one that goes on")
+
+    # A setup is the same command each time. One nobody has seen waits as any other; once it was seen to take little it
+    # goes with little free, past a check that waits for memory, and still not with less than is to stay free.
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": "echo set up"})
+    begin = lambda title: h.new_task(p, "say begun", title=title, start=True)
+    is_set_up = lambda t: record_of(h, t, "task.setup")
+    free(5)
+    t = begin("First setup")
+    until(lambda: waits(t), "a setup nobody has seen to wait")
+    first = waits(t)["why"]
+    free(40)
+    until(lambda: is_set_up(t), "the first setup to run")
+    h.wait(t, idle)
+    # One that really holds much is seen to, and waits as an unknown one the next time.
+    much = "python3 -c 'import time; x = bytearray(1500 << 20); time.sleep(3)'"
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": much})
+    t = begin("Much memory")
+    until(lambda: is_set_up(t), "the setup that takes much to run", 60)
+    h.wait(t, idle)
+    free(5)
+    t = begin("Much memory again")
+    until(lambda: waits(t), "the setup that took much to wait")
+    again = waits(t)["why"]
+    stop(t)
+    h.wait(t, idle)
+    check("8 GB of memory must be free for one more" in again and not is_set_up(t), "a setup that held much memory the last time waits as a big command does", again)
+    free(40)
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": "echo set up"})
+    t = begin("Little again")
+    until(lambda: is_set_up(t), "the small setup to run")
+    h.wait(t, idle)
+    big = written("Big")
+    until(lambda: state(big) == "passed", "the check beside the long command")
+    free(5)
+    h.ok("POST", f"/api/tasks/{big}/check")
+    until(lambda: waits(big), "the next check to wait")
+    t = begin("Next setup")
+    until(lambda: is_set_up(t), "the next setup to go past the check")
+    check("8 GB of memory must be free for one more" in first and waits(big), "a setup that took little the last time does not wait for as much as a big command", json.dumps([first, waits(big)]))
+    h.wait(t, idle)
+    free(4)
+    t = begin("Too little")
+    until(lambda: waits(t), "the setup to wait")
+    w = waits(t)
+    check(w["why"] == "another heavy command is running, and 4.2 GB of memory must be free for this one, which took little the last times: 4 GB is free now"
+          and w["words"] == "The project's setup waits for room: it is next", "with less free than is to stay free beside it, it waits and says so", json.dumps(w))
+    # A person's own number holds for it as for any other.
+    cfg.write_text('[machine]\ncommand_memory = "6"\n')
+    free(5)
+    until(lambda: "6 GB of memory must be free for one more" in (waits(t) or {}).get("why", ""), "the person's number to hold")
+    check(not is_set_up(t), "the memory a person set holds for a small command too", json.dumps(waits(t)))
+    free(40)
+    until(lambda: is_set_up(t) and not waits(big), "all of them to go")
+    h.wait(t, idle)
+    h.ok("POST", f"/api/projects/{p}/setup", {"command": ""})
 
     # One at once from here on.
     cfg.write_text('[machine]\ncommands = "1"\n')
