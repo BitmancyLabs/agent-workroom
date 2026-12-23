@@ -26,7 +26,7 @@
 //! close the block early and go on in words that read as the person's or Workroom's. Each read is in the record
 //! (`session.read`, by the reading agent, with the item, the part and the range).
 
-use super::messages::{fresh_mark, kin, without_mark};
+use super::messages::{fresh_mark, without_mark};
 use super::*;
 
 /// The most bytes one call gives.
@@ -181,52 +181,16 @@ impl Engine {
         self.sessions_reach_of(task_id) != "off" && !self.is_chat(task_id)
     }
 
-    /// The items an agent at work on `task_id` may read, as `sessions.reach` says, each with how it is reached,
-    /// newest first. Its own item is one of them.
-    fn readable(&self, task_id: i64) -> R<Vec<(Value, &'static str)>> {
+    /// The items an agent at work on `task_id` may read, as `sessions.reach` says ([`Engine::within_reach`]), ended ones
+    /// too, each with how it is reached, newest first. Its own item is one of them. A quick chat's agent reads none.
+    pub(super) fn readable(&self, task_id: i64) -> R<Vec<(Value, &'static str)>> {
         let reach = self.sessions_reach_of(task_id);
-        let reach = reach.as_str();
         if reach == "off" || self.is_chat(task_id) {
             return Ok(Vec::new());
         }
-        let task = self.row("tasks", task_id)?;
-        let project = task["project_id"].as_i64().unwrap_or(0);
-        let goal = match task["goal"].as_str() {
-            Some(g) if reach == "goal" && !g.is_empty() => g.to_string(),
-            _ => String::new(),
-        };
-        let org = self.org_of_task(task_id);
-        let rows = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT * FROM tasks WHERE project_id = ?1 OR (?2 != '' AND goal = ?2) ORDER BY id DESC",
-                params![project, goal],
-            )
-        })?;
-        let my_parent = task["parent_id"].as_i64().unwrap_or(0);
-        let mut out = Vec::new();
-        for t in rows {
-            let id = t["id"].as_i64().unwrap_or(0);
-            if id != task_id && self.is_chat(id) {
-                continue;
-            }
-            let elsewhere = t["project_id"].as_i64().unwrap_or(0) != project;
-            // Another project's item only through the goal, and only in the same organization.
-            if elsewhere && (goal.is_empty() || self.org_of_task(id) != org) {
-                continue;
-            }
-            let kin = kin(task_id, my_parent, id, t["parent_id"].as_i64().unwrap_or(0));
-            if reach == "family" && kin.is_none() {
-                continue;
-            }
-            let how = match kin {
-                Some(k) => k,
-                None if elsewhere => "in your goal, in another project",
-                None => "in your project",
-            };
-            out.push((t, how));
-        }
-        Ok(out)
+        let mut items = self.within_reach(&self.row("tasks", task_id)?, &reach, true)?;
+        items.reverse();
+        Ok(items)
     }
 
     /// The item `item` as `task_id`'s agent may read it, or why it may not.
@@ -754,15 +718,6 @@ mod tests {
             .trim_end_matches(']')
             .to_string();
         assert_eq!(without_mark(&format!("a{word}b"), &word), "ab");
-    }
-
-    #[test]
-    fn the_family_is_the_same_as_for_messages_and_the_item_itself() {
-        assert_eq!(kin(5, 0, 5, 0), Some("your own item"));
-        assert_eq!(kin(5, 0, 6, 5), Some("made by your item"));
-        assert_eq!(kin(5, 4, 4, 0), Some("made your item"));
-        assert_eq!(kin(5, 4, 7, 4), Some("made beside your item"));
-        assert_eq!(kin(5, 4, 8, 3), None);
     }
 
     #[test]

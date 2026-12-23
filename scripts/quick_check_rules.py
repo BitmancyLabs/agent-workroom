@@ -91,6 +91,7 @@ RULES = [
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team"),
     (ENGINE + "messages/*", "flow:same_tools"),
+    (ENGINE + "reach.rs", "flow:messages flow:session_reading flow:goals flow:leads"),
     (ENGINE + "reading.rs", "flow:session_reading"),
     (ENGINE + "proposals.rs", "flow:leads flow:requests page:requests"),
     (ENGINE + "lead*", "flow:leads flow:lead_choices page:leads"),
