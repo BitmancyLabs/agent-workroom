@@ -132,11 +132,6 @@ fn downloads(folder: &Path, name: &str) -> bool {
         || holds(&["models--", "datasets--", "spaces--"])
 }
 
-/// Is the folder one of installed packages, or of what a tool downloaded?
-pub fn is_downloads(folder: &Path) -> bool {
-    downloads(folder, &name_of(folder))
-}
-
 /// The folder a tool keeps its downloads in, one level up: CARGO_HOME, GRADLE_USER_HOME, HF_HOME.
 fn downloads_home(folder: &Path) -> bool {
     ["registry", "git", "wrapper", "hub", "caches/modules-2"]

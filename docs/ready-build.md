@@ -54,6 +54,9 @@ changed, nothing of the copy is used and the task's first test run builds everyt
 - the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
   a folder of the same name as one in the build that lacks something the build's has.
 
+A tool that looks for files once and keeps the list, such as CMake's `file(GLOB)`, does not see a file the task added, as
+in any folder that was built in before: a new test may be left out until the tool is told to look again.
+
 A file that your command itself writes anew, though it belongs to the project, counts as changed in every task.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the

@@ -59,6 +59,8 @@ const REWRITTEN: &str = "!";
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
     size: u64,
+    /// May its owner run it? A change of that changes no time of the file.
+    runs: bool,
     /// The time it had in the folder the work was copied from.
     was: Time,
     /// The time the run was given.
@@ -90,8 +92,9 @@ impl Files {
         for (path, f) in &self.files {
             let _ = writeln!(
                 out,
-                "{} {} {} {} {path}",
+                "{} {} {} {} {} {path}",
                 f.size,
+                if f.runs { 'x' } else { '-' },
                 at(f.was),
                 at(f.given),
                 f.sha
@@ -112,9 +115,10 @@ impl Files {
         };
         let mut files = BTreeMap::new();
         for line in lines {
-            let mut parts = line.splitn(5, ' ');
+            let mut parts = line.splitn(6, ' ');
             let seen = Seen {
                 size: parts.next()?.parse().ok()?,
+                runs: parts.next()? == "x",
                 was: at(parts.next()?)?,
                 given: at(parts.next()?)?,
                 sha: parts.next()?.to_string(),
@@ -227,7 +231,9 @@ fn settle(
         fn see(&mut self, rel: String, at: &Path, mut found: Seen) -> std::io::Result<()> {
             let old = self.old.files.get(&rel);
             let mut same = false;
-            if let Some(o) = old.filter(|o| o.size == found.size && o.sha != REWRITTEN) {
+            let alike =
+                |o: &&Seen| o.size == found.size && o.runs == found.runs && o.sha != REWRITTEN;
+            if let Some(o) = old.filter(alike) {
                 if o.was == found.was {
                     // A folder's names were read, a file with the time it had was not.
                     same = found.sha == "-" || found.sha == o.sha;
@@ -271,7 +277,7 @@ fn settle(
         /// stay in that one: what is there is looked at, and what is elsewhere has no time that says it is new.
         fn own(&mut self, rel: &str, depth: usize, packages: bool) -> std::io::Result<()> {
             let at = self.top.join(rel);
-            let top_of_packages = !packages && worktree::made_again::is_downloads(&at);
+            let top_of_packages = !packages && holds_packages(&at);
             for entry in std::fs::read_dir(&at)? {
                 let entry = entry?;
                 let Ok(name) = entry.file_name().into_string() else {
@@ -318,7 +324,9 @@ fn settle(
                     let source = source.and_then(|s| fence::sys::pin_at(s, name.as_ref()).ok());
                     self.folder(&format!("{rel}/"), source)?;
                 } else if meta.is_file() {
-                    self.see(rel, &at, seen(meta.len(), time_of(&meta), "-".into()))?;
+                    let mut found = seen(meta.len(), time_of(&meta), "-".into());
+                    found.runs = meta.mode() & 0o100 != 0;
+                    self.see(rel, &at, found)?;
                 } else if meta.is_symlink() {
                     self.link(&rel, &at)?;
                 }
@@ -338,6 +346,7 @@ fn settle(
     fn seen(size: u64, was: Time, sha: String) -> Seen {
         Seen {
             size,
+            runs: false,
             was,
             given: was,
             sha,
@@ -411,6 +420,13 @@ fn stays(text: &Path, depth: usize) -> bool {
             .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
 }
 
+/// Is this a folder of installed packages whose files have the times their makers gave them? Other installers give each
+/// the time of the installing.
+fn holds_packages(folder: &Path) -> bool {
+    let name = folder.file_name().and_then(|n| n.to_str());
+    name.is_some_and(|n| ["node_modules", "bower_components"].contains(&n))
+}
+
 /// Is this name at the top of a folder of installed packages a tool's own, and not a package or how to find one?
 fn built_among_packages(name: &str) -> bool {
     name.starts_with('.') && ![".bin", ".pnpm", ".package-lock.json"].contains(&name)
@@ -421,7 +437,7 @@ fn has_all_of(own: &Path, kept: &Path) -> std::io::Result<bool> {
     if !std::fs::symlink_metadata(own)?.is_dir() {
         return Ok(false);
     }
-    let packages = worktree::made_again::is_downloads(kept);
+    let packages = holds_packages(kept);
     for entry in std::fs::read_dir(kept)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -493,6 +509,9 @@ pub(super) struct Kept {
     from_nothing: bool,
     /// When the run before this one ended.
     before: Option<Time>,
+    /// This is a task's first run, and it starts from this project's ready-made build, whose folder is the second:
+    /// `folder` has nothing yet ([`Engine::start_from_ready`]).
+    ready: Option<(i64, PathBuf)>,
 }
 
 impl Kept {
@@ -508,6 +527,7 @@ impl Kept {
             touched,
             from_nothing: false,
             before: None,
+            ready: None,
         }
     }
 
@@ -515,7 +535,8 @@ impl Kept {
     /// itself, at its own place. The run finds that build there, with the files' own times, as in a project without a
     /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it.
     pub(super) fn waits(&self, copy: &Path) -> bool {
-        let (kept, own) = (check::top_names(&self.folder), check::top_names(copy));
+        let from = self.ready.as_ref().map_or(&self.folder, |(_, build)| build);
+        let (kept, own) = (check::top_names(from), check::top_names(copy));
         self.files.is_some()
             && self.touched.is_some()
             && !kept.is_empty()
@@ -588,7 +609,13 @@ impl Kept {
                     continue;
                 } else if kind.is_symlink() {
                     (format!("{path}//"), link_hash(&at))
-                } else if kind.is_file() && files.files.contains_key(&path) {
+                } else if let Some(given) = files.files.get(&path).filter(|_| kind.is_file()) {
+                    let as_long = entry.metadata().is_ok_and(|m| {
+                        m.len() == given.size && (m.mode() & 0o100 != 0) == given.runs
+                    });
+                    if !as_long {
+                        continue;
+                    }
                     (path, hash_of(&at))
                 } else {
                     continue;
@@ -718,14 +745,15 @@ impl Engine {
         self.builds().join(format!("s{project_id}"))
     }
 
-    /// The build a task's runs keep. Its first run starts from a copy of the project's ready-made build, where there is
-    /// one and the disk has room for it.
+    /// The build a task's runs keep. Its first run is to start from a copy of the project's ready-made build, where there
+    /// is one and the disk has room for it.
     pub(super) fn kept_for_runs(&self, task_id: i64, project: &Value) -> Kept {
         let keep = self.builds().join(format!("a{task_id}"));
+        let mut ready = None;
         if std::fs::symlink_metadata(&keep).is_err() {
             // Its list may be left from a removal that was cut off.
             let _ = std::fs::remove_file(list_of(&keep));
-            self.start_from_ready(task_id, project, &keep);
+            ready = self.ready_for(task_id, project);
         }
         // The first second of the first turn still counts as before it: the work was often laid out in that second, and no
         // agent changes a file, builds, and puts it back in one.
@@ -740,24 +768,19 @@ impl Engine {
                 .map_err(|e| e.to_string())
             })
             .unwrap_or(0);
-        Kept::at(keep, Some((first + 1, 0)))
+        let mut kept = Kept::at(keep, Some((first + 1, 0)));
+        if let Some(build) = ready {
+            kept.files = Some(Files::default());
+            kept.ready = Some((task_id, build));
+        }
+        kept
     }
 
-    fn start_from_ready(&self, task_id: i64, project: &Value, keep: &Path) {
-        let Some(project_id) = project["id"].as_i64() else {
-            return;
-        };
-        if command_of(project).is_none() {
-            return;
-        }
-        let ready = self.ready_dir(project_id);
-        let clock = Instant::now();
-        // Held while it is copied: the kept build is not replaced meanwhile.
-        let _held = lock(&self.ready);
-        let Some(about) = about(&ready) else {
-            return;
-        };
-        let bytes = about["bytes"].as_u64().unwrap_or(0);
+    /// The ready-made build that a task's first run starts from.
+    fn ready_for(&self, task_id: i64, project: &Value) -> Option<PathBuf> {
+        command_of(project)?;
+        let ready = self.ready_dir(project["id"].as_i64()?);
+        let bytes = about(&ready)?["bytes"].as_u64().unwrap_or(0);
         if big_copy::disk_short(&self.home, bytes) {
             self.tell(
                 task_id,
@@ -768,16 +791,34 @@ impl Engine {
                     big_copy::bytes_words(bytes)
                 ),
             );
-            return;
+            return None;
         }
-        let made = Self::copy_build(&ready.join(BUILD), keep);
+        Some(ready.join(BUILD))
+    }
+
+    /// Copy the ready-made build for a task's first run, if this is one. It may take a while: the call that asked for the
+    /// run stays open until the work is copied, so this comes after that. Without a copy the run builds from nothing.
+    pub(super) fn start_from_ready(&self, kept: &mut Kept) {
+        let Some((task_id, build)) = kept.ready.take() else {
+            return;
+        };
+        let clock = Instant::now();
+        let made = {
+            // Held while it is copied: the kept build is not replaced meanwhile.
+            let _held = lock(&self.ready);
+            Self::copy_build(&build, &kept.folder)
+        };
+        kept.files = std::fs::read_to_string(list_of(&kept.folder))
+            .ok()
+            .and_then(|text| Files::read(&text))
+            .or(Some(Files::default()));
         match made {
             Ok(()) => self.tell(
                 task_id,
                 0,
                 &format!(
                     "This task's test runs start from a copy of the project's ready-made build ({}, copied in {:.0} s).",
-                    big_copy::bytes_words(bytes),
+                    big_copy::bytes_words(bytes_of(&kept.folder)),
                     clock.elapsed().as_secs_f64()
                 ),
             ),
@@ -792,7 +833,7 @@ impl Engine {
         }
     }
 
-    /// Copy a kept build and its list to `to`, which is there only once all of it is. The new folder's files are
+    /// Copy a kept build and its list to `to`, where nothing is until all of it is there. The new folder's files are
     /// compared by their content the first time: the times of two folders' files say nothing about each other.
     fn copy_build(from: &Path, to: &Path) -> Result<(), String> {
         let text = std::fs::read_to_string(list_of(from)).map_err(|e| e.to_string())?;
@@ -1108,6 +1149,12 @@ mod tests {
             std::os::unix::fs::symlink(to, self.work().join(name)).unwrap();
         }
 
+        fn mode(&self, name: &str, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(self.work().join(name), mode).unwrap();
+        }
+
         fn time(&self, name: &str) -> Time {
             time_of(&std::fs::metadata(self.work().join(name)).unwrap())
         }
@@ -1176,6 +1223,27 @@ mod tests {
 
         // After a run that was cut off nobody knows what the kept build was made from.
         assert!(!task.settle(&second, TOUCHED, &[]).1);
+    }
+
+    #[test]
+    fn a_file_that_may_be_run_now_has_changed_though_its_time_has_not() {
+        let f = Folder::new("runs");
+        for name in ["tool", "same"] {
+            f.put(name, "one", (10, 0));
+            f.mode(name, 0o644);
+        }
+        let mut built = f.built(ENDED);
+        f.mode("tool", 0o755);
+        f.mode("same", 0o664);
+        for touched in [TOUCHED, None] {
+            assert!(f.settle(&built, touched, &[]).1);
+            assert!(f.time("tool") > ENDED && f.time("same") == (10, 0));
+            // As the next commit's files are compared: in the same place, with the time they had.
+            f.put("tool", "one", (10, 0));
+            for seen in built.files.values_mut() {
+                seen.was = (10, 0);
+            }
+        }
     }
 
     #[test]
@@ -1495,6 +1563,7 @@ mod tests {
     fn a_list_reads_back_as_it_was_written() {
         let f = Folder::new("list");
         f.put("two words", "x", (10, 5));
+        f.mode("two words", 0o755);
         f.link("a link", "two words");
         let mut files = f.built((12, 34));
         assert_eq!(Files::read(&files.text()), Some(files.clone()));

@@ -711,6 +711,7 @@ impl Engine {
             )),
             Ok(_) => {
                 if let Some(keep) = &mut keep {
+                    self.start_from_ready(keep);
                     let names = top_names(fence.work_copy());
                     if keep.same_place() {
                         // A commit's files are all its own.
