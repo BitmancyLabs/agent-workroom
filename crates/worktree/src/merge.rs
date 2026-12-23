@@ -385,6 +385,24 @@ pub(crate) fn merge_in(
 /// Whether the project's own folder can take `commit` onto `base` now: the base is checked out there, and nothing of
 /// the person's is in progress or in the way. `again`: what they are told to do once it is clear.
 pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Result<(), NotMerged> {
+    takes(repo, base, commit, How::Merge, again)
+}
+
+/// [`takes_a_merge`] for what [`merge`] would put there of `commit`, a task's work counted from `was`.
+pub fn takes_a_finish(
+    repo: &Path,
+    base: &str,
+    was: &str,
+    commit: &str,
+    again: &str,
+) -> Result<(), NotMerged> {
+    match own_change(repo, was, base, commit)? {
+        Some(own) => takes(repo, base, &own, How::Pick, again),
+        None => takes(repo, base, commit, How::Squash, again),
+    }
+}
+
+fn takes(repo: &Path, base: &str, commit: &str, how: How, again: &str) -> Result<(), NotMerged> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit").into());
     }
@@ -403,8 +421,13 @@ pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Resu
     }
     // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
     // person is told which files, and how to go on, before anything is tried.
-    // What the incoming side changed since it left the base is what the merge writes.
-    if let Some(why) = in_the_way(repo, &format!("HEAD...{commit}"), again)? {
+    // What the incoming side changed since it left the base is what the merge writes. A pick writes the one commit's own
+    // change: counted from where the two sides parted, it would leave out what the base let go of, and add to it.
+    let writes = match how {
+        How::Pick => format!("{commit}^1..{commit}"),
+        How::Merge | How::Squash => format!("HEAD...{commit}"),
+    };
+    if let Some(why) = in_the_way(repo, &writes, again)? {
         return Err(NotMerged::Other(why));
     }
     Ok(())
@@ -419,7 +442,7 @@ fn merge_with(
     again: &str,
     how: How,
 ) -> Result<String, NotMerged> {
-    takes_a_merge(repo, base, commit, again)?;
+    takes(repo, base, commit, how, again)?;
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
     // A pick goes onto what is staged and would commit that with it, where a merge refuses: so it is refused here.

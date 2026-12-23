@@ -1041,7 +1041,7 @@ impl Engine {
             files.dedup();
             // Asked before the command runs: what stands in the way of the merge does so already.
             let again = "finish again";
-            worktree::takes_a_merge(repo, base, seen, again)
+            worktree::takes_a_finish(repo, base, sides.was, seen, again)
                 .map_err(|e| no(409, e.words("the task", base)))?;
             let making = self.start_making(task_id)?;
             drop(held);

@@ -250,3 +250,51 @@ fn bringing_the_base_up_to_date_does_not_write_over_an_ignored_file() {
     std::fs::remove_file(project.join("local.db")).unwrap();
     fast_forward(&project, "main", &up).unwrap();
 }
+
+/// The base let go of the commit the task started from: only the task's own change goes onto it, and that is what is
+/// looked at, not all that differs since the two sides parted.
+#[test]
+fn a_finish_onto_a_base_that_was_moved_looks_at_the_tasks_own_change() {
+    // The old base had dropped x.txt, and the task writes it again as it once was. The new base ignores it.
+    let (_t, dir, wt) = repo("pick-writes");
+    put(&dir, "x.txt", "the agent's\n");
+    let parted = commit_all(&dir, "first", "test").unwrap().unwrap();
+    std::fs::remove_file(dir.join("x.txt")).unwrap();
+    let was = commit_all(&dir, "set aside", "test").unwrap().unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "x.txt", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    git(&dir, &["reset", "-q", "--hard", &parted]).unwrap();
+    std::fs::remove_file(dir.join("x.txt")).unwrap();
+    put(&dir, ".gitignore", "x.txt\n");
+    commit_all(&dir, "moved", "test").unwrap().unwrap();
+    put(&dir, "x.txt", MINE);
+    for refused in [
+        takes_a_finish(&dir, "main", &was, &work, "finish again").unwrap_err(),
+        merge(&dir, "main", &was, &work, "Finish").unwrap_err(),
+    ] {
+        let why = refused.words("the task", "main");
+        assert!(
+            why.starts_with("Not merged: x.txt in the project folder"),
+            "{why}"
+        );
+    }
+    assert_eq!(read(&dir, "x.txt"), MINE);
+
+    // The old base held x.txt and the task never touched it: nothing is in the way of its work.
+    let (_t, dir, wt) = repo("pick-passes");
+    let parted = head(&dir).unwrap();
+    put(&dir, "x.txt", "old\n");
+    let was = commit_all(&dir, "set aside", "test").unwrap().unwrap();
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    put(&wt, "work.txt", "the agent's\n");
+    let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
+    git(&dir, &["reset", "-q", "--hard", &parted]).unwrap();
+    put(&dir, ".gitignore", "x.txt\n");
+    commit_all(&dir, "moved", "test").unwrap().unwrap();
+    put(&dir, "x.txt", MINE);
+    takes_a_finish(&dir, "main", &was, &work, "finish again").unwrap();
+    merge(&dir, "main", &was, &work, "Finish").unwrap();
+    assert_eq!(read(&dir, "x.txt"), MINE);
+    assert_eq!(read(&dir, "work.txt"), "the agent's\n");
+}
