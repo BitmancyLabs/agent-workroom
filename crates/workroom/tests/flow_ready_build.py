@@ -1,6 +1,6 @@
 """The flow check's `ready_build` part, in a Workroom of its own: `flow.py WORKROOM --only ready_build` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, pathlib, sqlite3, time
+import json, os, pathlib, re, sqlite3, time
 from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 # A project of texts that are put together, with a build tool that goes by the files' times: out/a from a.txt, and so on.
@@ -79,6 +79,11 @@ def ready_build(base, others):
     check("built b" in told and "built a" not in told and "first a\nlate b\n" in told, "so is one that was changed while the run before went", told)
     told = run(plain, "make; echo done")
     check("built" not in told and "done" in told, "and the next run builds nothing", told)
+    # What was made while a run went, from a file written then too, is still newer than that file.
+    then = int(re.search(r"^at (\d+)$", run(plain, "date +'at %s'; sleep 3"), re.M).group(1)) + 1
+    told = run(plain, "test out2/stamp -nt b.txt && make; cat out/b",
+               f"writenow b.txt new b\nhelper mkdir -p out2\nhelper touch -d @{then} b.txt\nhelper touch -d @{then + 1} out2/stamp\n")
+    check("built b" in told and "new b" in told, "what was generated while a run went stays newer than what it was made from", told)
     bad = [h.call("POST", url, {"command": "", "ready": x})[0] for x in (3, "x" * 2001, ["make"])]
     check(bad == [400, 400, 400], "it is one command; anything else is refused", str(bad))
 

@@ -108,11 +108,16 @@ any project, also for the folders its ignore rules leave out. In one with 50,000
 packages it takes a second or so a run, less than the copying of those files does. The run after an update of
 Workroom from a version without this builds the project's own files once more.
 
-Where a link leads elsewhere than it did, or is new, nothing that was built before is used, as no time can say so; and so
-where a file changed or went in a package that Cargo keeps in the project (`cargo vendor`), as Cargo does not look.
+Files written while a run went keep their order among each other, so what was installed or generated then is not taken for
+older than what it was made from.
 
-It does not go further than that. Another makefile, a file that is gone, and what an agent built by itself in its own copy
-are as in any folder you build in again and again. The project's check does not go on from any of this.
+Where a link leads elsewhere than it did, or is new, nothing that was built before is used, as no time can say so, but
+where all it leads to is in the work and new itself (a link to the latest logs, say). And so it is where a file changed or
+went in a package that Cargo keeps in the project (`cargo vendor`), as Cargo does not look.
+
+It does not go further than that. Another makefile, a file that is gone, a file with other text but the same length and the
+same time, and what an agent built by itself in its own copy are as in any folder you build in again and again. The
+project's check does not go on from any of this.
 
 ## This repository's own
 
