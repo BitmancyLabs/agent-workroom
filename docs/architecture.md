@@ -442,8 +442,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
    has the agent's network. What it wrote is brought back into the work copy before the agent's program starts; one
-   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own,
-   on the disk ([below](#scratch-files)).
+   that fails is said, and the agent starts without it. A stop ends it at once, nothing it wrote is kept, and it runs
+   again before the next turn. Every sandbox has an empty `/tmp` and `/var/tmp` of its own, on the disk
+   ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside

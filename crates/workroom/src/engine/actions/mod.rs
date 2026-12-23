@@ -597,6 +597,9 @@ impl Engine {
     /// a final step runs nothing, and the item that made the task is told it ended.
     pub(super) fn flow_arrived(&self, claim: Claim, cause: Cause) {
         let task_id = claim.task_id;
+        // As after a move the workflow makes itself (`flow_enter`): the task is in its step and nothing of the
+        // step's `enter` list has run. A test holds the run here to read the task in this moment.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_HOLD"));
         let step = self.row("tasks", task_id).ok().and_then(|t| {
             self.version(t["workflow_sha"].as_str().unwrap_or(""))
                 .ok()

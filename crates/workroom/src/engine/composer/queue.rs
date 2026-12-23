@@ -214,6 +214,10 @@ impl Engine {
         if self.task_held(task_id).is_some() {
             return;
         }
+        // "Before you start" is not accepted: the message waits for that, and `resume_tick` sends it then.
+        if self.require_consent().is_err() {
+            return;
+        }
         // Its account rests: the message waits for the reset, when `resume_tick` sends it.
         let account = self.agent_id(task_id);
         if self.resting(&account).is_some() && self.fallback_to(task_id).is_none() {

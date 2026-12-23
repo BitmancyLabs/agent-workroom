@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "17:30",
+  "kind": "fixed",
+  "title": "Stop works at once while a project is being set up",
+  "body": "When you stop a task while Workroom still runs the project's setup, such as installing packages, it now ends right away. Before, it could take a while to put away what the setup had half finished, and it wrongly said that the agent starts anyway.",
+  "open": "",
+  "moved": []
+}
