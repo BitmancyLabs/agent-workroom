@@ -16,6 +16,9 @@ pub(super) use crate::rows::CHATS;
 const MAX_CARRY: usize = 16_000;
 const MAX_CARRY_MESSAGE: usize = 3_000;
 
+/// Held by the one that makes the quick chats' project, the first time one is asked for.
+static MAKING_CHATS: Mutex<()> = Mutex::new(());
+
 /// What the agent of a chat is told besides the usual note.
 pub(super) const CHAT_NOTE: &str = "This is a quick chat, not a task on one of the person's projects. Your working \
 folder is a scratch folder of this chat's own, which started empty: there is no project to read. Answer what the person \
@@ -36,15 +39,24 @@ programs read as instructions or settings (AGENTS.md, CLAUDE.md), stays with you
 impl Engine {
     /// The project that holds the quick chats, made the first time: Workroom's own repository in `HOME/chats`.
     pub(super) fn chats_project(&self) -> R<i64> {
-        let found = self.db(|c| {
-            db::one(
-                c,
-                "SELECT id FROM projects WHERE kind = ?1 ORDER BY id LIMIT 1",
-                params![CHATS],
-            )
-        })?;
-        if let Some(row) = found {
-            return Ok(row["id"].as_i64().unwrap_or(0));
+        let found = || {
+            let row = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM projects WHERE kind = ?1 ORDER BY id LIMIT 1",
+                    params![CHATS],
+                )
+            })?;
+            Ok::<_, Refusal>(row.map(|row| row["id"].as_i64().unwrap_or(0)))
+        };
+        if let Some(id) = found()? {
+            return Ok(id);
+        }
+        // One at a time makes it. Two that came at once both found none, and git refused the second a folder that the
+        // first was making a repository just then: so whoever waited here looks again.
+        let _one = lock(&MAKING_CHATS);
+        if let Some(id) = found()? {
+            return Ok(id);
         }
         let dir = self.home.join("chats");
         crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
@@ -212,5 +224,39 @@ impl Engine {
             json!({"text": format!("Carried into the task \"{}\" on {project}.", task["title"].as_str().unwrap_or("")),
                 "task": task["id"]}),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_quick_chats_begun_at_the_same_moment_all_get_the_one_project() {
+        let dir = testdir::TestDir::new("wr", "first-chats");
+        let engine = crate::engine::tests::engine_in(&dir, "");
+        let together = Arc::new(std::sync::Barrier::new(8));
+        let asking: Vec<_> = (0..8)
+            .map(|_| {
+                let (engine, together) = (engine.clone(), together.clone());
+                std::thread::spawn(move || {
+                    together.wait();
+                    engine.chats_project().map_err(|e| e.text)
+                })
+            })
+            .collect();
+        let got: Vec<_> = asking.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(got[0].is_ok(), "{got:?}");
+        assert!(got.iter().all(|g| *g == got[0]), "{got:?}");
+        let projects =
+            engine.db(|c| db::rows(c, "SELECT id FROM projects WHERE kind = ?1", params![CHATS]));
+        assert_eq!(projects.map(|p| p.len()).map_err(|e| e.text), Ok(1));
+        // Made once: a second maker that got through would have left a second commit.
+        let commits = std::process::Command::new("git")
+            .args(["rev-list", "--count", "HEAD"])
+            .current_dir(engine.home.join("chats"))
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&commits.stdout).trim(), "1");
     }
 }
