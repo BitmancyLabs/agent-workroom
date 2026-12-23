@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FileText, PenLine, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { MarkdownFile } from "../../lib/Markdown";
+import { Fold, MD_IN_CARD } from "../../task/WaitCard";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { Picker } from "@/components/workbench/picker";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { api, ApiError, send } from "../../lib/api";
@@ -37,7 +40,7 @@ function promptPathFor(workflow: string, step: string, taken: string[]): string 
   }
 }
 
-// The step panel's part: which prompt the step names, a look at its first lines, and the buttons to write it.
+// The step panel's part: which prompt the step names, a look at it (its first lines, and Show all), and the buttons to write it.
 export function StepPrompt({ org, workflow, step, path, readOnly, onPick }: {
   org: string; workflow: string; step: string; path?: string; readOnly: boolean; onPick: (path: string | undefined) => void;
 }) {
@@ -50,7 +53,6 @@ export function StepPrompt({ org, workflow, step, path, readOnly, onPick }: {
   // writes, so it does not count as taken (the server refuses a new file where there is one).
   const there = files.filter((p) => !p.problem).map((p) => p.path);
   const missing = !!path && one.data === null;
-  const lines = (one.data?.text ?? "").trim().split("\n").slice(0, 4).join("\n");
   const options = [
     { value: "", label: "None", description: "the agent is told the item's title and text" },
     ...files.filter((p) => !p.problem || p.path === path).map((p) => ({
@@ -70,7 +72,7 @@ export function StepPrompt({ org, workflow, step, path, readOnly, onPick }: {
           {one.isLoading ? <p className="text-xs text-muted-foreground">Reading {path}…</p>
             : one.isError ? <p className="text-xs text-destructive">{(one.error as Error).message}</p>
             : missing ? <p className="text-xs text-destructive">There is no file {path} yet: write it, or pick another.</p>
-            : lines ? <pre className="line-clamp-4 whitespace-pre-wrap break-words font-sans text-xs text-muted-foreground">{lines}</pre>
+            : one.data?.text.trim() ? <Fold key={path}><MarkdownFile className={cn(MD_IN_CARD, "text-xs")} text={one.data.text} /></Fold>
             : <p className="text-xs text-muted-foreground">The file is empty.</p>}
         </div>
       )}
@@ -150,7 +152,7 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
             </div>
           : unread
           ? <p className="text-sm text-muted-foreground" aria-busy="true">Reading the file…</p>
-          : <Textarea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
+          : <MarkdownArea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
               placeholder="Read the change on the item's branch. Say what is wrong with it, file and line, and what to do instead."
               className="min-h-[240px] resize-y font-mono text-xs leading-relaxed"
               onChange={(e) => { setText(e.target.value); setWhy(""); }} />}

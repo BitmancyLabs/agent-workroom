@@ -5,7 +5,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { Markdown } from "../lib/Markdown";
+import { MarkdownFile } from "../lib/Markdown";
 import { columnName, lineDiff, rowDiff } from "../lib/compare";
 
 export type PreviewKind = "markdown" | "table" | "image" | "document" | "sheets";
@@ -135,7 +135,7 @@ export function FilePreview({ id, path, head }: { id: number; path: string; head
     const img = (x: any, label: string) => x?.kind === "image" ? <figure><img src={`data:${x.type};base64,${x.data}`} alt={`${path}, ${label}`} /><figcaption className="dim small">{label}</figcaption></figure> : null;
     body = <div className="preview-images">{gone ? img(o, "as it was") : <>{fresh ? null : img(o, "before")}{img(n, fresh ? "new" : "after")}</>}</div>;
   } else if (kind === "table") body = <Table text={shown.text ?? ""} before={gone || fresh || o?.kind !== "text" ? null : o.text} sep={/\.tsv$/i.test(path) ? "\t" : ","} />;
-  else body = <div className="say md-say preview-md"><Markdown text={shown.text ?? ""} /></div>;
+  else body = <div className="say md-say preview-md"><MarkdownFile text={shown.text ?? ""} /></div>;
   return (
     <div id="preview" className="preview" data-preview={kind ?? ""}>
       {note ? <div className="dim small">{note}</div> : null}

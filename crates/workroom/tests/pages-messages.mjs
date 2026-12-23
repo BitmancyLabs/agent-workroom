@@ -40,7 +40,7 @@ try {
   const qa = await started("QA pass on the sign-in flow, every browser and the phone layout");
 
   // ---------------------------------------------------------------------------------------------- a note, both ways
-  await turn(sec, `wr send_message {"to": ${qa}, "text": "The session cookie is not marked Secure.\\nPlease check it in your browser pass."}`);
+  await turn(sec, `wr send_message {"to": ${qa}, "text": "The session cookie is **not** marked Secure.\\nPlease check it in your browser pass."}`);
   const note = (await box(qa)).messages.find((m) => m.dir === "in");
   ok(note?.state === "waiting" && note.from_task === sec, "the API holds the note, waiting for the recipient", JSON.stringify(note));
   await openTab(qa);
@@ -49,8 +49,8 @@ try {
   ok(await b.evaluate(`document.querySelector('#pane-messages li[data-message="${note.id}"]').dataset.dir === 'in'`) && /From/.test(row) && /Security pass/.test(row)
     && /not marked Secure/.test(row) && /waiting/.test(row), "the recipient's Messages tab shows it received, from whom, its words and that it waits", row);
   ok(await b.evaluate(`!!document.querySelector('#pane-messages li[data-message="${note.id}"] a[href="#task-${sec}"]')`), "the sender's item is a link");
-  ok(/Please check it/.test(row) && await b.evaluate(`getComputedStyle(document.querySelector('#pane-messages li[data-message="${note.id}"] p')).whiteSpace === 'pre-wrap'`),
-    "its text keeps its lines and wraps", row);
+  ok(await b.evaluate(`(() => { const m = document.querySelector('#pane-messages li[data-message="${note.id}"] .md'); return m?.querySelector('strong')?.textContent === 'not' && !!m.querySelector('br') && !m.textContent.includes('**'); })()`),
+    "its text shows formatted and keeps its lines", row);
   await openTab(sec);
   await b.wait(`#pane-messages li[data-message="${note.id}"]`, 10000);
   row = await b.text(`#pane-messages li[data-message="${note.id}"]`);
@@ -89,6 +89,7 @@ try {
     "a held message shows why, with Release and Drop", row);
   ok(/message held/.test(await b.text("#t-held")) && (await b.text("#tab-messages-n")).trim() === "1", "the item's head and its tab say a message is held", await b.text("#t-held"));
   ok(/1 held/.test(await b.text(`#side [data-task="${qa}"]`)), "the side column marks the item", await b.text(`#side [data-task="${qa}"]`));
+  ok(/\(answer to \*\*\d+\*\*\)/.test(row), "a held message shows exactly as written, with its marks: that is what the person lets go", row);
   await b.click(`#msg-held li[data-message="${held.id}"] .msg-release`);
   await waitFor(async () => (await box(qa)).messages.find((m) => m.id === held.id)?.state !== "held", "the release");
   const released = (await box(qa)).messages.find((m) => m.id === held.id);
@@ -102,7 +103,7 @@ try {
   await w.open("needs");
   await b.wait(`#needs-list .held-msg[data-message="${again.id}"]`, 10000);
   const card = await b.text(`#needs-list .held-msg[data-message="${again.id}"]`);
-  ok(/Message held/.test(card) && /bounce/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
+  ok(/Message held/.test(card) && /bounce\n\(answer to \*\*\d+\*\*\)/.test(card) && /held for you: let it go or drop it/.test(card) && !/held: /.test(card), "Needs you lists the held message with its words and why, in the person's words", card);
   const st = await get("/api/state");
   ok((await b.text("#needs-count")).trim() === String(st.tasks.filter((t) => t.state === "idle").length + st.held_messages.length), "the side column's count takes the held message in", await b.text("#needs-count"));
   await w.shot("messages-needs.png");

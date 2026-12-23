@@ -26,6 +26,8 @@ const MAX_FILE: usize = 16 * 1024;
 const MAX_FILES: usize = 40;
 /// How much of the index an agent is told each turn, in characters; the rest is read with `memory_read`.
 const MAX_TOLD: usize = 6000;
+/// How much of a first line stands for what a file is, in characters.
+const MAX_ABOUT: usize = 120;
 /// How many changes one turn may make.
 const MAX_PER_TURN: usize = 12;
 
@@ -98,15 +100,31 @@ fn about(text: &str) -> String {
                 break;
             }
             if let Some(d) = l.trim().strip_prefix("description:") {
-                return d.trim().trim_matches('"').to_string();
+                let d = d.trim();
+                // `>` and `|` say that the words are on the lines below, set in from the name.
+                if !d.is_empty() && d.trim_start_matches(['>', '|', '-', '+']).is_empty() {
+                    let below: Vec<&str> = lines
+                        .take_while(|l| l.starts_with([' ', '\t']))
+                        .map(str::trim)
+                        .collect();
+                    return below.join(" ").trim().to_string();
+                }
+                return d.trim_matches('"').to_string();
             }
         }
     }
     lines
         .map(|l| l.trim().trim_start_matches('#').trim())
         .find(|l| !l.is_empty())
-        .map(|l| l.chars().take(120).collect())
+        .map(|l| l.chars().take(MAX_ABOUT).collect())
         .unwrap_or_default()
+}
+
+/// The same for the page's list, where a person reads it: in plain words, without Markdown's marks. Cut before they are
+/// taken out as well: how long that takes grows faster than the line, and a line may be as long as the file.
+fn about_shown(about: &str) -> String {
+    let start: String = about.chars().take(4 * MAX_ABOUT).collect();
+    glance::shorten(&glance::words(&start), 2 * MAX_ABOUT)
 }
 
 /// The changes each running turn has made.
@@ -259,9 +277,11 @@ impl Engine {
     pub fn project_memory(&self, project_id: i64) -> R<Value> {
         self.memory_owner(project_id)?;
         let index = self.memory_text(project_id, INDEX).unwrap_or_default();
-        Ok(
-            json!({"files": self.memory_list_of(project_id), "index": index, "max_file": MAX_FILE, "max_files": MAX_FILES}),
-        )
+        let mut files = self.memory_list_of(project_id);
+        for f in &mut files {
+            f["about"] = json!(about_shown(f["about"].as_str().unwrap_or("")));
+        }
+        Ok(json!({"files": files, "index": index, "max_file": MAX_FILE, "max_files": MAX_FILES}))
     }
 
     /// `GET /api/projects/N/memory/NAME`: one file, whole.
@@ -436,6 +456,16 @@ mod tests {
         );
         assert_eq!(about("# Pitfalls\n\n- one"), "Pitfalls");
         assert_eq!(about("\n\nplain line"), "plain line");
+        assert_eq!(
+            about("---\ndescription: >-\n  How a release\n  goes\nname: x\n---\nbody"),
+            "How a release goes"
+        );
+        // An agent is told the line as it is written; the page shows it without its marks.
+        let line = "- **Never** run `deploy` [twice](x.md)";
+        assert_eq!(about(line), line);
+        assert_eq!(about_shown(line), "Never run deploy twice");
+        // A line as long as a file may be, of marks with no partner, is cut before it is read.
+        assert!(about_shown(&"*a `".repeat(4096)).chars().count() <= 2 * MAX_ABOUT + 1);
         assert_eq!(about(""), "");
     }
 
