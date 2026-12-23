@@ -40,7 +40,7 @@ AREAS = [
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
     ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm turn/ composer/"),
-    ("Upkeep", "archive backups space"),
+    ("Upkeep", "archive backups clock opening space"),
 ]
 
 # The calls that go up still: the file that calls, and the function. Sorted. Only ever take lines out. One change is no
@@ -87,10 +87,6 @@ examples Engine::add_workflow
 finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
-intake Engine::backup_tick
-intake Engine::lapse_tick
-intake Engine::line_soon
-intake Engine::space_tick
 lead_choices Engine::load_workflow
 lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
@@ -119,32 +115,10 @@ messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
 messages/mod actions::Flow::of
 messages/mod actions::Flow::waiting_for_person
-mod Engine::accounts_view
-mod Engine::after_finish_resume
-mod Engine::bring_back
-mod Engine::bringing_back
-mod Engine::checks_after_restart
 mod Engine::child_ended
-mod Engine::clear_old_scratch
-mod Engine::cut_turns
-mod Engine::drop_base_check_leftovers
-mod Engine::drop_cut_copies
-mod Engine::drop_cut_making
-mod Engine::drop_open_grants
-mod Engine::flow_recover
-mod Engine::flow_recover_waiting
-mod Engine::forget_running_checks
-mod Engine::load_offers
 mod Engine::messages_to_ended
-mod Engine::news_sync
 mod Engine::org_of_subject
-mod Engine::probe_agents
 mod Engine::read_settled_notices
-mod Engine::record_waiting
-mod Engine::rooms_after_restart
-mod Engine::settle_programs
-mod Engine::start_memory_watch
-mod Engine::start_schedules
 mod web::WebTools::note
 mod workflows::follow_builtin
 new_task Engine::flow_after
