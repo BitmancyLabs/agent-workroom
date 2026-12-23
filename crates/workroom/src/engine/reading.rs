@@ -834,9 +834,8 @@ impl Engine {
                 return Ok(answer.clone());
             }
         }
-        let anchors = Store::open_read_only(&db)
-            .and_then(|s| s.anchors())
-            .map_err(|e| no(500, e))?;
+        // Handed over row by row: a check that goes on from the last one holds only what was added since.
+        let anchors = Store::open_read_only(&db).map_err(|e| no(500, e))?;
         let since = if fresh {
             None
         } else {
