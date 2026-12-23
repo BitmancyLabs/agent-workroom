@@ -349,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 38] = [
+pub const SETTINGS: [Setting; 39] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -665,6 +665,23 @@ pub const SETTINGS: [Setting; 38] = [
         "GB of this machine's memory that must be free for a heavy command to start while another goes. While less is free it waits in line, and starts by itself; one alone always starts. Empty: a quarter of this machine's memory, at most 8 GB. 0: no limit.",
     )
     .empty_is_default(),
+    // Below it commands that run are paused (`engine::memory_watch`).
+    Setting::new(
+        MACHINE_PAUSE_BELOW,
+        "WORKROOM_MACHINE_PAUSE_BELOW",
+        Shape::Count {
+            most: 65_536,
+            unit: "GB",
+            zero: "never",
+        },
+        "below how many GB of free memory Workroom pauses commands that agents and it itself run, the newest first, until there is room again; none is ended, and the oldest always goes on (default: a twentieth of the machine's memory, at least 1 and at most 4; 0: never)",
+    )
+    .page(
+        "agent",
+        "Pause commands when memory is short",
+        "GB of free memory below which Workroom pauses commands its agents run, and its own checks, until there is room again. The newest is paused first, the oldest always goes on, and none is ended: each goes on where it was. The agents themselves are not paused. Empty: a twentieth of this machine's memory, at least 1 GB and at most 4 GB. 0: never.",
+    )
+    .empty_is_default(),
     // Long enough by default for a build or a test run that prints nothing; a day at most.
     Setting::new(
         QUIET_MINUTES,
@@ -942,7 +959,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 26] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 27] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

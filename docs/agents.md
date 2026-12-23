@@ -394,7 +394,30 @@ cuts treats it as one that ran.
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
-for anything heavy whose result it needs and not its files.
+for anything heavy whose result it needs and not its files. When such commands fill the memory all the same, they are
+paused, as the next part says.
+
+### Commands pause while memory is short
+
+The lines above decide what may start. What has started may still grow, and a computer whose memory is full stops
+answering, or ends programs at random, yours among them. So Workroom looks at the free memory while agents or its own
+commands run. When it falls below a floor, commands that hold a lot of memory stand still where they are, one after
+another, until there is room again. Nothing is ended and nothing is lost: a paused command goes on where it stopped.
+
+- **The floor**, `machine.pause_below`: so many GB must stay free. When you set nothing it is a twentieth of the
+  machine's memory, at least 1 GB and at most 4 GB. 0 switches the pauses off.
+- **What is paused**: Workroom's own heavy commands first (a check, a setup, a workflow's command), then what agents run
+  from their shell, whatever program it is. Of each the newest first. The oldest that works is never paused, so
+  something always gets done. The agent itself is never paused, nor any program Workroom did not start.
+- **When it goes on**: when half as much again as the floor is free, the one that waited longest first; or when nothing
+  else works any more; and after 5 minutes in any case.
+
+The task says when a command of it is paused, and when it goes on. A pause uses none of the time a command of
+Workroom's own may take, and is no silence of the agent (`agent.quiet_minutes`). An agent program's own time limit for
+a command does go on during a pause: Claude Code lets a command that takes longer than 2 minutes go on in the
+background and hears of its end all the same, but a limit the model set itself may end one that was paused. Stop works
+on a paused command as on any other. The pauses need Linux 5.3 or newer; on an older one Workroom says at its start
+that it makes none.
 
 ### API keys
 

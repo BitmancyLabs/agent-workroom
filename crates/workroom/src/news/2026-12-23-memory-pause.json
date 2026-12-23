@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "00:58",
+  "kind": "improved",
+  "title": "Your computer stays usable when agents need much memory",
+  "body": "When memory runs short, Workroom pauses the newest heavy commands and lets them go on when there is room. Nothing is ended or lost, and the task says so. Settings has the limit, under machine.pause_below.",
+  "open": "settings",
+  "moved": []
+}

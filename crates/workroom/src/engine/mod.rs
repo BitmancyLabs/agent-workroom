@@ -85,6 +85,7 @@ mod made;
 mod mcp;
 mod mcp_server;
 mod memory;
+mod memory_watch;
 mod messages;
 mod model_server;
 mod new_task;
@@ -851,6 +852,8 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, Option<String>>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
+    /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
+    memory_watch: Arc<memory_watch::Watch>,
     /// Held while an agent or the person changes a project's memory or files: a change is looked at, recorded and
     /// written whole before the next, since calls of one agent, and of several, come side by side.
     keeping: Mutex<()>,
@@ -1021,6 +1024,7 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             check_line: check_line::Lines::default(),
+            memory_watch: Arc::default(),
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
@@ -1071,6 +1075,7 @@ impl Engine {
         engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
+        engine.start_memory_watch();
         let (theirs, others) = cut_checks
             .into_iter()
             .partition(|(task_id, _)| engine.bringing_back(*task_id));

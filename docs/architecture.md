@@ -321,6 +321,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    main`, Finish, discard, a restart), when the turn that kept it failed after all, after the minutes set unused, and
    when more than four are kept (`engine/warm.rs`). A unit test in `fence/src/pause.rs` and
    `crates/workroom/tests/flow_warm_turns.py` hold that a held sandbox writes nothing.
+   The same signal holds single commands while the machine is short of memory (`machine.pause_below`,
+   `engine/memory_watch.rs`, [agents.md](agents.md#commands-pause-while-memory-is-short)): a sandbox of a command of
+   Workroom's own as a whole, or, in an agent's, the topmost shell below the agent program with all it started, never
+   the agent program. Each process is stopped after its parent and let go before it, or a shell with job control would
+   take its command for stopped by the person and leave it. Only processes in the tree of a sandbox Workroom started
+   are ever signalled, through a handle to the process. A pause ends nothing and allows nothing: the sandbox, its rules
+   and its end with Workroom are as before. `crates/workroom/tests/flow_memory_watch.py` holds it.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
