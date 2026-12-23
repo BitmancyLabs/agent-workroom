@@ -25,6 +25,15 @@ impl Engine {
             ));
         }
         let folder = PathBuf::from(project.folder());
+        // Where a task had nothing new for the folder, the commit it was finished at is somebody else's.
+        let kept = worktree::kept_at(&folder, &keep)
+            .filter(|k| k.message.starts_with(&format!("Merge task T{task_id}:")))
+            .ok_or_else(|| {
+                no(
+                    409,
+                    "nothing of this task's work was new for your folder, so there is nothing to undo",
+                )
+            })?;
         self.save_kept(
             &project,
             &format!("the keep of task {task_id}'s work was undone"),
@@ -44,19 +53,35 @@ impl Engine {
         let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let head = task["head_sha"].as_str().unwrap_or("");
         let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
-        let copy = if branch.is_empty() || head.is_empty() || wt.as_os_str().is_empty() {
+        // Sandboxes made before this hold the files as they were.
+        self.drop_task_lives(task_id);
+        let copy = if branch.is_empty() || wt.as_os_str().is_empty() {
             Err("the task had no copy of its own".to_string())
-        } else if wt.is_dir() {
-            Ok(())
         } else {
-            worktree::branch_back(&folder, branch, head)
-                .and_then(|()| worktree::worktree_readd(&folder, &wt, branch, base).map(|_| ()))
+            // One that is there but no working copy (a removal left it half done) is as good as none, as in a reopening.
+            let broken = wt.is_dir() && !worktree::is_worktree(&wt);
+            let moved = if broken {
+                self.remove_worktree(&folder, &wt).map(|_| ())
+            } else {
+                Ok(())
+            };
+            moved.and_then(|()| worktree::work_back(&folder, &wt, branch, base, &kept, &undone))
+        };
+        let (now_at, was) = match &copy {
+            Ok(own) => (own.as_str(), kept.was.as_str()),
+            Err(_) => (head, task["base_sha"].as_str().unwrap_or("")),
         };
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET merge_sha = '' WHERE id = ?1",
-                params![task_id],
+                "UPDATE tasks SET merge_sha = '', head_sha = ?1, base_sha = ?2 WHERE id = ?3",
+                params![now_at, was, task_id],
+            )?;
+            // The same files: what a check said of them holds.
+            db::exec(
+                c,
+                "UPDATE checks SET head = ?1 WHERE task_id = ?2 AND head = ?3",
+                params![now_at, task_id, kept.work],
             )
         })?;
         self.happened(
@@ -67,7 +92,7 @@ impl Engine {
                 "copy_back": copy.is_ok()}),
         );
         let text = match &copy {
-            Ok(()) => "Your folder is back as it was before you kept this task's work; what you changed since stays. \
+            Ok(_) => "Your folder is back as it was before you kept this task's work; what you changed since stays. \
                        The task has its work again: keep it again when you like, or discard the task."
                 .to_string(),
             Err(e) => format!(
