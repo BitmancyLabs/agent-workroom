@@ -55,11 +55,13 @@ export function usualOrg(orgs: Org[], st: any): string | undefined { // eslint-d
 // Where the work was when this visit first looked (`usualOrg`), once the organizations and the state are read: "" for
 // nowhere in particular.
 let usualThisVisit: string | null = null;
+// The same empty list each time: a new one would make what is worked out from it (lib/here.ts) new with every drawing.
+const NONE: Org[] = [];
 // The organization this browser looks at: the chosen one while it still exists, else where the work was when the page
 // opened (`usualOrg`, worked out once a visit), else the built-in one.
 export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   const id = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => current);
-  const orgs = useOrgs().data?.orgs ?? [];
+  const orgs = useOrgs().data?.orgs ?? NONE;
   const st = useAppState();
   if (usualThisVisit === null && orgs.length && st) usualThisVisit = usualOrg(orgs, st) ?? "";
   const usual = id ? undefined : usualThisVisit || undefined;

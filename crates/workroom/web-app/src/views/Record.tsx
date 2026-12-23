@@ -7,6 +7,7 @@ import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
 import { useHere } from "../lib/here";
+import { ScopeLine, useScope } from "@/components/app/scope";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
@@ -49,11 +50,13 @@ export function RecordTable({ entries }: { entries: any[] }) {
   );
 }
 
-// The whole record, newest first, read afresh each time the page is opened.
+// The record, newest first, read afresh each time the page is opened: the open organization's entries and this
+// computer's own, or on the person's word all of them. Whether it checks out is always said of the whole.
 export function RecordView() {
+  const scope = useScope();
   const q = useQuery({
-    queryKey: ["record-all"], refetchOnMount: "always",
-    queryFn: () => Promise.all([api("GET", "/api/record?limit=500"), api("GET", "/api/record/verify")])
+    queryKey: ["record-all", scope.query], refetchOnMount: "always",
+    queryFn: () => Promise.all([api("GET", `/api/record?limit=500${scope.query}`), api("GET", "/api/record/verify")])
       .catch((e) => [{ entries: [] }, { ok: false, problems: [{ problem: e.message }] }]),
   });
   const [rec, ver] = (q.data as any[]) ?? [null, null];
@@ -61,6 +64,7 @@ export function RecordView() {
     <>
       <div className="view-head"><div><h1 className="text-balance">Record</h1><p className="dim">Every step, each entry chained to the one before.</p></div></div>
       <div id="record-all-verify">{ver ? <VerifyBanner ver={ver} id="verify-all-banner" /> : null}</div>
+      <div className="kit"><ScopeLine id="record-scope" scope={scope} more={scope.all ? undefined : rec?.elsewhere ?? 0} /></div>
       <div id="record-all-body">{rec ? <RecordTable entries={[...rec.entries].reverse()} /> : null}</div>
     </>
   );
@@ -104,8 +108,10 @@ function differences(p: any, every: any): string[] {
 export function SandboxView() {
   const st = useAppState();
   const c = useConsent();
-  const projects: any[] = st?.projects ?? [];
   const here = useHere();
+  const scope = useScope();
+  const all: any[] = st?.projects ?? [];
+  const projects = scope.all ? all : here?.projects ?? [];
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
@@ -123,11 +129,12 @@ export function SandboxView() {
         </div>
         {c?.text ? <div className="consent-body"><ConsentBody t={c.text} /></div> : <div className="panel"><SandboxFacts /></div>}
         <div className="cs-card" id="sandbox-projects"><div className="cs-head">By project</div>
+          <div className="kit"><ScopeLine id="sandbox-scope" scope={scope} more={all.length - (here?.projects.length ?? 0)} /></div>
           {projects.length ? <ul className="plain">{projects.map((p) => {
             const diff = differences(p, st?.agent ?? {});
             return (
               <li key={p.id} data-project={p.id} className="sandbox-project">
-                <div className="row"><b className="grow">{here?.nameOf(p.id) || p.path}</b>
+                <div className="row"><b className="grow">{p.name || p.path}</b>
                   <button type="button" className="link" onClick={() => void openProjectSettings(p.id)}>Settings of this project</button></div>
                 {diff.length ? <ul className="plain small">{diff.map((d) => <li key={d}>{d}</li>)}</ul> : <div className="dim small">As every project.</div>}
               </li>

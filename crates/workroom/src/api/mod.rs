@@ -64,14 +64,14 @@ const MAX_OPEN_PER_ADDRESS: usize = 32;
 const KEPT_FOR_ME: usize = 32;
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
-/// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
-/// needs no Node.
-const UI_JS: &str = include_str!("../../web/ui.js");
+/// The page's React program (the whole page but its markup), built from `web-app/` by scripts/build_page.sh and put here
+/// by `build.rs`.
+const UI_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.js"));
 /// The workflow graph's part of it, which ui.js fetches only when it shows a graph, so a first visit fetches less.
-const UI_GRAPH_JS: &str = include_str!("../../web/ui-graph.js");
-const UI_CSS: &str = include_str!("../../web/ui.css");
+const UI_GRAPH_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-graph.js"));
+const UI_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.css"));
 /// The licences of the packages whose code is in ui.js and ui.css, written by its build.
-const UI_LICENCES: &str = include_str!("../../web/ui-licences.txt");
+const UI_LICENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-licences.txt"));
 const SIGNIN_HTML: &str = include_str!("../../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../../web/signin.js");
 const SIGNIN_CSS: &str = include_str!("../../web/signin.css");
@@ -401,55 +401,81 @@ fn handle(
     }
     // Let in by its sign-in, not as this user's own.
     let by_sign_in = !own(peer, &req, port);
+    let person = person_of(&engine, &req);
+    crate::people::by(&person, || {
+        answer(&engine, &gate, &req, &mut stream, peer, port, by_sign_in);
+    });
+}
+
+/// Which person a request is from, for all that is written down of it. The one place that says so, whoever is let in.
+///
+/// Until people have an account each, everyone who is let in is the person who runs this computer: a browser here, one
+/// elsewhere that signed in with the page password, and the `workroom` commands, whose requests come from here too. With a
+/// second person, a request with a sign-in (`_req`) is from who signed in; the page on this computer, which needs none, has
+/// to ask who it is as well; and a command stays the person's who runs the computer (`Engine::own_person`).
+fn person_of(engine: &Engine, _req: &Request) -> String {
+    engine.own_person.clone()
+}
+
+/// Answer a request that may be a person's: what is written down of it is theirs.
+fn answer(
+    engine: &Arc<Engine>,
+    gate: &Gate,
+    req: &Request,
+    stream: &mut Conn,
+    peer: Peer,
+    port: u16,
+    by_sign_in: bool,
+) {
     if by_sign_in {
         let Some(hash) = gate.password_hash() else {
             if gate.in_setup() {
-                let from = stream_peer(&stream);
-                return setting_up(&engine, &gate, &req, &mut stream, &from);
+                let from = stream_peer(stream);
+                return setting_up(engine, gate, req, stream, &from);
             }
             return respond_json(
-                &mut stream,
+                stream,
                 403,
-                &json!({"error": without_password(peer, &req, port)}),
+                &json!({"error": without_password(peer, req, port)}),
             );
         };
-        if !gate.signed_in(&req, &hash, now()) {
-            let from = stream_peer(&stream);
-            return signed_out(&engine, &gate, &req, &mut stream, &hash, &from);
+        if !gate.signed_in(req, &hash, now()) {
+            let from = stream_peer(stream);
+            return signed_out(engine, gate, req, stream, &hash, &from);
         }
     }
-    if let Err((status, why)) = admit(&req) {
-        return respond_json(&mut stream, status, &json!({"error": why}));
+    if let Err((status, why)) = admit(req) {
+        return respond_json(stream, status, &json!({"error": why}));
     }
     // Use by a person makes the sign-in last on, in the browser too.
-    let cookie = if by_sign_in && is_use(&req) {
-        gate.used(&req, now()).unwrap_or_default()
+    let cookie = if by_sign_in && is_use(req) {
+        gate.used(req, now()).unwrap_or_default()
     } else {
         String::new()
     };
     if req.method == "POST" && req.path == "/api/used" {
         let kind = "application/json; charset=utf-8";
-        return respond_with(&mut stream, 200, kind, b"{\"ok\":true}", &cookie);
+        return respond_with(stream, 200, kind, b"{\"ok\":true}", &cookie);
     }
     if req.method == "GET" && req.path == "/api/signin" {
         // An open page asks this to tell a sign-in that ended (`signed_out`, `setting_up` and the refusal above answer
         // it then) from a server that is only out of reach.
-        return respond_json(&mut stream, 200, &json!({"signed_in": true}));
+        return respond_json(stream, 200, &json!({"signed_in": true}));
     }
     if req.method == "POST" && req.path == "/api/signout" {
-        gate.sign_out(&req);
+        gate.sign_out(req);
         engine.happened(
             "person",
             "page.sign_out",
             "page",
-            json!({"from": stream_peer(&stream)}),
+            json!({"from": stream_peer(stream)}),
         );
         return respond_with(
-            &mut stream,
+            stream,
             200,
             "application/json; charset=utf-8",
             b"{\"ok\":true,\"signed_in\":false}",
-            &session_cookie(&req, ""),
+            &session_cookie(req, ""),
         );
     }
     if req.method == "GET" && req.path == "/api/events" {
@@ -457,40 +483,35 @@ fn handle(
         // A stream outlives the request that opened it, so its sign-in is asked for again while it runs.
         let still = || {
             gate.password_hash()
-                .is_some_and(|hash| gate.signed_in(&req, &hash, now()))
+                .is_some_and(|hash| gate.signed_in(req, &hash, now()))
         };
         let still: Option<&dyn Fn() -> bool> = if by_sign_in { Some(&still) } else { None };
-        return events(&engine, &req, &mut stream, still);
+        return events(engine, req, stream, still);
     }
     if req.method == "GET" && req.path == "/api/health" {
         // Its own status: 503 when Workroom cannot go on with its work, so a monitor needs read nothing else.
         let health = engine.health();
         let status = if health["status"] == "fail" { 503 } else { 200 };
-        return respond_json(&mut stream, status, &health);
+        return respond_json(stream, status, &health);
     }
     if req.path.starts_with("/api/") {
-        return match route(&engine, &req) {
-            Ok(v) => respond_json_to(&mut stream, &req, 200, &carried_out(&req.method, v)),
+        return match route(engine, req) {
+            Ok(v) => respond_json_to(stream, req, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});
                 if let Some(api) = api {
                     answer["api"] = api;
                 }
-                respond_json(&mut stream, status, &answer)
+                respond_json(stream, status, &answer)
             }
         };
     }
     match asset(&req.path).filter(|_| req.method == "GET") {
         Some(_) if matches!(req.path.as_str(), "/" | "/index.html") => {
-            respond_page(&mut stream, &cookie)
+            respond_page(stream, &cookie)
         }
-        Some((kind, text)) => respond_kept(&mut stream, &req, kind, text),
-        None => respond(
-            &mut stream,
-            404,
-            "text/plain; charset=utf-8",
-            b"not found\n",
-        ),
+        Some((kind, text)) => respond_kept(stream, req, kind, text),
+        None => respond(stream, 404, "text/plain; charset=utf-8", b"not found\n"),
     }
 }
 

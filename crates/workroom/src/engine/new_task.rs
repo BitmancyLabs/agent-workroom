@@ -12,6 +12,8 @@ use crate::orgs::Org;
 pub(super) struct Made<'a> {
     /// The item whose `create_items` made it; 0 for a schedule's or a hook's.
     pub parent: i64,
+    /// The item whose agent asked for it (a coordinator's), so that it is the same person's; 0 when none did.
+    pub for_task: i64,
     /// The person or event that set the making off: `person`, `turn:N`, `schedule:...`, `hook:...`.
     pub principal: &'a str,
     /// `schedule:ORG/WORKFLOW/ID` or `hook:ID`, kept with the task; empty for an item another item made.
@@ -135,7 +137,7 @@ impl Engine {
         let made = made.as_ref();
         let asked = Asked::read(body)?;
         let new = self.check_new_task(&asked, made)?;
-        let id = self.insert_new_task(&new, made)?;
+        let id = self.insert_new_task(&new, actor, made)?;
         // Nothing looks whether it is due to start before it is made whole, its workflow told, and recorded.
         let not_yet = self.after_claim(id);
         let waits = new.by_itself && !new.after.is_empty();
@@ -211,6 +213,9 @@ impl Engine {
         let choices = choices_of(asked, named.as_ref(), project_model, project_effort)?;
         let dir = project.folder();
         let (kind, agent) = self.who_runs(asked, dir, &project_kind, named.as_ref())?;
+        if chat {
+            self.login_in_org(&agent.id, &org.id)?;
+        }
         if choices.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny {
             return Err(no(
                 400,
@@ -421,7 +426,7 @@ impl Engine {
     // Writing it down.
 
     /// The task's row, with its attachments. Returns its id.
-    fn insert_new_task(&self, new: &NewTask, made: Option<&Made>) -> R<i64> {
+    fn insert_new_task(&self, new: &NewTask, actor: &str, made: Option<&Made>) -> R<i64> {
         let NewTask {
             choices,
             org,
@@ -448,18 +453,20 @@ impl Engine {
             .as_ref()
             .map(|a| self.agent_file_now(&org.id, a))
             .unwrap_or_default();
+        let (whose, made_by) = self.persons_of_new_task(actor, made);
         self.db(|c| {
             let tx = db::write_tx(c)?;
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes, person_id, made_by_id) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
                     who_runs::program_of(&new.agent), agent_file,
-                    if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() }],
+                    if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() },
+                    whose, made_by],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -472,6 +479,25 @@ impl Engine {
             tx.commit().map_err(|e| format!("database: {e}"))?;
             Ok(id)
         })
+    }
+
+    /// Whose a new task is, and which person made it (empty when none did). One that another item made, or its agent asked
+    /// for, is that item's person's; one a person made is theirs; and one that a schedule or a hook made by itself is the
+    /// person's who runs this computer, whose files those are.
+    fn persons_of_new_task(&self, actor: &str, made: Option<&Made>) -> (String, String) {
+        let by_person = actor == "person" || made.is_some_and(|m| m.principal == "person");
+        let made_by = if by_person {
+            people::at_hand()
+        } else {
+            String::new()
+        };
+        let whose = match made {
+            Some(m) if m.parent != 0 => self.person_of_task(m.parent),
+            Some(m) if m.for_task != 0 => self.person_of_task(m.for_task),
+            Some(_) if !by_person => self.own_person.clone(),
+            _ => made_by.clone(),
+        };
+        (whose, made_by)
     }
 
     /// The task's entry in the record.

@@ -53,13 +53,14 @@ impl Engine {
         if after.is_empty() {
             return Ok(());
         }
+        let person = self.person_for(by, "", task_id);
         self.db(|c| {
             let tx = db::write_tx(c)?;
             for other in after {
                 db::exec(
                     &tx,
-                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, 'blocks', ?3, ?4, ?5)",
-                    params![other, task_id, starts, by, now()],
+                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, 'blocks', ?3, ?4, ?5, ?6)",
+                    params![other, task_id, starts, by, now(), person],
                 )?;
             }
             tx.commit().map_err(|e| format!("database: {e}"))
@@ -166,6 +167,13 @@ impl Engine {
         }
         let here = self.linkable(task_id)?;
         let there = self.linkable(other)?;
+        // Organizations are kept apart: a link would show each the other's task.
+        if !self.same_org(task_id, other)? {
+            return Err(no(
+                409,
+                "the two tasks are in different organizations, which are kept apart: link tasks of one organization",
+            ));
+        }
         if starts {
             if here.project_id != there.project_id {
                 return Err(no(
@@ -213,6 +221,7 @@ impl Engine {
             ));
         }
         let ts = now();
+        let person = self.person_for(by, "", task_id);
         let id = self.db(|c| match same {
             Some(id) => {
                 db::exec(c, "UPDATE links SET starts = 1 WHERE id = ?1", params![id]).map(|_| id)
@@ -220,8 +229,8 @@ impl Engine {
             None => {
                 db::exec(
                     c,
-                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![from, to, kind, starts, by, ts],
+                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![from, to, kind, starts, by, ts, person],
                 )?;
                 Ok(c.last_insert_rowid())
             }
@@ -286,8 +295,8 @@ impl Engine {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![link_id, from, to, l["kind"].as_str().unwrap_or(""), l["starts"].as_i64().unwrap_or(0), l["by"].as_str().unwrap_or(""), l["ts"].as_i64().unwrap_or(0)],
+                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    params![link_id, from, to, l["kind"].as_str().unwrap_or(""), l["starts"].as_i64().unwrap_or(0), l["by"].as_str().unwrap_or(""), l["ts"].as_i64().unwrap_or(0), people::of(&l)],
                 )
                 .map(|_| ())
             });

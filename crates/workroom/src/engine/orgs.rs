@@ -116,14 +116,6 @@ impl Engine {
         self.reach_of_task(task_id, crate::settings::SESSIONS_REACH, settings)
     }
 
-    /// The organization a project belongs to. The quick chats' own project is in the built-in one.
-    pub(super) fn org_of_project(&self, project: &Value) -> String {
-        if project["kind"] == chats::CHATS {
-            return DEFAULT.into();
-        }
-        self.agents().org_of(project.folder()).to_string()
-    }
-
     /// The organization a task was made in. A task from before there were organizations was made in the built-in
     /// one.
     pub(super) fn org_of_task(&self, task_id: i64) -> String {

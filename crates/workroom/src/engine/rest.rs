@@ -212,25 +212,28 @@ impl Engine {
     }
 
     /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
-    /// (going round) that does not rest and that the settings offer for the item's project. None when its account
+    /// (going round) that does not rest and that the settings offer for the item's project, or a quick chat's organization. None when its account
     /// does not rest, is not in the list, or no other account can take it.
     pub(super) fn fallback_to(&self, task_id: i64) -> Option<(String, String, i64)> {
         let from = self.agent_id(task_id);
         let (until, _) = self.resting(&from)?;
-        let task = self.task(task_id).ok()?;
-        let project = self.project(task.project_id).ok()?;
-        let to = self.fallback_from(&from, project.folder())?;
+        let to = self.fallback_from(&from, task_id)?;
         Some((from, to, until))
     }
 
-    /// The account of `agent.fallback` that takes over in the project at `path` from the account `from`, which rests.
-    pub(super) fn fallback_from(&self, from: &str, path: &str) -> Option<String> {
+    /// The account of `agent.fallback` that takes over the item from the account `from`, which rests.
+    pub(super) fn fallback_from(&self, from: &str, task_id: i64) -> Option<String> {
+        let task = self.task(task_id).ok()?;
+        let project = self.project(task.project_id).ok()?;
+        let offered = |a: &str| {
+            self.agent_of_kind(project.folder(), a).is_some() && self.chat_may_use(&task, a).is_ok()
+        };
         let order = self.agents().fallback.clone();
         let at = order.iter().position(|a| a == from)?;
         order[at + 1..]
             .iter()
             .chain(order[..at].iter())
-            .find(|a| self.resting(a).is_none() && self.agent_of_kind(path, a).is_some())
+            .find(|a| self.resting(a).is_none() && offered(a))
             .cloned()
     }
 
@@ -382,10 +385,10 @@ impl Engine {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
+                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
                     params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
-                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra],
+                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
                 )
             });
         }
@@ -479,9 +482,12 @@ impl Engine {
     /// Start again each turn that its account's limit cut, once the limit has reset. A session a person has gone on
     /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
     /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;
-    /// one whose start is refused otherwise (a budget, the consent) is tried again later, a few times. The row goes
+    /// one whose start is refused otherwise (a budget) is tried again later, a few times. The row goes
     /// when the turn has begun (`begin_turn_with`). So does a turn that was held back while Workroom waited to restart
     /// (`held`, `restart.rs`): it never ran, and starts with everything it was to be started with.
+    ///
+    /// While "Before you start" is not accepted nothing is tried and nothing given up: an update may ask for it in the
+    /// night, and all of it goes on at the first look after the person accepted.
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
         // Workroom waits to restart: all of it waits for that.
         if self.starts_no_turns() {
@@ -495,11 +501,14 @@ impl Engine {
                 params![now, AFTER_RESET_SECS],
             )
         });
+        if self.require_consent().is_err() {
+            return;
+        }
         let Ok(due) = self.db(|c| {
             db::rows(
                 c,
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
-                   r.held, r.extra, r.cut_turn, r.since AS began, t.state AS task_state,
+                   r.held, r.extra, r.person_id, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
@@ -598,11 +607,10 @@ impl Engine {
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
             let principal = text("principal");
-            let started = if principal.is_empty() {
-                start()
-            } else {
-                acting::with_principal(&principal, start)
-            };
+            let started = people::by(people::of(&r), || match principal.as_str() {
+                "" => start(),
+                p => acting::with_principal(p, start),
+            });
             match started {
                 // It waits in line for room, which the task says, and goes on from there.
                 Ok(turn_line::IN_LINE) => {}

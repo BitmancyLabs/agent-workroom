@@ -45,9 +45,11 @@ impl Engine {
         &self,
         live: &Arc<Live>,
         ctx: &TurnCtx,
-        end: TurnEnd,
+        mut end: TurnEnd,
     ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
+        // A turn cut before its answer: what its program wrote down until then.
+        self.acp_records(ctx, &mut end);
         self.say_remote_settings(task_id, sid);
         lock(&live.turn).take();
         self.end_runs(task_id);
@@ -356,7 +358,7 @@ impl Engine {
             json!({"text": "Nothing changed in this turn, so the task stays finished. Ask for a change and it reopens again."}),
         );
         // On a workflow of the person's own, the item goes back to the final step its message took it from.
-        if let Err(e) = self.back_to_final(task_id) {
+        if let Err(e) = people::by(&ctx.person, || self.back_to_final(task_id)) {
             self.emit(
                 task_id,
                 sid,

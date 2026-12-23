@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "18:15",
+  "kind": "fixed",
+  "title": "Work goes on after you accept \"Before you start\"",
+  "body": "Sometimes an update changes \"Before you start\" and asks you to accept it again. Tasks that were at work now wait for that as long as it takes, and go on by themselves right after. Before, they gave up after an hour and you had to write to each of them.",
+  "open": "",
+  "moved": []
+}

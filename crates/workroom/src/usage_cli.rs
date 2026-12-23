@@ -47,7 +47,8 @@ pub fn main(args: &[String]) -> ExitCode {
             Some(text) => since_of(text, &tz)?,
             None => bounds(Period::Month, &tz, now)?.0,
         };
-        let rows = usage(&conn, &by, since, &tz)?;
+        let rows = usage(&conn, &by, since, &tz, None)?;
+        let not_known = not_known(&conn, since, None)?;
         let budgets = crate::settings::Settings::load()?.budgets()?;
         let views = budgets
             .iter()
@@ -56,7 +57,7 @@ pub fn main(args: &[String]) -> ExitCode {
         if json_out {
             return Ok(format!(
                 "{:#}\n",
-                json!({"by": by, "since": since, "usage": rows, "budgets": views})
+                json!({"by": by, "since": since, "usage": rows, "not_known": not_known, "budgets": views})
             ));
         }
         let mut out = format!(
@@ -70,6 +71,7 @@ pub fn main(args: &[String]) -> ExitCode {
             if by == "model" {
                 out.push_str(LAST_MODEL);
             }
+            out.push_str(&not_known_lines(&not_known));
         }
         if !views.is_empty() {
             out.push_str("\nBudgets:\n");

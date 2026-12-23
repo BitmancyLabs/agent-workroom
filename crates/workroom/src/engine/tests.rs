@@ -755,7 +755,7 @@ fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
                     .count()
             })
             .sum::<usize>();
-        let rung = eng.notices_view().unwrap()["notices"]
+        let rung = eng.notices_view(None).unwrap()["notices"]
             .as_array()
             .unwrap()
             .len();

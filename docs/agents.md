@@ -235,7 +235,10 @@ resets; paid overage does not count). The turn ends, and Workroom:
   third time. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that
   waits). A turn started on the item meanwhile, on another account, takes over from it. When the account rests again
   by then (another item's limit moved the reset later), the cut turn waits for that reset; when its start is refused
-  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times.
+  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times. While "Before you start"
+  waits for you, as after an update that changed it, nothing is tried and nothing given up: the cut turn, and one a
+  restart cut, goes on within half a minute after you accept, however long that took, and so does a message that waits,
+  a team chat whose round was cut, and an agent another agent's message wakes.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
@@ -387,6 +390,12 @@ not in the project's CI), the command that writes its made files again, a check 
   memory, at most 8 GB (what one check may take in its sandbox). A command takes its memory only after it has started,
   so for 15 seconds each one that has just started counts as still needing as much: two never start on the same free
   memory.
+- **A setup that is known to be small** needs less. It is the same command each time, so Workroom looks at the most
+  memory it holds. When its last runs (up to five) all went well with little, the next needs half as much again as the
+  most of them, at least 1 GB, beside what is to stay free (`machine.pause_below`), and it goes past bigger commands
+  that wait for memory. A first run, a changed command, one that grew past what it was let in with and one that may
+  need more than 2 GB wait as any other. Workroom forgets these numbers when it restarts. When you set
+  `machine.command_memory` yourself, your number holds for every command.
 - **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
   a big one.
 
@@ -916,17 +925,34 @@ Settings, General, "Organizations" (or "Organizations" in the search). From then
 side column names the one that is open, and goes again when the second is removed. An organization whose file cannot be
 used counts too, so you can reach it and put it right.
 
-Switching switches the whole page. The side column, the Overview, Tasks, the board, the project menu of New task,
-Goals, Agents, Workflows, Schedules and webhooks show the open organization's projects and tasks and no other's; one
-without a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused
-with nothing made where that organization cannot be used). Quick chats and team chats belong to no project and are
-listed whichever is open. Some places show every organization's things on purpose, so that nothing that waits is
-hidden, and name the organization of what is not the open one's: Needs you and its count, the bell, the search, and the
-places about this whole computer (Organizations, the Record, Usage, Accounts, Settings). The switcher shows how many
-things wait on you in the others; the Overview and Tasks say how many open tasks the others have, with a switch to each.
+Switching switches the whole page: every list, count, menu and search shows what the open organization holds and nothing
+of another. That is its projects and their tasks, the quick chats begun in it, its team chats, goals, agents, workflows,
+schedules and webhooks, and what waits on you in it: Needs you and its count, the notifications, the search. One without
+a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused with
+nothing made where that organization cannot be used).
 
-Opening a task or a project of another organization, from Needs you, the search, a notice or a link, opens that
-organization too. Only going there does: a turn that ends elsewhere never moves the page.
+What the others hold is a number with no name to it: how many things wait on you there (on the switcher, the Overview and
+Needs you), how many open tasks they have, how many notifications are unread. Only the menu that switches, the
+Organizations page and the choice of which organizations may use an account name an organization that is not open. A
+browser's own notification about something elsewhere says only that it waits in another organization.
+
+The pages about this whole computer (Accounts, Usage and budgets, Tools, Schedules and webhooks, the Record, the projects
+under Settings) start with the open organization's part and what belongs to none, say how much more there is, and show
+all of it when you press "Show all", until you switch. "Before you start" is about the whole computer and is never cut:
+it names every program, tool and account that is set up, whichever organization uses it.
+
+Opening the address of a task, a project or a team chat of another organization, from a notification or a bookmark, opens
+that organization first. Only going there does: a turn that ends elsewhere never moves the page.
+
+This is what the page shows, for one person with several organizations. It does not keep people apart: whoever is signed
+in to the page is this computer's one person, and the server answers them about every organization. These requests give
+one organization's part when asked with `?org=ID`, with `elsewhere`, the number left out: `GET /api/notices` (and its
+`read` and `clear`, whose `all` is then that organization's alone), `GET /api/record`, `GET /api/budgets` and
+`GET /api/usage`. `GET /api/find`, the search of what was said, looks only at that organization's conversations then, so
+it cannot say what the others hold. An organization that is not there is not found (404).
+
+Some things are refused across two organizations, whoever asks: a link between their tasks (409), a named agent, goal or
+workflow of the other, a quick chat that runs as an account only the other may use, and an agent's message.
 
 The Organizations view ("Manage organizations" in the switcher) makes, changes, opens and removes organizations and
 puts each project in one; the Agents view shows the named agents of the one that is open. The New task form offers the
@@ -1415,7 +1441,9 @@ compaction...", "Retrying (attempt 1/3, waiting 2s)...") as parts of the model's
 The same extension says where each message of the model's begins and ends, so Workroom knows what lies between two
 messages: it is shown as a line of its own, `Pi wrote, not the model: ...`, and is no part of the agent's last message,
 its outcome at a workflow step or what the next step's agent is shown. What an extension tells you is shown the same
-way. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
+way. It also passes on what the model server says each answer used, which the adapter leaves out, so a turn's
+[tokens are counted](budgets.md#the-meter) as any agent's are, those of shortening the conversation
+too. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
 
 ## Model only
 
@@ -1534,7 +1562,9 @@ A kept program is ended, and the next turn starts one afresh, when:
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
   settings file for itself that Workroom removed;
 - it was not used for `agent.warm_minutes`, more than four programs are kept (the one kept longest goes), or
-  Workroom stops.
+  Workroom stops;
+- a process of it was ended meanwhile, by you or by a system short of memory: the page says so. This is looked at before
+  your message is sent, so a message an agent has read is never sent a second time.
 
 A turn that fails, is stopped, ends on a usage limit or leaves a request waiting never keeps its program.
 

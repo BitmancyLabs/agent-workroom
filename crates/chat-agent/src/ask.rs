@@ -1,7 +1,7 @@
 //! One request to the model for a conversation as it is: what goes with it, the API it goes to, and what is tried
 //! when a server refuses a part of it.
 
-use crate::api::{plain_for, refuses_tools, request_body, Failed, Part, Style, CANCELLED};
+use crate::api::{plain_for, refuses_tools, request_body, Failed, Part, Style, Used, CANCELLED};
 use crate::chat::{fitting, Chat};
 use crate::http::Request;
 use crate::servers::Servers;
@@ -187,8 +187,8 @@ fn messages_that_fit(setup: &Setup, chat: &Chat, taken: u64, session: &Session) 
 struct Answer {
     text: String,
     calls: Calls,
-    /// Tokens of the request and of the answer. The last word on each holds: a server may say them with every piece.
-    used: (Option<u64>, Option<u64>),
+    /// What the request used, as far as the server said.
+    used: Used,
 }
 
 impl Answer {
@@ -214,8 +214,10 @@ impl Answer {
             }
         };
         // What this request used, for the turn's use: Workroom adds the requests of a turn up.
-        if let (Some(input), output) = self.used {
-            let used = json!({"input_tokens": input, "output_tokens": output.unwrap_or(0)});
+        if let Some(input) = self.used.input {
+            let used = json!({"input_tokens": input, "output_tokens": self.used.output.unwrap_or(0),
+                "cache_read_input_tokens": self.used.cache_read.unwrap_or(0),
+                "cache_creation_input_tokens": self.used.cache_write.unwrap_or(0)});
             session.update(json!({"sessionUpdate": "usage_update", "_meta": {(ASK_USED): used}}));
         }
         ended
@@ -228,13 +230,10 @@ impl Answer {
                 self.text.push_str(&text);
             }
             Part::Thought(text) => session.words("agent_thought_chunk", &text),
-            Part::Usage(input, output) => {
-                self.used = (input.or(self.used.0), output.or(self.used.1));
-                if let (Some(size), Some(input)) = (context, input) {
-                    let used = input + output.unwrap_or(0);
-                    session.update(
-                        json!({"sessionUpdate": "usage_update", "used": used, "size": size}),
-                    );
+            Part::Usage(used) => {
+                self.used = self.used.and(used);
+                if let (Some(size), Some(_)) = (context, self.used.input) {
+                    session.update(json!({"sessionUpdate": "usage_update", "used": self.used.in_all(), "size": size}));
                 }
             }
             Part::Call {

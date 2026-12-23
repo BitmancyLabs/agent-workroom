@@ -30,9 +30,11 @@ const again = () => {
 // The folder to share: typed, picked from the person's projects, or found by looking.
 function FolderField({ id, value, set, st, skip }: { id: string; value: string; set: (v: string) => void; st: any; skip?: number }) {
   const [browsing, setBrowsing] = useState(false);
-  const projects: any[] = (st?.projects ?? []).filter((x: any) => !isChatProject(st, x.id) && x.id !== skip);
+  const here = useHere();
+  // The open organization's: a folder of another one's project is not offered.
+  const projects: any[] = (here?.projects ?? []).filter((x: any) => x.id !== skip);
   const picked = projects.find((p) => p.path === value);
-  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
+  const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
   return (
     <div className="stack">
       <div className="flex min-w-0 items-center gap-2">
@@ -63,7 +65,6 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   const chat = isChatProject(st, s.project_id);
   // Asked by an agent of a team chat: the team can have it with one answer, and the agent goes on in the team chat.
   const team = !!s.room;
-  const other = useHere()?.otherOf(s.project_id);
   const allow = async (scope: "task" | "project" | "team") => {
     setBusy(true); setWhy("");
     try {
@@ -81,7 +82,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   };
   return (
     <WaitCard className={cn("share-ask", here && "mt-2 max-w-3xl")} data-share={s.id} data-task={s.task_id} tone="amber" icon={FolderOpen} kind={here ? "The agent asks to read a folder" : "Asks to read a folder"}
-      project={team ? "Team chat" : chat ? CHAT_WORDS : [s.project_name, other].filter(Boolean).join(" · ")} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
+      project={team ? "Team chat" : chat ? CHAT_WORDS : s.project_name} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
       actions={<>
         {team ? <CardButton main className="share-allow-team" disabled={busy || !folder.trim()} onClick={() => void allow("team")}>Allow for the whole team</CardButton> : null}
         <CardButton main={!team} className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{team ? "Only for this agent" : chat ? "Allow for this chat" : "Allow for this task"}</CardButton>

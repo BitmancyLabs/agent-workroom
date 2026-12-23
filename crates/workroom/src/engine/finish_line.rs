@@ -185,6 +185,11 @@ fn note_now(of: &Mutex<HashMap<i64, (i64, Instant)>>, row: &Value) {
     lock(of).insert(int(row, "task_id"), (int(row, "since"), Instant::now()));
 }
 
+/// Do `f`, a part of this row's finish, as whoever pressed Finish.
+fn pressed_by<T>(row: &Value, f: impl FnOnce() -> T) -> T {
+    people::by(people::of(row), f)
+}
+
 impl Engine {
     // ------------------------------------------------------------------ the rows
 
@@ -394,11 +399,11 @@ impl Engine {
             )?;
             db::exec(
                 c,
-                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds) \
-                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9) \
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked, rounds, person_id) \
+                 VALUES (?1, ?2, COALESCE(?8, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line)), ?3, ?4, 'waits', ?5, ?6, ?7, ?9, ?10) \
                  ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
-                   checked = excluded.checked, kind = ''",
-                params![task_id, project_id, now(), run, seen, choices, checked, shown["pos"].as_i64(), int(&shown, "rounds")],
+                   checked = excluded.checked, kind = '', person_id = excluded.person_id",
+                params![task_id, project_id, now(), run, seen, choices, checked, shown["pos"].as_i64(), int(&shown, "rounds"), people::at_hand()],
             )
         })?;
         Ok(())
@@ -618,7 +623,7 @@ impl Engine {
         // A row that goes in with nobody at it: a fault ended that, or something of its finish is still to be done. It
         // is looked at as after a restart, and nobody passes it.
         for row in self.finish_rows(project_id) {
-            if text(&row, "state") == "going" && !self.finish_recover(&row) {
+            if text(&row, "state") == "going" && !pressed_by(&row, || self.finish_recover(&row)) {
                 return;
             }
         }
@@ -638,7 +643,7 @@ impl Engine {
                 if finish_commits(&row, &project).is_ok()
                     && self.finish_move(int(&row, "task_id"), "waits", "going")
                 {
-                    self.finish_recover(&row);
+                    pressed_by(&row, || self.finish_recover(&row));
                 }
                 break;
             }
@@ -653,7 +658,7 @@ impl Engine {
             if lately(&self.finish_line.faults, &row, FAULT_WAITS) {
                 break;
             }
-            if let Err(why) = self.finish_goes(&row, &project, false) {
+            if let Err(why) = pressed_by(&row, || self.finish_goes(&row, &project, false)) {
                 if !self.finish_refused(&row, &project, &why) {
                     break;
                 }
@@ -1195,7 +1200,7 @@ impl Engine {
             .db(|c| db::rows(c, "SELECT * FROM finish_line WHERE state = 'going'", []))
             .unwrap_or_default();
         for row in &rows {
-            self.finish_recover(row);
+            pressed_by(row, || self.finish_recover(row));
             self.run_over(int(row, "project_id"));
         }
     }

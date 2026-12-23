@@ -17,10 +17,11 @@
 //! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
 //! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
+use super::placing::Place;
 use super::*;
 
 const MAX_KEPT: i64 = 500;
-const MAX_SHOWN: i64 = 100;
+const MAX_SHOWN: usize = 100;
 pub(crate) const MAX_BODY: usize = 300;
 
 /// One notice, as it is written.
@@ -271,25 +272,24 @@ impl Engine {
     }
 
     /// GET /api/notices: the notices not cleared, newest first, each with where it opens and whether what it tells
-    /// of still waits; and how many are unread.
-    pub fn notices_view(&self) -> R<Value> {
-        let rows = self.db(|c| {
+    /// of still waits; and how many are unread. Asked for one organization (`?org=ID`), only those in it and this
+    /// computer's own, with `elsewhere`: how many unread ones the others have.
+    pub fn notices_view(&self, org: Option<&str>) -> R<Value> {
+        let placing = org.map(|org| self.placing(org)).transpose()?;
+        let mut rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM notices WHERE cleared_ts = 0 ORDER BY id DESC LIMIT ?1",
-                params![MAX_SHOWN],
+                "SELECT * FROM notices WHERE cleared_ts = 0 ORDER BY id DESC",
+                [],
             )
         })?;
-        let unread = self
-            .db(|c| {
-                db::one(
-                    c,
-                    "SELECT COUNT(*) AS n FROM notices WHERE cleared_ts = 0 AND read_ts = 0",
-                    [],
-                )
-            })?
-            .and_then(|r| r["n"].as_i64())
-            .unwrap_or(0);
+        let new = |rows: &[Value]| rows.iter().filter(|n| n["read_ts"] == json!(0)).count();
+        let of_all = new(&rows);
+        if let (Some(org), Some(placing)) = (org, &placing) {
+            rows.retain(|n| placing.of_notice(n, org) != Place::Elsewhere);
+        }
+        let unread = new(&rows);
+        rows.truncate(MAX_SHOWN);
         let notices: Vec<Value> = rows
             .into_iter()
             .map(|mut n| {
@@ -343,25 +343,29 @@ impl Engine {
                 n
             })
             .collect();
-        Ok(json!({"notices": notices, "unread": unread}))
+        Ok(json!({"notices": notices, "unread": unread, "elsewhere": of_all - unread}))
     }
 
-    /// POST /api/notices/read and /clear: `{"ids": [N, ...]}` or `{"all": true}`.
-    pub fn notices_mark(&self, body: &Value, what: &str) -> R<Value> {
+    /// POST /api/notices/read and /clear: `{"ids": [N, ...]}` or `{"all": true}`, which is every one the asked
+    /// organization's list holds: what waits in another is not marked by who does not see it.
+    pub fn notices_mark(&self, org: Option<&str>, body: &Value, what: &str) -> R<Value> {
         let column = match what {
             "read" => "read_ts",
             "clear" => "cleared_ts",
             _ => return Err(no(404, "a notice is read or cleared")),
         };
         let at = now();
-        if body["all"] == json!(true) {
-            self.db(|c| {
-                db::exec(
-                    c,
-                    &format!("UPDATE notices SET {column} = ?1 WHERE {column} = 0"),
-                    params![at],
-                )
-            })?;
+        let ids: Vec<i64> = if body["all"] == json!(true) {
+            let placing = org.map(|org| self.placing(org)).transpose()?;
+            let open = format!("SELECT id, task_id, room_id FROM notices WHERE {column} = 0");
+            self.db(|c| db::rows(c, &open, []))?
+                .iter()
+                .filter(|n| match (org, &placing) {
+                    (Some(org), Some(placing)) => placing.of_notice(n, org) != Place::Elsewhere,
+                    _ => true,
+                })
+                .filter_map(|n| n["id"].as_i64())
+                .collect()
         } else {
             let ids = body["ids"].as_array().ok_or_else(|| {
                 no(
@@ -369,21 +373,24 @@ impl Engine {
                     "say which notices: {\"ids\": [N, ...]} or {\"all\": true}",
                 )
             })?;
-            for id in ids {
-                let id = id
-                    .as_i64()
-                    .ok_or_else(|| no(400, "a notice is named by its number"))?;
-                self.db(|c| {
-                    db::exec(
-                        c,
-                        &format!("UPDATE notices SET {column} = ?1 WHERE id = ?2 AND {column} = 0"),
-                        params![at, id],
-                    )
-                })?;
+            let number = |id: &Value| {
+                id.as_i64()
+                    .ok_or_else(|| no(400, "a notice is named by its number"))
+            };
+            ids.iter().map(number).collect::<R<_>>()?
+        };
+        self.db(|c| {
+            for id in &ids {
+                db::exec(
+                    c,
+                    &format!("UPDATE notices SET {column} = ?1 WHERE id = ?2 AND {column} = 0"),
+                    params![at, id],
+                )?;
             }
-        }
+            Ok(())
+        })?;
         self.emit(0, 0, "notice", json!({"marked": what}));
-        self.notices_view()
+        self.notices_view(org)
     }
 }
 

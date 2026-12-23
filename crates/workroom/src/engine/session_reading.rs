@@ -26,6 +26,7 @@
 //! close the block early and go on in words that read as the person's or Workroom's. Each read is in the record
 //! (`session.read`, by the reading agent, with the item, the part and the range).
 
+use super::find_said::{around, in_line, words_of, Look, Words};
 use super::messages::{fresh_mark, without_mark};
 use super::*;
 
@@ -440,6 +441,11 @@ impl Engine {
             Box::new(numbered.iter().rev())
         };
         for (n, e) in ordered {
+            // No agent is told which person it was.
+            let mut detail = e["detail"].clone();
+            if let Some(d) = detail.as_object_mut() {
+                d.remove(people::FIELD);
+            }
             let line = format!(
                 "#{n} {} {} {}: {}",
                 e["ts"]
@@ -448,7 +454,7 @@ impl Engine {
                     .unwrap_or_else(|| e["ts"].as_str().unwrap_or("").to_string()),
                 e["actor"].as_str().unwrap_or("?"),
                 e["action"].as_str().unwrap_or("?"),
-                clip(&redact(&e["detail"].to_string()), MAX_TOOL)
+                clip(&redact(&detail.to_string()), MAX_TOOL)
             );
             if picked.len() >= limit || size + line.len() > MAX_CALL {
                 cut = true;
@@ -498,52 +504,33 @@ impl Engine {
             // Its own item only when named: its own words (this call's query among them) are no finding.
             items.retain(|(t, _)| t["id"].as_i64() != Some(task_id));
         }
-        let ids: Vec<i64> = items.iter().filter_map(|(t, _)| t["id"].as_i64()).collect();
-        let lower = query.to_lowercase();
-        // LIKE's own wildcards in the words are taken as they are.
-        let like = format!(
-            "%{}%",
-            lower
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_")
-        );
-        let mut hits = Vec::new();
-        for chunk in ids.chunks(200) {
-            let list = chunk
-                .iter()
-                .map(i64::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "SELECT id, ts, task_id, kind, data FROM events WHERE task_id IN ({list}) \
-                 AND kind IN ('prompt', 'say', 'result', 'note', 'workflow') AND lower(data) LIKE ?1 ESCAPE '\\' \
-                 ORDER BY id DESC LIMIT ?2"
-            );
-            let rows = self.db(|c| db::rows(c, &sql, params![like, (limit * 3) as i64]))?;
-            for r in rows {
-                let data: Value = r["data"]
-                    .as_str()
-                    .and_then(|s| serde_json::from_str(s).ok())
-                    .unwrap_or(Value::Null);
-                if of_unseen(&data, &seen) {
-                    continue;
-                }
-                let text = redact(data["text"].as_str().unwrap_or("")).into_owned();
-                let Some(at) = text.to_lowercase().find(&lower) else {
-                    continue;
-                };
-                hits.push(json!({
-                    "item": r["task_id"],
-                    "entry": r["id"],
-                    "when": crate::cron::utc_text(r["ts"].as_i64().unwrap_or(0)),
-                    "kind": r["kind"],
-                    "words": around(&text, at, lower.len()),
-                }));
-            }
-        }
-        hits.sort_by_key(|h| std::cmp::Reverse(h["entry"].as_i64().unwrap_or(0)));
-        hits.truncate(limit);
+        // The one search there is (`find_said.rs`), the person's too: here over what this agent may read.
+        let found = self.searching(|| {
+            self.find_said(
+                &Look {
+                    words: &Words::new(&query),
+                    kinds: &["prompt", "say", "result", "note", "workflow"],
+                    tasks: &numbers(&items),
+                    of_task: limit,
+                    most: limit,
+                    ended: &|| false,
+                },
+                |kind, data| (!of_unseen(data, &seen)).then(|| words_of(kind, data)),
+            )
+        })??;
+        let hits: Vec<Value> = found
+            .iter()
+            .map(|said| {
+                let (before, words, after) = around(&said.text, &said.at, 160, 160);
+                json!({
+                    "item": said.task,
+                    "entry": said.entry,
+                    "when": crate::cron::utc_text(said.ts),
+                    "kind": said.kind,
+                    "words": format!("{before}{words}{after}"),
+                })
+            })
+            .collect();
         self.note(
             task_id,
             &self.agent_actor(task_id),
@@ -565,34 +552,6 @@ impl Engine {
         })
         .to_string())
     }
-}
-
-/// The words around a hit at byte `at` of `len` bytes: some before, some after, on one line.
-fn around(text: &str, at: usize, len: usize) -> String {
-    let mut from = at.saturating_sub(160);
-    while from > 0 && !text.is_char_boundary(from) {
-        from -= 1;
-    }
-    let mut to = (at + len + 160).min(text.len());
-    while to < text.len() && !text.is_char_boundary(to) {
-        to += 1;
-    }
-    let mut out = String::new();
-    if from > 0 {
-        out.push('…');
-    }
-    out.push_str(&in_line(&text[from..to]));
-    if to < text.len() {
-        out.push('…');
-    }
-    out
-}
-
-/// A text on one line: line breaks and other control characters as spaces.
-fn in_line(text: &str) -> String {
-    text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect()
 }
 
 /// What an agent is given of another item's session: between marker lines that carry a word drawn for this one
@@ -746,18 +705,5 @@ mod tests {
             .trim_end_matches(']')
             .to_string();
         assert_eq!(without_mark(&format!("a{word}b"), &word), "ab");
-    }
-
-    #[test]
-    fn around_a_hit_is_one_line_cut_on_characters() {
-        let text = format!("{}needle é\nend{}", "é".repeat(200), "ü".repeat(200));
-        let at = text.find("needle").unwrap();
-        let got = around(&text, at, 6);
-        assert!(
-            got.starts_with('…')
-                && got.ends_with('…')
-                && got.contains("needle é end")
-                && !got.contains('\n')
-        );
     }
 }

@@ -13,7 +13,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { placeName } from "../lib/chats";
-import { useHere } from "../lib/here";
+import { taskTitle, useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
@@ -70,7 +70,6 @@ async function dropMessage(id: number, confirm: ReturnType<typeof useConfirm>[1]
   return r;
 }
 
-const titleOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id)?.title as string | undefined;
 function MessageState({ state, how }: { state: string; how?: string }) {
   const [word, help, tone] = MESSAGE_STATES[state] ?? [state, "", "muted"];
   const Icon = state === "delivered" ? Check : state === "held" ? Hand : state === "dropped" ? X : CircleDashed;
@@ -91,7 +90,8 @@ function ItemLink({ id, title, className }: { id: number; title?: string; classN
 function MessageRow({ m, st, confirm }: { m: Message; st: any; confirm: ReturnType<typeof useConfirm>[1] }) {
   const inbound = m.dir === "in";
   const other = inbound ? m.from_task : m.to_task;
-  const otherTitle = titleOf(st, other);
+  // Of a task that was moved to another organization since, only that.
+  const otherTitle = taskTitle(useHere(), st, other);
   const Arrow = inbound ? ArrowDownLeft : ArrowUpRight;
   const recipient = inbound ? "this item's agent" : (otherTitle ? `the agent on “${otherTitle}”` : `item ${m.to_task}'s agent`);
   return (

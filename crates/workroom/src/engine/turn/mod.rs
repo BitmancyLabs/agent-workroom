@@ -110,6 +110,8 @@ pub(super) struct TurnRow<'a> {
     /// Who starts it (the record's actor) and who set that off (the record's principal; empty when nothing did).
     pub by: &'a str,
     pub principal: &'a str,
+    /// Which person that is, or for whom it runs (`Engine::person_for`).
+    pub person: &'a str,
     /// What was asked first, when the turn starts a cut one again with words around it; empty when the prompt is the
     /// request.
     pub request: &'a str,
@@ -121,6 +123,7 @@ pub(super) struct Begun {
     pub turn_id: i64,
     pub turn_no: i64,
     pub allowed: Vec<i64>,
+    pub person: String,
     pub taken: Option<Value>,
     /// The item waited for the person (its workflow asked them, or stopped), and the person's turn ended that.
     pub answered: bool,
@@ -153,10 +156,10 @@ pub(super) fn begin_in_db(
     let allowed = take_allowed(&tx)?;
     let turn_id = db::insert(
         &tx,
-        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request) \
-         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8)",
+        "INSERT INTO turns (session_id, prompt, state, started_ts, head_start, read_only, by, principal, request, person_id) \
+         VALUES (?1, ?2, 'running', ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![row.sid, prompt, now(), row.head, row.read_only, row.by, row.principal,
-            if row.request.is_empty() { prompt } else { row.request }],
+            if row.request.is_empty() { prompt } else { row.request }, row.person],
     )?;
     db::exec(
         &tx,
@@ -186,6 +189,7 @@ pub(super) fn begin_in_db(
         turn_id,
         turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
         allowed,
+        person: row.person.to_string(),
         taken,
         answered,
     }))
@@ -530,6 +534,7 @@ mod tests {
             by_person: false,
             by: "workroom",
             principal: "",
+            person: "",
             request: "",
         }
     }

@@ -54,6 +54,7 @@ pub mod folders;
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
 /// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
+/// `people` holds the people of this Workroom (`crate::people`, which makes the table).
 ///
 /// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
 /// into `folders` (`db/folders.rs`), which every database goes through, a new one too.
@@ -712,6 +713,34 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("meter", "whole", "INTEGER NOT NULL DEFAULT 0"),
         // the version of its named agent's file the task runs with, by its id in `agent_versions`; empty is not known
         ("tasks", "agent_file", "TEXT NOT NULL DEFAULT ''"),
+        // which person (`crate::people`), by their id; empty where nobody did it, and in what is older than this. Of a
+        // task: whose it is, who made it when a person did, and who asked for the update from the base that waits
+        ("tasks", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("tasks", "made_by_id", "TEXT NOT NULL DEFAULT ''"),
+        ("tasks", "update_person_id", "TEXT NOT NULL DEFAULT ''"),
+        // whose words they are: a message to a task's agent that waits, and a line of a team chat
+        ("queued", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("room_lines", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // for whom an agent wrote it: whose task it is
+        ("messages", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // who started the turn, or for whom it runs where no person did; kept with one that waits, too
+        ("turns", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("turn_line", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        (
+            "resume_after_limit",
+            "person_id",
+            "TEXT NOT NULL DEFAULT ''",
+        ),
+        // who answered the request, gave the rule, shared the folder or said no to it
+        ("permissions", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("rules", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("project_rules", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("shares", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // who linked the two tasks: one that starts by itself after another starts as theirs
+        ("links", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        // who asked for the check, and who pressed Finish
+        ("checks", "person_id", "TEXT NOT NULL DEFAULT ''"),
+        ("finish_line", "person_id", "TEXT NOT NULL DEFAULT ''"),
     ] {
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
@@ -721,6 +750,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
     tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
         .map_err(err)?;
     tx.execute_batch(TRACK).map_err(err)?;
+    tx.execute_batch(crate::people::TABLE).map_err(err)?;
+    crate::people::own(tx)?;
     retired_states(tx)?;
     workflows(tx)
 }

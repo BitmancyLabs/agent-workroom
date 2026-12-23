@@ -17,6 +17,7 @@
 //! - **Not a gate**: a setup that fails is said in the conversation and the record with the end of what it printed,
 //!   and the agent starts without it. It runs again before the next turn, until it ends with 0 and no part of it
 //!   failed (`parts/`). Where that cannot be known the agent starts with it, and the conversation says so.
+//! - **Stopped with the turn**: a stop ends it at once and nothing it wrote is kept. It runs again before the next turn.
 //! - It runs in a folder of its own, so a tool that writes the folder's path into what it installs (a Python virtual
 //!   environment) makes a copy that does not run in the agent's folder: install those with a path of their own.
 
@@ -38,6 +39,8 @@ const KEPT: usize = 4000;
 /// why not in words. One that is `ok` with a `why` ended with 0, and that is all that is known.
 pub(super) struct SetupEnd {
     pub ok: bool,
+    /// A stop ended it, so what it had written is half of something and nobody's to use.
+    pub stopped: bool,
     pub exit_code: Option<i32>,
     pub why: String,
     pub output: String,
@@ -46,6 +49,7 @@ pub(super) struct SetupEnd {
 /// A setup's end, from how its command and each part of it (`parts/`) ended behind the fence.
 fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
     let output = ran.output;
+    let stopped = matches!(ran.end, FencedEnd::Stopped);
     let (ok, exit_code, why) = match ran.end {
         FencedEnd::NotStarted(why) => (false, None, why),
         FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
@@ -89,6 +93,7 @@ fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
     };
     SetupEnd {
         ok,
+        stopped,
         exit_code,
         why,
         output,
@@ -159,8 +164,9 @@ impl Engine {
         let work = lock(&live.fence).work_copy().to_path_buf();
         // A place on this machine, waited for before its time begins. A turn that is stopped meanwhile needs none.
         let gone = || live.stop_asked.load(Ordering::SeqCst);
-        let Some(_place) = self.heavy_place(ctx.task_id, "The project's setup", &gone, &|| {})
-        else {
+        // It is the same command each time, so one that took little the last times waits for little.
+        let whose = (project["id"].as_i64().unwrap_or(0), "The project's setup");
+        let Some(place) = self.heavy_place_of(ctx.task_id, whose, &command, &gone) else {
             return;
         };
         self.emit(
@@ -173,6 +179,9 @@ impl Engine {
         let started = Instant::now();
         let end = self.setup_in_sandbox(ctx.task_id, &agent, &work, &command, &live.stop_asked);
         let ms = started.elapsed().as_millis() as i64;
+        // One that is not known to have gone well may have done only a part.
+        place.ran(whose, &command, end.ok && end.why.is_empty());
+        drop(place);
         let output = tail(&end.output, KEPT);
         self.note(
             ctx.task_id,
@@ -199,6 +208,14 @@ impl Engine {
                 json!({"text": format!("The project's setup {how}; what it wrote is in the agent's work copy."),
                     "setup": state, "output": output}),
             );
+        } else if end.stopped {
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": format!("The project's setup was stopped after {secs}, and nothing it wrote is kept. It runs again before the next turn."),
+                    "setup": "stopped", "output": output}),
+            );
         } else {
             self.emit(
                 ctx.task_id,
@@ -221,23 +238,27 @@ impl Engine {
         command: &str,
         stop: &AtomicBool,
     ) -> SetupEnd {
-        let failed = |why: String| SetupEnd {
+        let not_run = |why: String, stopped: bool| SetupEnd {
             ok: false,
+            stopped,
             exit_code: None,
             why,
             output: String::new(),
         };
         let dir = self.home.join("setups").join(format!("t{task_id}"));
         // What it wrote goes back into the agent's work copy, also after a failure: a half-made install is the
-        // agent's to see, as it would be had the agent run the command.
+        // agent's to see, as it would be had the agent run the command. After a stop nothing does.
         let ran = self.run_on_copy(&dir, "setup", agent, work, &[command], stop, |_| {}, |_| {});
         let (mut ends, back) = match ran {
             Ok(ran) => ran,
-            Err(why) => return failed(why),
+            Err(why) => return not_run(why, false),
         };
         let mut end = ends
             .pop()
-            .unwrap_or_else(|| failed("it was stopped by a person".into()));
+            .unwrap_or_else(|| not_run("it was stopped by a person".into(), true));
+        if end.stopped {
+            return end;
+        }
         match back {
             Err(e) => {
                 end.ok = false;
@@ -262,7 +283,8 @@ impl Engine {
     /// Run `commands`, one after another, on a copy of the folder `work` in a sandbox made for this and nothing else
     /// at `dir` (which is emptied before and after), and bring what they changed back into `work`. The sandbox is the
     /// check's: the project's tool folders and read-only folders, no login folder, no sign-in and no network. A stop
-    /// asked for ends the one that runs, and the ones after it do not start. `before` and `after` are given the
+    /// asked for ends the one that runs, and the ones after it do not start; nothing is brought back then, which for a
+    /// half-made install of many files would keep the person's stop waiting. `before` and `after` are given the
     /// sandbox's copy when nothing runs in it. Gives how each that started ended, and what came back; an error when
     /// none could be started.
     #[allow(clippy::too_many_arguments)]
@@ -341,7 +363,12 @@ impl Engine {
         }
         fence.stop();
         after(fence.work_copy());
-        let back = fence.take_back().map_err(|e| e.to_string());
+        let stopped = ends.len() < commands.len() || ends.last().is_some_and(|e| e.stopped);
+        let back = if stopped {
+            Err("it was stopped, so nothing it wrote was brought back".into())
+        } else {
+            fence.take_back().map_err(|e| e.to_string())
+        };
         let _ = fence.discard();
         let _ = std::fs::remove_dir(dir);
         Ok((ends, back))
@@ -749,7 +776,9 @@ mod tests {
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Killed(9)),
         ] {
-            assert!(!setup_end(&one, ran(end)).ok);
+            let by_a_stop = matches!(end, FencedEnd::Stopped);
+            let ended = setup_end(&one, ran(end));
+            assert!(!ended.ok && ended.stopped == by_a_stop);
         }
     }
 

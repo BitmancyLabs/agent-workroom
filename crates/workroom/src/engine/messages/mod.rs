@@ -677,7 +677,7 @@ fn ended_in(c: &Connection, task: &Value) -> bool {
     .unwrap_or(false)
 }
 
-/// Write a message the sender may send, and say whether its recipient has ended by now. The look is made after the
+/// Write a message the sender may send, for the person whose task the sender is (Workroom's own: the recipient), and say whether its recipient has ended by now. The look is made after the
 /// write, in the same hold of the database: an item that ends from here on finds the message among those it closes,
 /// and one that ended before was looked at too early to see it, which the caller is told.
 pub(in crate::engine) fn write_message(c: &Connection, m: &Value) -> Result<(i64, bool), String> {
@@ -686,7 +686,8 @@ pub(in crate::engine) fn write_message(c: &Connection, m: &Value) -> Result<(i64
     let id = db::insert(
         c,
         "INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, reply_to, \
-         chain, hop, state, why, created_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         chain, hop, state, why, created_ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, \
+         COALESCE((SELECT person_id FROM tasks WHERE id = ?1), (SELECT person_id FROM tasks WHERE id = ?5), ''))",
         params![i("from_task"), i("from_turn"), s("from_actor"), s("from_name"), i("to_task"), s("text"),
             i("needs_reply"), i("reply_to"), i("chain"), i("hop"), s("state"), s("why"), now()],
     )?;

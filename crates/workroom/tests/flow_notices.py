@@ -25,7 +25,7 @@ def notices(base, others):
         h.ok("POST", f"/api/tasks/{tid}/prompt", {"text": text})
         return h.wait(tid, lambda v: idle(v) and len(v["turns"]) > n)
 
-    check(listed() == {"notices": [], "unread": 0}, "a new Workroom has no notices")
+    check(listed() == {"notices": [], "unread": 0, "elsewhere": 0}, "a new Workroom has no notices")
 
     # An item whose turn ends with nothing more to run waits for the person: one notice, unread, opening the item.
     tid = h.new_task(project, "say First line of the answer.\nsay more", title="Draft the letter", start=True)

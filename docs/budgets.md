@@ -33,14 +33,18 @@ why. The page then shows no amount: the item's details say "Cost: not known", or
 only some of its turns have one. Tokens are kept as reported.
 
 What each program reports (read from their documentation on 2026-12-15; Claude Code's measured with version 2.1.354 on
-2026-12-22):
+2026-12-22, the other programs' tokens on 2026-12-23):
 
 | Program | Tokens | Cost in US dollars |
 |---|---|---|
 | Claude Code, signed in | Its running total: `modelUsage` of its `result` message, and while the turn runs its answer to `get_session_cost` ([below](#how-a-turn-is-counted-as-it-goes)). Its subagents' tokens and those of its own summarising of a long conversation are in it. Where that says less than the turn's messages and answers do (`usage`), the larger number stands | Its running total: `total_cost_usd` of the `result` message, and `get_session_cost` before that. The turn's share is what was added since the turn began. **It is Claude Code's own estimate**, worked out on your machine from the price list built into the program; on a subscription it is what the same use would cost at list prices, not what you are billed |
 | Claude Code on a [model server of your own](agents.md#local-models) | As above | Unknown. Claude Code's estimate is from Anthropic's price list, which says nothing about your server, so it is not kept |
-| Antigravity CLI, Copilot CLI, another ACP agent | Unknown. The settled part of the Agent Client Protocol says how full the conversation is (`usage_update`: `used` of `size`), not what a turn used. Token counts for a turn are a draft of the protocol that Workroom does not ask for | Only when the agent sends one: `cost` in a `usage_update` is optional (`amount` and `currency`, the conversation's total so far). A cost in `USD` is metered like Claude Code's total. A cost in another unit, such as credits, is unknown: Workroom converts nothing. Neither program's documentation says it sends one; Copilot's own accounting is in AI credits, and Antigravity's is a plan quota ([what each account says of its own use](agents.md#accounts)) |
-| Workroom's own program for a model alone ("Model only") | What the model server says of each request | As for any ACP agent: none is sent |
+| Antigravity CLI (1.6.2) | The turn's own numbers, which it sends with every answer of its model (`_meta.antigravity.turnUsage` of an update) and at the turn's end (`usage`). Thinking is in the tokens out | Only when the agent sends one: `cost` in a `usage_update` is optional (`amount` and `currency`, the conversation's total so far). A cost in `USD` is metered like Claude Code's total. A cost in another unit, such as credits, is unknown: Workroom converts nothing. Neither program's documentation says it sends one; Copilot's own accounting is in AI credits, and Antigravity's is a plan quota ([what each account says of its own use](agents.md#accounts)) |
+| Copilot CLI (1.0.129) | The `usage` of its answer to a prompt, which is a total since the program was started: the turn's share is what was added. A turn that was cut has no such answer; Workroom then reads what the program wrote of each answer in its own notes of the session (`session-state/ID/events.jsonl`) | As above |
+| Hermes Agent | The `usage` of its answer to a prompt, a total since the program was started, as with Copilot. A turn that was cut has none | As above |
+| Pi, with or without a launcher | What the model server said of each answer, passed on by Workroom's [extension](agents.md#pi) as the answer ends: the agent's own, those that shorten a long conversation, and those of helper agents where the extension that runs them hands their use to Pi (some only show it: those are missing). Where the server says nothing of its use, unknown | As above |
+| Workroom's own program for a model alone ("Model only") | What the model server says of each request, tokens read from its cache apart | As above: none is sent |
+| Another ACP agent | The `usage` of its answer to a prompt, when it sends one, taken as this turn's. The Agent Client Protocol leaves it optional | As above |
 | Any program, in a turn cut before the program had said anything it used | Unknown | Unknown |
 
 A turn that ran before the meter was built is not in it: the meter starts empty.
@@ -57,8 +61,22 @@ was. Claude Code writes its total down only when it ends by itself. After one th
 one that was kept ready between turns), the next begins from an older total or from nothing. Taking the last total seen
 off the new one would then count the turn too low.
 
+The other programs' tokens are counted by the same rule, each from the numbers it sends. A program that sends a total
+since it was started is asked nothing: Workroom keeps where the total stood when the turn began, and a program started
+anew begins from nothing. Tokens in, tokens out, and tokens read from and written to the cache are kept apart: where a
+program's tokens in have the cached ones in them, those are taken out, so nothing is counted twice. A program that
+sends only zeros for a turn in which its model answered has said nothing: that is unknown, not 0. When a program kept
+ready between turns said nothing of one turn, and its total the next time has both, the later turn is counted with both.
+A number no turn can reach (above a million million) is taken for that one: a false line can use up a limit in tokens,
+which you can then raise or allow past, but no number breaks the sums.
+
+**When a turn is cut**, each kind has what its program had said by then: Claude Code, Antigravity, Pi and Model only
+all but the answer under way, Copilot what its notes of the session hold, and Hermes and other ACP agents nothing,
+because they say it only at a turn's end. The page and `workroom usage` say which turns those are.
+
 What is still not exact:
 
+- What a program kept ready between turns uses by itself after its answer is counted with the next turn.
 - A turn that is cut does not have the call that was under way, and may lack the last second before the cut.
 - While a turn runs, and in one that is cut, the cost is as exact as the words the program says it in: to a hundredth
   of a cent for a conversation of up to $0.50, to a cent above that. A turn that ends has the exact number.
@@ -70,7 +88,8 @@ What is still not exact:
 with nothing; a turn after the program was started anew could have too low a cost; and the tokens of subagents were left
 out. Those rows stay as they are: what Workroom kept of a cut turn has neither its cost nor the tokens the model wrote,
 so they cannot be worked out again, and the record holds the same numbers. Do not compare a month before that with one
-after it: use will look as if it had grown.
+after it: use will look as if it had grown. The same goes for the tokens of Antigravity, Copilot, Hermes and Pi, which
+were not counted at all until 2026-12-23.
 
 `GET /api/usage?by=account|org|item|model|day&since=DAY&tz=ZONE` adds the meter up (`since` is a day as `2026-12-01`
 or seconds since 1970; without it, this month). `tz` is the time zone whose calendar the day of `since` and the days
@@ -83,7 +102,9 @@ fallback, a subagent's) is not split between them: Claude Code does name each mo
 for a turn. The page and `workroom usage` call this grouping the last model. A
 turn that said none yet is under an empty name. A turn that still runs is in the sums with what it has used so far.
 Each row has `turns`, `cost_usd`, the four token sums, and beside them `turns_without_cost` and `turns_without_tokens`: a sum is of what was reported, and a row where nothing was
-reported has `null`, not 0. `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
+reported has `null`, not 0. A turn whose program never started used nothing, and is in neither count. Beside the rows,
+`not_known` lists why: `what` (`tokens` or `cost`), `account`, `why` in words, and how many `turns`. The page shows it
+under the table as "Not known, and why". `workroom usage [--by ...] [--since DAY] [--json] [--home DIR]` prints the same as a
 short table, with your budgets under it; it reads the data folder and needs no running Workroom.
 
 ## A budget
@@ -174,7 +195,7 @@ Only you lift a stop:
 | `POST /api/budgets/ID` | Change one; a key left out stays as it is |
 | `POST /api/budgets/ID/remove` | Take one out of the file. The meter keeps what it counted |
 | `POST /api/budgets/ID/allow` | `{"turns": N}`: let N more turns start past the limit in this period |
-| `GET /api/usage` | The meter, added up (above) |
+| `GET /api/usage` | The meter, added up (above). With `?org=ID`, the turns of that organization alone; `GET /api/budgets?org=ID` leaves out the budgets that count another's, and says how many (`elsewhere`) |
 
 In the record ([record.md](record.md) lists every action): `settings.budget.add`, `settings.budget.change` and `settings.budget.remove` and `budget.allow` by
 `person`; `budget.warn`, `budget.stop`, `budget.pass` and `budget.unmeasured` by `workroom`, each with the budget,

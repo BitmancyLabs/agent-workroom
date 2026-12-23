@@ -231,12 +231,29 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
+        if rows.is_empty() {
+            return rows;
+        }
         let projects = self
             .db(|c| project_folder::rows(c, "WHERE kind != ?1 ORDER BY id", params![chats::CHATS]))
             .unwrap_or_default();
+        // A folder is offered from the projects of the asking agent's own organization, never another's, also where the
+        // agent guessed its path.
+        let placing = self.placing(crate::orgs::DEFAULT).ok();
         for r in rows.iter_mut() {
+            let id = |v: &Value| v.as_i64().unwrap_or(0);
+            let asking = placing.as_ref().and_then(|p| p.of_task(id(&r["task_id"])));
             let guess = r["guess"].as_str().unwrap_or("");
-            let offered = real_folder(guess).ok().or_else(|| {
+            let of_another = |folder: &str| {
+                projects.iter().any(|p| {
+                    let at = placing.as_ref().and_then(|x| x.of_project(id(&p["id"])));
+                    let real =
+                        || real_folder(p.folder()).unwrap_or_else(|_| p.folder().to_string());
+                    at.is_some() && at != asking && Path::new(folder).starts_with(real())
+                })
+            };
+            let guessed = real_folder(guess).ok().filter(|f| !of_another(f));
+            let offered = guessed.or_else(|| {
                 let what = r["what"].as_str().unwrap_or("").to_lowercase();
                 let words: Vec<&str> = what
                     .split(|c: char| !(c.is_alphanumeric() || c == '-' || c == '_' || c == '.'))
@@ -245,6 +262,10 @@ impl Engine {
                 projects
                     .iter()
                     .filter(|p| p["id"] != r["project_id"])
+                    .filter(|p| {
+                        let at = placing.as_ref().and_then(|x| x.of_project(id(&p["id"])));
+                        at.is_some() && at == asking
+                    })
                     .find(|p| {
                         let name = p["name"].as_str().unwrap_or("").to_lowercase();
                         let base = name_of(p.folder()).to_lowercase();
@@ -334,9 +355,9 @@ impl Engine {
         let taken = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE shares SET state = 'allowed', scope = ?1, folder = ?2, name = ?3, decided_ts = ?4 \
+                "UPDATE shares SET state = 'allowed', scope = ?1, folder = ?2, name = ?3, decided_ts = ?4, person_id = ?6 \
                  WHERE id = ?5 AND state = 'asked'",
-                params![scope, folder, name, now(), id],
+                params![scope, folder, name, now(), id, people::at_hand()],
             )
         })?;
         if taken != 1 {
@@ -398,8 +419,8 @@ impl Engine {
         let taken = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE shares SET state = 'declined', decided_ts = ?1 WHERE id = ?2 AND state = 'asked'",
-                params![now(), id],
+                "UPDATE shares SET state = 'declined', decided_ts = ?1, person_id = ?3 WHERE id = ?2 AND state = 'asked'",
+                params![now(), id, people::at_hand()],
             )
         })?;
         if taken != 1 {
@@ -497,9 +518,9 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7)",
-                params![project_id, task_id, scope, folder, name, what, now()],
+                "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts, person_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7, ?8)",
+                params![project_id, task_id, scope, folder, name, what, now(), people::at_hand()],
             )
         })?;
         let at = format!("{SHARE_ROOT}/{name}");
@@ -511,10 +532,6 @@ impl Engine {
         );
         self.emit(task_id, 0, "state", json!({"share": id}));
         Ok((id, at))
-    }
-
-    fn is_chats_project(&self, project_id: i64) -> bool {
-        self.project(project_id).is_ok_and(|p| p.is_chats())
     }
 
     /// The person takes a share back: gone from each task's sandbox from its next turn.

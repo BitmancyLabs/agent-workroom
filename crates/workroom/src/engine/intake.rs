@@ -349,6 +349,7 @@ impl Engine {
         }
         let by = new_task::Made {
             parent: 0,
+            for_task: 0,
             principal,
             source: &who,
             by: if principal == "person" {
@@ -795,6 +796,7 @@ impl Engine {
         }
         let by = new_task::Made {
             parent: 0,
+            for_task: 0,
             principal: &who,
             source: &who,
             by: "hook",

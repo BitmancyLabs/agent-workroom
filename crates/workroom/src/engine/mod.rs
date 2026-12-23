@@ -33,6 +33,7 @@ pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
 use crate::page_reads::{self, Reads};
+use crate::people;
 use crate::project_folder::{self, WorksIn};
 use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
@@ -51,6 +52,7 @@ mod account_runs;
 mod account_users;
 mod accounts;
 mod acp;
+mod acp_used;
 mod acting;
 mod actions;
 mod adding;
@@ -61,6 +63,7 @@ mod archive;
 mod asking;
 mod backups;
 mod base_remote;
+mod before_start;
 mod big_copy;
 mod budgets;
 mod cargos;
@@ -72,11 +75,13 @@ mod check_fix;
 mod check_line;
 mod clashing_files;
 mod clock;
+mod command_memory;
 mod composer;
 mod copilot_login;
 pub mod cuts;
 mod disk_room;
 mod examples;
+mod find_said;
 mod finish_combine;
 mod finish_command;
 mod finish_line;
@@ -119,6 +124,7 @@ mod own_words;
 mod packages;
 mod parts;
 mod per_turn;
+mod placing;
 mod plan_usage;
 mod probe;
 mod program_runs;
@@ -164,6 +170,7 @@ mod tidy;
 pub mod track;
 mod turn;
 mod turn_line;
+mod under_way;
 mod unkeep;
 mod update_waits;
 mod verdict;
@@ -563,13 +570,16 @@ fn forget_unit(unit: &str) {
         .status();
 }
 
+/// How the words begin that say that the agent's program takes nothing any more.
+const NOT_WRITTEN: &str = "could not write to the agent";
+
 /// Write one line to the program's input. Only the input's own lock is held while the write may block.
 fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
     let mut guard = lock(stdin);
     let pipe = guard.as_mut().ok_or("the agent's input is closed")?;
     pipe.write_all(format!("{line}\n").as_bytes())
         .and_then(|_| pipe.flush())
-        .map_err(|e| format!("could not write to the agent: {e}"))
+        .map_err(|e| format!("{NOT_WRITTEN}: {e}"))
 }
 
 /// The first line of a text as a short subject (a commit's, a chat's name), with nothing added but the cut mark.
@@ -798,6 +808,8 @@ struct TurnCtx {
     /// for a start again of it by Workroom after its account's usage limit cut it.
     by: String,
     principal: Option<String>,
+    /// Who started it, or for whom it runs (`crate::people`).
+    person: String,
 }
 
 #[cfg(test)]
@@ -829,6 +841,7 @@ impl TurnCtx {
             switch_told: String::new(),
             by: "person".into(),
             principal: None,
+            person: String::new(),
         }
     }
 }
@@ -886,6 +899,8 @@ struct TurnEnd {
     answer_cost: f64,
     model: String,
     acp_cost: Option<(f64, String)>,
+    /// How far Copilot CLI's own lines on what it used were read (`acp_used.rs`).
+    records: acp_used::Records,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
@@ -926,10 +941,15 @@ struct TurnEnd {
 ///   holds none (`settle_soon`).
 pub struct Engine {
     pub home: PathBuf,
+    /// The person who runs this computer (`people::own`). Read once: only a database put back, with Workroom stopped,
+    /// names another.
+    pub own_person: String,
     pub cfg: Config,
     db: Mutex<Connection>,
     /// The connection the page's main answers are read on (`page_reads.rs`).
     reads: Reads,
+    /// The searches of what was said that pages have under way (`find_said.rs`).
+    finding: find_said::Finding,
     /// The record, and the steps that wait to go into it.
     recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
@@ -958,7 +978,7 @@ pub struct Engine {
     /// The record's last word about consent, and the record file as it was when it was read.
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
-    checking: Mutex<HashMap<i64, Option<String>>>,
+    checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
@@ -1317,6 +1337,23 @@ impl Engine {
             if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
+        }
+        // And which person did it, or whose task it is about. Never a caller's word: it is said here alone.
+        debug_assert!(
+            !detail.contains_key(people::FIELD),
+            "{action} names a person itself"
+        );
+        let principal = match detail.get("principal") {
+            Some(LValue::Str(p)) => p.clone(),
+            _ => String::new(),
+        };
+        let task_id = subject
+            .strip_prefix("task/")
+            .and_then(|n| n.parse().ok())
+            .unwrap_or(0);
+        let person = page_reads::reading(|| self.person_for(actor, &principal, task_id));
+        if !person.is_empty() {
+            detail.insert(people::FIELD.into(), LValue::Str(person));
         }
         Entry {
             actor: actor.into(),

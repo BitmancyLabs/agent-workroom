@@ -27,6 +27,9 @@ const BIG: u64 = 256 << 20;
 const FAR: Duration = Duration::from_secs(1);
 const NEAR: Duration = Duration::from_millis(250);
 const SHORT: Duration = Duration::from_millis(100);
+/// For how long a command of Workroom's own that has just started is looked at every [`NEAR`], so that a short one is seen
+/// at its most.
+const FRESH: Duration = Duration::from_secs(15);
 /// How long a pause is given to show in the free memory before the next command is paused too. Below half the floor
 /// there is no such wait.
 const SETTLE: Duration = Duration::from_millis(500);
@@ -74,6 +77,9 @@ struct Sandbox {
     worked: HashMap<Id, (u64, Instant)>,
     /// Commands that are not to be paused before this.
     spared: HashMap<Id, Instant>,
+    /// Since when it is watched, and the most memory of its own a command of Workroom's held (`command_memory.rs`).
+    came: Instant,
+    most: u64,
 }
 
 struct Paused {
@@ -106,6 +112,11 @@ impl Watched {
     /// Whether something in it is paused now.
     pub(super) fn paused(&self) -> bool {
         self.read(|s| !s.paused.is_empty()).unwrap_or(false)
+    }
+
+    /// The most memory it was seen to hold at one time; 0 for a command that was over before a look at it.
+    pub(super) fn most(&self) -> u64 {
+        self.read(|s| s.most).unwrap_or(0)
     }
 
     /// How long something in it was paused, all together.
@@ -201,14 +212,6 @@ fn decide(memory: &Memory, commands: &[Command]) -> Option<Step> {
         .map(|(i, _)| Step::Pause(i))
 }
 
-/// The floor when the person set none, in bytes: a twentieth of the computer's memory, at least 1 GB and at most 4 GB,
-/// and never more than a quarter of it. None where the memory cannot be read.
-fn own_floor(total: Option<u64>) -> u64 {
-    total.map_or(0, |t| {
-        (t / 20).clamp(turn_line::GB, 4 * turn_line::GB).min(t / 4)
-    })
-}
-
 /// What a task is told when the first of its commands is paused, and when the last goes on.
 struct News {
     task: i64,
@@ -242,6 +245,8 @@ impl Watch {
                 told: false,
                 worked: HashMap::new(),
                 spared: HashMap::new(),
+                came: Instant::now(),
+                most: 0,
             });
         }
         Watched {
@@ -263,7 +268,9 @@ impl Watch {
         let any = sandboxes.iter().any(|s| !s.paused.is_empty());
         // Switched off, or the memory cannot be read: nothing is short, and what is paused goes on.
         let free = memory().filter(|_| floor > 0).unwrap_or(u64::MAX);
-        if sandboxes.is_empty() || (!any && free >= floor.saturating_mul(2)) {
+        let plenty = !any && free >= floor.saturating_mul(2);
+        let own = |s: &Sandbox| s.kind == Kind::Own;
+        if sandboxes.is_empty() || (plenty && !sandboxes.iter().any(own)) {
             eye.roomy = true;
             for s in sandboxes.iter_mut() {
                 s.worked.clear();
@@ -271,6 +278,24 @@ impl Watch {
             return (FAR, news);
         }
         let all = Processes::now();
+        for s in sandboxes.iter_mut().filter(|s| own(s)) {
+            s.most = s.most.max(all.own_memory(&all.tree(s.root.pid)));
+        }
+        if plenty {
+            eye.roomy = true;
+            for s in sandboxes.iter_mut() {
+                s.worked.clear();
+            }
+            let fresh = |s: &Sandbox| own(s) && s.came.elapsed() < FRESH;
+            return (
+                if sandboxes.iter().any(fresh) {
+                    NEAR
+                } else {
+                    FAR
+                },
+                news,
+            );
+        }
         let now = Instant::now();
         let mut at = Vec::new();
         let mut commands = Vec::new();
@@ -461,10 +486,10 @@ impl Engine {
                     let Some(engine) = me.upgrade() else {
                         return;
                     };
-                    let floor = engine
-                        .agents()
-                        .machine_pause_below
-                        .map_or_else(|| own_floor(turn_line::memory().0), |n| n * turn_line::GB);
+                    let floor = engine.agents().machine_pause_below.map_or_else(
+                        || command_memory::own_floor(turn_line::memory().0),
+                        |n| n * turn_line::GB,
+                    );
                     let (wait, news) = engine
                         .memory_watch
                         .look(&mut eye, floor, || turn_line::memory().1);
@@ -499,6 +524,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use super::command_memory::own_floor;
     use super::*;
     use std::process::{Child, Command as Program};
 
@@ -687,6 +713,28 @@ mod tests {
     }
 
     #[test]
+    fn the_most_a_command_of_workrooms_held_is_seen_also_while_much_memory_is_free() {
+        let watch = Arc::new(Watch::default());
+        let mut eye = Eye {
+            moved: Instant::now(),
+            roomy: true,
+        };
+        let (own, agents) = (eater(120), eater(120));
+        let one = watch.add(own.id(), Kind::Own, 1, 0, "It");
+        let two = watch.add(agents.id(), Kind::Agents, 1, 0, "It");
+        assert_eq!(one.most(), 0);
+        let mut look = || watch.look(&mut eye, 4 * GB, || Some(60 * GB)).0;
+        assert_eq!(look(), NEAR, "one that has just started is looked at often");
+        let most = one.most();
+        assert!((120 * MB..200 * MB).contains(&most), "{most}");
+        drop(own);
+        lock(&watch.sandboxes)[0].came -= FRESH;
+        assert_eq!(look(), FAR);
+        assert_eq!(one.most(), most, "it stays when it holds less");
+        assert_eq!(two.most(), 0, "an agent's sandbox is not measured");
+    }
+
+    #[test]
     fn real_programs_are_paused_and_go_on_and_none_is_left_paused() {
         let watch = Arc::new(Watch::default());
         let mut eye = Eye {
@@ -701,7 +749,8 @@ mod tests {
         let three = watch.add(small.id(), Kind::Own, 3, 0, "The small one");
         let mut look = |gb: u64| watch.look(&mut eye, 4 * GB, || Some(gb * GB));
         let (wait, news) = look(20);
-        assert!(wait == FAR && news.is_empty());
+        // They have just started: with much free too they are looked at often, to see the most they hold.
+        assert!(wait == NEAR && news.is_empty());
         let (wait, news) = look(3);
         assert!(wait == SHORT && two.paused() && news.is_empty());
         // Said once, and only when it lasts.

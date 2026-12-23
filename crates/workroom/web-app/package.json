@@ -2,7 +2,7 @@
   "name": "workroom-ui",
   "private": true,
   "version": "0.0.0",
-  "description": "Workroom's page, in React. `npm run build` writes ../web/ui.js, ../web/ui.css and ../web/ui-licences.txt, which the program embeds.",
+  "description": "Workroom's page, in React. `npm run build` writes ../web/ui.js and the files beside it, which the program embeds and git does not keep.",
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {

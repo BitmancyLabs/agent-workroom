@@ -139,11 +139,16 @@ impl Engine {
         text: &str,
         extra: Value,
     ) -> R<i64> {
+        let person = if who == "person" {
+            people::at_hand()
+        } else {
+            String::new()
+        };
         let line = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO room_lines (room_id, who, task_id, text, extra, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![id, who, task_id, clip(text, MAX_LINE_KEPT), extra.to_string(), now()],
+                "INSERT INTO room_lines (room_id, who, task_id, text, extra, ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![id, who, task_id, clip(text, MAX_LINE_KEPT), extra.to_string(), now(), person],
             )
         })?;
         // A round that ended by itself, or an agent that could not answer, is told behind the bell: the person may
@@ -540,7 +545,8 @@ impl Engine {
     /// own (the person wrote to its chat directly) is waited for; its turn's end moves the room on.
     pub(super) fn room_next(self: &Arc<Self>, id: i64) {
         // Workroom waits to restart: the line stays as it is, and the next start goes on with it.
-        if self.starts_no_turns() {
+        // So it does while "Before you start" is not accepted; the clock's first look after that goes on with it.
+        if self.starts_no_turns() || self.require_consent().is_err() {
             return;
         }
         let _one = lock(&TURNING);
@@ -627,10 +633,25 @@ impl Engine {
         };
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
         let by = format!("room:{id}");
-        let started = self.worktree_and_session(next, "person").and_then(|sid| {
+        // The round is that of whoever wrote last, also when it goes on after a turn's end or a restart.
+        let wrote = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT person_id FROM room_lines WHERE room_id = ?1 AND who = 'person' ORDER BY id DESC LIMIT 1",
+                    params![id],
+                )
+            })
+            .ok()
+            .flatten()
+            .map_or_else(String::new, |r| people::of(&r).to_string());
+        let started = people::by(&wrote, || -> R<(i64, i64)> {
+            let sid = self.worktree_and_session(next, "person")?;
             self.team_files_to(&room, me, &members);
-            self.begin_turn_with(sid, &told, &by, extra)
-                .map(|turn| (sid, turn))
+            // A person's message set the round off: without that said, the turn is kept with whose chat it is.
+            let turn =
+                acting::with_principal("person", || self.begin_turn_with(sid, &told, &by, extra))?;
+            Ok((sid, turn))
         });
         match started {
             Ok((_, turn)) => {

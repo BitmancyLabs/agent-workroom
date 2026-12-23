@@ -55,8 +55,12 @@ This repository is public from the first push, and it is being filled piece by p
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
 - `scripts/merge_main.sh` brings the newest `main` into your branch when it conflicts with `main` (the merge queue
   tests every pull request on top of the newest `main`, so a branch that merges cleanly need not be brought up to date).
-  The changelog merges by union (new notes go in `docs/changes/`, which never conflicts), and the page's built files
-  are built again instead of merged by hand.
+  The changelog merges by union (new notes go in `docs/changes/`, which never conflicts).
+- git does not keep the page's built files (`crates/workroom/web/ui.js` and those beside it): `scripts/build_page.sh`
+  builds them when they are missing or older than their source, and the page tests' make targets run it. Run it before
+  `cargo build` when you run a page test by itself; a debug build without them holds a page that says so. A branch begun
+  when they were still in git has an older `merge_main.sh`, which would put them back: bring `main` in with
+  `git show origin/main:scripts/merge_main.sh | bash` (after `git fetch origin main`).
 
 ## Merging
 

@@ -4,6 +4,24 @@ The record (`HOME/record/ledger.ndjson`) holds one entry per step: who acted (`a
 it is about (`subject`) and the step's own facts (`detail`). How the record is kept and checked is in
 [architecture.md](architecture.md); this page lists every `action` it can hold.
 
+## Which person
+
+A step that a person took has the actor `person` and their id in the detail:
+
+```json
+"person_id": "01a2a1f4-ae5c-72f2-a6ba-e0a35bf11ee4"
+```
+
+It is the id of a row of the table `people`, a UUID of version 7 that no other Workroom ever gives. The entry has the id and
+never the name: a name changes, the record cannot. A person who is removed keeps their row, so an old step still says who.
+
+A step that no person took (`workroom`, an agent, a schedule, a webhook) has the id of the person whose task it is about.
+One that a workflow took because a person set it off (`principal` is `person`) has that person's. An entry without the
+field is from before Workroom kept this, or about nobody's work, such as a start of Workroom: nothing is filled in afterwards.
+
+There is one person so far, the one who runs this computer, and everyone who is let in to the page is taken for them. Nobody
+can say who a person is in a request or in an agent's tool call: a `person_id` there is refused.
+
 ## A step written down later
 
 When the record cannot be written for a while (the disk stalls or is full, another program holds the database), Workroom
@@ -196,6 +214,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.step_limit` | the agent stopped at the most steps it takes in one turn | Workroom |
 | `agent.cut_off` | the agent's reply was cut off at its model's length limit | Workroom |
 | `agent.kept_ready` | went on in the agent program kept ready since the last turn | Workroom |
+| `agent.kept_gone` | found the agent program kept ready had ended meanwhile, and started it again | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |

@@ -56,7 +56,7 @@ class ChatServer:
                           {"choices": [{"delta": {"content": "echo: "}, "finish_reason": None}]},
                           {"choices": [{"delta": {"content": last}, "finish_reason": None}]},
                           {"choices": [{"delta": {}, "finish_reason": "stop"}]},
-                          {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 2}}]
+                          {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 30}}}]
                 self.send_response(200)
                 self.send_header("content-type", "text/event-stream"); self.send_header("transfer-encoding", "chunked")
                 self.end_headers()
@@ -132,6 +132,9 @@ def model_chat(base, others):
               "a plain answer uses no tool, asks no permission and changes nothing in the work copy",
               json.dumps([e for e in v["events"] if e["kind"] in ("tool_use", "tool_result")])[:600])
 
+        used = next((x for x in h.ok("GET", "/api/usage?by=item")["usage"] if x["item"] == t), {})
+        check([used.get(k) for k in ("input_tokens", "output_tokens", "cache_read_tokens", "turns_without_tokens")] == [10, 2, 30, 0],
+              "the turn's tokens are the server's, those from its cache apart from the ones it read anew", str(used))
         h.prompt(t, "and once more")
         v = answer_all(h, t, decision="deny")
         again = [m for m in posts()[-1]["body"]["messages"] if m["role"] != "system"] if posts() else []
