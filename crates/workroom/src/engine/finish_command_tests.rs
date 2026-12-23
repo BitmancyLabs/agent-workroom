@@ -78,6 +78,25 @@ fn a_command_sees_only_its_own_tasks_work_when_two_are_finished_together() {
     });
 }
 
+/// The command for all that was finished together is said to run only once it started, which takes long on a busy machine.
+#[test]
+fn a_task_is_not_finished_while_the_command_for_all_of_them_is_started() {
+    in_both("fc-together-starts", |p| {
+        let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+        p.finish(one).unwrap();
+        p.finish(two).unwrap();
+        p.wait("both are in", || p.state(two) == "merged");
+        let standing = || (p.standing(one), p.standing(two));
+        p.wait("nothing follows", || standing() == ("finished", "finished"));
+        let run = p.dir.join("together");
+        std::fs::create_dir(&run).unwrap();
+        p.e.finish_waits_for(p.project, true, &[one], &run).unwrap();
+        assert_eq!(standing(), ("finishing", "finished"));
+        p.e.finish_command_ended(&run, "failed");
+        assert_eq!(standing(), ("finished", "finished"));
+    });
+}
+
 #[test]
 fn one_that_fails_stops_the_line_once_until_it_ran_well_again() {
     in_both("fc-fails", |p| {
