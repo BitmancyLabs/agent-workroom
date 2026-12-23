@@ -437,6 +437,9 @@ impl Engine {
                 json!({"session": ctx.sid, "turn": ctx.turn_id, "resumes": ctx.resume}),
             );
         }
+        // The commands it runs may be paused while memory is short. Until this is dropped, which lets them go.
+        let root = lock(&child).id();
+        let memory = Arc::new(self.watch_agent(root, ctx.task_id, ctx.sid));
         // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
         // token stops working then. Looked at twice a second.
         let watching = Arc::new(Watching::default());
@@ -471,9 +474,10 @@ impl Engine {
         let heard = Arc::new(AtomicU64::new(0));
         let quieted = Arc::new(AtomicBool::new(false));
         let quiet_watch = (quiet > 0).then(|| {
-            let (live, child, watching, heard, quieted) = (
+            let (live, child, memory, watching, heard, quieted) = (
                 live.clone(),
                 child.clone(),
+                memory.clone(),
                 watching.clone(),
                 heard.clone(),
                 quieted.clone(),
@@ -484,7 +488,7 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|t| !t.pending.is_empty());
                     let at = since.elapsed().as_millis() as u64;
-                    if waits_for_person {
+                    if waits_for_person || memory.paused() {
                         heard.store(at, Ordering::SeqCst);
                     } else if at.saturating_sub(heard.load(Ordering::SeqCst))
                         >= minutes_waited(quiet) * 1000
@@ -580,6 +584,8 @@ impl Engine {
         if let Some(watch) = quiet_watch {
             let _ = watch.join();
         }
+        // Before the program is held for the next turn, or waited for until it has ended.
+        drop(memory);
         if parked {
             self.take_sign_in_out(live, ctx);
             end.stderr = redact(&lock(&tail)).into_owned();

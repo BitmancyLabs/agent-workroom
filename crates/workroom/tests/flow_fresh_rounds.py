@@ -102,8 +102,9 @@ def fresh_rounds(base, others):
         c = new("Talked to", "red-tests")
         h.move(c, "build")
         v = h.wait(c, at("decide"), secs=120)
-        pick(c, "build")
+        # Before the choice: the turn it starts reads this file at once.
         (root / "prompts" / "build.md").write_text("say I am not sure\noutcome -\n")
+        pick(c, "build")
         v = h.wait(c, lambda v: v["task"]["step"] == "build" and rested(v) and v["workflow"]["needs_person"], secs=120)
         n = len(way(c))
         (root / "prompts" / "build.md").write_text("md I built it.\noutcome done\n")

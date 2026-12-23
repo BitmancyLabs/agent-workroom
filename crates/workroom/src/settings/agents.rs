@@ -500,6 +500,9 @@ pub struct Agents {
     /// `machine.command_memory` (GB), none for the machine's own.
     pub machine_commands: u64,
     pub machine_command_memory: Option<u64>,
+    /// Below how many GB of free memory commands are paused (`engine::memory_watch`): `machine.pause_below`, none for
+    /// the machine's own.
+    pub machine_pause_below: Option<u64>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
@@ -573,6 +576,7 @@ impl Agents {
             machine_free_memory: settings.machine_free_memory(),
             machine_commands: settings.machine_commands(),
             machine_command_memory: settings.machine_command_memory(),
+            machine_pause_below: settings.machine_pause_below(),
             orgs,
             every,
             projects,

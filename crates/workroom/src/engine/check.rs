@@ -974,12 +974,16 @@ impl Engine {
             })
         })
         .collect();
-        let waited = worktree::wait::wait_bounded(&mut child, timeout, stop, |child| {
+        // It may be paused while memory is short, which is not a part of its time.
+        let watched = self.watch_command(child.id());
+        let paused = || watched.paused_for();
+        let waited = worktree::wait::wait_beside(&mut child, timeout, paused, stop, |child| {
             kill_group(child);
             if let Some(unit) = run.unit() {
                 kill_unit(unit);
             }
         });
+        drop(watched);
         if let Some(unit) = run.unit() {
             kill_unit(unit);
             forget_unit(unit);

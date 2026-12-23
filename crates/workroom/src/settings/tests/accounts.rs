@@ -118,6 +118,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         machine_free_memory: 0,
         machine_commands: 0,
         machine_command_memory: None,
+        machine_pause_below: None,
         mcp: vec![],
         sign_in_none: false,
         default: String::new(),

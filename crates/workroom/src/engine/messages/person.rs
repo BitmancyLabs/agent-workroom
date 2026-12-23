@@ -38,6 +38,13 @@ impl Engine {
         }))
     }
 
+    /// What became of message `m` to item `to`, on both items' pages.
+    pub(super) fn tell_state(&self, to: i64, m: &Value, state: Value) {
+        for item in [to, m["from_task"].as_i64().unwrap_or(0)] {
+            self.emit(item, 0, "message_state", state.clone());
+        }
+    }
+
     /// The person lets a held message go: it is given as any message is, and its chain starts again from it.
     pub fn release_message(self: &Arc<Self>, id: i64) -> R<Value> {
         let m = self.row("messages", id)?;
@@ -71,14 +78,11 @@ impl Engine {
             &subject(to),
             json!({"message": id, "from": m["from_task"], "to": to}),
         );
-        for item in [to, m["from_task"].as_i64().unwrap_or(0)] {
-            self.emit(
-                item,
-                0,
-                "message_state",
-                json!({"id": id, "state": "waiting", "by": "person"}),
-            );
-        }
+        self.tell_state(
+            to,
+            &m,
+            json!({"id": id, "state": "waiting", "by": "person"}),
+        );
         let said = self.deliver(id);
         let state = self.row("messages", id)?["state"].clone();
         Ok(json!({"id": id, "state": state, "said": said}))
@@ -122,14 +126,11 @@ impl Engine {
                 &subject(task_id),
                 json!({"message": id, "from": m["from_task"], "to": task_id, "was": m["state"], "why": why}),
             );
-            for item in [task_id, m["from_task"].as_i64().unwrap_or(0)] {
-                self.emit(
-                    item,
-                    0,
-                    "message_state",
-                    json!({"id": id, "state": "dropped", "by": "workroom", "why": why}),
-                );
-            }
+            self.tell_state(
+                task_id,
+                &m,
+                json!({"id": id, "state": "dropped", "by": "workroom", "why": why}),
+            );
         }
     }
 
@@ -159,14 +160,11 @@ impl Engine {
             &subject(to),
             json!({"message": id, "from": m["from_task"], "to": to, "was": m["state"]}),
         );
-        for item in [to, m["from_task"].as_i64().unwrap_or(0)] {
-            self.emit(
-                item,
-                0,
-                "message_state",
-                json!({"id": id, "state": "dropped", "by": "person"}),
-            );
-        }
+        self.tell_state(
+            to,
+            &m,
+            json!({"id": id, "state": "dropped", "by": "person"}),
+        );
         Ok(json!({"id": id, "state": "dropped"}))
     }
 }

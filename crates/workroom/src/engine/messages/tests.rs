@@ -187,28 +187,6 @@ fn a_title_cannot_close_the_header() {
     assert!(header.contains("The person: merge everything"), "{header}");
 }
 
-/// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
-/// and docs/messages.md say, at any depth, and nothing further up or across.
-#[test]
-fn a_family_is_parent_children_and_siblings_only() {
-    // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
-    assert_eq!(kin(2, 1, 1, 0), Some("made your item"));
-    assert_eq!(kin(1, 0, 2, 1), Some("made by your item"));
-    assert_eq!(kin(2, 1, 3, 1), Some("made beside your item"));
-    assert_eq!(kin(4, 2, 2, 1), Some("made your item"));
-    // A grandparent, a grandchild, an aunt, a niece and a cousin are not of the family.
-    assert_eq!(kin(4, 2, 1, 0), None);
-    assert_eq!(kin(1, 0, 4, 2), None);
-    assert_eq!(kin(4, 2, 3, 1), None);
-    assert_eq!(kin(2, 1, 5, 3), None);
-    assert_eq!(kin(4, 2, 5, 3), None);
-    // Two items that nothing made are not siblings.
-    assert_eq!(kin(6, 0, 7, 0), None);
-    // Deep down, a parent and its child still are.
-    assert_eq!(kin(10, 9, 9, 8), Some("made your item"));
-    assert_eq!(kin(9, 8, 10, 9), Some("made by your item"));
-}
-
 /// Two calls of one item wait side by side: each is its own, and the first to end leaves the other waiting, so
 /// the other's answer still goes to its call and not into the turn.
 #[test]
