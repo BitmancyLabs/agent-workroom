@@ -129,14 +129,15 @@ fn held_back(dir: &Path, commit: &str) -> Result<BTreeMap<String, (String, Strin
 /// Bring what a teammate left at `theirs`, a commit of [`pass_on`] in the same repository, into this worktree. Gives the
 /// commit the worktree is at then. Where both changed the same lines, theirs has the file's name, since the others go on
 /// from it, and this worktree's is put beside it with `label` in its name ([`labelled`]). What is not passed on stays as
-/// this worktree has it. The two are joined in a folder of their own, and the worktree moves once, at the end: an error,
-/// or an end of the program at any point, leaves it as it was.
+/// this worktree has it. The two are joined in a folder of their own ([`joining`]), and the worktree moves once, at the
+/// end: an error, or an end of the program before that, leaves it as it was.
 pub fn take_theirs(
     worktree: &Path,
     theirs: &str,
     label: &str,
     message: &str,
 ) -> Result<String, String> {
+    drop_joining(worktree);
     let here = head(worktree)?;
     if here == theirs || is_ancestor(worktree, theirs, &here)? {
         return Ok(here);
@@ -154,43 +155,50 @@ pub fn take_theirs(
             &without,
             "Without the agent's own settings",
         )?;
-        let mut side = worktree.as_os_str().to_owned();
-        side.push(".joining");
-        let side = PathBuf::from(side);
-        // One that was cut short left its folder.
-        if side.exists() {
-            drop_join(worktree, &side);
-        }
-        let joined = git(
-            worktree,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "--detach",
-                &side.to_string_lossy(),
-                &plain,
-            ],
-        )
+        let side = joining(worktree);
+        // Forced twice: git may still list one that was cut short, and hold it locked, when its folder is gone.
+        let add = ["worktree", "add", "-q", "-f", "-f", "--detach"];
+        let joined = alone(worktree, || {
+            git(
+                worktree,
+                &[&add[..], &[&side.to_string_lossy(), &plain]].concat(),
+            )
+        })
         .and_then(|_| join_theirs(&side, theirs, label, message));
         drop_join(worktree, &side);
         joined?
     };
     let taken = |path: &str| version_at(worktree, &joined, path);
+    // The names given so far: by what had another one here, so that what was in one folder stays together.
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
     let mut entries = String::new();
     for (path, (mode, object)) in &own {
         // The team may have a file by now where this one's folder is, or something of the same name: then this one's goes
         // beside it, its folder or itself.
         let mut place = String::new();
-        let mut parts = path.split('/').peekable();
-        while let Some(part) = parts.next() {
-            let at = format!("{place}{part}");
-            let is_last = parts.peek().is_none();
-            let clash = taken(&at).is_some_and(|v| is_last || !v.is_folder());
-            place = if clash { labelled(&at, label) } else { at };
-            if !is_last {
-                place.push('/');
-            }
+        let ends = path.match_indices('/').map(|(end, _)| end);
+        for end in ends.chain([path.len()]) {
+            let was = &path[..end];
+            let part = was.rsplit('/').next().unwrap_or(was);
+            let at = if place.is_empty() {
+                part.to_string()
+            } else {
+                format!("{place}/{part}")
+            };
+            let is_last = end == path.len();
+            place = match given.get(was) {
+                Some(name) => name.clone(),
+                None if taken(&at).is_some_and(|v| is_last || !v.is_folder()) => {
+                    let name = free_name(&at, label, |name| {
+                        taken(name).is_none()
+                            && !given.values().any(|other| other == name)
+                            && !own.keys().any(|other| Path::new(other).starts_with(name))
+                    });
+                    given.insert(was.to_string(), name.clone());
+                    name
+                }
+                None => at,
+            };
         }
         entries.push_str(&format!("{mode} {object}\t{place}\0"));
     }
@@ -209,6 +217,21 @@ pub fn take_theirs(
     }
     forward(worktree, &here, &to)?;
     Ok(to)
+}
+
+/// Where [`take_theirs`] joins what this worktree has with the team's: beside the worktree.
+fn joining(worktree: &Path) -> PathBuf {
+    let mut side = worktree.as_os_str().to_owned();
+    side.push(".joining");
+    PathBuf::from(side)
+}
+
+/// Take away the folder of a [`take_theirs`] of this worktree that was cut short. Nothing is only there.
+pub fn drop_joining(worktree: &Path) {
+    let side = joining(worktree);
+    if std::fs::symlink_metadata(&side).is_ok() {
+        drop_join(worktree, &side);
+    }
 }
 
 /// The merge of [`take_theirs`], in the folder `side` made for it. Gives the commit it came to.

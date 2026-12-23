@@ -44,7 +44,7 @@ same Save and Put in a project.
 
 - If you had an agent change a file in its own chat while the team changed the same lines, the team's keeps its name and
   the agent's is put beside it, as `plan (Writer).md`. Changes to different lines of a text come together in one file.
-  Where one has a file and the other a folder of the same name, the file gets whose it is in its name.
+  Where one has a file and the other a folder of the same name, one of the two gets whose it is in its name.
 - An agent that cannot be brought up to the team's files answers with the ones it has, and the team chat says so. The team
   keeps its files. What an agent had written when you pressed Stop is the team's too.
 - Hidden files (the name, or a folder's, begins with a dot), links, and files that programs take as instructions or

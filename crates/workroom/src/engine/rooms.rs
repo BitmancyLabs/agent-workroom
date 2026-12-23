@@ -942,7 +942,13 @@ impl Engine {
             self.team_files_from(room, task_id, None);
         }
         let rooms = self
-            .db(|c| db::rows(c, "SELECT id, current FROM rooms WHERE current != 0", []))
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id, current, turn FROM rooms WHERE current != 0",
+                    [],
+                )
+            })
             .unwrap_or_default();
         for r in rooms {
             let id = r["id"].as_i64().unwrap_or(0);
@@ -952,25 +958,32 @@ impl Engine {
             {
                 continue;
             }
-            let _ = self.room_line(
-                id,
-                "workroom",
-                current,
-                "Workroom started again while this agent was answering; its answer was lost.",
-                json!({"kind": "failed"}),
-            );
-            // What it had written is the team's.
             {
                 let _one = lock(&TURNING);
+                // The person may have stopped it, or asked somebody else, while this waited.
+                let turn = r["turn"].as_i64();
+                if !self.room_row(id).is_ok_and(|now| {
+                    now["current"].as_i64() == Some(current) && now["turn"].as_i64() == turn
+                }) {
+                    continue;
+                }
+                let _ = self.room_line(
+                    id,
+                    "workroom",
+                    current,
+                    "Workroom started again while this agent was answering; its answer was lost.",
+                    json!({"kind": "failed"}),
+                );
+                // What it had written is the team's.
                 self.team_files_from(id, current, None);
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
+                        params![id],
+                    )
+                });
             }
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
-                    params![id],
-                )
-            });
             self.room_next(id);
         }
         // A room that waited for an agent busy in its own chat when Workroom stopped: that turn is gone now, and the

@@ -194,6 +194,79 @@ fn a_hand_over_that_fails_leaves_the_agents_folder_as_it_was() {
     assert_eq!(names, ["a.txt", "posts/one (B).md", "posts/one.md"]);
 }
 
+#[test]
+fn files_that_stay_never_take_a_name_that_is_in_use() {
+    let (_t, a, b) = two("sharing-names");
+    let link = |name: &str| std::os::unix::fs::symlink("a.txt", b.join(name)).unwrap();
+    put(&a, "plan.md", "the team's plan\n");
+    put(&a, "plan (E).md", "the only copy of another plan\n");
+    put(&a, "r.md", "the team's\n");
+    put(&a, "notes", "the team's\n");
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    link("plan.md");
+    link("r.md");
+    link("r (E).md");
+    put(&b, "notes/AGENTS.md", "one\n");
+    put(&b, "notes/more/CLAUDE.md", "two\n");
+    put(&b, "notes (E)/AGENTS.md", "three\n");
+    commit_all(&b, "b", "agent").unwrap();
+    let joined = take_theirs(&b, &left, "E", "join").unwrap();
+    assert_eq!(read(&b, "plan (E).md"), "the only copy of another plan\n");
+    assert_eq!(read(&b, "notes (E)/AGENTS.md"), "three\n");
+    assert_eq!(read(&b, "notes (E 2)/AGENTS.md"), "one\n");
+    assert_eq!(read(&b, "notes (E 2)/more/CLAUDE.md"), "two\n");
+    for own in ["plan (E 2).md", "r (E).md", "r (E 2).md"] {
+        assert!(b.join(own).is_symlink(), "{own}");
+    }
+    let team = pass_on(&b, &joined, Some(&left), "1").unwrap().unwrap();
+    assert_eq!(team, left, "nothing of the team's went");
+}
+
+#[test]
+fn a_hand_over_cut_short_at_any_point_does_not_stop_the_next() {
+    let (_t, a, b) = two("sharing-cut");
+    let side = t_joining(&b);
+    let wt = side.to_string_lossy().into_owned();
+    let made = || git(&b, &["worktree", "add", "-q", "-f", "-f", "--detach", &wt]).unwrap();
+    let lock = || git(&b, &["worktree", "lock", &wt]).unwrap();
+    let gone = || std::fs::remove_dir_all(&side).unwrap();
+    let left_behind: [&dyn Fn(); 6] = [
+        // While git fills the folder it holds it locked.
+        &|| {
+            made();
+            lock();
+        },
+        &|| {
+            made();
+            lock();
+            std::fs::remove_file(side.join(".git")).unwrap();
+        },
+        &|| {
+            made();
+            lock();
+            gone();
+        },
+        &|| {
+            made();
+            gone();
+        },
+        &|| std::os::unix::fs::symlink("nowhere", &side).unwrap(),
+        &|| std::fs::write(&side, "a file").unwrap(),
+    ];
+    for (n, leave) in left_behind.iter().enumerate() {
+        leave();
+        put(&a, &format!("{n}.md"), "the team's\n");
+        let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+        put(&b, &format!("own {n}.md"), "its own\n");
+        commit_all(&b, "b", "agent").unwrap();
+        take_theirs(&b, &left, "B", "join").unwrap_or_else(|why| panic!("{n}: {why}"));
+        assert!(b.join(format!("{n}.md")).exists(), "{n}");
+        assert!(std::fs::symlink_metadata(&side).is_err(), "{n}");
+    }
+    let listed = git(&b, &["worktree", "list", "--porcelain"]).unwrap();
+    assert!(!listed.contains(".joining"), "{listed}");
+}
+
 /// Where a hand-over to the agent of this folder is joined.
 fn t_joining(worktree: &Path) -> PathBuf {
     PathBuf::from(format!("{}.joining", worktree.display()))
