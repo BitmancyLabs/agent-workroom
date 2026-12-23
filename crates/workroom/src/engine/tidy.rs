@@ -18,8 +18,9 @@
 //! its work is nowhere else.
 //!
 //! The same daily look forgets the lines that went to and came from an agent's program (`frames`) once they are
-//! older than `FRAMES_KEEP_SECS`. They are kept to look into a turn by hand; Workroom itself reads them back once
-//! only, to tell which older turns had their whole cost counted (`track/older.rs`). What a turn said is in its events, which stay. (The lines agents had sent again, kept by earlier versions, are
+//! older than `FRAMES_KEEP_SECS`. They are kept to look into a turn by hand; Workroom itself reads them back only
+//! beside a start, to tell which older turns had their whole cost counted (`track/older.rs`). What a turn said is in
+//! its events, which stay. (The lines agents had sent again, kept by earlier versions, are
 //! cleared apart from this look, once and later after a start: `space.rs`.) For the same time it keeps the folder of each run of a project's
 //! command for after Finish (`after-finish/tN-TIME/`, with all that the command printed) once its end was said; the
 //! end of what it printed is in the record and the task's conversation. And it takes away the read-only views of
@@ -83,6 +84,7 @@ impl Engine {
     /// Take a task's worktree away: out of the repository at once, its files deleted after, with no lock held
     /// (`delete_aside`). Where it cannot be moved aside, it is removed as git removes it, here and now.
     pub(super) fn remove_worktree(&self, repo: &Path, wt: &Path) -> Result<(), String> {
+        worktree::drop_joining(repo, wt);
         let aside = aside_of(wt);
         match worktree::worktree_set_aside(repo, wt, &aside) {
             Ok(()) => {

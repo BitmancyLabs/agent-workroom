@@ -1,17 +1,31 @@
 """The flow check's `project_files` part, in a Workroom of its own: `flow.py WORKROOM --only project_files` runs it
 alone. What the parts share is in flowlib.py."""
 import base64
+import io
 import json
+import os
+import urllib.parse
+import zipfile
 from flowlib import answer_all, check, idle, new_repo, says, Workroom
 
 
-# seconds: 2
+def office(parts):
+    """An Office file's bytes: a zip of the parts given."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in parts.items():
+            z.writestr(name, text)
+    return out.getvalue()
+
+
+# seconds: 4
 def project_files(base, others):
     """A project's files, as a Claude project's Context tab holds them: the person adds a file over the API; every
     task of the project is told its name and reads it with `project_file_read`; an agent delivers a file of its work
     copy with `project_file_save`, which the person then downloads. A task of another project sees none of them. A
-    path for a name, a file outside the work copy and a file that is not text to read are refused. Each change is in
-    the record, by the person or the agent."""
+    path for a name, a file outside the work copy and a file that is not text to read are refused. A Word document and
+    an Excel workbook read as what they say. Each change is in the record, by the person or the agent. A plain
+    folder's own files are listed and handed over, and nothing outside the folder is."""
     h = Workroom(base / "h-files").start(); others.append(h)
     pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-files-a"))})["id"]
     pb = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-files-b"))})["id"]
@@ -71,3 +85,36 @@ def project_files(base, others):
           and len(removes) == 1 and removes[0]["actor"] == "person",
           "the person takes a file away; each change is in the record, by the person or the agent, with its SHA-256",
           json.dumps([gone, st_missing, st_chat, adds, removes])[:1500])
+
+    # A Word brief and an Excel price list the person adds are read by an agent as what they say.
+    h.ok("POST", f"/api/projects/{pa}/files", {"name": "Launch brief.docx", "data": b64(office({
+        "word/document.xml": "<w:document><w:body><w:p><w:r><w:t>Launch on Tuesday</w:t></w:r></w:p></w:body></w:document>"}))})
+    h.ok("POST", f"/api/projects/{pa}/files", {"name": "Prices.xlsx", "data": b64(office({
+        "xl/workbook.xml": '<workbook><sheets><sheet name="Shop" sheetId="1"/></sheets></workbook>',
+        "xl/worksheets/sheet1.xml": '<worksheet><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Refill</t></is></c>'
+                                    '<c r="B1"><v>14</v></c></row></sheetData></worksheet>'}))})
+    h.ok("POST", f"/api/projects/{pa}/files", {"name": "broken.docx", "data": b64(b"\x00not a zip")})
+    listing = turn(t, "wr project_files {}")
+    brief = turn(t, "wr project_file_read " + json.dumps({"name": "Launch brief.docx"}))
+    prices = turn(t, "wr project_file_read " + json.dumps({"name": "Prices.xlsx"}))
+    broken = turn(t, "wr project_file_read " + json.dumps({"name": "broken.docx"}))
+    check(any("Launch brief.docx" in x and ", text, added" in x for x in listing) and any("Launch on Tuesday" in x for x in brief)
+          and any("Sheet: Shop" in x and "Refill\t14" in x.replace("\\t", "\t") for x in prices) and any("not text" in x for x in broken),
+          "an agent reads what a Word document and an Excel workbook of the project's files say; one that is broken is refused",
+          json.dumps([listing, brief, prices, broken])[:1500])
+
+    # A plain folder's files, as its Files tab shows them: not what the copies leave out, and never a file outside.
+    folder = base / "Candle shop"; (folder / "Old").mkdir(parents=True)
+    (folder / "Old" / "Prices #1.csv").write_text("pot,36\n"); (folder / ".DS_Store").write_text("x")
+    (base / "secret.txt").write_text("key\n"); os.symlink(base / "secret.txt", folder / "link.txt")
+    pc = h.ok("POST", "/api/projects", {"path": str(folder), "keep_history": True})["id"]
+    shown = h.ok("GET", f"/api/projects/{pc}/folder-files")
+    at = lambda name: h.call("GET", f"/api/projects/{pc}/folder-files/{urllib.parse.quote(name, safe='')}")
+    st_ok, one = at("Old/Prices #1.csv")
+    refused = [at(n)[0] for n in ("link.txt", "../secret.txt", str(base / "secret.txt"), ".DS_Store", "Old", "none.txt")]
+    git_project = h.ok("GET", f"/api/projects/{pa}/folder-files")
+    of_git = h.call("GET", f"/api/projects/{pa}/folder-files/README.md")[0]
+    check([f["name"] for f in shown["files"]] == ["Old/Prices #1.csv"] and shown["kept"] is True and st_ok == 200
+          and base64.b64decode(one["data"]) == b"pot,36\n" and refused == [404] * 6 and git_project["kept"] is False and of_git == 404,
+          "a plain folder's own files are listed and handed over; a link, a path out of it and what the copies leave out are not",
+          json.dumps([shown, st_ok, refused, git_project, of_git])[:1200])

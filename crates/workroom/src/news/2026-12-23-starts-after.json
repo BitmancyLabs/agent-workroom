@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "02:12",
+  "kind": "new",
+  "title": "A task can wait for another one",
+  "body": "Choose Starts after in a task's Links, and it starts by itself once that task is finished, with its work. A project's coordinator can plan work this way too.",
+  "open": "",
+  "moved": []
+}

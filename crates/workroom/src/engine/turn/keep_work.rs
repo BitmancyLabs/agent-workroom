@@ -239,7 +239,7 @@ impl Engine {
                 }
             }
             Err(e) => {
-                let (text, said) = if super::super::big_copy::too_big(&e.to_string()) {
+                let (text, said) = if crate::copy_size::too_big(&e.to_string()) {
                     // For someone who may know nothing of sandboxes: what the program said is under Details.
                     let (text, details) = self.not_taken_back(&ctx.worktree, &work, &e.to_string());
                     let said = json!({"text": format!("{text}."), "error": true, "warn": true, "output": details});

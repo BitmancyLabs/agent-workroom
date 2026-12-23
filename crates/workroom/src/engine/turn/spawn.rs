@@ -294,9 +294,10 @@ impl Engine {
     ///
     /// Each file is read as the task's worktree has it, a plain file and not a link. A turn that only reads the work
     /// gets them as they were at the task's base commit, before the task's own changes: an agent that changed the
-    /// work could otherwise write the instructions of the agent that reads it.
+    /// work could otherwise write the instructions of the agent that reads it. So does an agent of a team chat, whose
+    /// folder holds what its teammates wrote.
     pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> String {
-        let base = if ctx.read_only {
+        let base = if ctx.read_only || self.in_a_team(ctx.task_id) {
             let Some(base) = self
                 .task(ctx.task_id)
                 .ok()

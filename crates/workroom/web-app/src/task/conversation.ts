@@ -448,9 +448,10 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
     words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
-    who: failed && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "",
+    who: !failed ? "" : d.workflow ? "The item's workflow waited for this check and decides what follows."
+      : !d.by || d.by === "workroom" ? "" : "Not sent to the agent: you ran this check.",
     command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : failed ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
-    failing: failed || unsure ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed };
+    failing: failed || unsure ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed || !!d.workflow };
 }
 
 // A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice: it is said in

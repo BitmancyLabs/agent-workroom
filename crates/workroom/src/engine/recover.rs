@@ -267,6 +267,7 @@ impl Engine {
         self.rooms_after_restart(Some(task_id));
         self.flow_recover_waiting(Some(task_id));
         self.checks_after_restart(job.check_by.into_iter().map(|by| (task_id, by)).collect());
+        self.check_waits_again(Some(task_id));
     }
 
     /// One turn that was running when the last Workroom ended: end what is left of it, bring back what the agent had
@@ -311,6 +312,9 @@ impl Engine {
                 params![commit, now(), turn],
             )
         });
+        if author && !read_only {
+            self.keep_writer(task_id, turn, !commit.is_empty());
+        }
         let stopped = {
             let mut bringing = lock(&self.bringing);
             let b = bringing.entry(task_id).or_default();
@@ -416,14 +420,15 @@ impl Engine {
             .filter(|b| !b.is_empty())
             .unwrap_or_else(|| "workroom".to_string());
         let (chain, hop) = self.chain_of(turn_id);
+        let ask = self.with_the_steps_behind(task_id, self.ask_of(task_id, turn_id).stored_ask());
         let at = now();
         self.db(|c| {
             db::exec(
                 c,
-                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why) \
-                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart')",
+                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, extra) \
+                 VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, ?10, 'restart', ?11)",
                 params![sid, task_id, at, restart_prompt(&request, read_only, committed), request, by, text("principal"),
-                    chain, hop, turn_id],
+                    chain, hop, turn_id, ask],
             )
         })
         .is_ok()

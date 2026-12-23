@@ -483,7 +483,7 @@ fn an_accepted_goal_reach_covers_the_same_project_only() {
 
 #[test]
 fn where_searches_go_is_said_and_another_place_asks_again() {
-    use crate::web::{own_address, Service};
+    use crate::settings::web_search::{own_address, Service};
     let own = |at: &str| Service::Searxng(own_address(at).unwrap());
     let to = |service: &Service| facts().with_searches(Some(service));
     let accepted = |f: &Facts| Last {

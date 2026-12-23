@@ -13,6 +13,11 @@ pub(super) fn step_of<'a>(parsed: &'a Value, id: &str) -> Option<&'a Value> {
 }
 
 impl Engine {
+    /// Does this task's agent speak in a team chat?
+    pub(super) fn in_a_team(&self, task_id: i64) -> bool {
+        self.task(task_id).is_ok_and(|t| !t.room.is_empty())
+    }
+
     /// Is this task a quick chat?
     pub(super) fn is_chat(&self, task_id: i64) -> bool {
         self.db(|c| {

@@ -36,10 +36,10 @@ use std::os::unix::fs::MetadataExt;
 
 use worktree::made_again::Tree;
 
-use super::big_copy::free_now;
 use super::*;
 use crate::clock::minutes_waited;
 use crate::copy_size::bytes_words;
+use crate::disk::free_now;
 
 /// The room looked after when the person set none: a tenth of the disk, at least and at most this many GB, and never
 /// more than a quarter of the disk.

@@ -178,7 +178,8 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.start_task_as(task_id, "person")
+        self.start_before(task_id)
+            .unwrap_or_else(|| self.start_task_as(task_id, "person"))
     }
 
     /// [`Engine::start_task`], by whoever starts it: the person, or a project's coordinator (`leads.rs`), whose
@@ -393,6 +394,10 @@ impl Engine {
             if self.out_of_line(task_id)? {
                 return Ok(json!({"ok": true}));
             }
+            // An item that waits in its step for the project's check waits no more.
+            if self.stop_check_wait(task_id)? {
+                return Ok(json!({"ok": true}));
+            }
             // It may have been written between the two looks.
             running = self.running_session(task_id)?;
         }
@@ -562,9 +567,13 @@ impl Engine {
         let with_why = |mut refused: Refusal| {
             if let Some(why) = &made.failed {
                 refused.text = format!("{} {why}", refused.text);
-                if let Some(ask) = refused.api.as_mut().and_then(|a| a.get_mut("combine")) {
+            }
+            if let Some(ask) = refused.api.as_mut().and_then(|a| a.get_mut("combine")) {
+                if let Some(why) = &made.failed {
                     ask["why"] = json!(why);
                 }
+                // Which agent that is, where the task goes through several.
+                ask["by"] = json!(self.who_combines(&task, None).map(|c| c.name));
             }
             refused
         };
@@ -722,12 +731,6 @@ impl Engine {
         // What it was sent back out of the line of finished work for is seen to now.
         self.finish_updated(task_id);
         Ok(updated)
-    }
-
-    /// Whose turn combines a task's work with newer work where the two clash: its author's. This is the one place
-    /// that decides it, for an update and for whatever else asks for it.
-    pub(super) fn who_combines(&self, task_id: i64) -> R<Value> {
-        self.author_session(task_id)
     }
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
@@ -1034,9 +1037,11 @@ impl Engine {
         // The two versions are combined already, and only the command that writes the made files did not work.
         let only_unmade = ask_instead.is_some();
         let text = ask_instead.unwrap_or(text);
-        let started = self
-            .who_combines(task_id)
-            .and_then(|s| self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom"));
+        // Who that is, where the task goes through several agents (`writer.rs`).
+        let agent = self
+            .who_combines(&self.row("tasks", task_id)?, None)
+            .map_or_else(|| "The agent".to_string(), |c| c.name);
+        let started = self.ask_writer(task_id, &text, writer::Ask::Combine);
         // Said once it is known whether the agent has begun.
         let doing = versions::doing(&files, &open);
         let (why, does, to_do) = if only_unmade {
@@ -1055,13 +1060,13 @@ impl Engine {
         };
         let then = match &started {
             Ok(turn_line::IN_LINE) => Some(format!(
-                "The agent waits in line for room, and {does} when its turn comes."
+                "{agent} waits in line for room, and {does} when its turn comes."
             )),
-            Ok(restart::HELD) => Some(format!("The agent {does} once Workroom has restarted.")),
+            Ok(restart::HELD) => Some(format!("{agent} {does} once Workroom has restarted.")),
             // The note on the command said already that the agent is asked.
             Ok(_) if only_unmade => None,
-            Ok(_) => Some(format!("The agent is {}.", doing.now)),
-            Err(e) => Some(format!("The agent could not start to {to_do}: {}.", e.text)),
+            Ok(_) => Some(format!("{agent} is {}.", doing.now)),
+            Err(e) => Some(format!("{agent} could not start to {to_do}: {}.", e.text)),
         };
         if let Some(then) = then {
             self.emit(

@@ -15,7 +15,7 @@ impl Settings {
     }
 
     /// Give the project the word schedules name it by, or (none) take it away.
-    pub(crate) fn put_project_intake(&mut self, dir: &str, new: Option<&str>) {
+    pub fn put_project_intake(&mut self, dir: &str, new: Option<&str>) {
         self.put_project_word(dir, PROJECT_INTAKE, new)
     }
 
@@ -53,14 +53,14 @@ impl Settings {
     }
 
     /// The organization of each project that is not in the built-in one, by the project's folder.
-    pub fn project_orgs(&self) -> BTreeMap<String, String> {
+    pub(crate) fn project_orgs(&self) -> BTreeMap<String, String> {
         self.project_tables()
             .into_iter()
             .map(|(dir, _)| {
                 let org = self.project_org(&dir);
                 (dir, org)
             })
-            .filter(|(_, org)| org != crate::names::DEFAULT_ORG)
+            .filter(|(_, org)| org != basics::names::DEFAULT_ORG)
             .collect()
     }
 
@@ -79,7 +79,7 @@ impl Settings {
     /// The organization the project in `dir` belongs to: what its table says, else the built-in one.
     pub fn project_org(&self, dir: &str) -> String {
         self.project_word(dir, PROJECT_ORG)
-            .unwrap_or_else(|| crate::names::DEFAULT_ORG.to_string())
+            .unwrap_or_else(|| basics::names::DEFAULT_ORG.to_string())
     }
 
     /// The workflow the project in `dir` names for its new tasks, when it names one.
@@ -88,7 +88,7 @@ impl Settings {
     }
 
     /// The workflow each project names, by the project's folder.
-    pub fn project_workflows(&self) -> BTreeMap<String, String> {
+    pub(crate) fn project_workflows(&self) -> BTreeMap<String, String> {
         self.project_tables()
             .into_iter()
             .filter_map(|(dir, _)| {
@@ -99,12 +99,12 @@ impl Settings {
     }
 
     /// Name the workflow the project's new tasks get, or (none) leave it to its organization.
-    pub(crate) fn put_project_workflow(&mut self, dir: &str, new: Option<&str>) {
+    pub fn put_project_workflow(&mut self, dir: &str, new: Option<&str>) {
         self.put_project_word(dir, PROJECT_WORKFLOW, new)
     }
 
     /// Put the project in `dir` in an organization, or (none) back in the built-in one.
-    pub(crate) fn put_project_org(&mut self, dir: &str, new: Option<&str>) {
+    pub fn put_project_org(&mut self, dir: &str, new: Option<&str>) {
         self.put_project_word(dir, PROJECT_ORG, new)
     }
 
@@ -130,7 +130,7 @@ impl Settings {
     }
 
     /// The settings a project has of its own, `(key, value)` in the order of `PROJECT_KEYS`.
-    pub fn project_values(&self, dir: &str) -> Vec<(&'static str, String)> {
+    pub(crate) fn project_values(&self, dir: &str) -> Vec<(&'static str, String)> {
         PROJECT_KEYS
             .iter()
             .filter_map(|k| self.project_value(dir, k).map(|v| (*k, v)))
@@ -139,7 +139,7 @@ impl Settings {
 
     /// Look a setting up by its variable's name for an agent that works on the project in `dir`: the project's own
     /// value, else what `fallback` finds (the environment, then the file, for [`Settings::var`]).
-    pub fn project_var_with(
+    pub(crate) fn project_var_with(
         &self,
         dir: &str,
         name: &str,
@@ -158,7 +158,7 @@ impl Settings {
                 |v: Option<String>| v.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
             let mine = kind(self.project_value(dir, "agent.kind"));
             let every = kind(fallback("WORKROOM_AGENT_KIND")).unwrap_or_else(|| {
-                agent::entry::default_kind(crate::paths::user_home().as_deref(), fallback)
+                agent::entry::default_kind(basics::paths::user_home().as_deref(), fallback)
                     .map(|k| k.word().to_string())
                     .unwrap_or_else(|_| "claude".into())
             });
@@ -170,13 +170,13 @@ impl Settings {
     }
 
     /// [`Settings::project_var_with`], behind the environment and the file.
-    pub fn project_var(&self, dir: &str, name: &str) -> Option<String> {
+    pub(crate) fn project_var(&self, dir: &str, name: &str) -> Option<String> {
         self.project_var_with(dir, name, &|n| self.var(n))
     }
 
     /// Change a project's own value of a setting, or take it out. A project left with no settings of its own is taken
     /// out of the file.
-    pub(crate) fn put_project(&mut self, dir: &str, key: &str, new: Option<&str>) {
+    pub fn put_project(&mut self, dir: &str, key: &str, new: Option<&str>) {
         let Some((group, name)) = key.split_once('.') else {
             return;
         };

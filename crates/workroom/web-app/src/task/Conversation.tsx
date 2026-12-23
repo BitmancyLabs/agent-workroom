@@ -23,7 +23,9 @@ function StepRow({ s }: { s: Step }) {
         <span className="step-dot" aria-hidden="true" /><span className="step-text">{stepText(s)}</span><span className={`step-tag ${s.state}`}>{s.tag}</span>
       </button>
       {s.detail ? <div className="step-cmd mono">{s.detail}</div> : null}
-      <pre className="step-out" hidden={!open || !s.out}>{s.out}</pre>
+      {/* What it thought is Markdown, as what it says is; what a tool printed is shown as it was printed. */}
+      {s.think ? open && s.out ? <div className="step-out"><Markdown text={s.out} /></div> : null
+        : <pre className="step-out" hidden={!open || !s.out}>{s.out}</pre>}
     </div>
   );
 }

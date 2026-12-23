@@ -187,6 +187,9 @@ impl Engine {
             }
             self.happened("person", action, &format!("project/{project_id}"), detail);
             self.emit(0, 0, "state", json!({"project": project_id}));
+            if !paused {
+                self.check_waits_again(None);
+            }
         }
         Ok(json!({"ok": true, "paused": paused, "stopped": stopped}))
     }
@@ -233,6 +236,9 @@ impl Engine {
             }
             self.happened("person", action, &format!("project/{project_id}"), detail);
             self.emit(0, 0, "state", json!({"project": project_id}));
+            if !archived {
+                self.check_waits_again(None);
+            }
         }
         Ok(json!({"ok": true, "archived": archived, "stopped": stopped, "tasks": tasks}))
     }

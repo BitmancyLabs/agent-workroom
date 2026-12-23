@@ -12,6 +12,7 @@ import {
 import { $isDirectiveNode, LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { $dfs } from "@lexical/utils";
+import { $getRoot } from "lexical";
 import { Bot, Brain, Camera, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -20,6 +21,7 @@ import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
+import { giveBack, keepFiles, keepWords, openBox, readDraft, type Draft } from "./drafts";
 import { joinSpoken, stopDictation } from "./dictation";
 import { MicButton } from "./MicButton";
 
@@ -76,9 +78,11 @@ function attachments(bridge: Bridge): AttachmentAdapter {
     // at all there (it takes "*" for a kind of file), so it refused every file before `add` saw it, and said nothing.
     accept: "*",
     async add({ file }) {
-      const task = summaries.get(file);
+      const task = summaries.get(file), had = picked.get(file);
       let p: Picked;
-      if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
+      // Put back in the box (drafts.ts): as it was read the first time, whatever became of it on the disk since.
+      if (had) p = had;
+      else if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
       else {
         try { p = await readAttachment(file); } catch (e) { const why = (e as Error).message; bridge.toast(why, true); throw e; }
       }
@@ -132,6 +136,44 @@ function TaskUnchip({ to }: { to: Unchip }) {
     return () => { to.current = null; };
   }, [editor, to]);
   return null;
+}
+
+// Words put back in the box: reached with the keyboard, the cursor stands after them, where the person goes on writing. A
+// press with the mouse puts it where it was pressed.
+function CursorLast() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    let pressed = false;
+    const press = () => { pressed = true; };
+    // A touch that turned into a scroll pressed nothing.
+    const scrolled = () => { pressed = false; };
+    // Once what gave it the focus is done: words it selected stay selected, and a focus handed back at once is none.
+    const focus = () => queueMicrotask(() => {
+      if (document.activeElement !== editor.getRootElement()) return;
+      off();
+      if (!pressed && getSelection()?.isCollapsed) editor.update(() => { $getRoot().selectEnd(); });
+    });
+    let off = () => {};
+    const stop = editor.registerRootListener((root) => {
+      off();
+      if (!root) return;
+      root.addEventListener("pointerdown", press); root.addEventListener("pointercancel", scrolled); root.addEventListener("focus", focus);
+      off = () => { root.removeEventListener("pointerdown", press); root.removeEventListener("pointercancel", scrolled); root.removeEventListener("focus", focus); };
+    });
+    return () => { stop(); off(); };
+  }, [editor]);
+  return null;
+}
+
+// Words put into the box while the person is somewhere else on the page: the input takes the focus as it draws them, and
+// this hands it straight back, so what they type goes on where they were. A press in the box is their own.
+function keepFocus(box: HTMLElement | null) {
+  const at = document.activeElement as HTMLElement | null;
+  if (!box || box.contains(at)) return;
+  const handBack = (e: FocusEvent) => { if (at && at !== document.body) at.focus({ preventScroll: true }); else (e.target as HTMLElement).blur(); };
+  const off = () => { box.removeEventListener("focusin", handBack); box.removeEventListener("pointerdown", off, true); };
+  box.addEventListener("focusin", handBack); box.addEventListener("pointerdown", off, true);
+  setTimeout(off, 300);
 }
 
 // The bar's menus: one look with every other menu of the page (shadcn/ui's, on Base UI), opening above the box, on the
@@ -240,9 +282,10 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
 // How many tasks a bare @ shows above the files: the newest, of every project.
 const RECENT_TASKS = 5;
 
-function Pop({ kind, head, children }: { kind: string; head?: ReactNode; children: ReactNode }) {
+// `on` is false until the person is in the box: words put back in it that end in a / or @ open no list by themselves.
+function Pop({ kind, on, head, children }: { kind: string; on: boolean; head?: ReactNode; children: ReactNode }) {
   const { open } = usePopover();
-  return open ? <PopList kind={kind} head={head}>{children}</PopList> : null;
+  return open && on ? <PopList kind={kind} head={head}>{children}</PopList> : null;
 }
 function PopList({ kind, head, children }: { kind: string; head?: ReactNode; children: ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
@@ -253,9 +296,27 @@ function PopList({ kind, head, children }: { kind: string; head?: ReactNode; chi
   return <div ref={el} id="cm-menu" data-menu={kind} className="cm-menu trig">{head}{children}</div>;
 }
 
-function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { current: ((t: string) => void) | null } }) {
+function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const aui = useAui();
-  restore.current = (t) => { if (aui.composer().getState().isEmpty) aui.composer().setText(t); };
+  // What was not sent is kept for this task as it changes, and put back when its page opens again (drafts.ts). The two
+  // effects that keep it stand before the one that puts it back: the empty box of the first drawing is not kept.
+  const task = v.taskId;
+  const text = useAuiState((s) => s.composer.text);
+  const held = useAuiState((s) => s.composer.attachments);
+  const back = useRef({ words: false, files: false });
+  const [used, setUsed] = useState(false);
+  const root = useRef<HTMLFormElement>(null);
+  useEffect(() => { if (back.current.words) keepWords(task, text); }, [task, text]);
+  useEffect(() => { if (back.current.files) keepFiles(task, held.flatMap((a) => (a.file ? [a.file] : []))); }, [task, held]);
+  useEffect(() => {
+    const fill = async (d: Draft) => {
+      if (d.text) aui.composer().setText(d.text);
+      await Promise.allSettled(d.files.map((f) => aui.composer().addAttachment(f)));
+    };
+    void fill(readDraft(task)).then(() => { back.current.files = true; });
+    back.current.words = true;
+    return openBox(task, (d) => { if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); } });
+  }, [task, aui]);
   const backed = useRef(0);
   useEffect(() => {
     if (!v.textBack || v.textBack.n === backed.current) return;
@@ -374,7 +435,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted}>
+    <ComposerPrimitive.Root ref={root} className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
@@ -397,15 +458,15 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         </div>
         <ComposerPrimitive.TriggerPopoverRoot>
           <LexicalComposerInput id="followup" className="cm-input" aria-label="Message" placeholder={v.placeholder} formatter={formatter} directiveChip={Chip}
-            submitMode={matchMedia("(pointer: coarse)").matches ? "ctrlEnter" : "enter"} cancelOnEscape><TaskUnchip to={unchip} /></LexicalComposerInput>
+            submitMode={matchMedia("(pointer: coarse)").matches ? "ctrlEnter" : "enter"} cancelOnEscape><TaskUnchip to={unchip} /><CursorLast /></LexicalComposerInput>
           <ComposerPrimitive.TriggerPopover char="/" adapter={cmdAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Action formatter={formatter} removeOnExecute={false}
               onExecute={(it) => { if (it.type === "ours") { aui.composer().setText(""); bridge.ours(it.id); } }} />
-            <Pop kind="slash"><ComposerPrimitive.TriggerPopoverItems>{(list) => (list.length ? groups(list) : <div className="empty">No command matches.</div>)}</ComposerPrimitive.TriggerPopoverItems></Pop>
+            <Pop kind="slash" on={used}><ComposerPrimitive.TriggerPopoverItems>{(list) => (list.length ? groups(list) : <div className="empty">No command matches.</div>)}</ComposerPrimitive.TriggerPopoverItems></Pop>
           </ComposerPrimitive.TriggerPopover>
           <ComposerPrimitive.TriggerPopover char="@" adapter={fileAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Directive formatter={formatter} onInserted={(it) => { if (it.type === "task") void pickTask(it); }} />
-            <Pop kind="at">
+            <Pop kind="at" on={used}>
               <ComposerPrimitive.TriggerPopoverItems>
                 {(list) => (list.length ? atList(list) : <>{files.why ? <div className="g">{files.why}</div> : null}<div className="empty">No file or task matches.</div></>)}
               </ComposerPrimitive.TriggerPopoverItems>
@@ -495,8 +556,13 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
   useEffect(() => store.listen(setV), [store]);
   const vRef = useRef(v); vRef.current = v;
   // The box empties as a message goes; a message the page refused comes back into it, to be fixed and sent again.
-  const restore = useRef<((t: string) => void) | null>(null);
-  const send = async (m: AppendMessage) => { stopDictation(); const [t, a] = body(m); if (!(await bridge.send(t, a))) { restore.current?.(t); throw new Error("not sent"); } };
+  const send = async (m: AppendMessage) => {
+    stopDictation();
+    const [text, a] = body(m), task = vRef.current.taskId;
+    if (await bridge.send(text, a)) return;
+    giveBack(task, { text, files: (m.attachments ?? []).flatMap((x) => (x.file ? [x.file] : [])) });
+    throw new Error("not sent");
+  };
   // Workroom keeps the waiting messages itself: a message sent while the agent works joins its queue there.
   const queue: ExternalThreadQueueAdapter = useMemo(() => {
     const items = v.queue.items.map((x) => ({ id: String(x.id), prompt: x.text, parts: [{ type: "text" as const, text: x.text }] }));
@@ -514,7 +580,7 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
     messages: NONE, isRunning: v.running, isDisabled: v.disabled, convertMessage: (m: ThreadMessageLike) => m,
     onNew: send, onCancel: async () => bridge.stop(), queue, adapters: { attachments: adapter },
   });
-  return <AssistantRuntimeProvider runtime={runtime}><Box v={v} bridge={bridge} restore={restore} /></AssistantRuntimeProvider>;
+  return <AssistantRuntimeProvider runtime={runtime}><Box v={v} bridge={bridge} /></AssistantRuntimeProvider>;
 }
 
 // The conversation is drawn by the page; this box holds none of it.

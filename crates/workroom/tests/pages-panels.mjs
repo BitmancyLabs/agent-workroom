@@ -39,6 +39,18 @@ try {
   await b.goto(`${w.url}#task-${t.id}`);
   await b.wait(`#t-key[data-id="${t.id}"]`, 20000);
 
+  // ---------------------------------------------------------------------------------------- the Ctrl K list
+  // It opens over the conversation: at every point of it, what a person sees and clicks is the list itself.
+  await press("KeyK", "k", { ctrl: true });
+  await b.until("!document.querySelector('#jump-menu').hidden && document.querySelectorAll('#jump-menu [role=option]').length > 3", "the Ctrl K list");
+  const under = await b.evaluate(`(() => { const m = document.querySelector("#jump-menu"), r = m.getBoundingClientRect(); let all = 0, hidden = 0;
+    for (let x = r.left + 12; x < r.right - 12; x += 16) for (let y = r.top + 12; y < r.bottom - 12; y += 16) { all++; if (!m.contains(document.elementFromPoint(x, y))) hidden++; }
+    return { all, hidden }; })()`);
+  ok(under.all > 100 && under.hidden === 0, "on a task, the Ctrl K list is in front of the conversation", JSON.stringify(under));
+  await w.shot("ctrl-k-on-a-task.png");
+  await press("Escape", "Escape");
+  await b.evaluate("document.activeElement?.blur()");
+
   // ------------------------------------------------------------------------------------------ the side column
   ok(await sideState() === "expanded" && (await box("#side-toggle"))?.shown && (await b.evaluate("document.querySelector('#side-toggle').getAttribute('aria-expanded')")) === "true",
     "a first visit shows the side column, with a button at the top bar's left that says it hides it");

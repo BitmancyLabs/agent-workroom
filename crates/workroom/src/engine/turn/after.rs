@@ -106,6 +106,11 @@ impl Engine {
             extra.preface = ctx.switch_told.clone();
         }
         extra.front = true;
+        // It is still the same that Workroom asks for, of the same agent.
+        if extra.ask == writer::Ask::Nothing {
+            extra.ask = ctx.extra.ask;
+            extra.not_writer = ctx.extra.not_writer;
+        }
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = match &ctx.principal {
             Some(p) => acting::with_principal(p, start),

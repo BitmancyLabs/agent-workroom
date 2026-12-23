@@ -112,6 +112,8 @@ pub const ACTIONS: &[Action] = &[
     a("project.keep", "began keeping a plain folder's history, in Workroom's own data folder: {path}"),
     a("project.track", "started tracking a folder with git"),
     a("folder.save", "saved the person's own changes to {path} before {before}"),
+    a("folder.put", "put {count} files from {from} into {path}"),
+    a("folder.take_out", "took files that came from a chat out of {path} again"),
     a(
         "project.base_update",
         "moved the project's {base} forward to {upstream} ({commits} commits)",
@@ -151,6 +153,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "project.made_files",
         "set the files a command writes to {files}, and the command to {command}",
+    ),
+    a(
+        "project.same_files",
+        "turned {on} the word that two tasks changed the same file",
     ),
     a(
         "project.packages",
@@ -268,6 +274,7 @@ pub const ACTIONS: &[Action] = &[
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
+    a("task.after_gone", "it does not start by itself any more: {why}"),
     a("task.merge", "finished into {into}"),
     a(
         "finish.line",
@@ -557,7 +564,7 @@ pub const ACTIONS: &[Action] = &[
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
     ),
     a("workflow.prompt", "told the agent the prompt {path}"),
-    a("workflow.stop", "stopped the workflow's command"),
+    a("workflow.stop", "stopped what the workflow ran or waited for"),
     a("prompt.write", "wrote the prompt {path}"),
     a("prompt.remove", "removed the prompt {path}"),
     // Hooks and schedules (docs/intake.md).
@@ -625,6 +632,7 @@ pub fn json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_script::{name_in_source, sources};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
@@ -887,13 +895,12 @@ mod tests {
         }
     }
 
-    /// Every action written by this crate's source and by Model only's program, with where.
+    /// Every action written by the program's source ([`sources`]), with where.
     fn written() -> BTreeMap<String, Vec<String>> {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
         let mut files = Vec::new();
-        rust_files(&src, &mut files);
-        rust_files(&chat, &mut files);
+        for folder in sources() {
+            rust_files(&folder, &mut files);
+        }
         let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in files {
             if f.ends_with("record_actions.rs") {
@@ -901,8 +908,7 @@ mod tests {
             }
             let text = std::fs::read_to_string(&f).unwrap();
             for (action, line) in written_in(&text) {
-                let name = f.strip_prefix(&src).or_else(|_| f.strip_prefix(&chat));
-                let at = format!("{}:{line}", name.unwrap().display());
+                let at = format!("{}:{line}", name_in_source(&f));
                 all.entry(action).or_default().push(at);
             }
         }

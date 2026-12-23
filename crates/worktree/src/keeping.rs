@@ -153,13 +153,20 @@ pub fn labelled(file: &str, label: &str) -> String {
 /// Where the second version of `file` goes when both are kept: beside it, with whose it is in the name
 /// ([`labelled`]), and a number when that name is taken.
 pub(crate) fn beside(folder: &Path, file: &str, label: &str) -> String {
+    // A link that leads nowhere has the name too.
+    free_name(file, label, |name| {
+        std::fs::symlink_metadata(folder.join(name)).is_err()
+    })
+}
+
+/// The first name for `file` with `label` in it ([`labelled`]), then with a number too, that `is_free` says yes to.
+pub(crate) fn free_name(file: &str, label: &str, is_free: impl Fn(&str) -> bool) -> String {
     (1..)
         .map(|n| match n {
             1 => labelled(file, label),
             n => labelled(file, &format!("{label} {n}")),
         })
-        // A link that leads nowhere has the name too.
-        .find(|candidate| std::fs::symlink_metadata(folder.join(candidate)).is_err())
+        .find(|name| is_free(name))
         .unwrap_or_default()
 }
 

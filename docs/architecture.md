@@ -92,7 +92,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
    Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
    is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
-   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)).
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). A task that is to start after others does
+   not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
+   `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
+   Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
+   what two of them share is said once to the person and to each agent (`engine/same_files.rs`, `flow_same_files.py`;
+   [links.md](links.md#tasks-that-change-the-same-file)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at
@@ -305,7 +310,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
    and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
-   and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
+   and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
+   the check in its step (`run_check`), Workroom sends nothing: the workflow decides
+   ([workflows.md](workflows.md#the-projects-check-in-a-step)). The agent is told that the check
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
@@ -539,17 +546,19 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
+| `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all |
+| `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
 
 Inside `crates/workroom` the modules depend on one another one way, so that a change in one does not break another that
-it never names. At the bottom are parts that need nothing of Workroom's: `names.rs`, `words.rs`, `clock.rs`,
-`paths.rs`, `fsutil.rs`, `budget_table.rs`. The settings file (`settings/`) stands on those; the files beside it
-(`orgs.rs`, `workflows/`, `agent_files.rs`) on the settings; the engine on all of them; the page's server (`api/`) on
-the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`), apart from
-the module whose data it shows.
+it never names. At the bottom are crates of their own, which cannot name the program at all: `crates/basics` and, on it,
+`crates/settings`. The program reads them as `crate::paths` or `crate::settings`, like modules of its own. The files
+beside the settings file (`orgs.rs`, `workflows/`, `agent_files.rs`) stand on the settings; the engine on all of them;
+the page's server (`api/`) on the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`),
+apart from the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
 
 Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one

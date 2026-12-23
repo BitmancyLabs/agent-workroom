@@ -33,6 +33,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   plannone                 call ExitPlanMode with no plan file, as when the plan could not be written: the request's
                            input is empty
   sleep SECONDS
+  thinkmd TEXT             think TEXT with the words shown, as Markdown (each \\n a line break)
   thinkhidden SECONDS      think for SECONDS with the words hidden: `thinking_tokens` reports, then an empty thinking block
   sleepfirst SECONDS       sleep only in the conversation's first turn: a turn started again after a restart cut it
                            (the same conversation, resumed) does what was asked without sleeping again
@@ -56,6 +57,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ticker PATH              start a process of its own, in a session of its own, that adds a line to PATH every tenth of a
                            second until it is ended, as a dev server an agent leaves running would
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
+  told                     say all of what Workroom put before the message, or the message itself where it put nothing
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
@@ -114,7 +116,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            marks as only reading go side by side; any other goes alone, and holds back all after it
   answer TEXT              answer the last message of the prompt that asks for an answer with TEXT, as a note
   bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
-                           (`bounce` and the number answered), so two stand-ins answer each other until stopped
+                           (`bounce` and the number answered, in bold), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
   attached                 say the files the message says were attached, and for each saved in the working folder
@@ -727,6 +729,8 @@ while True:
             else:
                 result_of(tid, got, True); last = f"still planning: {got}"
             say(last)
+        elif verb == "thinkmd":
+            out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": rest.replace("\\n", "\n"), "signature": "x"}]}, "parent_tool_use_id": None, "session_id": sid})
         elif verb == "thinkhidden":
             # The model thinks for SECONDS with its words hidden, as Claude Code 2.1.354 says it on Opus 5.6: how many
             # tokens, every second or so (`thinking_tokens`), then an empty thinking block.
@@ -847,6 +851,8 @@ while True:
             last = f"ticking into {rest}"; say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
+        elif verb == "told":
+            last = "told: " + " | ".join(prompt.split("\n\n[What started this turn]\n\n")[0].split("\n")); say(last)
         elif verb == "leak":
             # Put together here, so the made-up token is in no prompt and no file of the test itself.
             token = "sk-ant-" + "oat01-" + "Zz9_" * 10
@@ -933,7 +939,7 @@ while True:
                 last = "nothing to answer"
             else:
                 to, answered = asked[-1]
-                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to {answered})"})
+                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to **{answered}**)"})
             say(last)
         elif verb == "signinwait":
             secs, _, want = rest.partition(" ")

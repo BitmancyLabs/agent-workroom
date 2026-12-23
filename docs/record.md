@@ -62,6 +62,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.keep` | began keeping a plain folder's history, in Workroom's own data folder: {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
 | `folder.save` | saved the person's own changes to {path} before {before} | Workroom |
+| `folder.put` | put {count} files from {from} into {path} | Workroom |
+| `folder.take_out` | took files that came from a chat out of {path} again | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.base_replace` | moved the project's {base} to {upstream} ({commits} commits in); its {own} own are kept as {kept} | Workroom |
@@ -72,6 +74,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.after_group_end` | the command for all that was finished together ended: {result} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
+| `project.same_files` | turned {on} the word that two tasks changed the same file | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
@@ -126,6 +129,7 @@ prints it as it is. Another document that names an action names one of these.
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
+| `task.after_gone` | it does not start by itself any more: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
 | `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
 | `finish.line.combines` | had its agent combine the finished work with newer work: {why} | Workroom |
@@ -257,7 +261,7 @@ prints it as it is. Another document that names an action names one of these.
 | `workflow.note` | the agent left a note in step {step} | Workroom |
 | `workflow.stalled` | nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to} | Workroom |
 | `workflow.prompt` | told the agent the prompt {path} | Workroom |
-| `workflow.stop` | stopped the workflow's command | Workroom |
+| `workflow.stop` | stopped what the workflow ran or waited for | Workroom |
 | `prompt.write` | wrote the prompt {path} | Workroom |
 | `prompt.remove` | removed the prompt {path} | Workroom |
 | `hook.add` | added the hook {id} | Workroom |

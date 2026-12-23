@@ -134,12 +134,13 @@ export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Reco
   return [dialog, choose];
 }
 
-/** Has the task's agent make one of the two versions, or bring a change over: it takes a turn, and the person finishes
- *  after it. */
-export async function letAgentCombine(task: number, look = false) {
+/** Has the task's agent, or the one called `name`, make one of the two versions, or bring a change over: it takes a turn,
+ *  and the person finishes after it. */
+export async function letAgentCombine(task: number, name?: string | null, look = false) {
+  const who = name || "The agent";
   const v: any = await act(() => api("POST", `/api/tasks/${task}/update`, look ? { look } : {}), null);
-  if (v) toast(v.task?.state === "working" ? `The agent is ${look ? "looking where the change belongs" : "bringing the two together"}. Finish again when it is done.`
-    : lineOf(v.task) || v.task?.starts_after_restart ? `The agent ${look ? "looks" : "brings the two together"} when its turn comes. Finish again when it is done.`
+  if (v) toast(v.task?.state === "working" ? `${who} is ${look ? "looking where the change belongs" : "bringing the two together"}. Finish again when it is done.`
+    : lineOf(v.task) || v.task?.starts_after_restart ? `${who} ${look ? "looks where the change belongs" : "brings the two together"} when its turn comes. Finish again when it is done.`
     : "The task has the newest version now. You can finish it.");
 }
 
@@ -159,7 +160,7 @@ export function AskVersions({ b }: { b: Block & { t: "askVersions" } }) {
     if (!ask) return;
     if (!ask.versions.length) { toast("This was settled already."); return; }
     const picks = await choose(ask);
-    if (picks === "agent" || picks === "look") await letAgentCombine(b.task, picks === "look");
+    if (picks === "agent" || picks === "look") await letAgentCombine(b.task, null, picks === "look");
     else if (picks) await keepChoice(b.task, picks);
   };
   return <div className="event warn ask-versions" data-kind="note">

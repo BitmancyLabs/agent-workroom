@@ -1,0 +1,187 @@
+//! The start: how the engine is built from the data folder and the settings, and what is done before anything else can
+//! happen: what the last stop cut is found and taken up again, and the threads that go on beside it begin.
+//!
+//! The order of the steps counts. What each step needs from the ones before stands at the step.
+
+use super::*;
+
+impl Engine {
+    pub fn open(home: PathBuf, cfg: Config) -> Result<Arc<Engine>, String> {
+        for sub in [
+            "",
+            "sessions",
+            "login",
+            "worktrees",
+            "record",
+            "wall",
+            "checks",
+            "commands",
+            "sign-in",
+            "history",
+            "made",
+        ] {
+            crate::fsutil::private_dir(&home.join(sub))?;
+        }
+        // A second name of an agent's sign-in that the last run left behind (it ended mid-turn) goes first.
+        if let Ok(folders) = std::fs::read_dir(home.join("sign-in")) {
+            for folder in folders.flatten() {
+                let _ = std::fs::remove_file(folder.path().join(entry::SHOWN_LOGIN_NAME));
+            }
+        }
+        write_wall(&home)?;
+        let conn = crate::database::open(&home)?;
+        // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
+        // and the settings say why. The start is not refused for it: no project is taken out of the database, so
+        // a Workroom that knew such a project before the rule would not start again, and the account could not be
+        // changed from the page.
+        let in_database = project_folder::all(&conn)?;
+        let projects: Vec<PathBuf> = in_database
+            .iter()
+            .map(|p| PathBuf::from(p.folder()))
+            .collect();
+        // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
+        // repository in the data folder (`engine/kept.rs`).
+        for p in in_database.iter().filter(|p| p.is_kept()) {
+            worktree::keep_history(Path::new(p.folder()), Path::new(p.history()));
+        }
+        let mut agents_now = cfg.agents.clone();
+        let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
+        // A sign-in file in a project is still refused: git would take it into a commit.
+        crate::settings::logins_outside(&agents_now, &projects)?;
+        let words = crate::settings::Settings::load()
+            .ok()
+            .and_then(|s| crate::settings::word_warnings(&s));
+        let login_problem = match (login_problem, words) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
+        let reads = Reads::open(&crate::paths::db_file(&home))?;
+        let store = Store::open(&crate::paths::db_file(&home))?;
+        let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
+        let agents = (
+            Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
+            Arc::new(agents_now),
+            login_problem,
+        );
+        let engine = Arc::new(Engine {
+            home,
+            cfg,
+            db: Mutex::new(conn),
+            reads,
+            recorder: Arc::new(recorder),
+            hub: Mutex::new(Vec::new()),
+            live: Mutex::new(HashMap::new()),
+            bringing: Mutex::new(HashMap::new()),
+            starting: starting::Gate::default(),
+            room: Mutex::default(),
+            finish_line: finish_line::Line::default(),
+            restarting: Mutex::new(restart::Restarting::default()),
+            retried: Mutex::new(HashSet::new()),
+            refusal_told: Mutex::new(HashSet::new()),
+            cut_off_told: Mutex::new(HashMap::new()),
+            verified: Mutex::new(None),
+            record_checked: Mutex::new(None),
+            consent_word: Mutex::new(None),
+            checking: Mutex::new(HashMap::new()),
+            check_line: check_line::Lines::default(),
+            memory_watch: Arc::default(),
+            keeping: Mutex::new(()),
+            following: Mutex::new(HashMap::new()),
+            seeding: Mutex::new(()),
+            ready: Mutex::new(()),
+            making_ready: AtomicBool::new(false),
+            offered: Mutex::default(),
+            offers: Mutex::new(probe::Offers::default()),
+            agents: Mutex::new(agents),
+            flowing: Mutex::new(HashSet::new()),
+            commands: Mutex::new(HashMap::new()),
+            making: Mutex::new(HashSet::new()),
+            intake: Mutex::new(intake::Intake::default()),
+            firing: Mutex::new(()),
+            scratches: scratch::Watch::default(),
+            me: std::sync::OnceLock::new(),
+            awaiting: Mutex::new(messages::Awaiting::default()),
+            backup_next: Mutex::new(0),
+            backing_up: AtomicBool::new(false),
+            space: space::Space::default(),
+            clock_seen: health::ClockSeen::default(),
+            started_ts: now(),
+            tidied: Mutex::new(0),
+            disk_room: disk_room::Room::default(),
+            lead_settling: Mutex::new(HashSet::new()),
+            after_looking: Mutex::new(HashSet::new()),
+            changed_files: Mutex::new(HashMap::new()),
+        });
+        let _ = engine.me.set(Arc::downgrade(&engine));
+        let me = Arc::downgrade(&engine);
+        engine.recorder.when_changed(move || {
+            if let Some(engine) = me.upgrade() {
+                engine.emit_passing(0, "record_waiting", engine.record_waiting());
+            }
+        });
+        engine.clear_old_scratch();
+        engine.rec(
+            "workroom",
+            "workroom.start",
+            "workroom",
+            json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "agent": engine.cfg.agents.every.id,
+                "program": engine.cfg.agents.every.program.to_string_lossy(),
+                "pid": std::process::id(),
+            }),
+        )?;
+        engine.database_steps_to_record();
+        let cut_checks = engine.forget_running_checks();
+        engine.drop_base_check_leftovers();
+        // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
+        // here, and each has it done once its own work is back (`recover.rs`).
+        let cut_turns = engine.cut_turns();
+        engine.drop_cut_copies();
+        // Before anything else can happen to a task whose work was going into its project.
+        engine.finish_after_restart();
+        engine.drop_cut_making();
+        engine.start_track();
+        // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
+        engine.settle_programs(None);
+        engine.flow_recover(None);
+        engine.flow_recover_waiting(None);
+        engine.rooms_after_restart(None);
+        engine.after_finish_resume();
+        engine.drop_open_grants();
+        engine.news_sync();
+        engine.load_offers();
+        engine.probe_agents();
+        engine.start_schedules();
+        engine.start_memory_watch();
+        let (theirs, others) = cut_checks
+            .into_iter()
+            .partition(|(task_id, _)| engine.bringing_back(*task_id));
+        engine.checks_after_restart(others);
+        engine.check_waits_again(None);
+        engine.bring_back(cut_turns, theirs);
+        // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
+        let warm = Arc::clone(&engine);
+        let _ = std::thread::Builder::new()
+            .name("accounts-warm".into())
+            .spawn(move || {
+                let _ = warm.accounts_view(false);
+            });
+        Ok(engine)
+    }
+
+    /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
+    /// Taken off the list after the record has it: a stop between the two says it twice rather than never.
+    fn database_steps_to_record(&self) {
+        for (id, actor, action, detail) in self.db(crate::database::log).unwrap_or_default() {
+            match action.as_str() {
+                "database.change" => self.happened(&actor, "database.change", "database", detail),
+                "database.put_back" => {
+                    self.happened(&actor, "database.put_back", "database", detail)
+                }
+                other => eprintln!("workroom: the database's list names a step this version does not know: {other}"),
+            }
+            let _ = self.db(|c| crate::database::logged(c, id));
+        }
+    }
+}

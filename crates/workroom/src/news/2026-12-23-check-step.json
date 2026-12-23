@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "03:16",
+  "kind": "new",
+  "title": "A workflow can wait for your project's check",
+  "body": "Write run_check in a step: the item waits there for the check you set for the project, and goes one way when it passes and another when it fails. The next agent is told what went wrong.",
+  "open": "workflows",
+  "moved": []
+}

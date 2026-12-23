@@ -4,6 +4,9 @@
 //! can hang a list on `unblocked`, which runs once every task that blocks it has ended (`actions::blocked`). Only
 //! `blocks` changes what happens; `relates` and `uses` are for reading. A link that would make a task wait on
 //! itself through others is refused.
+//!
+//! A `blocks` link can also carry that the blocked task starts by itself once the other is finished (`starts`, asked for
+//! with `after`): `starts_after.rs`.
 
 use serde_json::{json, Value};
 
@@ -18,7 +21,7 @@ pub const MAX_LINKS: i64 = 50;
 fn from_side(word: &str) -> Option<(&'static str, bool)> {
     Some(match word {
         "blocks" => ("blocks", true),
-        "blocked_by" => ("blocks", false),
+        "blocked_by" | "after" => ("blocks", false),
         "relates" => ("relates", true),
         "uses" => ("uses", true),
         "used_by" => ("uses", false),
@@ -38,6 +41,31 @@ fn seen_from(kind: &str, from_here: bool) -> &'static str {
 }
 
 impl Engine {
+    /// The links of a task that is being made: all of them or none. `starts`: it starts by itself after them, else they
+    /// only block it. The entry that records the task (`task.create`) names them.
+    pub(super) fn links_of_new_task(
+        &self,
+        task_id: i64,
+        after: &[i64],
+        starts: bool,
+        by: &str,
+    ) -> R<()> {
+        if after.is_empty() {
+            return Ok(());
+        }
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            for other in after {
+                db::exec(
+                    &tx,
+                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, 'blocks', ?3, ?4, ?5)",
+                    params![other, task_id, starts, by, now()],
+                )?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))
+        })
+    }
+
     /// A task that can be linked: one that is there, is not a quick chat, and was not discarded.
     fn linkable(&self, task_id: i64) -> R<rows::Task> {
         let task = self.task(task_id)?;
@@ -85,7 +113,7 @@ impl Engine {
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT l.id, l.from_task, l.to_task, l.kind, l.by, l.ts, t.id AS other, t.title, t.state, t.step, \
+                "SELECT l.id, l.from_task, l.to_task, l.kind, l.starts, l.by, l.ts, t.id AS other, t.title, t.state, t.step, \
                  t.workflow_sha, t.project_id, p.name AS project FROM links l \
                  JOIN tasks t ON t.id = CASE WHEN l.from_task = ?1 THEN l.to_task ELSE l.from_task END \
                  LEFT JOIN projects p ON p.id = t.project_id \
@@ -105,36 +133,53 @@ impl Engine {
                     blocked = true;
                 }
                 json!({
-                    "id": r["id"], "as": seen, "kind": kind, "by": r["by"], "ts": r["ts"],
+                    "id": r["id"], "as": seen, "kind": kind, "by": r["by"], "ts": r["ts"], "starts": r["starts"] == json!(1),
                     "task": {"id": r["other"], "title": r["title"], "state": r["state"], "step": r["step"],
                              "project_id": r["project_id"], "project": r["project"], "ended": ended},
                 })
             })
             .collect();
         Ok(
-            json!({"links": links, "blocked": blocked, "kinds": ["blocks", "blocked_by", "relates", "uses", "used_by"]}),
+            json!({"links": links, "blocked": blocked, "kinds": ["blocks", "blocked_by", "after", "relates", "uses", "used_by"]}),
         )
     }
 
     /// Link a task to another (`{"task": N, "as": "blocks"}`, from this task's side). Refused: a task linked to
     /// itself, the same link twice, a quick chat or a discarded task, more than [`MAX_LINKS`] on either task, and a
-    /// `blocks` that would close a loop (a task that would wait on itself).
+    /// `blocks` that would close a loop (a task that would wait on itself). `after` is `blocked_by` with which this
+    /// task, not started yet, starts by itself once the other, of the same project, is finished; a `blocked_by` that is
+    /// there already is made one.
     pub fn add_link(&self, task_id: i64, body: &Value, by: &str) -> R<Value> {
         let word = body["as"].as_str().unwrap_or("");
         let Some((kind, from_here)) = from_side(word) else {
             return Err(no(
                 400,
-                "as is blocks, blocked_by, relates, uses or used_by: what this task is to the other",
+                "as is blocks, blocked_by, after, relates, uses or used_by: what this task is to the other",
             ));
         };
         let Some(other) = body["task"].as_i64() else {
             return Err(no(400, "task is the number of the other task"));
         };
+        let starts = word == "after";
         if other == task_id {
             return Err(no(400, "a task is not linked to itself"));
         }
         let here = self.linkable(task_id)?;
         let there = self.linkable(other)?;
+        if starts {
+            if here.project_id != there.project_id {
+                return Err(no(
+                    409,
+                    "a task starts by itself only after tasks of its own project: link it as blocked_by instead",
+                ));
+            }
+            if here.state != TaskState::New.as_str() || self.in_line(task_id) {
+                return Err(no(
+                    409,
+                    "this task has started already, so it cannot wait to start: link it as blocked_by instead",
+                ));
+            }
+        }
         let (from, to) = if from_here {
             (task_id, other)
         } else {
@@ -143,30 +188,19 @@ impl Engine {
         let same = self.db(|c| {
             db::one(
                 c,
-                "SELECT id FROM links WHERE kind = ?3 AND ((from_task = ?1 AND to_task = ?2) \
+                "SELECT id, starts FROM links WHERE kind = ?3 AND ((from_task = ?1 AND to_task = ?2) \
                  OR (?3 = 'relates' AND from_task = ?2 AND to_task = ?1))",
                 params![from, to, kind],
             )
         })?;
-        if same.is_some() {
-            return Err(no(409, "these two tasks already have that link"));
-        }
-        for id in [task_id, other] {
-            let n = self
-                .db(|c| {
-                    db::one(
-                        c,
-                        "SELECT COUNT(*) AS n FROM links WHERE from_task = ?1 OR to_task = ?1",
-                        params![id],
-                    )
-                })?
-                .map_or(0, |r| r["n"].as_i64().unwrap_or(0));
-            if n >= MAX_LINKS {
-                return Err(no(
-                    409,
-                    format!("task {id} has {MAX_LINKS} links, the most a task may have"),
-                ));
-            }
+        let same = match same {
+            Some(l) if starts && l["starts"] != json!(1) => l["id"].as_i64(),
+            Some(_) => return Err(no(409, "these two tasks already have that link")),
+            None => None,
+        };
+        if same.is_none() {
+            self.link_room(task_id)?;
+            self.link_room(other)?;
         }
         if kind == "blocks" && self.blocks_reach(to, from)? {
             return Err(no(
@@ -179,29 +213,60 @@ impl Engine {
             ));
         }
         let ts = now();
-        let id = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT INTO links (from_task, to_task, kind, by, ts) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![from, to, kind, by, ts],
-            )?;
-            Ok(c.last_insert_rowid())
+        let id = self.db(|c| match same {
+            Some(id) => {
+                db::exec(c, "UPDATE links SET starts = 1 WHERE id = ?1", params![id]).map(|_| id)
+            }
+            None => {
+                db::exec(
+                    c,
+                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![from, to, kind, starts, by, ts],
+                )?;
+                Ok(c.last_insert_rowid())
+            }
         })?;
-        let detail = json!({"link": id, "from": from, "to": to, "kind": kind});
+        let mut detail = json!({"link": id, "from": from, "to": to, "kind": kind});
+        if starts {
+            detail["starts"] = json!(true);
+        }
         if let Err(e) = self.rec(by, "link.add", &subject(task_id), detail) {
             // A link that is not in the record is not made.
-            let _ = self
-                .db(|c| db::exec(c, "DELETE FROM links WHERE id = ?1", params![id]).map(|_| ()));
+            let _ = self.db(|c| match same {
+                Some(_) => db::exec(c, "UPDATE links SET starts = 0 WHERE id = ?1", params![id]),
+                None => db::exec(c, "DELETE FROM links WHERE id = ?1", params![id]),
+            });
             return Err(no(500, e));
         }
         for t in [from, to] {
             self.emit(t, 0, "state", json!({"links": id}));
         }
-        // A blocker that has ended already: the task it blocks may be due its `unblocked` now.
+        // A blocker that has ended already: the task it blocks may be due its `unblocked` now, or its start.
         if kind == "blocks" {
             self.unblocked_soon(to);
+            self.after_soon();
         }
         Ok(json!({"ok": true, "id": id, "from": from, "to": to, "kind": kind}))
+    }
+
+    /// One task may be linked once more.
+    pub(super) fn link_room(&self, task_id: i64) -> R<()> {
+        let n = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT COUNT(*) AS n FROM links WHERE from_task = ?1 OR to_task = ?1",
+                    params![task_id],
+                )
+            })?
+            .map_or(0, |r| r["n"].as_i64().unwrap_or(0));
+        if n >= MAX_LINKS {
+            return Err(no(
+                409,
+                format!("task {task_id} has {MAX_LINKS} links, the most a task may have"),
+            ));
+        }
+        Ok(())
     }
 
     /// Remove a link. A task that waited only on the blocker taken away may be due its `unblocked` now.
@@ -221,8 +286,8 @@ impl Engine {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT INTO links (id, from_task, to_task, kind, by, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![link_id, from, to, l["kind"].as_str().unwrap_or(""), l["by"].as_str().unwrap_or(""), l["ts"].as_i64().unwrap_or(0)],
+                    "INSERT INTO links (id, from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![link_id, from, to, l["kind"].as_str().unwrap_or(""), l["starts"].as_i64().unwrap_or(0), l["by"].as_str().unwrap_or(""), l["ts"].as_i64().unwrap_or(0)],
                 )
                 .map(|_| ())
             });
@@ -233,6 +298,7 @@ impl Engine {
         }
         if l["kind"] == "blocks" {
             self.unblocked_soon(to);
+            self.after_soon();
         }
         Ok(json!({"ok": true}))
     }

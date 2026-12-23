@@ -4,7 +4,7 @@
 //! **Schedules** are written in a workflow file (`schedules:`), which holds nothing of the machine. So two things
 //! of this machine's settings decide whether one fires here: `intake.schedules = on` (off unless the person says
 //! so: an organization's folder copied to a machine starts nothing by being there), and a project that carries the
-//! word the schedule names (`intake = "WORD"` in the project's table). One thread looks at the clock every few
+//! word the schedule names (`intake = "WORD"` in the project's table). One thread (`clock.rs`) looks at the clock every few
 //! seconds. A time that passed while Workroom was not running, or was more than `GRACE` seconds ago when the
 //! thread next looked (the machine slept), is let pass: nothing is caught up. While the item a schedule made
 //! last has not ended, the schedule makes no other (`overlap: skip`), unless its file says `overlap: allow`.
@@ -44,7 +44,7 @@ const TICK: Duration = Duration::from_secs(5);
 pub(crate) const GRACE: i64 = 5 * 60;
 
 /// The clock the schedules go by: the machine's, unless a test moves it (`test_clock`).
-fn clock() -> i64 {
+pub(super) fn clock() -> i64 {
     now() + test_clock::offset()
 }
 
@@ -53,7 +53,7 @@ fn clock() -> i64 {
 /// seconds that the schedules' clock is ahead of the machine's; while it is set the clock is looked at every second.
 /// A file that holds `fail` makes each look stop with an error part way, so the flow check sees what `GET
 /// /api/health` says of a look that keeps failing. Unset, nothing changes, as in every release build (`test_hooks.rs`).
-mod test_clock {
+pub(super) mod test_clock {
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -65,7 +65,7 @@ mod test_clock {
         offset_in(file())
     }
 
-    pub(super) fn tick() -> Duration {
+    pub(in crate::engine) fn tick() -> Duration {
         tick_for(file())
     }
 
@@ -85,7 +85,7 @@ mod test_clock {
     }
 
     /// Stop the look with an error, as a part of it that fails would, when the file says `fail`.
-    pub(super) fn fail_if_asked() {
+    pub(in crate::engine) fn fail_if_asked() {
         let asked = file()
             .and_then(|f| std::fs::read_to_string(f).ok())
             .is_some_and(|text| text.trim() == "fail");
@@ -209,64 +209,6 @@ fn hook_actor(id: &str) -> String {
 impl Engine {
     // ------------------------------------------------------------------ schedules
 
-    /// Start the thread that looks at the clock. It ends when the engine does.
-    pub(super) fn start_schedules(self: &Arc<Self>) {
-        // The time until its first look counts from here, not from when the engine began: what a start does before
-        // (recovering turns, workflows and rooms) is not the thread's lateness.
-        self.clock_seen.stamp(now());
-        let me = Arc::downgrade(self);
-        let _ = std::thread::Builder::new()
-            .name("schedules".into())
-            .spawn(move || loop {
-                std::thread::sleep(test_clock::tick());
-                let Some(engine) = me.upgrade() else {
-                    return;
-                };
-                let seen = &engine.clock_seen;
-                seen.begin(now());
-                // Each part says it got on when it ends: a look that is slow (the daily tidy of many worktrees) is
-                // not taken for a stuck one, while one part that hangs still is.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    // A turn that its account's usage limit cut starts again once the limit has reset.
-                    engine.resume_tick(now());
-                    seen.stamp(now());
-                    // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
-                    engine.line_soon();
-                    seen.stamp(now());
-                    // Merged tasks' worktrees and branches, once a day.
-                    engine.tidy_tick(now());
-                    seen.stamp(now());
-                    // Build folders moved out of a task's copy, once their day is over or their task has ended.
-                    engine.forget_set_aside(now());
-                    seen.stamp(now());
-                    // What Workroom can build again, where the disk is short of room, on a thread of its own.
-                    engine.disk_room_tick(now());
-                    seen.stamp(now());
-                    test_clock::fail_if_asked();
-                    engine.schedules_tick(clock());
-                    seen.stamp(now());
-                    // The daily backup, on the same clock (which the flow check can move).
-                    engine.backup_tick(clock());
-                    seen.stamp(now());
-                    // Once for an installation: lines agents had sent again go, and their space with them.
-                    engine.space_tick(now());
-                    seen.stamp(now());
-                    // Items that stayed in a step with a time limit longer than it allows.
-                    engine.stall_tick(clock());
-                    seen.stamp(now());
-                    // "Always allow" answers for a project whose days are over.
-                    engine.lapse_tick(clock());
-                    seen.stamp(now());
-                    // The build of a project whose base branch has moved, on a thread of its own.
-                    engine.ready_tick();
-                }));
-                seen.end(now(), ran.is_ok());
-                if ran.is_err() {
-                    eprintln!("workroom: a look at the schedules failed; the next one is tried");
-                }
-            });
-    }
-
     /// Every schedule of every usable workflow of every usable organization, as the files are now.
     fn schedules_found(&self) -> Vec<Found> {
         let Some(root) = crate::orgs::root() else {
@@ -305,7 +247,7 @@ impl Engine {
 
     /// One look at the clock. With schedules off nothing is read and no time is kept, so turning them on later
     /// owes nothing from before.
-    fn schedules_tick(&self, now: i64) {
+    pub(super) fn schedules_tick(&self, now: i64) {
         if !self.agents().schedules_on {
             let mut intake = lock(&self.intake);
             intake.timers.clear();

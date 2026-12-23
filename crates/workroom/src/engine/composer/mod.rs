@@ -1,24 +1,14 @@
-//! The reply box: what the agent says it offers (models, thinking levels, modes, slash commands), the choices a person
-//! makes for the next turn, files of the work copy a message points at, files and images attached to a message, and
-//! messages that wait for the running turn.
-//!
-//! The menus are filled from what the agent program reported, not from a list of Workroom's: Claude Code answers its
-//! `initialize` control request with its models and commands, an ACP agent sends its config options, modes and
-//! commands. The last report is kept with the task, so the menus are there between turns.
+//! The reply box: the choices a person makes for the next turn, among what the agent offers (`offers.rs`), files of the
+//! work copy a message points at, files and images attached to a message, and messages that wait for the running turn.
 
 use super::*;
 
 mod attachments;
-mod offers;
+mod choices;
 mod queue;
 
 pub(super) use attachments::attachments_of;
 use attachments::doc_size;
-pub(crate) use offers::fixed_model;
-pub(super) use offers::{
-    acp_choices, acp_offer, claude_context, claude_offer, commands_of, context_size, context_used,
-    pin_models, server_vision,
-};
 pub(super) use queue::{queue_message, queued_back, queued_in, take_queued};
 
 /// At most this many files and images go with one message.
@@ -86,6 +76,10 @@ pub(super) struct Extra {
     /// The text files are summaries the project's coordinator handed on with a task it made (`lead_choices.rs`): the
     /// agent is not told that the person attached them.
     pub by_lead: bool,
+    /// What Workroom itself asks for with the turn, which the agent that wrote the work sees to (`writer.rs`).
+    pub ask: super::writer::Ask,
+    /// That agent was asked already, and its account turned out not to be signed in: the next one takes it.
+    pub not_writer: bool,
 }
 
 /// A file attached to a message that is neither text nor a picture a model reads: its bytes go into the agent's work
@@ -148,7 +142,27 @@ impl Extra {
         let mut v = self.stored();
         v["preface"] = json!(self.preface);
         v["by_lead"] = json!(self.by_lead);
+        self.ask_stored(&mut v);
         v
+    }
+
+    /// What Workroom asks for with the turn, put in what is kept of it: nothing for any other turn.
+    fn ask_stored(&self, v: &mut Value) {
+        if self.ask != super::writer::Ask::Nothing {
+            v["ask"] = json!(self.ask.word());
+            v["not_writer"] = json!(self.not_writer);
+        }
+    }
+
+    /// That alone, for a cut turn that starts again: what was attached to it was given already. Empty for a turn
+    /// Workroom asked nothing with.
+    pub(super) fn stored_ask(&self) -> String {
+        let mut v = json!({});
+        self.ask_stored(&mut v);
+        if v == json!({}) {
+            return String::new();
+        }
+        v.to_string()
     }
 
     /// What [`Extra::stored_whole`] kept in a row's `extra`; nothing where the row has none.
@@ -234,6 +248,8 @@ impl Extra {
             from_line: false,
             front: false,
             by_lead: v["by_lead"] == json!(true),
+            ask: super::writer::Ask::of(v["ask"].as_str().unwrap_or("")),
+            not_writer: v["not_writer"] == json!(true),
         }
     }
 
@@ -411,13 +427,29 @@ impl Engine {
     ///
     /// Finished work of the task that waits to go into its project does not go in any more: it is not what they want now.
     pub fn prompt_or_queue(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        self.prompt_for(task_id, body, super::writer::Ask::Nothing)
+    }
+
+    /// The same, for a message Workroom wrote and the person sent by a button: with `ask`, whoever wrote the work takes
+    /// it when it goes now (`writer.rs`).
+    pub(super) fn prompt_for(
+        self: &Arc<Self>,
+        task_id: i64,
+        body: &Value,
+        ask: super::writer::Ask,
+    ) -> R<Value> {
         self.finish_not_owed(task_id)?;
-        let sent = self.take_message(task_id, body)?;
+        let sent = self.take_message(task_id, body, ask)?;
         self.finish_written_to(task_id);
         Ok(sent)
     }
 
-    fn take_message(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+    fn take_message(
+        self: &Arc<Self>,
+        task_id: i64,
+        body: &Value,
+        ask: super::writer::Ask,
+    ) -> R<Value> {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
         let (body, referred) = self.with_referred(task_id, body)?;
@@ -442,7 +474,11 @@ impl Engine {
         let waiting = self.queued(task_id)?;
         // While the item's account rests after its usage limit, and no account of `agent.fallback` can take the
         // item, a message waits for the reset, as it waits for a running turn, and goes by itself then (`rest.rs`).
-        let resting = task["state"] != TaskState::New
+        // What whoever wrote the work is asked goes to an agent that can run, where there is one.
+        let another =
+            ask != super::writer::Ask::Nothing && self.who_combines(&task, None).is_some();
+        let resting = !another
+            && task["state"] != TaskState::New
             && self.resting(&self.agent_id(task_id)).is_some()
             && self.fallback_to(task_id).is_none();
         // Workroom waits to restart: the message waits too, and goes by itself once it has (`restart.rs`).
@@ -501,6 +537,7 @@ impl Engine {
         }
         let s = self.author_session(task_id)?;
         extra.message = true;
+        extra.ask = ask;
         self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
         self.note_referred(task_id, "person", &referred);
         self.task_view(task_id)

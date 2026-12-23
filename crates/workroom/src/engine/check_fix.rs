@@ -27,8 +27,8 @@ pub(super) const CHECK_NEEDS: [&str; 2] = ["nested", "browsers"];
 /// Most tests and errors named.
 const MAX_NAMED: usize = 20;
 /// How much of the end of the check's output the agent is sent: its last lines, and no more than so many bytes.
-const TOLD_LINES: usize = 30;
-const TOLD_OUTPUT: usize = 3000;
+pub(super) const TOLD_LINES: usize = 30;
+pub(super) const TOLD_OUTPUT: usize = 3000;
 /// The longest the agent's own run of a check command may take (`run_check`).
 const RUN_CHECK_LIMIT: Duration = Duration::from_secs(9 * 60);
 /// How much of the end of that run's output the agent gets back.
@@ -335,7 +335,7 @@ pub(super) fn fenced_end(output: &str, lines: usize, bytes: usize) -> String {
 }
 
 /// The failures of an output in lists: the tests named as failed, then what it said went wrong.
-fn failures_list(f: &Failures, output: &str) -> String {
+pub(super) fn failures_list(f: &Failures, output: &str) -> String {
     let mut out = String::new();
     if !f.tests.is_empty() {
         let of_tests = verdict::TestWords::read(output, false).spoken;
@@ -1000,7 +1000,7 @@ impl Engine {
         end: &mut check::CheckEnd,
         (repo, work): (&Path, &Path),
     ) {
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return;
         }
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
@@ -1148,6 +1148,10 @@ impl Engine {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
+        // The item waits in a step of its workflow for this very check (`run_check`): the workflow follows what it said.
+        if self.waits_for_check(task_id) {
+            return;
+        }
         // The project's coordinator hears of a check only when it is left to someone: one that failed and that the
         // agent was not given, or that could not run. Not of one that passed, nor of one its agent works on.
         let lead_hears = |how: &str| self.lead_news(task_id, "check", how);
@@ -1347,7 +1351,7 @@ impl Engine {
             .rsplit_once(" (Workroom sends a failed check back")
             .map(|(p, _)| p.to_string())
             .unwrap_or(prompt);
-        self.prompt_or_queue(task_id, &json!({"text": prompt}))
+        self.prompt_for(task_id, &json!({"text": prompt}), writer::Ask::Mend)
     }
 }
 

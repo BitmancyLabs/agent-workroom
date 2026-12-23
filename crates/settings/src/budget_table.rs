@@ -5,7 +5,7 @@ use jiff::tz::TimeZone;
 use serde_json::{json, Value};
 
 /// The table of the settings file that holds the budgets, one table per budget id.
-pub const BUDGETS: &str = "budgets";
+pub(crate) const BUDGETS: &str = "budgets";
 /// What a budget's table may hold.
 pub const BUDGET_KEYS: [&str; 6] = ["scope", "measure", "limit", "period", "tz", "warn_at"];
 pub const MAX_ID: usize = 40;

@@ -320,7 +320,7 @@ impl Engine {
     /// itself said it takes none, at its last turn or when it was asked. Until anything is known, it is taken to.
     pub(in crate::engine) fn takes_images(&self, task_id: i64) -> bool {
         if let Ok(agent) = self.agent_of_task(task_id) {
-            if agent.server.as_ref().and_then(server_vision) == Some(false) {
+            if agent.server.as_ref().and_then(offers::server_vision) == Some(false) {
                 return false;
             }
         }

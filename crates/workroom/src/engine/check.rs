@@ -428,21 +428,48 @@ impl Engine {
         let mut by = by.to_string();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
-            .spawn(move || loop {
-                me.check_once(task_id, &by);
-                let mut checking = lock(&me.checking);
-                if let Some(Some(next)) = checking.insert(task_id, None) {
-                    by = next;
-                    continue;
+            .spawn(move || {
+                loop {
+                    me.check_once(task_id, &by);
+                    let mut checking = lock(&me.checking);
+                    match checking.insert(task_id, None) {
+                        // The person's own ask always runs. Another one asked for while this one ran has its answer when
+                        // this one was of the same commit.
+                        Some(Some(next)) => {
+                            drop(checking);
+                            if next != "person" && me.head_is_checked(task_id) {
+                                let mut checking = lock(&me.checking);
+                                // Asked for once more while that was looked up.
+                                if let Some(Some(next)) = checking.insert(task_id, None) {
+                                    by = next;
+                                    continue;
+                                }
+                                checking.remove(&task_id);
+                                break;
+                            }
+                            by = next;
+                        }
+                        _ => {
+                            checking.remove(&task_id);
+                            break;
+                        }
+                    }
                 }
-                checking.remove(&task_id);
-                break;
+                // The item may wait for this in a step of its workflow.
+                me.flow_check_look(task_id);
             });
         if let Err(e) = started {
             lock(&self.checking).remove(&task_id);
             return Err(no(500, format!("the check could not be started: {e}")));
         }
         Ok(())
+    }
+
+    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it.
+    fn head_is_checked(&self, task_id: i64) -> bool {
+        let last = self.last_check(task_id);
+        last["current"] == json!(true)
+            && matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
@@ -525,12 +552,14 @@ impl Engine {
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
+        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it.
+        let followed = self.waits_for_check(task_id);
         self.emit(
             task_id,
             0,
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by,
+                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
         self.after_failed_check(
@@ -591,7 +620,7 @@ impl Engine {
             }
         };
         let end = run(true);
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return end;
         }
         // The build output kept from earlier checks (this task's, and the seed of the project it started from) grows
