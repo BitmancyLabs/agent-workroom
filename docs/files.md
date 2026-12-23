@@ -40,6 +40,34 @@ is told the files' names at the start of each turn and has three tools:
 on its path: the last part of the path is opened without following a link, and the kernel's own name for the opened
 file must be inside the work copy. A link, or a path changed while it is read, cannot lead out of it.
 
+### Making a Word document or an Excel workbook
+
+Every agent, in a quick chat and a team chat too, has two more tools on Workroom's server. It gives text or rows, and
+Workroom makes the file in the agent's work copy. No program is written for it, and the sandbox needs no package.
+
+| Tool | What it does |
+|---|---|
+| `make_word_file` | `path`, `text` (Markdown), `page` (`a4` or `letter`): a Word document with headings, lists, tables, links and quotes. A picture is named, not put in |
+| `make_excel_file` | `path`, `sheets` (each with `name`, `rows`, and optionally `formats` by column letter and `header`): an Excel workbook with numbers, dates, percentages, text and formulas. The first row is bold and stays in sight |
+
+- **You are asked as for any file an agent writes.** The card shows the path and what goes into the file, a long text cut
+  short as for any other; for a workbook its sheets, how many rows each has and how columns are shown come first. The
+  rule for changing files (`rules.edits`), a task that accepts edits, plan mode and a step that only reads all hold.
+- **A file of yours is not replaced.** Only one that these tools made, and that no other program saved since, is made
+  anew. For any other the agent is told to use another name.
+- **Sums are worked out at once** and stored beside the formulas, so a preview or a phone shows them, and the agent is
+  told what they come to and which cells to look at again (`#DIV/0!`, an amount given as text). Workroom knows
+  arithmetic, comparisons and SUM, AVERAGE, MIN, MAX, COUNT, COUNTA, SUMIF, COUNTIF, IF, IFERROR, AND, OR, NOT, ROUND,
+  ROUNDUP, ROUNDDOWN, INT, ABS and PRODUCT. Any other formula, and one whose result depends on the computer it is opened
+  on, is written as it is given and worked out by Excel when you open the file; until then its cell is empty.
+- **A formula reads nothing outside its workbook:** one that names another file, another program or the web is refused,
+  and so is INDIRECT, which can.
+- **What Excel cannot read is refused where Workroom can tell**, such as a formula with a missing part or a function
+  Excel does not have or a number format with words not in quotes: Excel would call the whole workbook damaged. So is a
+  number format that hides the number. The agent is told what is wrong with which cell.
+- One call takes about 250 KB: long reports fit, and tables of some ten thousand cells. A document's table has at most
+  63 columns; a workbook at most 30 sheets, and a sheet 20,000 rows and 200 columns.
+
 ## Over the API
 
 - `GET /api/projects/N/files`: the files and the limits.

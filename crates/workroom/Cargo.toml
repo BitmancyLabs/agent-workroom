@@ -17,6 +17,7 @@ hmac = "0.13.0"
 jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 ledger = { path = "../ledger" }
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+office = { path = "../office" }
 proxy = { path = "../proxy" }
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring", "pem"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
