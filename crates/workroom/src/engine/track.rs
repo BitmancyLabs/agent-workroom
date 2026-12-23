@@ -1,8 +1,8 @@
 //! The track record of agents (`crate::track`) as the engine keeps it up and gives it out: `GET /api/track-record`.
 //!
 //! An answer is read and counted on a connection of its own, so neither the page's regular requests nor anything that
-//! writes waits for it. The events since the last look are read first; what older turns need is filled in once, beside
-//! a start, and an answer that comes before that is done says so (`counting`).
+//! writes waits for it. The events since the last look are read first; what older turns need is filled in beside a
+//! start, when there are any, and an answer that comes before that is done says so (`counting`).
 
 use std::time::Instant;
 
@@ -84,7 +84,7 @@ impl Engine {
             let begun = older::begin(c, record, now())?;
             // Stopped between the two, the next start has the same turns to fill in, and comes here again.
             if let Some(b) = &begun {
-                who_runs::forget_file_version(c, b.after, b.to)
+                who_runs::forget_file_version(c, b.seen, b.to)
                     .map_err(|e| format!("database: {e}"))?;
             }
             Ok::<_, String>(begun)
@@ -128,7 +128,7 @@ impl Engine {
         }
         let mut turn = begun.after;
         loop {
-            let filled = older::next(&c, turn, begun.to, &whole)?;
+            let filled = older::next(&c, turn, begun.to, &whole, &|id| self.account_name(id))?;
             if filled.is_empty() {
                 break;
             }
