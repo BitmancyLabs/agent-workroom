@@ -172,9 +172,9 @@ try {
     await add("Done");
     await b.click("#wf-panel [aria-label^='Kind of step:']");
     await choose("Done (final)");
-    await b.drag(`${node("planning")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("building")} .react-flow__handle-top`);
+    await b.drag(`${node("planning")} .react-flow__handle-bottom.source`, `${node("building")} .react-flow__handle-top`);
     await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the arrow out of Planning", 5000);
-    await b.drag(`${node("building")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("done")} .react-flow__handle-top`);
+    await b.drag(`${node("building")} .react-flow__handle-bottom.source`, `${node("done")} .react-flow__handle-top`);
     await b.until(`document.querySelector('#wf-step-name')?.value === 'Building' && !!document.querySelector('[data-outcome="next"]')`, "the arrow out of Building", 5000);
     await b.click("#wf-save");
     await saved();

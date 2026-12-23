@@ -70,6 +70,8 @@ export type Account = {
   can_sign_in?: boolean; can_update?: boolean; install_line?: string | null; install_docs?: string | null;
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
+  /** Its program only starts another one, which Workroom would not let connect: which one, and what to change. */
+  launcher?: string | null;
 };
 export type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: KindFacts[]; apis?: ApiFacts[] };
 /** A provider a key account can name (`api`), as GET /api/accounts gives it: the program that speaks its API, and the
@@ -115,6 +117,7 @@ export function readiness(a: Account): Readiness {
   if (!a.found) return { tone: "muted", icon: CircleDashed, words: "Not installed", why: a.version_error ?? `${a.kind_name} is not installed on this machine.` };
   if (a.resting_until) return { tone: "amber", icon: Hourglass, words: `Resting until ${restEnds(a.resting_until)}`,
     why: `It reached its usage limit${a.resting_kind ? ` (${a.resting_kind})` : ""}. No turn starts on it until then, and a turn the limit cut starts again by itself.` };
+  if (a.launcher) return { tone: "amber", icon: CircleAlert, words: "Starts another program", why: `${a.launcher}.` };
   const way = wayOf(a);
   if (way === "signin") {
     if (a.sign_in_hidden) return { tone: "amber", icon: CircleAlert, words: "No sign-in for agents", why: a.sign_in_unknown_why ?? "" };

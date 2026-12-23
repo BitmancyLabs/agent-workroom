@@ -57,6 +57,7 @@ import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
 import { SettingsDialog } from "../views/settings/SettingsDialog";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
+import { forgetDrafts } from "../chat/drafts";
 import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -142,6 +143,8 @@ export function Shell() {
   // the page before it was left. A place inside a page (a tab, an open agent) leaves the scroll alone.
   const pageOf = `${route.view}/${route.view === "project" || route.view === "team" ? route.path[0] ?? "" : ""}`;
   useLayoutEffect(() => { byId("main")?.scrollTo({ top: 0 }); }, [pageOf]);
+  // An open workflow takes the frame's height too, for its graph (pages/Workflows.tsx); on a phone it scrolls as a page.
+  const workflow = route.view === "workflows" && !!route.path[1];
   // The side column stays as it was left in this browser: hidden by its button in the top bar or Ctrl B, it stays
   // hidden after a reload too.
   const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);
@@ -156,7 +159,7 @@ export function Shell() {
         <Restarting now={st?.restart} />
         <NotWritten />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
+        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && (teamRoom || workflow) && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
           <section id="view-needs" className="view kit wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>
@@ -191,7 +194,9 @@ export function Shell() {
 
 function Top({ st, here, projectName }: { st: any; here: Here | null; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
-    <header id="top" className="kit @container/top flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
+    // The blur makes the bar a layer of its own, so the Ctrl K list is only as high as the bar: while the list is open the
+    // bar stands over the page, or a conversation is drawn over the list.
+    <header id="top" className="kit @container/top relative flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md has-[#jump[aria-expanded=true]]:z-50 max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
       <MenuButton />
       <SideButton />
       <Jump st={st} here={here} projectName={projectName} />
@@ -706,6 +711,7 @@ const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; }
 async function signOut() {
   try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
   try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
+  forgetDrafts();
   location.reload();
 }
 

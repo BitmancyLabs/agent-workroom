@@ -12,7 +12,7 @@ use crate::settings::Settings;
 
 /// What is never copied from one settings folder.
 pub struct Secrets {
-    /// The settings file, which is always copied: it holds no secret (`settings/mod.rs`).
+    /// The settings file, which is always copied: it holds no secret (`crates/settings`).
     file: PathBuf,
     /// Files and folders, by their real paths.
     places: Vec<PathBuf>,

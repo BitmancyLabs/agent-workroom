@@ -44,22 +44,26 @@ export function ListControl({ items, save, label, hint, empty, fid, normalize, i
   );
 }
 
-/** Places agents often need, offered beside the network list so a person adds one without knowing its host names.
- *  Each adds its sites at port 443; the list stays the person's to read and change. */
-export const NETWORK_PRESETS: { name: string; hosts: string[] }[] = [
-  { name: "npm packages", hosts: ["registry.npmjs.org"] },
-  { name: "Python packages", hosts: ["pypi.org", "files.pythonhosted.org"] },
-  { name: "Rust crates", hosts: ["index.crates.io", "static.crates.io"] },
+type Preset = { name: string; hosts: string[] };
+/** Places often needed, offered beside a list of places so a person adds one without knowing its host names. Each adds
+ *  its sites at port 443; the list stays the person's to read and change. What the agent program itself reads: */
+export const NETWORK_PRESETS: Preset[] = [
   { name: "GitHub", hosts: ["github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com"] },
   { name: "Wikipedia", hosts: ["en.wikipedia.org"] },
 ];
+/** What a command fetches: only the commands' own list (`agent.commands_egress`) lets one reach it. */
+export const PACKAGE_PRESETS: Preset[] = [
+  { name: "npm packages", hosts: ["registry.npmjs.org"] },
+  { name: "Python packages", hosts: ["pypi.org", "files.pythonhosted.org"] },
+  { name: "Rust crates", hosts: ["index.crates.io", "static.crates.io"] },
+];
 
 /** The presets as buttons: one adds its sites that the list does not have yet. */
-export function NetworkPresets({ items, save, fid }: { items: string[]; save: (items: string[]) => void; fid?: (part: string) => string }) {
+export function NetworkPresets({ of, items, save, fid }: { of: Preset[]; items: string[]; save: (items: string[]) => void; fid?: (part: string) => string }) {
   return (
     <div className="row small presets" aria-label="Common places to add">
       <span className="dim">Add a common one:</span>
-      {NETWORK_PRESETS.map((p) => {
+      {of.map((p) => {
         const hosts = p.hosts.map(withPort);
         const has = hosts.every((h) => items.includes(h));
         return <button key={p.name} type="button" className="quiet" data-preset={p.name} data-fid={fid?.(`preset:${p.name}`)} disabled={has} title={hosts.join(", ")}

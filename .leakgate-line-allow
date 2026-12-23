@@ -123,6 +123,6 @@ f90b0aa22fa00ec3e42fdc224d1840946e276fde8ce1343195c5613bb1368cc0 crates/proxy/sr
 03c33dfc03df1dd5e716125c612940e24a85a95dde08d8e06f0dd166c5a0565d crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
 1081405198d0ff8acbece522942f78fd9828ca543f05381ff1006d1fa20ab48b crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
 790041498044788e6a853a17bcf06dab61604e4c2f6124a78cff57e88d390359 crates/proxy/src/tests/web.rs [rfc1918] a standard example of a private address the page reader must refuse, no real machine
-bf4c61eb551daab887d6143f2a58b960d5a490ad68969a17849b4c3cd120b60c crates/workroom/src/settings/tests/table.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
-81e4196631c9a4cf7eef78968c7f822937528f115e99c7b905252a94839b6e5b crates/workroom/src/web/search.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
+bf4c61eb551daab887d6143f2a58b960d5a490ad68969a17849b4c3cd120b60c crates/settings/src/tests/table.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
+81e4196631c9a4cf7eef78968c7f822937528f115e99c7b905252a94839b6e5b crates/settings/src/web_search.rs [user-at-host] a made-up name and password in a web address a test expects to be refused, no secret
 bbc1beee937e2a66a0a6407de14a36cbbd5b16bea8db71c0aafa3854819121de crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address

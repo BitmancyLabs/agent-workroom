@@ -281,7 +281,7 @@ pub fn account_reported(
     account: &str,
     measure: Measure,
 ) -> Result<Result<bool, String>, String> {
-    let Some(why) = measure.why_column() else {
+    let Some(why) = why_column(measure) else {
         return Ok(Ok(true));
     };
     let last = db::one(

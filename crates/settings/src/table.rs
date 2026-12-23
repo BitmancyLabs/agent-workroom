@@ -349,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 41] = [
+pub const SETTINGS: [Setting; 42] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -543,11 +543,24 @@ pub const SETTINGS: [Setting; 41] = [
     .page(
         "network",
         "Places agents may reach",
-        "Through a proxy run for each session. Everything else is refused.",
+        "Through a proxy run for each session. Only the agent program itself gets there, with your sign-in; everything else is refused.",
     )
     .widening()
     .project()
     .follows_kind(),
+    Setting::new(
+        "agent.commands_egress",
+        "WORKROOM_AGENT_COMMANDS_EGRESS",
+        Shape::List(","),
+        "the places the commands an agent runs, and tools that are programs, may reach too, host:port,... (default none: only the agent program itself connects anywhere). Whatever they can read can be sent there, to any account of that place. Claude Code's own commands still connect nowhere; an account on a model server of your own is not changed",
+    )
+    .page(
+        "network",
+        "Places commands and tool programs may reach",
+        "Empty: only the agent program itself connects anywhere. A place you add here is open to every command an agent runs and to tools that are programs: they can send there whatever they can read, into anybody's account. Claude Code's own commands still connect nowhere.",
+    )
+    .widening()
+    .project(),
     Setting::new(
         "agent.tools",
         "WORKROOM_AGENT_TOOLS",
@@ -987,7 +1000,7 @@ pub(super) const fn keys_where<const N: usize>(flag: Flag, vars: bool) -> [&'sta
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
 /// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
+pub const PROJECT_KEYS: [&str; 11] = keys_where(Flag::Project, false);
 
 /// What is set for one kind of agent program, and not taken by a project that runs another kind, by its variable.
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
@@ -1021,7 +1034,7 @@ pub(super) fn check_value(s: &Setting, v: &str) -> Result<(), String> {
             )),
         Shape::Word(words) if !words.contains(&v) => Err(format!(
             "{key} is {}, not {v:?}",
-            crate::words::or_list(words)
+            basics::words::or_list(words)
         )),
         _ => Ok(()),
     }
