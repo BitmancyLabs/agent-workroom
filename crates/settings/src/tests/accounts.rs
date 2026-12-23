@@ -98,6 +98,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         accounts: accounts.clone(),
         left_out: vec![],
         orgs: BTreeMap::new(),
+        workspaces: BTreeMap::new(),
         workflows: BTreeMap::new(),
         budgets: vec![],
         intakes: BTreeMap::new(),

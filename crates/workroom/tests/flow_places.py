@@ -2,13 +2,14 @@
 What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/api/place.rs crates/workroom/src/engine/placing.rs crates/workroom/web-app/src/lib/call.ts
 import json
+import re
 from flowlib import check, idle, new_repo, Workroom
 
 
 # seconds: 8
 def places(base, others):
-    """Workroom knows for each request which organization its thing is in, whatever kind of thing it is, and counts the
-    requests that name another one as the open one, or none. It refuses none of them yet."""
+    """A request about a thing of another organization than the one it names is refused as one about a thing that is not
+    there, whatever kind of thing it is; one that names no organization, as a person's own command does, has them all."""
     h = Workroom(base / "h-places").start(); others.append(h)
     h.ok("POST", "/api/orgs", {"id": "press", "name": "Press"})
     for org in ("default", "press"):
@@ -31,7 +32,8 @@ def places(base, others):
         share = next(s["id"] for s in st["shares"] if s["task_id"] == t)
         proposal = next(p["id"] for p in st["proposals"] if p["from_task"] == other)
         link = next(x["id"] for x in st["links"] if t in (x["from"], x["to"]))
-        # Each is refused or changes nothing, so that both organizations can ask for it.
+        # Each is refused or changes nothing in its own organization. With each, the same about a number or a name that
+        # was never given: the answer for the other organization's has to be that one, word for word but for the number.
         return [("GET", f"/api/tasks/{t}", None), ("GET", f"/api/tasks/{chat}", None), ("GET", f"/api/projects/{project}/memory", None),
                 ("GET", f"/api/rooms/{room}", None), ("GET", f"/api/orgs/{org}/agents", None), ("GET", f"/api/board?project={project}", None),
                 ("GET", f"/api/tasks?project={project}", None), ("GET", f"/api/record?task={t}", None),
@@ -39,6 +41,20 @@ def places(base, others):
                 ("POST", f"/api/shares/{share}/none", {}), ("POST", f"/api/proposals/{proposal}/none", {}), ("POST", f"/api/links/{link}/none", {})]
 
     asks = {"default": fill("default", pa), "press": fill("press", pb)}
+    named = {}
+    for title, name in (("Here", "repo-places-c"), ("There", "repo-places-b")):
+        if title == "Here":
+            pc = h.ok("POST", "/api/projects", {"path": str(new_repo(base / name))})["id"]
+        t = h.new_task(pa, "wr propose_task " + json.dumps({"title": title, "prompt": "say x", "project": name}), start=True, title=title)
+        h.wait(t, idle)
+        named[title] = next(p["project_id"] for p in h.ok("GET", "/api/state")["proposals"] if p["from_task"] == t)
+    check(named == {"Here": pc, "There": pa}, "an agent may name another project of its organization for a task it proposes, and of no other", str(named))
+
+    def never(ask):
+        """The same request about a thing that does not exist."""
+        method, path, body = ask
+        name = lambda text: re.sub(r"\d+(?=/|$)", "987654", re.sub(r"(default|press)(-hook)?", "never", text))
+        return method, name(path), body and {k: 987654 if v else v for k, v in body.items()}
 
     def counted():
         return {(x["ask"], x["from"], x["why"]): x["times"] for x in h.ok("GET", "/api/places")["not"]}
@@ -56,8 +72,11 @@ def places(base, others):
         check(n == 0, f"one that names {org} is not: each thing is known to be there", f"{n} {why} {counted()}")
         away, n, why = new(lambda: send({"workroom-org": other}))
         check(n == len(away) and why == {"in another organization"}, f"one that names {other} is, for every kind of thing", f"{n} of {len(away)} {why}")
-        check([a[:3] for a in plain] == [a[:3] for a in own] == [a[:3] for a in away], "and each is answered as before",
-              str([(a[:3], c[2]) for a, c in zip(plain, away) if a[2] != c[2]]))
+        check([a[:3] for a in plain] == [a[:3] for a in own], "both are answered alike", str([(a[:3], c[2]) for a, c in zip(plain, own) if a[2] != c[2]]))
+        gone = [(m, p, *h.call(m, p, b, {"workroom-org": other})) for m, p, b in map(never, asks[org])]
+        said = lambda rows: [(status, re.sub(r'"[^"]*"|\d+', "N", answer.get("error", str(answer)))) for _, _, status, answer in rows]
+        check(all(a[2] in (400, 404) for a in away) and said(away) == said(gone),
+              f"{other} hears the same of {org}'s things as of things that never were", str([x for x in zip(away, gone) if said([x[0]]) != said([x[1]])]))
 
     # A project that moves takes its tasks along, and what is both ends' business is in both or in neither.
     task = asks["default"][0][1]
@@ -84,12 +103,18 @@ def places(base, others):
     for folder, fits in ((theirs, False), (theirs / ".git", False), (base, False), (free, True)):
         judged(f"a folder to be read, {folder.name}, counts by the projects in it and around it", "POST", "/api/shares",
                {"task_id": mine, "folder": str(folder), "for": "nobody"}, "default", fits)
+    judged("a task whose summary is to go with a message counts too", "POST", f"/api/tasks/{mine}/prompt",
+           {"text": "say x", "attachments": [{"task": int(asks["press"][0][1].rsplit("/", 1)[1])}]}, "default", False)
     judged("the space typed before a folder changes nothing", "POST", "/api/shares", {"task_id": mine, "folder": f" {theirs}", "for": "nobody"}, "default", False)
     judged("a budget of an organization is that one's", "POST", "/api/budgets", {"scope": "org:press"}, "default", False)
     h.ok("POST", "/api/budgets", {"id": "p", "scope": "org:press", "measure": "turns", "limit": 3, "period": "month"})
     judged("also once it is there", "POST", "/api/budgets/p", {}, "default", False)
     h.ok("POST", "/api/budgets", {"id": "ours", "scope": "org:default", "measure": "turns", "limit": 3, "period": "month"})
     judged("a budget that is to count another organization is about that one too", "POST", "/api/budgets/ours", {"scope": "org:press", "limit": "x"}, "default", False)
+    h.ok("POST", "/api/budgets", {"id": "each", "scope": "item", "measure": "turns", "limit": 3, "period": "month"})
+    theirs_item = int(asks["press"][0][1].rsplit("/", 1)[1])
+    judged("turns let past a budget of each item are about that item", "POST", "/api/budgets/each/allow", {"turns": 2, "item": theirs_item}, "default", False)
+    judged("and may be let past it where the item is", "POST", "/api/budgets/each/allow", {"turns": 2, "item": theirs_item}, "press", True)
     h.ok("POST", "/api/orgs", {"id": "short", "name": "Short"})
     h.ok("POST", "/api/budgets", {"id": "left", "scope": "org:short", "measure": "turns", "limit": 3, "period": "month"})
     h.ok("POST", "/api/orgs/short/remove")

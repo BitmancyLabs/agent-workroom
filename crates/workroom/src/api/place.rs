@@ -1,14 +1,17 @@
 //! Which organization a request is about, and which one was open where it was sent from.
 //!
 //! The page names the open organization with every request ([`OPEN`]). [`about`] says, before anything is read, which
-//! things a request names, by its path, its query and its body; [`Engine::is_open_in`] says whether each is there. Nothing is refused by it yet:
-//! what does not match is counted ([`Counts`]), so that it is known who still asks without saying an organization, and
-//! what a refusal would stop, before the server refuses.
+//! things a request names, by its path, its query and its body; [`Engine::is_open_in`] says whether each is there. One
+//! that is in another organization is refused with the words for one that does not exist ([`check`]): the answer does
+//! not tell the two apart.
+//!
+//! A request that names no organization has the whole computer, as a command of its own user does (`workroom task`, a
+//! script). The page always names one, but for its first reads. Both are counted ([`Counts`]).
 //!
 //! A new kind of request needs a line in [`about`]; one that has none is refused by the tests, not by the server.
 
 use super::*;
-use crate::engine::Thing;
+use crate::engine::{bad_input, named_in_body, not_found, Refusal, Thing};
 use std::collections::BTreeMap;
 
 /// The header that names the organization open on the page. What cannot send a header (a picture, the live stream)
@@ -37,12 +40,15 @@ fn named_in(body: &Value) -> Vec<Thing> {
             .map(Thing::Project),
     );
     things.extend(
-        ["task_id", "task", "from_chat"]
+        ["task_id", "task", "from_chat", "item"]
             .iter()
             .filter_map(|k| number(k))
             .map(Thing::Task),
     );
     things.extend(number("room").map(Thing::Room));
+    // A task whose summary goes with a message.
+    let attached = body["attachments"].as_array().into_iter().flatten();
+    things.extend(attached.filter_map(|a| a["task"].as_i64()).map(Thing::Task));
     let text = |key: &str| body[key].as_str().map(String::from);
     things.extend(text("org").map(Thing::Org));
     // A folder an agent is to read.
@@ -126,10 +132,11 @@ pub(super) fn about(
             Some(org) => with(Some(Thing::Org(org.into()))),
             None => Some(Computer),
         },
-        // One that is there, and what it is to count from now on.
+        // One that is there, with what it is to count from now on, or the item that turns are let past it for.
         ("POST", ["budgets", id, ..]) => {
             let counts = body["scope"].as_str().and_then(crate::engine::of_scope);
             let mut things = vec![Thing::Budget((*id).into())];
+            things.extend(named_in(body));
             things.extend(counts.map(|org| Thing::Org(org.into())));
             Some(Things(things))
         }
@@ -178,7 +185,7 @@ impl Counts {
         }
     }
 
-    /// `GET /api/places`: since this start, the requests that do not fit yet, and how many do.
+    /// `GET /api/places`: since this start, the requests that do not fit, and how many do.
     pub(super) fn view(&self) -> Value {
         let counts = lock(&self.0);
         let fits: u64 = counts
@@ -227,21 +234,64 @@ fn open_at(req: &Request) -> Result<Option<&String>, ()> {
     }
 }
 
-/// Count where a request belongs. It changes nothing of the answer.
-pub(super) fn look(engine: &Engine, req: &Request, parts: &[&str], body: &Value) {
-    let Some(about) = about(&req.method, parts, &req.query, body) else {
-        return;
-    };
-    let fit = match (open_at(req), &about) {
-        (_, About::Computer) => Fit::Fits,
-        (Ok(None), _) => Fit::Unnamed,
-        (Ok(Some(open)), About::List) if engine.is_org(open) => Fit::Fits,
-        (Ok(Some(open)), About::Things(things))
-            if things.iter().all(|t| engine.is_open_in(t, open)) =>
-        {
-            Fit::Fits
+/// The refusal of a thing that is not in the open organization: as one that is not there at all.
+fn not_here(thing: &Thing, parts: &[&str]) -> Refusal {
+    let (kind, id) = match thing {
+        Thing::Task(id) => ("task", id),
+        Thing::Project(id) => ("project", id),
+        Thing::Room(id) => ("room", id),
+        Thing::Proposal(id) => ("proposal", id),
+        Thing::Share(id) => ("share", id),
+        Thing::Message(id) => ("message", id),
+        Thing::Permission(id) => ("permission", id),
+        Thing::Link(id) => ("link", id),
+        Thing::Notice(id) => ("notice", id),
+        Thing::Org(id) => return by_name("organization", id, parts),
+        Thing::Hook(id) => return by_name("hook", id, parts),
+        Thing::Budget(id) => return by_name("budget", id, parts),
+        Thing::Folder(_) => {
+            return bad_input("that folder is not one this organization's agents can be given")
         }
-        _ => Fit::Elsewhere,
+    };
+    // One the path names is a missing address, one beside it a wrong request.
+    let refusal = not_found(kind, id);
+    if parts.get(2).is_some_and(|p| *p == id.to_string()) && parts[1].starts_with(kind) {
+        refusal
+    } else {
+        named_in_body(refusal)
+    }
+}
+
+fn by_name(kind: &str, id: &str, parts: &[&str]) -> Refusal {
+    let refusal = not_found(kind, id);
+    if parts.get(2) == Some(&id) {
+        refusal
+    } else {
+        named_in_body(refusal)
+    }
+}
+
+/// Refuse a request about a thing of another organization than the one it names, and count where each belongs.
+pub(super) fn check(engine: &Engine, req: &Request, parts: &[&str], body: &Value) -> R<()> {
+    let Some(about) = about(&req.method, parts, &req.query, body) else {
+        return Ok(());
+    };
+    let (fit, answer) = match (open_at(req), &about) {
+        (_, About::Computer) => (Fit::Fits, Ok(())),
+        (Err(()), _) => (
+            Fit::Elsewhere,
+            Err(bad_input("the request names two organizations")),
+        ),
+        (Ok(None), _) => (Fit::Unnamed, Ok(())),
+        // A page left open on an organization that was removed asks for its lists before it knows.
+        (Ok(Some(open)), About::List) if !engine.is_org(open) => (Fit::Elsewhere, Ok(())),
+        (Ok(Some(_)), About::List) => (Fit::Fits, Ok(())),
+        (Ok(Some(open)), About::Things(things)) => {
+            match things.iter().find(|t| !engine.is_open_in(t, open)) {
+                None => (Fit::Fits, Ok(())),
+                Some(thing) => (Fit::Elsewhere, Err(not_here(thing, parts))),
+            }
+        }
     };
     let ask = format!("{} {}", req.method, parts.get(1).unwrap_or(&""));
     if fit != Fit::Fits {
@@ -255,6 +305,7 @@ pub(super) fn look(engine: &Engine, req: &Request, parts: &[&str], body: &Value)
         }
     }
     counts().add(ask, sender(req), fit);
+    answer
 }
 
 /// The counts of this start.

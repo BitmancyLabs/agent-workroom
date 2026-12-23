@@ -1343,6 +1343,15 @@ fn a_request_is_about_what_its_path_its_query_and_its_body_name() {
         about("GET", "api/record", &[("task", "4")], none()),
         Some(Things(vec![Task(4)]))
     );
+    assert_eq!(
+        about(
+            "POST",
+            "api/tasks/4/prompt",
+            &[],
+            json!({"text": "Go on", "attachments": [{"name": "a.md", "text": "a"}, {"task": 5}]})
+        ),
+        Some(Things(vec![Task(4), Task(5)]))
+    );
     // What is made without a word of where goes to the built-in one.
     assert_eq!(
         about("POST", "api/chats", &[], none()),

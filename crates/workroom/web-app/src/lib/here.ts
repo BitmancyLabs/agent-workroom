@@ -65,6 +65,14 @@ function orgOfTask(st: any, orgs: Org[], t: any): string | null {
   if (!t || !orgs.length) return null;
   return orgOfProject(st, orgs, t.lead_of || t.project_id) ?? listed(orgs, t.org);
 }
+/** Opens the organization a project is in, for a page that shows every organization's: what is done with the project next
+ *  is done there. */
+export function openOrgOf(project: number) {
+  const org = orgOfProject(getAppState(), orgsNow(), project);
+  if (org) setOrg(org);
+}
+/** The organization an item is in, for a page that shows every organization's: null where it cannot be told. */
+export const orgOfItem = (id: number): string | null => orgOfTask(getAppState(), orgsNow(), taskOf(getAppState(), id));
 const taskOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id);
 
 const orgsNow = (): Org[] => queryClient.getQueryData<Orgs>(["orgs"])?.orgs ?? [];
@@ -138,19 +146,19 @@ function orgOfPlace(st: any, orgs: Org[], route: Route, rooms: RoomRow[] | undef
 }
 
 /** Going to a task, a project or a team chat of another organization opens that organization first, before the place is
- *  drawn, so it never shows inside the wrong one. It goes by where they go, once each time: a task that moves
- *  elsewhere, or a turn that ends, changes nothing. */
+ *  drawn, so it never shows inside the wrong one. It goes by where they go, once each time: a turn that ends changes
+ *  nothing. A place whose project moves to another organization takes the page along: it is no longer to be had here. */
 export function useOrgOfPlace() {
   const st = useAppState();
   const route = useRoute();
   const { id, orgs } = useOrg();
   const rooms = useRooms().data?.rooms;
-  const done = useRef<Route | null>(null);
+  const done = useRef<{ route: Route; org: string | null } | null>(null);
   useLayoutEffect(() => {
-    if (!st || !orgs.length || done.current === route) return;
+    if (!st || !orgs.length) return;
     const org = orgOfPlace(st, orgs, route, rooms);
-    if (org === undefined) return;
-    done.current = route;
+    if (org === undefined || (done.current?.route === route && done.current.org === org)) return;
+    done.current = { route, org };
     if (org && org !== id) setOrg(org);
   }, [st, orgs, route, id, rooms]);
 }
@@ -175,8 +183,10 @@ export function useNewOrgs() {
 /** The person switches organization: a task, project, board or team chat of the one before does not stay open under the lists of
  *  this one. */
 export function switchOrg(id: string) {
-  chooseOrg(id);
   const route = getRoute();
   const org = orgOfPlace(getAppState(), orgsNow(), route, roomsNow());
-  if (org && org !== id) go(route.view === "board" || route.view === "team" ? route.view : "overview");
+  if (!org || org === id) { chooseOrg(id); return; }
+  // Left first: what is open is not asked for as a thing of the organization switched to.
+  addEventListener("hashchange", () => chooseOrg(id), { once: true });
+  go(route.view === "board" || route.view === "team" ? route.view : "overview");
 }

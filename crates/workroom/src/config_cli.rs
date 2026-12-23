@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use crate::settings::{
     accounts_of, check_all, env_of_key, home_folder, kept_places, mcp_of, setting, Setting,
     Settings, Source, ACCOUNTS, ACCOUNT_KEYS, CONTEXT_TOKENS, HOOK_KEYS, NOT_IN_THE_FILE,
-    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, SETTINGS,
+    PROJECT_INTAKE, PROJECT_KEYS, PROJECT_ORG, PROJECT_WORKFLOW, PROJECT_WORKSPACE, SETTINGS,
 };
 
 fn usage() -> ExitCode {
@@ -169,6 +169,9 @@ fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -> ExitCode 
         ["unset", PROJECT_INTAKE] => change_project_intake(settings, &dir, None),
         ["list"] => {
             println!("{PROJECT_ORG} = {}", settings.project_org(&dir));
+            if let Some(id) = settings.project_workspaces().get(&dir) {
+                println!("{PROJECT_WORKSPACE} = {id}");
+            }
             match settings.project_intakes().get(&dir) {
                 Some(word) => println!("{PROJECT_INTAKE} = {word}"),
                 None => println!("{PROJECT_INTAKE}   (not set: no schedule names this project)"),
@@ -552,6 +555,10 @@ fn orgs_main(settings: &Settings) -> ExitCode {
                 println!("{}   NOT USED: {why}   {}", l.id, l.folder.display());
             }
         }
+        // `orgs/default` is not the built-in organization, and has no workspaces of its own.
+        if l.id != crate::orgs::DEFAULT || l.folder == root {
+            wrong += workspaces_of(settings, &root, &l.id);
+        }
         for a in &l.agents {
             let read = a
                 .agent
@@ -572,6 +579,30 @@ fn orgs_main(settings: &Settings) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The lines of an organization's workspaces, and of the projects that name one it does not have; how many are wrong.
+fn workspaces_of(settings: &Settings, root: &Path, org: &str) -> usize {
+    let all = crate::workspaces::list(root, org);
+    let mut wrong = 0;
+    for w in &all {
+        match &w.workspace {
+            Ok(it) => println!("  workspace {}   {}", it.id, it.name),
+            Err(why) => {
+                wrong += 1;
+                println!("  workspace {}   NOT USED: {why}", w.id);
+            }
+        }
+    }
+    for (dir, word) in settings.project_workspaces() {
+        if settings.project_org(&dir) == org {
+            if let Some(why) = crate::workspaces::missing(&all, &word) {
+                wrong += 1;
+                println!("  project {dir}   {why}");
+            }
+        }
+    }
+    wrong
 }
 
 fn change_project(settings: &mut Settings, dir: &str, key: &str, new: Option<&str>) -> ExitCode {

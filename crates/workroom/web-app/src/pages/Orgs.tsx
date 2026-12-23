@@ -13,7 +13,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
-import { act, api } from "../lib/api";
+import { act, api, at } from "../lib/api";
 import { reloadSoon, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
@@ -198,7 +198,7 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
 // a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
 // organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
 // workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
-type Moving = { id: number; name: string; to: string; toName: string; workflow: string };
+type Moving = { id: number; name: string; from: string; to: string; toName: string; workflow: string };
 function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
   const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
     queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(moving?.to ?? "")}/workflows`) });
@@ -212,17 +212,17 @@ function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () =>
     { value: "", label: "None", description: q.data ? `${moving?.toName}'s default: ${named(q.data.default)}` : `${moving?.toName}'s default` },
     ...list.filter((w) => !w.default).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
   ];
-  const settings = (body: unknown) => api("POST", `/api/projects/${moving?.id}/settings`, body);
+  const settings = (org: string, body: unknown) => api("POST", at(org, `/api/projects/${moving?.id}/settings`), body);
   const move = async () => {
     if (!moving || busy) return;
     setBusy(true);
     try {
-      await settings({ key: "workflow", unset: true });
-      try { await settings({ key: "org", value: moving.to }); } catch (e) {
-        await settings({ key: "workflow", value: moving.workflow }).catch(() => {});
+      await settings(moving.from, { key: "workflow", unset: true });
+      try { await settings(moving.from, { key: "org", value: moving.to }); } catch (e) {
+        await settings(moving.from, { key: "workflow", value: moving.workflow }).catch(() => {});
         throw e;
       }
-      if (pick) await settings({ key: "workflow", value: pick });
+      if (pick) await settings(moving.to, { key: "workflow", value: pick });
       toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
       onClose();
     } catch (e) { toast((e as Error).message, true); } finally {
@@ -254,9 +254,9 @@ function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
     if (org === orgOf(id)) return;
     const name = orgs.find((o) => o.id === org)?.name ?? org;
     // A workflow the project names goes with it only where that organization has it: the move asks which instead.
-    const own = await api("GET", `/api/projects/${id}/settings`).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
-    if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", to: org, toName: name, workflow: own });
-    if (await act(() => api("POST", `/api/projects/${id}/settings`, { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
+    const own = await api("GET", at(orgOf(id), `/api/projects/${id}/settings`)).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
+    if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", from: orgOf(id), to: org, toName: name, workflow: own });
+    if (await act(() => api("POST", at(orgOf(id), `/api/projects/${id}/settings`), { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">

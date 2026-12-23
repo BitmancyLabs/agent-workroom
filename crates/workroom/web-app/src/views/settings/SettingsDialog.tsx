@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { ConsentNote } from "@/components/app/consent";
 import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
-import { useHere } from "../../lib/here";
+import { openOrgOf, useHere } from "../../lib/here";
 import { ScopeLine, useScope } from "@/components/app/scope";
 import { hide } from "../../lib/overlay";
 import { go } from "../../lib/route";
@@ -219,7 +219,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
-                <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
+                <ProjectsOwn onOpen={(id) => { hide("settings"); openOrgOf(id); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
                 <DatabaseCopies made={v.database_copies} />
                 <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>

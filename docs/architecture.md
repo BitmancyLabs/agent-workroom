@@ -762,9 +762,13 @@ is the project's own agent. A program that follows a task reads `GET /api/tasks/
 
 The page names the organization that is open on it with every request (`workroom-org: ID`; `?org=ID` where a header
 cannot be sent). `api/place.rs` says of each kind of request what it is about: the things its path, query and body name,
-a list of many organizations' things, or the whole computer. A new kind that has no line there fails a test. Nothing is
-refused by it yet: `GET /api/places` counts, since the last start, the requests that name no organization or a thing of
-another one (by path, query or body), by their first word and by the program that sent them, and names no thing.
+a list of many organizations' things, or the whole computer. A new kind that has no line there fails a test. A
+thing of another organization than the one named is refused as one that does not exist: the same words, 404 for one the
+path names, 400 for one the query or the body names. The one request meant to go across moves a project (its setting
+`org`): the project has to be in the organization named. A request that names none is not held to one: a command of the
+person's own (`workroom task`, a script with curl) works on the whole computer. `GET /api/places` counts, since the last
+start, the requests that name none or were about another one, by their first word and by the program that sent them, and
+names no thing.
 
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
@@ -1047,6 +1051,11 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 `agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
+
+A workspace (`workspaces.rs`, [agents.md](agents.md#organizations)) is a part of an organization, for its projects: a folder
+in the organization's `workspaces/` with a header (`schema_version`, `name`, `about`) and nothing else. A project names it by
+the key `workspace` of its table. An earlier Workroom does not start with a settings file that holds a word it does not know, so a
+new word of that file is read one version before anything writes it: this one is read, and written by hand only.
 
 A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
 and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which

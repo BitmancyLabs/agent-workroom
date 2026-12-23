@@ -7,7 +7,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { act, api, send } from "@/lib/api";
+import { act, api, at, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { useAppState } from "@/lib/appState";
 import { isChatProject } from "@/lib/chats";
@@ -103,21 +103,21 @@ export default function TriggersPage() {
       body: `It makes one item in ${projectName(s.project_id, s.project)} on the workflow ${s.workflow}, as at its own time, with you as the one who started it. ${s.lands?.then === "nothing" ? `It waits in ${s.lands.name} until someone moves it.` : `It is made in ${s.lands?.name ?? "the workflow’s first step"}, which then does what it says.`}`,
     });
     if (!yes) return;
-    const { r } = await send<{ said?: string; task?: { id: number } }>(`/api/schedules/${enc(s.org)}/${enc(s.workflow)}/${enc(s.id)}/fire`, {}, [["schedules"]], null);
+    const { r } = await send<{ said?: string; task?: { id: number } }>(at(s.org, `/api/schedules/${enc(s.org)}/${enc(s.workflow)}/${enc(s.id)}/fire`), {}, [["schedules"]], null);
     if (r?.task) toast(`Made item ${r.task.id}: ${s.title}`);
   };
   // A schedule's word given to a project, on the page: what `workroom config project DIR set intake WORD` does.
   const giveWord = async (s: Schedule, id: number) => {
     const p = projects.find((x) => x.id === id);
     if (!p) return;
-    const now = await api<{ intake?: string | null }>("GET", `/api/projects/${id}/settings`).catch(() => null);
+    const now = await api<{ intake?: string | null }>("GET", at(p.org, `/api/projects/${id}/settings`)).catch(() => null);
     const had = now?.intake ?? null;
     if (had && had !== s.project) {
       const yes = await confirm(intakeReplaceAsk(p.name, had, s.project));
       if (!yes) return;
     }
     // No toast: the row itself changes, and says where its items are made now.
-    await send(`/api/projects/${id}/settings`, { key: "intake", value: s.project }, [["schedules"]], null);
+    await send(at(p.org, `/api/projects/${id}/settings`), { key: "intake", value: s.project }, [["schedules"]], null);
   };
   const openWorkflow = (s: Schedule) => { if (s.org !== org) setOrg(s.org); go(workflowPlace(s.org, s.workflow)); };
   const makeKey = async (h: Hook) => {
@@ -129,7 +129,7 @@ export default function TriggersPage() {
       if (!yes) return;
     }
     // Not by send(): its words are said once, in the dialog, beside the key, and not again in a toast.
-    const r = await act(() => api<{ said?: string; secret?: string; replaced?: boolean }>("POST", `/api/hooks/${enc(h.id)}/secret`, {}), null);
+    const r = await act(() => api<{ said?: string; secret?: string; replaced?: boolean }>("POST", at(hookOrg(h), `/api/hooks/${enc(h.id)}/secret`), {}), null);
     void queryClient.invalidateQueries({ queryKey: ["hooks"] });
     if (r?.secret) setSecret({ id: h.id, secret: r.secret, said: r.said ?? "", replaced: !!r.replaced });
   };
@@ -138,14 +138,14 @@ export default function TriggersPage() {
       name: "hook-remove", danger: true, yes: "Remove webhook", title: `Remove the webhook ${h.id}?`,
       body: "It is taken out of the settings file with its key, so its address takes nothing from now on. The items it made stay.",
     });
-    if (yes) await send(`/api/hooks/${enc(h.id)}/remove`, {}, KEYS, `Removed ${h.id}.`);
+    if (yes) await send(at(hookOrg(h), `/api/hooks/${enc(h.id)}/remove`), {}, KEYS, `Removed ${h.id}.`);
   };
   const letGo = async (t: Held) => {
     const yes = await confirm({
       name: "task-release", yes: "Let it go", title: `Let “${t.title}” go?`,
       body: "Its first step runs now, with you as the one who started it, agents included. Its text was written outside: read it first.",
     });
-    if (yes) await send(`/api/tasks/${t.id}/release`, {}, [], "Let go: its first step runs now.");
+    if (yes) await send(at(t.org, `/api/tasks/${t.id}/release`), {}, [], "Let go: its first step runs now.");
   };
 
   return (
@@ -230,7 +230,7 @@ export default function TriggersPage() {
           )}
       </ListCard>
 
-      {editing && <HookDialog hook={editing.hook} projects={projects.filter((p) => all || !here || here.holds(p.id) || p.path === editing.hook?.project)} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => { if (!all) scope.flip(); }} />}
+      {editing && <HookDialog hook={editing.hook} projects={projects.filter((p) => (editing.hook?.org ? p.org === editing.hook.org : all || !here || here.holds(p.id)))} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => { if (!all) scope.flip(); }} />}
       <SecretDialog shown={secret} onClose={() => setSecret(null)} />
       {dialog}
     </Page>
@@ -507,7 +507,7 @@ function HowToSend() {
 
 type Form = { id: string; project: string; workflow: string; title: string };
 
-// `projects`: the open organization's (every one while the page shows all), and the one the hook has. A webhook made
+// `projects`: the open organization's (every one while the page shows all), or the organization's the hook is of. A webhook made
 // for a project of another organization than the one shown is shown too: the page then shows every one.
 function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   hook: Hook | null; projects: Project[]; org: string; orgName: (id: string) => string; onClose: () => void; onElsewhere: () => void;
@@ -538,7 +538,8 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   const missing: Partial<Record<keyof Form, string>> = {};
   if (!editing && !f.id.trim()) missing.id = "Give it an id, such as inbox.";
   else if (!editing && !/^[a-z][a-z0-9-]*$/.test(f.id.trim())) missing.id = "A lower-case letter, then lower-case letters, digits and dashes.";
-  if (!f.project) missing.project = projects.length ? "Choose the project its items are made in." : "Add a project first: a webhook makes its items in one.";
+  if (!f.project) missing.project = projects.length ? "Choose the project its items are made in."
+    : editing ? "Its organization has no project now. Add one there, or remove this webhook and make one where its project is." : "Add a project first: a webhook makes its items in one.";
   if (f.title.trim() && !f.title.trim().startsWith("/")) missing.title = "A pointer starts with /, such as /issue/title.";
   const shown = tried ? missing : {};
 
@@ -548,8 +549,8 @@ function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
     setBusy(true);
     const body = { project_id: Number(f.project), workflow: f.workflow, title: f.title.trim() };
     const { r, error } = editing
-      ? await send(`/api/hooks/${enc(hook.id)}`, body, KEYS, `Saved ${hook.id}.`)
-      : await send("/api/hooks", { id: f.id.trim(), ...body }, KEYS, `Made ${f.id.trim()}. It takes nothing until it has a key.`);
+      ? await send(at(hook.org || (project?.org ?? org), `/api/hooks/${enc(hook.id)}`), body, KEYS, `Saved ${hook.id}.`)
+      : await send(at(project?.org ?? org, "/api/hooks"), { id: f.id.trim(), ...body }, KEYS, `Made ${f.id.trim()}. It takes nothing until it has a key.`);
     setBusy(false);
     if (r && project && (project.org || "default") !== org) onElsewhere();
     if (r) onClose(); else setRefused(error);

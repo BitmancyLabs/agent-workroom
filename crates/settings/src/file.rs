@@ -75,6 +75,16 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
                     }
                 }
             }
+            if group == PROJECT_WORKSPACE {
+                match item.as_str() {
+                    Some(id) if basics::names::file_id_ok(id) => continue,
+                    _ => {
+                        return Err(format!(
+                            "{at}: {PROJECT_WORKSPACE} in [{PROJECTS}.\"{dir}\"] must be a workspace's id: lower-case letters, digits and dashes, in quotes"
+                        ))
+                    }
+                }
+            }
             if group == PROJECT_WORKFLOW {
                 match item.as_str() {
                     Some(id) if basics::names::word_ok(id) => continue,

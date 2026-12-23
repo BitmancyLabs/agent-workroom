@@ -49,7 +49,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ));
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
-    reading(|| place::look(engine, req, &parts, &body));
+    reading(|| place::check(engine, req, &parts, &body))?;
     // An answer about one organization's things and this computer's own (`engine::placing`): the page asks for the open one.
     let org = req.query.get("org").map(String::as_str);
     match (req.method.as_str(), parts.as_slice()) {
