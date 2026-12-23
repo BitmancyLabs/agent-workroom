@@ -11,6 +11,8 @@
 use super::parts::Followed;
 use super::*;
 use std::cell::Cell;
+use std::ffi::OsStr;
+use std::os::fd::OwnedFd;
 use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 
@@ -856,7 +858,9 @@ impl Engine {
         }
         // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
         // copy of the work, under another name.
-        let waits = matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy));
+        let left_out_of = |tree: &Path, name: &str| worktree::ignores_in(repo, tree, name);
+        let waits =
+            matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy, |n| left_out_of(copy, n)));
         let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
         start.now = now();
@@ -885,9 +889,12 @@ impl Engine {
             )),
             Ok(_) => {
                 if let Some(keep) = &mut keep {
-                    let names = top_names(fence.work_copy());
-                    self.settle_kept(keep, fence.work_copy(), copy, repo);
-                    built_in(&keep.folder, fence.work_copy(), &names);
+                    let work = fence.work_copy();
+                    let mut names = top_names(work);
+                    keep.nobodys = nobodys(work, &names, |n| left_out_of(work, n));
+                    names.retain(|name| !keep.nobodys.contains(name));
+                    self.settle_kept(keep, work, copy, repo);
+                    built_in(&keep.folder, work, &names);
                     handed = Some(names);
                 }
                 if objects.is_some() && view_dir.is_dir() {
@@ -940,8 +947,9 @@ impl Engine {
             } else {
                 repo
             };
-            built_out(&keep.folder, fence.work_copy(), handed, |name| {
-                worktree::ignores_in(repo, tree, name)
+            let not_kept = (&handed[..], &keep.nobodys[..]);
+            built_out(&keep.folder, fence.work_copy(), not_kept, |name| {
+                left_out_of(tree, name)
             });
             keep.ended();
         }
@@ -1671,9 +1679,64 @@ fn keepable(name: &std::ffi::OsStr, at: &Path) -> bool {
         && std::fs::symlink_metadata(at).is_ok_and(|m| m.is_dir())
 }
 
+/// The most entries, and the most folders one in another, that are looked at to say that a folder holds nothing.
+const MOST_EMPTY: u64 = 1000;
+const DEEPEST_EMPTY: usize = 16;
+
+/// Is `name` in the folder open at `dir` a real folder that holds nothing, or only folders that hold nothing? One that
+/// cannot be read, or that takes long to tell, holds something. The agent may be at work in there: no link is followed.
+fn holds_nothing(dir: &OwnedFd, name: &OsStr, deeper: usize, left: &mut u64) -> bool {
+    let open = || {
+        let pin = fence::sys::pin_at(dir, name)?;
+        match fence::sys::meta_of(&pin)?.kind {
+            fence::sys::Kind::Dir => fence::sys::open_pinned_dir(&pin),
+            _ => Err(std::io::ErrorKind::NotADirectory.into()),
+        }
+    };
+    let Ok((folder, names)) =
+        open().and_then(|f| fence::sys::names_in(&f, *left).map(|names| (f, names)))
+    else {
+        return false;
+    };
+    *left -= names.len() as u64;
+    let mut below = names.iter();
+    below.all(|name| deeper > 0 && holds_nothing(&folder, name, deeper - 1, left))
+}
+
+/// Those of `names` that hold nothing at the top of `top`.
+fn empty_ones(top: &Path, names: &[OsString]) -> Vec<OsString> {
+    let open = std::fs::canonicalize(top).and_then(|t| fence::sys::open_dir_readable(&t));
+    let Ok(dir) = open else {
+        return Vec::new();
+    };
+    let empty = |name: &&OsString| holds_nothing(&dir, name, DEEPEST_EMPTY, &mut { MOST_EMPTY });
+    names.iter().filter(empty).cloned().collect()
+}
+
+/// Those of `names`, at the top of the work `top`, that are nobody's work: folders that hold nothing and that the
+/// project's ignore rules leave out (`ignored`). A tool or a person made them in passing. For what is kept between
+/// runs they count as if they were not there.
+pub(super) fn nobodys(
+    top: &Path,
+    names: &[OsString],
+    ignored: impl Fn(&str) -> bool,
+) -> Vec<OsString> {
+    let mut empty = empty_ones(top, names);
+    empty.retain(|name| !fence::copy::is_git_metadata(&name.to_string_lossy()));
+    // Git is asked about each: of more than this the rest count as they did.
+    empty.truncate(MOST_KEPT);
+    empty.retain(|name| {
+        name.to_str()
+            .filter(|n| fence::copy::path_refusal(n).is_none())
+            .is_some_and(|n| ignored(&format!("{n}/")))
+    });
+    empty
+}
+
 /// What the agent's runs of tests in the check's sandbox keep between runs, in `keep` (Workroom's own folder for the
 /// task): the folders a run made at the top of the work copy that the project's ignore rules leave out and the agent's
-/// work copy does not have (its build output: `target`, `dist`). Each is moved, never copied or read: into the next
+/// work copy does not have, or has with nothing in them ([`nobodys`]; `handed` does not name those): its build output,
+/// such as `target` and `dist`. Each is moved, never copied or read: into the next
 /// run's work copy before its command runs, at the same place, so a build tool that keeps whole paths (cargo) finds
 /// its output fresh and builds only what changed; and out again when the run ends. They go from one run of the task
 /// to the next in the check's sandbox and nowhere else, and are removed with the task's copies.
@@ -1685,21 +1748,25 @@ fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
             remove_tree(&from);
             continue;
         }
+        // What is there and was not handed in holds nothing. This is the run's own copy: the agent's keeps its folder.
+        remove_tree(&work.join(&name));
         let _ = std::fs::rename(&from, work.join(&name));
     }
 }
 
 /// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
-/// those the project's own ignore rules leave out, asked of git by their names (`ignored`).
+/// those the project's own ignore rules leave out, asked of git by their names (`ignored`). One of the agent's that held
+/// nothing (`nobodys`) and still does is not kept: the agent's own is there the next time, as it has it then.
 fn built_out(
     keep: &Path,
     work: &Path,
-    handed: &[std::ffi::OsString],
+    (handed, nobodys): (&[OsString], &[OsString]),
     ignored: impl Fn(&str) -> bool,
 ) {
+    let still_empty = empty_ones(work, nobodys);
     let mut asked = 0;
     for name in top_names(work) {
-        if handed.contains(&name) {
+        if handed.contains(&name) || still_empty.contains(&name) {
             continue;
         }
         let at = work.join(&name);
@@ -1818,6 +1885,74 @@ mod tests {
         assert!(work.join("target").is_dir());
         assert!(!work.join(".git").exists() && !work.join("loose").exists());
         assert!(top_names(&keep).is_empty(), "{:?}", top_names(&keep));
+    }
+
+    /// A work copy with a folder of each kind, by its name.
+    fn work_with_folders(t: &testdir::TestDir) -> PathBuf {
+        let work = t.path().join("work");
+        let folders = "empty nested/a/b nested/c full/deep linked src .git";
+        for d in folders.split(' ') {
+            std::fs::create_dir_all(work.join(d)).unwrap();
+        }
+        std::fs::write(work.join("full/deep/file"), "").unwrap();
+        std::fs::write(work.join("loose"), "x").unwrap();
+        // One that is a link, to a folder that holds nothing, and one that holds a link.
+        std::os::unix::fs::symlink("empty", work.join("link")).unwrap();
+        std::os::unix::fs::symlink("../empty", work.join("linked/on")).unwrap();
+        work
+    }
+
+    #[test]
+    fn a_folder_is_nobodys_only_when_it_holds_nothing_and_git_leaves_it_out() {
+        let t = testdir::TestDir::new("workroom-check", "nobodys");
+        let work = work_with_folders(&t);
+        let of = |work: &Path| {
+            let mut found = nobodys(work, &top_names(work), |n| n != "src/");
+            found.sort();
+            found
+        };
+        assert_eq!(of(&work), ["empty", "nested"]);
+        // More folders one in another than are looked at: it holds something, as far as anybody can say.
+        let deep = vec!["d"; DEEPEST_EMPTY + 2].join("/");
+        std::fs::create_dir_all(work.join("nested").join(deep)).unwrap();
+        assert_eq!(of(&work), ["empty"]);
+        for n in 0..=MOST_EMPTY {
+            std::fs::create_dir_all(work.join(format!("empty/{n}"))).unwrap();
+        }
+        assert!(of(&work).is_empty());
+    }
+
+    #[test]
+    fn a_run_finds_what_the_last_one_built_where_the_agent_has_a_folder_with_nothing_in_it() {
+        let t = testdir::TestDir::new("workroom-check", "built-again");
+        let keep = t.path().join("keep");
+        std::fs::create_dir_all(&keep).unwrap();
+        // Each run gets a new copy of the agent's work. It says what is in each folder, then builds in it.
+        let run = |builds: &[&str]| {
+            let work = work_with_folders(&t);
+            let mut handed = top_names(&work);
+            let empty = nobodys(&work, &handed, |n| n != "src/");
+            handed.retain(|n| !empty.contains(n));
+            built_in(&keep, &work, &handed);
+            let found: Vec<&str> = ["empty", "nested", "full", "linked", "src"]
+                .into_iter()
+                .filter(|d| work.join(d).join("built").exists())
+                .collect();
+            for d in builds {
+                std::fs::write(work.join(d).join("built"), "x").unwrap();
+            }
+            built_out(&keep, &work, (&handed, &empty), |n| n != "src/");
+            remove_tree(&work);
+            found
+        };
+        assert!(run(&["empty", "nested", "full", "linked", "src"]).is_empty());
+        assert_eq!(run(&[]), ["empty", "nested"]);
+        assert_eq!(run(&[]), ["empty", "nested"], "it is kept again");
+        // One in which nothing was built is not kept: it would take the place of the agent's own.
+        remove_tree(&keep);
+        std::fs::create_dir_all(&keep).unwrap();
+        run(&["empty"]);
+        assert_eq!(top_names(&keep), ["empty"]);
     }
 
     #[test]
