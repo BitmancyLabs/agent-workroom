@@ -311,8 +311,27 @@ impl Engine {
         .map_err(|r| r.text)
     }
 
+    /// The session goes on in a conversation it had before another agent took the item over (`writer.rs`).
+    pub(super) fn take_up_conversation(
+        &self,
+        sid: i64,
+        conversation: &str,
+        cost: &str,
+        account: &str,
+    ) -> R<()> {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE sessions SET agent_session = ?1, agent_cost = ?2, agent = ?3 WHERE id = ?4",
+                params![conversation, cost, account, sid],
+            )
+        })
+        .map(|_| ())
+    }
+
     /// The conversations the task had with the account `id` are forgotten. How many there were.
     pub(super) fn forget_conversations(&self, task_id: i64, id: &str) -> usize {
+        self.forget_writers_conversation(task_id, id);
         self.db(|c| {
             db::exec(
                 c,

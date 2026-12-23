@@ -12,6 +12,8 @@ struct Settled {
     /// The agent lost its sign-in, and whether Workroom starts the turn again for it.
     sign_in_lost: bool,
     retry: bool,
+    /// The program could not find the conversation the turn was to go on in.
+    lost: bool,
     /// The account's usage limit refused the turn.
     limit: Option<super::rest::Limit>,
     /// What the agent is told in a turn of its own (`TurnEnd::follow_up`).
@@ -201,6 +203,10 @@ impl Engine {
         if !commit.is_empty() {
             self.same_files_found(task_id);
         }
+        // Who wrote the work, for what Workroom asks of it itself.
+        if !ctx.read_only {
+            self.keep_writer(task_id, ctx.turn_id, !commit.is_empty());
+        }
         self.follows(
             ctx,
             Settled {
@@ -209,6 +215,7 @@ impl Engine {
                 stopped,
                 sign_in_lost,
                 retry,
+                lost,
                 limit,
                 follow_up: follow_up.or(made_told),
             },
@@ -256,9 +263,30 @@ impl Engine {
             stopped,
             sign_in_lost,
             retry,
+            lost,
             limit,
             follow_up,
         } = settled;
+        // What Workroom asked for itself is asked again at once where nobody is there to send it: once in a new
+        // conversation, and once of another agent.
+        if lost && !ctx.resume.is_empty() && ctx.extra.ask != writer::Ask::Nothing && !stopped {
+            return TurnAfter::Again {
+                prompt: ctx.prompt.clone(),
+                by: ctx.by.clone(),
+                extra: Box::default(),
+            };
+        }
+        if sign_in_lost && !retry && self.ask_goes_on(ctx, Some(writer::SIGNED_OUT)) {
+            return TurnAfter::Again {
+                prompt: super::rest::asked(ctx).to_string(),
+                by: ctx.by.clone(),
+                extra: Box::new(composer::Extra {
+                    ask: ctx.extra.ask,
+                    not_writer: true,
+                    ..Default::default()
+                }),
+            };
+        }
         if retry {
             self.emit(task_id, sid, "note", json!({"text": "The agent lost its sign-in in this turn: another Claude session renewed it meanwhile, and an agent in a sandbox cannot renew. Workroom starts the turn again, once."}));
             return TurnAfter::Again {
@@ -300,7 +328,7 @@ impl Engine {
         // Its start again at the reset stays until this one has begun (`begin_turn_with`): when the other
         // account refuses it after all, the turn still starts again at the reset.
         if again {
-            if self.fallback_to(task_id).is_some() {
+            if self.fallback_to(task_id).is_some() || self.ask_goes_on(ctx, None) {
                 return TurnAfter::Again {
                     prompt: super::rest::again_prompt(super::rest::asked(ctx), true),
                     by: ctx.by.clone(),

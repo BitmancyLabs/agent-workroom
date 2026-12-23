@@ -1,0 +1,552 @@
+//! The agent that wrote an item's work sees to it when Workroom itself asks for something: to combine it with newer
+//! work of the project, or to mend what the project's check found.
+//!
+//! An item on a workflow of the person's own goes through several agents: one plans it, one writes it, one only reads
+//! it. When Workroom then has something to ask about the work, the item often rests in a step of nobody's, and the one
+//! who knows every line is neither the item's own agent nor the one that ran last. (A failed check of such an item goes
+//! back when the person says so, or by its workflow, which names the agent.) [`Engine::who_combines`] is the one
+//! place that decides who is asked:
+//!
+//! - **the writer**: the agent of the last turn that changed the work ([`WROTE`]), with its own model and account, in
+//!   its own conversation where that is there still, so that it doesn't read everything again;
+//! - where the writer cannot run now (its file is gone, its account rests or is signed out), **the agent of the item's
+//!   step**, or the item's own agent where the step names none or only reads. That is said in one line.
+//!
+//! Such a turn may change the work whatever the step says of its own agent's access. It is no turn of the step where
+//! somebody else than the step's agent takes it, nor when it combines: the item stays where it was
+//! (`flow_turn_end`). An item on the built-in workflow has one agent, and nothing here is about it.
+
+use super::*;
+
+/// The key of the item's kept facts (`workflow_kept`) that says who wrote its work, and in which conversation.
+const WROTE: &str = "wrote";
+/// The key that says what Workroom asked in the item's newest turn of that kind.
+const ASKED: &str = "workroom_asked";
+/// Why the writer is passed over once its turn ended for it.
+pub(super) const SIGNED_OUT: &str = "its account is not signed in any more";
+
+/// What Workroom asks an agent for by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Ask {
+    /// Nothing of its own: a person's message, a step's start, a message of another agent.
+    #[default]
+    Nothing,
+    /// To combine the work with newer work of the project.
+    Combine,
+    /// To mend what the project's check found.
+    Mend,
+}
+
+impl Ask {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Ask::Nothing => "",
+            Ask::Combine => "combine",
+            Ask::Mend => "mend",
+        }
+    }
+
+    pub(super) fn of(word: &str) -> Ask {
+        match word {
+            "combine" => Ask::Combine,
+            "mend" => Ask::Mend,
+            _ => Ask::Nothing,
+        }
+    }
+}
+
+/// Who is asked, and why it is not the one who wrote the work.
+#[derive(Debug, PartialEq)]
+pub(super) struct Combines {
+    /// A named agent's id; empty for the item's own agent where that is none.
+    agent: String,
+    /// What a person calls it.
+    pub name: String,
+    /// Whose it is: `writer`, `step` or `item`.
+    of: &'static str,
+    /// The writer's name and why it cannot run now, where another one is asked for that reason.
+    instead: Option<(String, String)>,
+}
+
+impl Combines {
+    /// For the page.
+    pub(super) fn shown(&self) -> Value {
+        json!({"agent": self.agent, "name": self.name, "of": self.of,
+            "instead_of": self.instead.as_ref().map(|(name, _)| name), "why": self.instead.as_ref().map(|(_, why)| why)})
+    }
+
+    /// The one line that says why it is not the writer.
+    fn instead_said(&self) -> Option<String> {
+        self.instead.as_ref().map(|(name, why)| {
+            format!(
+                "{name} wrote this work and cannot take this turn: {why}. {} takes it instead.",
+                self.name
+            )
+        })
+    }
+}
+
+/// The agent chosen for something Workroom asks.
+pub(super) struct ForAsk {
+    pub switch: Option<actions::AgentSwitch>,
+    /// Said on the item once the turn has begun.
+    pub instead: Option<String>,
+    /// The turn is not one of the item's step.
+    pub stays: bool,
+    /// The one who wrote the work takes it.
+    pub writer: bool,
+}
+
+fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+    v[key].as_str().unwrap_or("")
+}
+
+/// The columns of `resume_after_limit`: all of a turn that is to start again.
+const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra";
+
+/// Where the row of a turn Workroom asked for keeps the one of the step's that waited before it.
+const BEHIND: &str = "behind";
+
+/// Whether a row of `resume_after_limit` is of a turn Workroom asked for, and the row of the step's it keeps.
+fn ask_and_behind(row: &Value) -> (bool, Value) {
+    let kept: Value = serde_json::from_str(text(row, "extra")).unwrap_or(Value::Null);
+    let ask = composer::Extra::from_stored(&kept).ask != Ask::Nothing;
+    (ask, kept[BEHIND].clone())
+}
+
+impl Engine {
+    /// Ask for something of Workroom's own, in the item's one session, as a turn like any other. Whoever wrote the work
+    /// takes it ([`Engine::who_combines`]).
+    pub(super) fn ask_writer(self: &Arc<Self>, task_id: i64, words: &str, ask: Ask) -> R<i64> {
+        let session = self.author_session(task_id)?;
+        let extra = composer::Extra {
+            ask,
+            ..Default::default()
+        };
+        self.begin_turn_with(
+            session["id"].as_i64().unwrap_or(0),
+            words,
+            "workroom",
+            extra,
+        )
+    }
+
+    /// Who combines an item's work with newer work where the two clash, and mends what its check found. The one place
+    /// that decides it: for an update, for a failed check, and for the page and the line of finished work, which say it
+    /// beforehand. None for an item with one agent, which does it. `passed` is why the writer is passed over although
+    /// nothing is known against it here: it was tried just now.
+    ///
+    /// Where nobody can run, it is the writer: its start says what is in the way.
+    pub(super) fn who_combines(&self, task: &Value, passed: Option<&str>) -> Option<Combines> {
+        if !Self::on_own_workflow(task) {
+            return None;
+        }
+        let own = actions::own_agent_of(task);
+        let own_kind = text(&own, "kind");
+        let other = |id: &str, name: &str, of: &'static str| Combines {
+            agent: id.to_string(),
+            name: self.called(task, id, name, own_kind),
+            of,
+            instead: None,
+        };
+        let mut others = Vec::new();
+        let step = self.step_now(task);
+        if !text(&step, "agent").is_empty() && step["access"] != crate::workflows::ACCESS_READ {
+            others.push(other(text(&step, "agent"), "", "step"));
+        }
+        others.push(other(
+            text(&own, "named_agent"),
+            text(&own, "agent_name"),
+            "item",
+        ));
+        let wrote = self.flow_kept(task["id"].as_i64().unwrap_or(0), WROTE);
+        if !wrote.is_object() {
+            return others.into_iter().next();
+        }
+        let writer = other(text(&wrote, "agent"), text(&wrote, "name"), "writer");
+        let why = passed
+            .map(str::to_string)
+            .or_else(|| self.cannot_run(task, &writer.agent, own_kind));
+        let Some(why) = why else {
+            return Some(writer);
+        };
+        let free = others.into_iter().find(|o| {
+            o.agent != writer.agent && self.cannot_run(task, &o.agent, own_kind).is_none()
+        });
+        Some(match free {
+            Some(mut free) => {
+                free.instead = Some((writer.name, why));
+                free
+            }
+            None => writer,
+        })
+    }
+
+    /// The step the item is in, as its workflow has it; null where that cannot be read.
+    fn step_now(&self, task: &Value) -> Value {
+        self.version(text(task, "workflow_sha"))
+            .ok()
+            .and_then(|p| task_facts::step_of(&p, text(task, "step")).cloned())
+            .unwrap_or(Value::Null)
+    }
+
+    /// The account a turn of the item would run on now, with the time it rests until, where that one rests and the settings
+    /// name no other to go on with. What Workroom `asks` for goes to whoever combines, any other turn to the agent of the
+    /// step: the item may still have the other of the two on it, from its last turn.
+    pub(super) fn would_rest(
+        &self,
+        task_id: i64,
+        extra: &composer::Extra,
+    ) -> Option<(String, i64)> {
+        let task = self.row("tasks", task_id).ok()?;
+        let account = self
+            .next_account(&task, extra)
+            .unwrap_or_else(|| self.agent_id(task_id));
+        let (until, _) = self.resting(&account)?;
+        self.fallback_from(&account, &self.dir_of(&task))
+            .is_none()
+            .then_some((account, until))
+    }
+
+    /// The account of the agent that takes the item's next turn, where that is another agent than it has on it now.
+    fn next_account(&self, task: &Value, extra: &composer::Extra) -> Option<String> {
+        if !Self::on_own_workflow(task) {
+            return None;
+        }
+        let own = actions::own_agent_of(task);
+        let next = if extra.ask == Ask::Nothing {
+            match text(&self.step_now(task), "agent") {
+                "" => text(&own, "named_agent").to_string(),
+                id => id.to_string(),
+            }
+        } else {
+            self.who_combines(task, extra.not_writer.then_some(SIGNED_OUT))?
+                .agent
+        };
+        if next == text(task, "named_agent") {
+            return None;
+        }
+        let kind = if next.is_empty() {
+            text(&own, "kind").to_string()
+        } else {
+            let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
+            let agent = agents_page::named_agent(&org, &next).ok()?;
+            agent.runs_as().to_string()
+        };
+        self.agent_of_kind(&self.dir_of(task), &kind).map(|a| a.id)
+    }
+
+    /// What a person calls the agent `id`: its name as its file has it now, else as it was, else its account's.
+    fn called(&self, task: &Value, id: &str, was: &str, own_kind: &str) -> String {
+        if !id.is_empty() {
+            let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
+            return agents_page::named_agent(&org, id)
+                .map(|a| a.name)
+                .ok()
+                .or_else(|| Some(was.to_string()))
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| id.to_string());
+        }
+        self.agent_of_kind(&self.dir_of(task), own_kind)
+            .map_or_else(
+                || "The item's agent".to_string(),
+                |a| self.account_name(&a.id),
+            )
+    }
+
+    fn dir_of(&self, task: &Value) -> String {
+        self.project(task["project_id"].as_i64().unwrap_or(0))
+            .map(|p| p.folder().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Why the agent `id` (empty: the item's own) cannot take a turn on the item now, as far as that is known before it
+    /// is tried.
+    fn cannot_run(&self, task: &Value, id: &str, own_kind: &str) -> Option<String> {
+        let org = self.org_of_task(task["id"].as_i64().unwrap_or(0));
+        let dir = self.dir_of(task);
+        let kind = if id.is_empty() {
+            own_kind.to_string()
+        } else {
+            let Ok(a) = agents_page::named_agent(&org, id) else {
+                return Some("it is not one of the organization's agents any more".into());
+            };
+            if let Err(why) = a.check_here(&self.agents()) {
+                return Some(why);
+            }
+            a.runs_as().to_string()
+        };
+        let Some(account) = self.agent_of_kind(&dir, &kind) else {
+            return Some("this project's tasks cannot run its account any more".into());
+        };
+        if let Some((until, _)) = self.resting(&account.id) {
+            let moves = self.fallback_from(&account.id, &dir).is_some();
+            return (!moves).then(|| {
+                format!(
+                    "its account {} rests until {} after its usage limit",
+                    self.account_name(&account.id),
+                    rest::when(until)
+                )
+            });
+        }
+        self.account_stop(task["id"].as_i64().unwrap_or(0))
+            .filter(|stop| stop["account"] == account.id.as_str())
+            .map(|stop| {
+                format!(
+                    "its account {} {}",
+                    self.account_name(&account.id),
+                    if stop["why"] == "limit" {
+                        "has reached its usage limit"
+                    } else {
+                        "is not signed in"
+                    }
+                )
+            })
+    }
+
+    /// What Workroom asked in this turn, which could not be done on its account (it rests, or is not signed in), can be
+    /// asked of another agent at once. `passed` as in [`Engine::who_combines`].
+    pub(super) fn ask_goes_on(&self, ctx: &TurnCtx, passed: Option<&str>) -> bool {
+        ctx.extra.ask != Ask::Nothing
+            && !ctx.extra.not_writer
+            && (passed.is_none()
+                || self.asked_in(ctx.task_id, ctx.turn_id)["writer"] == json!(true))
+            && self
+                .row("tasks", ctx.task_id)
+                .ok()
+                .and_then(|t| self.who_combines(&t, passed))
+                .is_some_and(|c| c.instead.is_some())
+    }
+
+    /// Before a turn Workroom asks for: put on the item the agent that is to take it. As `agent_for_turn`, what it puts
+    /// there is given back by the caller when no turn starts. None for an item with one agent, which takes it.
+    pub(super) fn agent_for_ask(
+        &self,
+        task: &Value,
+        session: &Value,
+        message: &str,
+        extra: &composer::Extra,
+    ) -> R<Option<ForAsk>> {
+        let passed = extra.not_writer.then_some(SIGNED_OUT);
+        let Some(mut who) = self.who_combines(task, passed) else {
+            return Ok(None);
+        };
+        let put = |who: &Combines| {
+            self.put_step_agent(task, &json!({"id": task["step"], "agent": who.agent}))
+        };
+        let mut there = put(&who);
+        if let (Err(why), "writer") = (&there, who.of) {
+            // Known only now that it was tried.
+            self.agent_back(task, Some(session));
+            let why = why.rsplit("cannot be used: ").next().unwrap_or(why);
+            if let Some(other) = self
+                .who_combines(task, Some(why))
+                .filter(|o| o.of != "writer")
+            {
+                who = other;
+                there = put(&who);
+            }
+        }
+        let there = there.map_err(|why| no(409, why))?;
+        let sid = session["id"].as_i64().unwrap_or(0);
+        let step = self.step_now(task);
+        let steps_agent = match text(&step, "agent") {
+            "" => text(&actions::own_agent_of(task), "named_agent").to_string(),
+            id => id.to_string(),
+        };
+        let steps_own = steps_agent == who.agent && step["access"] != crate::workflows::ACCESS_READ;
+        let switch = if there.switched {
+            Some(self.switch_on(task, sid, message, &there, who.of)?)
+        } else {
+            None
+        };
+        Ok(Some(ForAsk {
+            switch,
+            instead: who.instead_said(),
+            stays: extra.ask == Ask::Combine || !steps_own,
+            writer: who.of == "writer",
+        }))
+    }
+
+    /// The writer goes on in the conversation it wrote the work in, where the account it runs as now is the one that
+    /// has it and the program is the same. Asked once the account is settled. Says whether it does.
+    pub(super) fn writer_goes_on(&self, task_id: i64, sid: i64) -> R<bool> {
+        let wrote = self.flow_kept(task_id, WROTE);
+        let conversation = text(&wrote, "conversation");
+        let task = self.row("tasks", task_id)?;
+        let account = self.agent_id(task_id);
+        if conversation.is_empty()
+            || text(&wrote, "agent") != text(&task, "named_agent")
+            || text(&wrote, "account") != account
+            || text(&wrote, "program") != text(&task, "runs_program")
+        {
+            return Ok(false);
+        }
+        self.take_up_conversation(sid, conversation, text(&wrote, "cost"), &account)?;
+        Ok(true)
+    }
+
+    /// The turn `turn_id` has begun, on something Workroom asked for.
+    pub(super) fn ask_kept(&self, task_id: i64, turn_id: i64, extra: &composer::Extra, f: &ForAsk) {
+        self.flow_keep(
+            task_id,
+            ASKED,
+            &json!({"turn": turn_id, "ask": extra.ask.word(), "not_writer": extra.not_writer, "stays": f.stays, "writer": f.writer}),
+        );
+    }
+
+    /// The same, for a start again of that turn.
+    pub(super) fn ask_of(&self, task_id: i64, turn_id: i64) -> composer::Extra {
+        let kept = self.asked_in(task_id, turn_id);
+        composer::Extra {
+            ask: Ask::of(text(&kept, "ask")),
+            not_writer: kept["not_writer"] == json!(true),
+            ..Default::default()
+        }
+    }
+
+    /// What Workroom asked for in this turn; null where it asked for nothing of its own.
+    pub(super) fn asked_in(&self, task_id: i64, turn_id: i64) -> Value {
+        let kept = self.flow_kept(task_id, ASKED);
+        if kept["turn"] == json!(turn_id) {
+            kept
+        } else {
+            Value::Null
+        }
+    }
+
+    /// What is kept with the start again of a turn (`extra`), before its row is written over the item's one row for
+    /// that: where Workroom asked for something with the turn, a turn of the step that waits to start again goes behind
+    /// it, and is there again once this one has begun.
+    pub(super) fn with_the_steps_behind(&self, task_id: i64, extra: String) -> String {
+        let mut kept: Value = serde_json::from_str(&extra).unwrap_or(Value::Null);
+        if composer::Extra::from_stored(&kept).ask == Ask::Nothing {
+            return extra;
+        }
+        let waits = self.db(|c| {
+            db::one(
+                c,
+                &format!("SELECT {AGAIN} FROM resume_after_limit WHERE task_id = ?1"),
+                params![task_id],
+            )
+        });
+        let Ok(Some(waits)) = waits else {
+            return extra;
+        };
+        let (ask, behind) = ask_and_behind(&waits);
+        let behind = if ask { behind } else { waits };
+        if !behind.is_null() {
+            kept[BEHIND] = behind;
+        }
+        kept.to_string()
+    }
+
+    /// A turn that is none of the item's step has begun, or waits in line for room, or was given up. Where it is one that
+    /// was to start again, it does so no more. A turn of the step that waits to start again still does, and counts the
+    /// turns until now as nobody's going on.
+    pub(super) fn ask_taken_up(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            let row = db::one(
+                c,
+                "SELECT extra FROM resume_after_limit WHERE task_id = ?1",
+                params![task_id],
+            )?;
+            let Some(row) = row else {
+                return Ok(0);
+            };
+            let (ask, behind) = ask_and_behind(&row);
+            if ask && behind.is_null() {
+                return db::exec(
+                    c,
+                    "DELETE FROM resume_after_limit WHERE task_id = ?1",
+                    params![task_id],
+                );
+            }
+            if ask {
+                let from = AGAIN
+                    .split(", ")
+                    .map(|k| format!("json_extract(?1, '$.{k}')"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                db::exec(
+                    c,
+                    &format!("INSERT OR REPLACE INTO resume_after_limit ({AGAIN}) SELECT {from}"),
+                    params![behind.to_string()],
+                )?;
+            }
+            db::exec(
+                c,
+                "UPDATE resume_after_limit SET cut_turn = (SELECT COALESCE(MAX(id), 0) FROM turns) WHERE task_id = ?1",
+                params![task_id],
+            )
+        });
+    }
+
+    /// Whether something Workroom asked for, which is no turn of the item's step, runs on the item or waits for room.
+    pub(super) fn asks_now(&self, task_id: i64) -> bool {
+        let waits = self.db(|c| {
+            db::one(
+                c,
+                "SELECT extra FROM turn_line WHERE task_id = ?1 AND how = 'turn'",
+                params![task_id],
+            )
+        });
+        if let Ok(Some(row)) = waits {
+            return composer::Extra::stored_in(&row).ask != Ask::Nothing;
+        }
+        let runs = self.db(|c| {
+            db::one(
+                c,
+                "SELECT t.id FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 AND t.state = 'running'",
+                params![task_id],
+            )
+        });
+        let Ok(Some(turn)) = runs else {
+            return false;
+        };
+        self.asked_in(task_id, turn["id"].as_i64().unwrap_or(0))["stays"] == json!(true)
+    }
+
+    /// A turn of the item has ended. The agent that changed the work with it is its writer from now on; one that
+    /// combined it in the writer's place is not. The writer's conversation is kept as it stands after each of its turns.
+    pub(super) fn keep_writer(&self, task_id: i64, turn_id: i64, changed: bool) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if !Self::on_own_workflow(&task) {
+            return;
+        }
+        let Ok(session) = self.author_session(task_id) else {
+            return;
+        };
+        let before = self.flow_kept(task_id, WROTE);
+        let same = before.is_object() && text(&before, "agent") == text(&task, "named_agent");
+        let stood_in =
+            before.is_object() && !same && self.asked_in(task_id, turn_id)["ask"] == "combine";
+        if !same && (!changed || stood_in) {
+            return;
+        }
+        let (step, turn) = if changed {
+            (task["step"].clone(), json!(turn_id))
+        } else {
+            (before["step"].clone(), before["turn"].clone())
+        };
+        self.flow_keep(
+            task_id,
+            WROTE,
+            &json!({"agent": task["named_agent"], "name": task["agent_name"], "account": self.agent_id(task_id),
+                "program": task["runs_program"], "step": step, "turn": turn,
+                "conversation": session["agent_session"], "cost": session["agent_cost"]}),
+        );
+    }
+
+    /// Conversations of the item had with this account are gone: the writer does not go on in one.
+    pub(super) fn forget_writers_conversation(&self, task_id: i64, account: &str) {
+        let mut wrote = self.flow_kept(task_id, WROTE);
+        if wrote.is_object() && text(&wrote, "account") == account {
+            wrote["conversation"] = json!("");
+            wrote["cost"] = json!("");
+            self.flow_keep(task_id, WROTE, &wrote);
+        }
+    }
+}

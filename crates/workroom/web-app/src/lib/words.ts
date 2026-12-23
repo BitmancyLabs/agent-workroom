@@ -64,6 +64,12 @@ export const finishWaits = (t: any) => ["waits", "going"].includes(finishPlace(t
 export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && finishPlace(t)?.state === "left";
 /** It did not go in because newer work changed the same: the agent combines them next. */
 export const finishClash = (t: any) => finishBack(t) && finishPlace(t)?.kind === "clash";
+/** Which agent combines the item's work with newer work: the one that wrote it, or the one that stands in for it
+ *  (`instead_of`, and `why`). Null for a task with one agent. The server decides it (engine/writer.rs). */
+export type Combines = { name: string; of: string; instead_of: string | null; why: string | null };
+export const combinesOf = (v: any): Combines | null => v?.workflow?.combines ?? null;
+/** Who to say it is: a name, or the agent. */
+export const combiner = (name?: string | null) => name || "the agent";
 // A heavy command of the task (its check, its setup, its workflow's command) that waits until the machine has room beside
 // other tasks' (the server's check_line.rs): whose it is, its place, and what it waits for, in words.
 export type CommandWaits = { what: string; ahead: number; words: string; why: string; since: number };

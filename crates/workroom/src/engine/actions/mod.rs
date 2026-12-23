@@ -313,14 +313,34 @@ pub(super) struct AgentSwitch {
     shown: String,
     /// Another agent worked on the item before ([`switch_told`]).
     earlier: bool,
+    /// The agent goes on in the conversation it wrote the item's work in ([`AgentSwitch::goes_on`]).
+    goes_on: bool,
 }
 
 impl AgentSwitch {
     /// What the agent is told before `message` when that is what the turn sends after all: a waiting message is
     /// sent as it is when it leaves the line, which the person may have changed since it was picked to go.
     pub(super) fn told_before(&mut self, title: &str, prompt: &str, message: &str) {
-        self.told = switch_told(title, prompt, message, self.earlier);
+        self.told = if self.goes_on {
+            // With the item all the same: a program that cannot find that conversation starts a new one.
+            format!(
+                "You wrote this item's work, in an earlier step of its workflow. It may have changed since: read a file again before you change it. {}",
+                item_told(title, prompt, message)
+            )
+        } else {
+            switch_told(title, prompt, message, self.earlier)
+        };
         self.recorded["told"] = json!(clip(&self.told, 6000));
+    }
+
+    /// The agent has the conversation again in which it wrote the item's work.
+    pub(super) fn goes_on(&mut self) {
+        self.goes_on = true;
+        self.recorded["new_conversation"] = json!(false);
+        self.shown = self.shown.replace(
+            "in a conversation of its own",
+            "in the conversation it wrote it in",
+        );
     }
 }
 
@@ -1349,6 +1369,7 @@ mod tests {
             recorded: serde_json::json!({"told": ""}),
             shown: String::new(),
             earlier: false,
+            goes_on: false,
         };
         assert_eq!(sw.told, "");
         sw.told_before("Fix it", "Make the test pass.", "Only the docs, after all.");

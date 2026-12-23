@@ -435,9 +435,29 @@ is one answer for a step, whoever starts the turn. What follows from it:
   takes the message, else `message`). The page names the agent in the reply box and in the item's details.
 - An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
   agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
+- What Workroom itself asks about the work goes to somebody else: the agent that wrote it ([next](#who-combines)).
 - To send an item back with your reason, choose the outcome with a message
   ([`POST /api/tasks/N/outcome`](#how-a-workflow-runs)): the word decides the step, and that step's agent is
   given your words.
+
+<a id="who-combines"></a>**Who combines the work with newer work.** Where an update or a Finish finds newer work of the
+project that changed the same lines, an agent has to bring the two together. In an item that went through several agents
+that is **the agent that wrote the work**: the one whose turn changed it last, with its own model and account, in the
+conversation it wrote it in where that is there still, so it doesn't read everything again. The same agent gets a failed
+check that you send back from the item's page.
+
+- Where it cannot run now (its file is gone, its account rests after its usage limit or is not signed in), the agent of
+  the step the item is in takes the turn, or the item's own agent where the step names none or its agent only reads. One
+  line in the conversation says so. That does not make it the one who wrote the work.
+- The agent of a step with `access: read` is never asked. One in plan mode shows you its plan first, as in any turn. The
+  turn may change the work whatever the step's `access` says, which is about the step's own agent.
+- The item stays in the step it was in. The turn is none of the step's: its `turn_end` list does not run, no outcome is
+  asked for, and it does not count for `independent_of`. A turn of the step that waits for its account's reset still
+  starts again after it. Only a failed check that goes to the step's own agent is a turn of the step like any other.
+- You see who it would be before you press anything: under **Changes** in the item's details, in the question Finish asks,
+  and in the line of finished work. `GET /api/tasks/N` has it as `combines` in `workflow`: `agent`, `name`, `of` (`writer`,
+  `step` or `item`), and `instead_of` and `why` where another one stands in. It is null for an item on `simple`, which has
+  one agent.
 
 <a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
 agent that would take a turn in it is compared with the one whose turn last ended in `build` on this item. It is

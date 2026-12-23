@@ -110,6 +110,7 @@ RULES = [
     (ENGINE + "messages/*", "flow:same_tools"),
     (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
     (ENGINE + "named_files.rs", "flow:made_files flow:same_files"),
+    (ENGINE + "writer.rs", "flow:writer flow:writer_cut page:writer"),
     (ENGINE + "same_files.rs", "flow:same_files page:same-files"),
     (ENGINE + "reach.rs", "flow:messages flow:session_reading flow:goals flow:leads"),
     (ENGINE + "reading.rs", "flow:session_reading"),

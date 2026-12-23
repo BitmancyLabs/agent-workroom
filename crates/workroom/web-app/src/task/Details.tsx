@@ -3,7 +3,7 @@
 // narrow window or a phone it opens over the conversation, the same panel.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import type { ReactNode } from "react";
-import { CHECK_WAIT, CHECK_WORDS, finishBack, finishPlace, local, restWords, short, stageOf } from "../lib/words";
+import { CHECK_WAIT, CHECK_WORDS, combinesOf, finishBack, finishPlace, local, restWords, short, stageOf } from "../lib/words";
 import { NOT_KNOWN, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
@@ -75,6 +75,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
   // not known, and not $0: the reason is the server's words.
   const spend = taskCost(v);
   const replyTo = v.workflow?.reply_to;
+  const combines = combinesOf(v);
   const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
@@ -120,6 +121,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         <KV id="d-status" className="kv small" pairs={[
           ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
           !chat && ["Check", checkWords, checkTone],
+          // Said before Update or Finish is pressed: nobody else than the one who wrote the work, if it can be helped.
+          combines && showWork && ["If newer work clashes", <span id="d-combines" title={combines.why ? `${combines.instead_of} wrote this work and cannot take it now: ${combines.why}` : `${combines.name} is asked to bring the two together`}>{`${combines.name} combines it${combines.instead_of ? `, as ${combines.instead_of} can't now` : ""}`}</span>],
           // Named by whoever made the task: a word to the others, not a limit.
           task.changes?.length ? ["Is to change", <span id="d-will-change">{task.changes.join(", ")}</span>] : null]} />
         {files.length ? <div id="d-files" className="files mono small">

@@ -207,10 +207,21 @@ impl Engine {
         json!({"for": over["for"], "ahead": 0, "words": words, "why": over["why"], "since": line["since"]})
     }
 
-    /// Until when the task's account rests, when no other account can take the task over.
+    /// Until when the account rests that the task's next turn would run on, when no other can take the task over. A turn
+    /// kept to start by itself says who takes it: what Workroom asks about a finished item's work goes to the agent that
+    /// wrote it (`writer.rs`), which may run on another account than the one on the item now.
     fn rests_until(&self, task_id: i64) -> Option<i64> {
-        let (until, _) = self.resting(&self.agent_id(task_id))?;
-        self.fallback_to(task_id).is_none().then_some(until)
+        let row = self.db(|c| {
+            db::one(
+                c,
+                "SELECT COALESCE((SELECT extra FROM turn_line WHERE task_id = ?1), \
+                 (SELECT extra FROM resume_after_limit WHERE task_id = ?1 ORDER BY since DESC LIMIT 1), '') AS extra",
+                [task_id],
+            )
+        });
+        let row = row.ok().flatten().unwrap_or(Value::Null);
+        let (_, until) = self.would_rest(task_id, &composer::Extra::stored_in(&row))?;
+        Some(until)
     }
 
     /// Whether a message starts the task's next turn by itself, as `send_waiting` decides it; one from another agent

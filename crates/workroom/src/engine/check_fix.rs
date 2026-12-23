@@ -1351,7 +1351,7 @@ impl Engine {
             .rsplit_once(" (Workroom sends a failed check back")
             .map(|(p, _)| p.to_string())
             .unwrap_or(prompt);
-        self.prompt_or_queue(task_id, &json!({"text": prompt}))
+        self.prompt_for(task_id, &json!({"text": prompt}), writer::Ask::Mend)
     }
 }
 

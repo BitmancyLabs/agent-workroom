@@ -27,8 +27,8 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts work_file
-        parts/"""),
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+        work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
@@ -38,9 +38,9 @@ AREAS = [
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy update_waits
         versions"""),
-    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests same_files session_reading wait_for
-        messages/"""),
-    ("Workflow", "chat_files intake rooms starts_after workflows actions/"),
+    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests same_files session_reading
+        wait_for messages/"""),
+    ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
     ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
         composer/"""),
     ("Upkeep", "archive backups clock opening space"),
@@ -61,20 +61,24 @@ actions/agents composer::Extra::add
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
 actions/outcomes composer::Extra::shown
+actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
 agents_page orgs::usable
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
+check Engine::flow_check_look
 check Engine::task_view
+check Engine::waits_for_check
 check actions::command_copy
 check_ci publish::plain
 check_fix Engine::begin_turn
 check_fix Engine::big_words
 check_fix Engine::lead_news
-check_fix Engine::prompt_or_queue
+check_fix Engine::prompt_for
 check_fix Engine::queued
+check_fix Engine::waits_for_check
 check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
@@ -134,11 +138,13 @@ new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
 notices Engine::turn_held
+notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first
 probe acp::commands_offered
 probe acp::takes_images
+project_controls Engine::check_waits_again
 project_controls Engine::stop_running
 project_controls composer::valid_choice
 quick_check Engine::remove_kept
@@ -155,12 +161,17 @@ reading composer::Extra::stored_in
 reading composer::queue::queued_in
 ready Engine::remove_kept
 ready Engine::starts_no_turns
+rest Engine::ask_taken_up
 rest Engine::asked_again_in
+rest Engine::asks_now
 rest Engine::begin_turn_with
 rest Engine::bringing_back
 rest Engine::cut_why
 rest Engine::send_queued
 rest Engine::starts_no_turns
+rest Engine::with_the_steps_behind
+rest Engine::would_rest
+rest composer::Extra::stored_ask
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
@@ -195,7 +206,7 @@ task_agent Engine::shared_binds
 task_agent Engine::tools_changed_by_hand
 task_agent Engine::versions_bind
 tasks Engine::after_making
-tasks Engine::begin_turn
+tasks Engine::ask_writer
 tasks Engine::begin_turn_with
 tasks Engine::commit_rest
 tasks Engine::flow_keep
@@ -205,7 +216,9 @@ tasks Engine::reopen_in_workflow
 tasks Engine::reopens_in_place
 tasks Engine::start_before
 tasks Engine::stop_bringing_back
+tasks Engine::stop_check_wait
 tasks Engine::stop_command
+tasks Engine::who_combines
 tasks actions::Flow::of
 tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
@@ -218,7 +231,11 @@ web Engine::gate_permission
 web Engine::require_consent
 web Engine::running_turn
 web Engine::wait_for_person
+who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
+writer Engine::begin_turn_with
+writer composer::Extra::from_stored
+writer composer::Extra::stored_in
 """
 
 TOKEN = re.compile(r"\w+|::|->|=>|\.\.|[^\s\w]")
