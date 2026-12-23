@@ -390,14 +390,15 @@ not in the project's CI), the command that writes its made files again, a check 
   memory, at most 8 GB (what one check may take in its sandbox). A command takes its memory only after it has started,
   so for 15 seconds each one that has just started counts as still needing as much: two never start on the same free
   memory.
-- **A setup that is known to be small** needs less. It is the same command each time, so Workroom looks at the most
-  memory it holds. When its last runs (up to five) all went well with little, the next needs half as much again as the
-  most of them, at least 1 GB, beside what is to stay free (`machine.pause_below`), and it goes past bigger commands
-  that wait for memory. A first run, a changed command, one that grew past what it was let in with and one that may
-  need more than 2 GB wait as any other. Workroom forgets these numbers when it restarts. When you set
-  `machine.command_memory` yourself, your number holds for every command.
-- **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
-  a big one.
+- **Number**, `machine.commands`: how many big commands go at once. Off until you set it: a number cannot tell what a
+  command takes.
+- **A setup that is known to be small** needs less. It is the same command each time, so Workroom looks at how long it
+  takes and the most memory it holds. When its last runs (up to five) all went well with little, the next needs half as
+  much again as the most of them, at least 1 GB, beside what is to stay free (`machine.pause_below`). It takes none of
+  the places of `machine.commands` and goes past bigger commands that wait; as many small ones go at once as big ones.
+  A first run, a changed command, one that grew past what it was let in with, and one that may need more than 2 GB or
+  2 minutes wait as any other. Workroom forgets these numbers when it restarts. When you set `machine.command_memory`
+  yourself, your number holds for every command.
 
 Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it,
 until it has waited for five minutes.
