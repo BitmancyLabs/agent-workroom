@@ -448,6 +448,12 @@ table.projects td { vertical-align:middle; }
 .event.ok { color:var(--ok); } .event.bad { color:var(--bad); } .event.ask { color:var(--warn); }
 .turn-end { display:flex; align-items:center; gap:10px; margin:12px 0 4px 40px; font-size:11.5px; color:var(--wb-dim); }
 .turn-end::after { content:""; flex:1; border-top:1px solid var(--wb-hairline); }
+/* A place Ctrl K found in the conversation: marked, and the tint fades by itself (task/showPlace.ts). */
+[data-entry]:focus { outline:none; }
+.found-place { background:var(--wb-tint); border-radius:6px; box-shadow:0 0 0 6px var(--wb-tint); }
+::highlight(found-words) { background-color:var(--wb-accent); color:var(--primary-foreground); }
+@media (prefers-reduced-motion: no-preference) { .found-place { animation:found-place 3s ease-in forwards; } }
+@keyframes found-place { 60% { background:var(--wb-tint); box-shadow:0 0 0 6px var(--wb-tint); } to { background:transparent; box-shadow:0 0 0 6px transparent; } }
 .cutnote { color:var(--wb-dim); font-style:italic; font-size:12.5px; }
 /* Work that runs looks alive: the conversation's last row while an agent works, and a pulse on what is running. */
 .working { display:flex; align-items:center; gap:10px; margin:8px 0 4px 40px; padding:8px 12px; border:1px solid var(--info-line); background:var(--wb-tint); color:var(--wb-highlight); border-radius:9px; font-size:13px; }

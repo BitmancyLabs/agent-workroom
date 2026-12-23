@@ -923,6 +923,32 @@ therefore read on a second connection that cannot write (`page_reads.rs`): in th
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
+**Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
+for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what they
+may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in every
+task and quick chat the page lists: archived and finished ones too, discarded ones not. What they wrote includes each
+task's own text, also while the task waits or where a workflow started its agent: once per task, and not when a message
+of theirs says the same text. It includes what they wrote with a move of an item or to a step of a workflow, of which
+Workroom's note keeps the first 2,000 characters: words after those are not found. The search leaves out what Workroom
+told an agent, tool calls, thinking, and what the person wrote in a team chat (its agents' words are found in the chat
+each answers in). Sign-in tokens are blanked before a text is looked at, so none is shown and none is found by its
+letters. `%` and `_` are signs like any other. Words are matched as they were written: words with Markdown's signs or a
+line break between them are not found together. It gives at most 20 places, 3 of one task.
+
+Each search reads on a connection of its own that cannot write, opened for it and closed after it, so neither an open
+page's reads nor another search wait for it; it does use the disk and a processor while it runs. A newer search from the
+same page ends the older one: the page sends a name it makes up as it loads and a number that rises, so one browser ends
+no other's. Which texts there are comes from an index, newest first, so the output of tools is never read and common
+words end the search early. With 200,000 events, 60,000 of them texts of 700 bytes, common words took 20 ms, and words
+that are rare or nowhere 160 ms. With nothing of that database (635 MB) in memory, as in the first search after the
+computer starts, they took 0.11 and 2.6 seconds (the release build on a small 12-core ARM computer, reading from its
+SSD; `cargo test --release -p workroom how_long_a_search -- --ignored --nocapture` measures it again).
+
+The page asks once typing has paused for 200 ms, and shows an answer only while its words are the ones typed
+(`lib/findSaid.ts`). A conversation's view holds its last 3,000 events; a place before those is read with what was said
+around it (`GET /api/tasks/N/around?entry=E`) and shown above the rest, without Workroom's own notes of that
+time. The page adds what it shows for such a place where nothing is read out as new; only the place itself is.
+
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
@@ -1645,7 +1671,8 @@ more than the budget in the Makefile. The program owns the page's one live conne
 event that changes it. The page and that answer each carry `page_build`, a short sum of the page's files: when they differ,
 Workroom was updated under an open tab, and a line under the top bar offers the reload. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
-which view shows. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
+which view shows. Every page is named once, in `shell/places.tsx`: the side column and Ctrl K both draw from that list, and a
+view without a line there does not build. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
 a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
 A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
 (`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.

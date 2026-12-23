@@ -5,13 +5,23 @@ import { go } from "./route";
 /** The tabs of a task's view. */
 export type Tab = "session" | "changes" | "record" | "messages";
 
-// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab). It is for that task only, and
-// only until the page goes somewhere else: a task opened later opens on its conversation.
-export let want: { tab: Tab; n: number; id: number } | undefined;
+/** A place in a task's conversation: the event it is (0: the task's own text), and the words that were looked for there. */
+export type Place = { entry: number; words: string };
+
+// A tab asked for along with a task (a Needs-you card opens a task on its Changes tab), or a place in its conversation
+// (Ctrl K found words there). It is for that task only, and only until the page goes somewhere else: a task opened
+// later opens on the end of its conversation.
+export type Want = { tab: Tab; n: number; id: number; place?: Place };
+export let want: Want | undefined;
 let wantN = 0;
 export function openTask(id: number, tab?: Tab) {
   want = tab ? { tab, n: ++wantN, id } : undefined;
   go(`task-${id}`);
 }
-/** The page went somewhere else: the tab asked for is forgotten. */
+/** Opens the task's conversation at a place in it, which is shown for a moment. */
+export function openPlace(id: number, place: Place) {
+  want = { tab: "session", n: ++wantN, id, place };
+  go(`task-${id}`);
+}
+/** The page went somewhere else: what was asked for is forgotten. */
 export function dropWant() { want = undefined; }
