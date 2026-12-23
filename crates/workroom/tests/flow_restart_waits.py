@@ -37,6 +37,11 @@ def restart_waits(base, others):
             step_yaml("two", "Two", "active", on={"enter": ["start_agent"], "turn_end": ["move_to: end"]}), step_yaml("end", "End", "done"))})
         rested_one = h.new_task(p, "say ready", title="Rests", start=True)
         h.wait(rested_one, idle)
+        # A turn that fails keeps back what was written while it ran, until the person has looked.
+        failed = h.new_task(p, "sleepfirst 2\nfail", title="Failed", start=True)
+        h.prompt(failed, "say held back")
+        h.wait(failed, lambda v: idle(v) and states(v) == ["failed"])
+        check(len(h.task(failed)["queued"]) == 1, "a message written while a turn ran that failed waits", str(h.task(failed)["queued"]))
         slow = h.new_task(p, "sleepfirst 6\nsay the slow turn ended", title="Slow", start=True)
         flow = h.new_task(p, "sleepfirst 4\nsay a step ended", title="In steps", workflow="two")
         unstarted = h.new_task(p, "say the first turn", title="Not started")
@@ -50,11 +55,14 @@ def restart_waits(base, others):
         again = h.ok("POST", "/api/restart")["restart"]["waiting"]
         check(again["until"] == w["until"] and again["since"] == w["since"], "asked for again, it is the same restart, at the same time", str(again))
         h.prompt(rested_one, "say sent meanwhile")
+        h.prompt(failed, "say promised")
         h.ok("POST", f"/api/tasks/{unstarted}/start")
         v, u = h.task(rested_one), h.task(unstarted)
         check(len(v["queued"]) == 1 and len(v["turns"]) == 1, "a message sent meanwhile waits in its line, and starts no turn", str(v["queued"]) + str(states(v)))
         check(u["turns"] == [] and u["task"]["starts_after_restart"] is True and any("starts by itself once Workroom is up again" in n for n in notes(u)),
               "a task started meanwhile is kept, and says when it starts", str(u["task"])[:300] + str(notes(u)))
+        told = h.task(failed)["task"]["waits"] or {}
+        check(told.get("for") == "restart", "a task says that a message goes after the restart, also behind one that is held back", str(told))
         another_run(run)
         entry = h.entries("workroom.restart")[-1]["detail"]
         v = h.task(slow)
@@ -64,6 +72,9 @@ def restart_waits(base, others):
         u = h.wait(unstarted, lambda v: idle(v) and v["turns"])
         check("sent meanwhile" in says(v) and not v["queued"] and "the first turn" in says(u) and len(u["turns"]) == 1 and not u["task"]["starts_after_restart"],
               "after it the message is sent and the kept task starts, each by itself", str(says(v)) + str(says(u)))
+        v = h.wait(failed, lambda v: idle(v) and not v["queued"])
+        check(states(v) == ["failed", "done", "done"] and [x for x in says(v) if x in ("promised", "held back")] == ["promised", "held back"],
+              "so is one behind a message that a failed turn keeps back, and that one goes once a turn went well", f"{states(v)} {says(v)}")
         v = h.wait(flow, lambda v: v["task"]["step"] == "end" and rested(v))
         check(states(v) == ["done", "done"] and entry["running_turns"] == 0,
               "a workflow whose step would have started an agent meanwhile goes on with it after the restart", str(states(v)))

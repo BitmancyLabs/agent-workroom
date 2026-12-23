@@ -715,13 +715,14 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether a message waits in the task that goes by itself. One kept when the task was taken out of the line does
-    /// not: a place in the line for it alone would never be used, and never given back.
+    /// Whether a message waits in the task that its place in the line would send. One kept when the task was taken out of
+    /// the line, or held back by a turn that failed, does not go: a place for it alone would never be given back.
     pub(super) fn message_goes(&self, task_id: i64) -> R<bool> {
-        let waiting = self.queued(task_id)?;
-        Ok(waiting
-            .iter()
-            .any(|q| q["held"] != json!(1) || q["now"] == json!(1)))
+        let its_own = self
+            .line_entry(task_id)
+            .and_then(|e| e.row["queued"].as_i64());
+        let next = self.next_message(task_id, its_own.unwrap_or(0))?;
+        Ok(next.is_some())
     }
 
     /// Start what has room now, oldest first, in a thread of its own.
@@ -1618,6 +1619,61 @@ mod tests {
         assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
         assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
         assert_eq!(e.line_view()[&b.0]["for"], "", "the next one starts");
+    }
+
+    /// One held back by a turn that failed does not take the place of one that was taken back.
+    #[test]
+    fn a_place_is_given_back_where_only_a_message_after_a_failed_turn_is_left() {
+        let (_dir, e) = engine("turn-line-failed-message", "[machine]\nturns = \"1\"\n");
+        let a = task(&e);
+        let ended = |state: &str| {
+            e.db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO turns (session_id, prompt, state, started_ts, ended_ts) VALUES (?1, 'p', ?2, 1, ?3)",
+                    params![a.1, state, now()],
+                )
+            })
+            .unwrap();
+        };
+        let add = |text: &str| {
+            let extra = composer::Extra {
+                message: true,
+                ..Default::default()
+            };
+            line_up(&e, a, text, "person", extra);
+            let waiting = e.queued(a.0).unwrap();
+            waiting.last().unwrap()["id"].as_i64().unwrap()
+        };
+        ended("failed");
+        e.db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        let sent = add("sent now");
+        assert!(e.message_goes(a.0).unwrap(), "the one its place is for");
+        e.queued_drop(a.0, sent).unwrap();
+        assert!(order(&e).is_empty());
+        // Its place came in the moment it was taken back: the other one does not go for it.
+        e.send_from_line(a.0, sent, "");
+        assert_eq!(e.queued(a.0).unwrap()[0]["text"], "held back");
+        // Two written after the failure, the first of them taken back: the second goes in its place.
+        e.db(|c| db::exec(c, "UPDATE turns SET ended_ts = ended_ts - 9", []))
+            .unwrap();
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 9", []))
+            .unwrap();
+        let sent = add("written after it");
+        e.db(|c| composer::queue_message(c, a.0, "and this", "", false))
+            .unwrap();
+        e.queued_drop(a.0, sent).unwrap();
+        assert_eq!(order(&e), [a.0]);
+        let next = e.next_message(a.0, sent).unwrap().unwrap();
+        assert_eq!(next["text"], "and this");
+        e.queued_drop(a.0, next["id"].as_i64().unwrap()).unwrap();
+        assert!(order(&e).is_empty());
+        // After a turn that went well the one that was held back has the place.
+        ended("done");
+        let sent = add("sent now too");
+        e.queued_drop(a.0, sent).unwrap();
+        assert_eq!(order(&e), [a.0]);
     }
 
     #[test]
