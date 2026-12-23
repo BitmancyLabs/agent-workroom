@@ -53,7 +53,9 @@ To keep Workroom running in the background, and after a reboot, see [Run it as a
   starts and says so, and nothing runs until one is there.
 - To build from source: Rust through [rustup](https://rustup.rs), which fetches the version this repository names by
   itself, a C compiler, and `make` for the clone's commands (`build-essential` on Debian or Ubuntu, `gcc make` on
-  Fedora).
+  Fedora). The page is built with Node.js 22.12 or newer: the one on your PATH, or else one the script downloads from
+  nodejs.org, checks, and keeps in `~/.cache/workroom` (about 120 MB to download with the page's packages, 600 MB on
+  disk).
 
 `workroom doctor` checks all of that, starts a sandboxed program to be sure, and prints the fix for each problem. On
 Ubuntu 24.04 that includes letting bubblewrap make user namespaces. It never runs `sudo` itself: you run the fix, then

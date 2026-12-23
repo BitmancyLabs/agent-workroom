@@ -290,7 +290,7 @@ def turn_line_held(base, others):
               "the note of an update whose turn waits says that it waits", str(notes(e)))
 
         # While Workroom waits to restart the line starts nothing, though there is room; called off, it goes on.
-        restart = lambda what="", **more: h.ok("POST", f"/api/restart{what}", more)
+        restart = lambda what="": h.ok("POST", f"/api/restart{what}")
         h.prompt(b, "say b-called-off")
         turns = {t: len(h.task(t)["turns"]) for t in (b, e)}
         restart()
@@ -314,7 +314,7 @@ def turn_line_held(base, others):
         restart()
         held = h.new_task(pa, "say held-ran", title="Held", start=True)
         check(h.task(held)["task"]["starts_after_restart"] and line(held) is None, "a task started meanwhile is kept for after the restart")
-        restart(now=True)
+        h.restart_now({"now": True})
         def again():
             try: return h.ok("GET", "/api/restart")["run"] != run
             except (OSError, http.client.HTTPException): return False  # not up yet, or it closed in the middle of an answer

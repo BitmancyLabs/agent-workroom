@@ -54,7 +54,14 @@ def ran(own, base, others):
     # A command of Claude Code runs in its own sandbox inside Workroom's: of /tmp it may write only its $TMPDIR. What the
     # program starts without that (`helper`) may write all of /tmp and /var/tmp.
     in_tmp = lambda name: list(home.glob(f"workroom-scratch-*/*/tmp/claude/{name}"))
-    gone = lambda what: check(until(lambda: not left(), what, 15), what, str(left()))
+    # Deleted by a thread of its own once the sandbox has ended: hundreds of MB, on a disk others write to as well. What
+    # stays is named with its size.
+    def gone(what):
+        end = time.time() + 40
+        while left() and time.time() < end:
+            time.sleep(0.2)
+        there = left() and subprocess.run(["du", "-a", "-d", "4", *map(str, roots())], capture_output=True, text=True).stdout
+        check(not there, what, str(there)[-900:])
     h = Workroom(home).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
 
@@ -66,7 +73,7 @@ def ran(own, base, others):
         f"bash {PLACES} > places.txt", "cat places.txt",
         f"helper ln -s {outside} /tmp/out && ln -s {outside}/keep /var/tmp/out && echo mine > /var/tmp/mine",
         f"bash ln -s {outside} $TMPDIR/out; head -c {512 * MB} /dev/zero > $TMPDIR/big",
-        "sleep 6"]), title="Writes a lot", mode="accept-edits", start=True)
+        "waitfor go"]), title="Writes a lot", mode="accept-edits", start=True)
     big = lambda: next((f for f in in_tmp("big") if f.stat().st_size == 512 * MB), None)
 
     def written():
@@ -81,11 +88,12 @@ def ran(own, base, others):
     check(modes == ["0o700", "0o700", "0o1777"], "nobody else on the computer gets to it", str(modes))
     check((tmp / "out").is_symlink() and (one / "var-tmp" / "out").is_symlink() and (one / "var-tmp" / "mine").is_file(),
           "control: links that lead out of it were left in /tmp and /var/tmp")
-    # Another task's agent, meanwhile.
+    # Another task's agent, meanwhile: the first one's turn goes on until this one has looked, however long that takes.
     t2 = h.new_task(p, f"bash echo own > $TMPDIR/own; echo looked $(ls -A /tmp /var/tmp $TMPDIR) $(ls -d {root} 2>&1) > seen.txt\ncat seen.txt", title="Looks", start=True)
     seen = says(answer_all(h, t2))[-1]
     check("looked" in seen and "own" in seen and "No such file" in seen and "big" not in seen and "mine" not in seen and big(),
           "another task's agent sees its own scratch files and nothing of these", seen)
+    h.go(t)
     v = answer_all(h, t)
     disk = places(" ".join(says(v)))
     check(disk == (True, True, True), "an agent's /tmp and /var/tmp are on the disk, and its home is in memory", str(disk))

@@ -384,7 +384,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    made of it (`engine/cargos.rs`), as Cargo notes itself what it built from which file; where a link leads is never looked up, or the sandbox could learn what this machine has. A
    file counts as the one the build saw only when its content is the same and the agent has not written it since its
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
-   `engine/ready.rs`).
+   `engine/ready.rs`). In a task with no ready-made build the runs that go on from each other are given their files by the
+   same list, so a file put back with its old time, or written while the run before went, is new to the next.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
@@ -441,8 +442,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
    has the agent's network. What it wrote is brought back into the work copy before the agent's program starts; one
-   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own,
-   on the disk ([below](#scratch-files)).
+   that fails is said, and the agent starts without it. A stop ends it at once, nothing it wrote is kept, and it runs
+   again before the next turn. Every sandbox has an empty `/tmp` and `/var/tmp` of its own, on the disk
+   ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
@@ -630,6 +632,7 @@ What is refused, in every sandbox:
 | The kernel's key store (`keyctl`, `add_key`, `request_key`) | `keyctl` does not work |
 | New namespaces, mounts, `chroot` | A program cannot make a sandbox or a container, with the two exceptions [below](#claude-codes-sandbox-inside-workrooms) |
 | Rare ones: `bpf`, `userfaultfd`, `kcmp`, `fanotify_init`, `pidfd_getfd`, `process_madvise`, loading kernel modules, sockets of kinds such as `AF_ALG` and `AF_VSOCK` | Hardly anything |
+| SCTP sockets, and attaching a BPF program to a reuseport group | Nothing ordinary; both reach kernel parts nothing here uses (see below) |
 | 32-bit programs, x32 on x86-64 included | See below |
 
 A refused call answers "Operation not permitted" (`EPERM`), as in Docker, so a program can go on another way. `clone3`,
@@ -641,6 +644,15 @@ falls back.
 program is ended at its first call: a shell says "Bad system call" and gives 159 (128 and signal 31), and Workroom says
 in a check's result that the sandbox runs no 32-bit programs. Building one (`gcc -m32`) works; running it does not. Run
 it outside the sandbox, or build it for 64 bits.
+
+**Two kinds of socket are refused by their arguments**, stricter than Docker, because each reaches a part of the kernel
+nothing an agent does needs and where a fault has lately let a program out of its sandbox. An SCTP socket is refused —
+asked for by the protocol number `IPPROTO_SCTP`, or by `SOCK_SEQPACKET` on an internet family, which also makes one,
+through either `socket` or `socketpair` (CVE-2026-64564); a `SOCK_SEQPACKET` socket of any other family, the Unix ones
+ordinary programs use among them, is left alone, and the type's flags (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`) do not hide the
+kind. Attaching a classic-BPF or eBPF program to a reuseport group through `setsockopt` at `SOL_SOCKET`
+(`SO_ATTACH_REUSEPORT_CBPF` or its eBPF twin; CVE-2026-52910, a use-after-free exploited in the wild) is refused; every
+other socket option, `SO_REUSEPORT` among them, which servers use, and every other level, is allowed.
 
 One thing is open here that Docker refuses: a program may switch off the randomising of its own memory addresses
 (`personality`), which `gdb`, `setarch -R` and ThreadSanitizer do. Debuggers work on programs in the same sandbox, from
@@ -920,6 +932,32 @@ another program, everybody else waits behind it. What an open page shows (`GET /
 therefore read on a second connection that cannot write (`page_reads.rs`): in the database's write-ahead mode a reader
 waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
+
+**Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
+for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what they
+may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in every
+task and quick chat the page lists: archived and finished ones too, discarded ones not. What they wrote includes each
+task's own text, also while the task waits or where a workflow started its agent: once per task, and not when a message
+of theirs says the same text. It includes what they wrote with a move of an item or to a step of a workflow, of which
+Workroom's note keeps the first 2,000 characters: words after those are not found. The search leaves out what Workroom
+told an agent, tool calls, thinking, and what the person wrote in a team chat (its agents' words are found in the chat
+each answers in). Sign-in tokens are blanked before a text is looked at, so none is shown and none is found by its
+letters. `%` and `_` are signs like any other. Words are matched as they were written: words with Markdown's signs or a
+line break between them are not found together. It gives at most 20 places, 3 of one task.
+
+Each search reads on a connection of its own that cannot write, opened for it and closed after it, so neither an open
+page's reads nor another search wait for it; it does use the disk and a processor while it runs. A newer search from the
+same page ends the older one: the page sends a name it makes up as it loads and a number that rises, so one browser ends
+no other's. Which texts there are comes from an index, newest first, so the output of tools is never read and common
+words end the search early. With 200,000 events, 60,000 of them texts of 700 bytes, common words took 20 ms, and words
+that are rare or nowhere 160 ms. With nothing of that database (635 MB) in memory, as in the first search after the
+computer starts, they took 0.11 and 2.6 seconds (the release build on a small 12-core ARM computer, reading from its
+SSD; `cargo test --release -p workroom how_long_a_search -- --ignored --nocapture` measures it again).
+
+The page asks once typing has paused for 200 ms, and shows an answer only while its words are the ones typed
+(`lib/findSaid.ts`). A conversation's view holds its last 3,000 events; a place before those is read with what was said
+around it (`GET /api/tasks/N/around?entry=E`) and shown above the rest, without Workroom's own notes of that
+time. The page adds what it shows for such a place where nothing is read out as new; only the place itself is.
 
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
@@ -1646,13 +1684,20 @@ one. A budget is a limit the person set, not a boundary an agent is held behind:
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
-its `hidden` away. The built files are committed, so building Workroom still needs no Node; `make web` builds them
-again, and CI fails when the committed files are not what the source builds, or when they weigh more than the budget in
-the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
+its `hidden` away. git does not keep the built files, because any two changes to the page would clash in them:
+`scripts/build_page.sh` builds them, and `crates/workroom/build.rs` puts them into the program. The build writes down
+last what it read and what it wrote (`web/ui-source.txt`), so a release build stops when the page is missing, cut off or
+older than its source; a debug
+build goes on, without a page when there is none. The script uses the Node.js on `PATH`, 22.12 or newer. When there is
+none it downloads the version it names from nodejs.org over HTTPS, compares it with the sum written in the script before
+anything of it is unpacked, and keeps it in `~/.cache/workroom`. The page's packages are the ones `package-lock.json`
+pins, with their sums, and none of them runs a script of its own while it is installed. CI fails when the page weighs
+more than the budget in the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
 event that changes it. The page and that answer each carry `page_build`, a short sum of the page's files: when they differ,
 Workroom was updated under an open tab, and a line under the top bar offers the reload. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and
-which view shows. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
+which view shows. Every page is named once, in `shell/places.tsx`: the side column and Ctrl K both draw from that list, and a
+view without a line there does not build. The address says which view (`#overview`, `#task-7`), read as it is, so links people keep still work;
 a view that was renamed keeps its old address too (`#cockpit` opens the Overview and puts the address right).
 A view with places of its own says them after its name: `#workflows/ORG/ID?step=STEP&view=text` and `#agents/ORG/ID`
 (`lib/route.ts`); a pick made inside the view replaces the address rather than adding to the history.

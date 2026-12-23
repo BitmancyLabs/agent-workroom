@@ -7,7 +7,7 @@
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-restart-cuts");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, restartNow } = w;
 const LINE = "#restart-waiting", OWN = "#t-restart";
 const words = (css) => b.evaluate(`document.querySelector('${css}')?.innerText ?? ""`);
 const said = (css, re, what) => b.until(`${re}.test(document.querySelector('${css}')?.innerText ?? "")`, what, 15000);
@@ -27,7 +27,7 @@ try {
   const long = await start("Long work", "say on it\nsleep 90");
   await atWork(long, 1);
   const before = await run();
-  await post("/api/restart", { now: true });
+  await restartNow();
   await waitFor(async () => (await run()) !== before, "the restart");
   await atWork(long, 2);
   await b.goto(`${w.url}#task-${long}`); await b.wait("#stream", 20000);

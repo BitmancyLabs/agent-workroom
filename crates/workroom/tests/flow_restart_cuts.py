@@ -50,7 +50,7 @@ def restart_cuts(base, others):
         def again(body, secs=60):
             """Asks for a restart and waits until Workroom has started again."""
             before = view()["run"]
-            h.ok("POST", "/api/restart", body)
+            h.restart_now(body)
             back(before, secs)
 
         def back(before, secs=60):

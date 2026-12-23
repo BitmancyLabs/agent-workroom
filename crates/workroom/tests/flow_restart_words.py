@@ -45,7 +45,7 @@ def restart_words(base, others):
         # The cut turn's start is put off, so that what is said until then can be read.
         in_db("CREATE TRIGGER put_off AFTER INSERT ON resume_after_limit BEGIN "
               "UPDATE resume_after_limit SET at = at + 100000 WHERE session_id = NEW.session_id; END")
-        h.ok("POST", "/api/restart", {"now": True})
+        h.restart_now({"now": True})
 
         def up():
             try:

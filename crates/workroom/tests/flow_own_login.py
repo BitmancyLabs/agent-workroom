@@ -1,7 +1,7 @@
 """The flow check's `own_login` part, in Workrooms of its own: `flow.py WORKROOM --only own_login` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, shutil, signal, socket, threading, time
-from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, record_of, says, until, Workroom
+from flowlib import answer_all, check, FAKE, FAKE_ACP, git, idle, new_repo, says, turn_end, until, Workroom
 
 FAKE_MCP = pathlib.Path(__file__).resolve().parent / "fake_mcp.py"
 KEY = "made-up-key-of-somebody-else"
@@ -65,7 +65,7 @@ def repo_with_sender(path):
 
 def failed_with(h, t):
     h.wait(t, idle)
-    end = record_of(h, t, "turn.end")[-1]
+    end = turn_end(h, t)
     return end["state"], end["outcome"]
 
 
@@ -167,7 +167,7 @@ def beside_a_command(h, project, where):
         return v if idle(v) else None
     said = says(until(over, "the turn beside a command to end", 60, 0.1))
     took = time.time() - began
-    end = record_of(h, t, "turn.end")[-1]
+    end = turn_end(h, t)
     check(seen != [], "the command in the background has a helper that cannot be looked into")
     check(said.count("proxy said: HTTP/1.1 200 Connection established") == 2 and took < 30 and '"refused_or_failed": 0' in json.dumps(end),
           "the agent program connects again while a command of its own runs in the background", f"{took:.0f} s {said} {end}")
@@ -210,10 +210,10 @@ def own_lists(base, others, place):
     # The agent writes the list in one turn; the next would open the conversation with it.
     t = h.new_task(project, f"writenow .mcp.json {named}\nsay written", title="Lists", start=True)
     v = h.wait(t, idle)
-    check("written" in "\n".join(says(v)) and record_of(h, t, "turn.end")[-1]["state"] == "done","a turn that writes the list ends well", str(says(v)))
+    check("written" in "\n".join(says(v)) and turn_end(h, t)["state"] == "done","a turn that writes the list ends well", str(says(v)))
     h.prompt(t, "say connected")
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
-    end = record_of(h, t, "turn.end")[-1]
+    end = turn_end(h, t)
     check(end["state"] == "failed" and ".mcp.json" in end["outcome"] and place in end["outcome"] and "the prompt was not sent" in end["outcome"]
           and "connected" not in "\n".join(says(v)), "Copilot's next turn is refused, and the words name the file and the place", str(end))
     check(KEY not in end["outcome"], "and not the sign-in written there", end["outcome"])
@@ -221,5 +221,5 @@ def own_lists(base, others, place):
     (pathlib.Path(v["task"]["worktree"]) / ".mcp.json").unlink()
     h.prompt(t, "say connected")
     v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 3)
-    check("connected" in "\n".join(says(v)), "without it, the same task goes on", str(record_of(h, t, "turn.end")[-1]))
+    check("connected" in "\n".join(says(v)), "without it, the same task goes on", str(turn_end(h, t)))
     h.kill(signal.SIGTERM)

@@ -147,7 +147,9 @@ def quick_check(base, others):
     # A stop ends the quick check that goes, and what the agent asked for behind it does not begin in its place.
     h.wait(failed, lambda v: noted(v, 6)[-1:] == [("check_try", "passed")])
     h.ok("POST", f"/api/projects/{both}/check-command", {"command": "echo no; exit 1", "fix_rounds": 0, "quick": "echo began; sleep 300"})
-    h.prompt(failed, "wrs " + json.dumps([["run_check", {"quick": True}], ["run_check", {"command": "echo behind"}]]) + '\nwrs [["wait_for", {"run": 8, "seconds": 60}]]')
+    # Each in a step of its own here too: the first answer (after 3 s) says that the quick check goes.
+    h.prompt(failed, "\n".join("wrs " + json.dumps([step]) for step in (
+        ["run_check", {"quick": True}], ["run_check", {"command": "echo behind"}], ["wait_for", {"run": 8, "seconds": 60}])))
     h.wait(failed, lambda v: noted(v, 8)[-1:] == [("check_quick", "running")] and noted(v, 9) == [("check_try", "waiting")])
     h.ok("POST", f"/api/tasks/{failed}/stop")
     v = h.wait(failed, lambda v: idle(v) and noted(v, 8)[-1][1] == "error", secs=20)

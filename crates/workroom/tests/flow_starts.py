@@ -1,6 +1,6 @@
 """The flow check's `starts` part, in a Workroom of its own: `flow.py WORKROOM --only starts` runs it alone.
 What the parts share is in flowlib.py."""
-import shutil, signal, sqlite3, threading
+import shutil, signal, sqlite3, threading, time
 from flowlib import check, idle, new_repo, says, until, Workroom
 
 # Files of installed packages in the big task's worktree: enough that copying them takes many times as long as a whole
@@ -17,13 +17,15 @@ def starts(base, others):
     try:
         clock = base / "starts-clock"
         clock.write_text("0")  # the look at the clock, which starts cut turns again, is each second
-        h = Workroom(base / "h-starts", {"WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_CONFIG": str(base / "starts-settings" / "config.toml")}).start(); others.append(h)
+        # While this file is there, the big task's files are not done being copied (`test_slow_start`, by its title).
+        held = base / "starts-held"
+        h = Workroom(base / "h-starts", {"WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_SLOW_START": str(held), "WORKROOM_CONFIG": str(base / "starts-settings" / "config.toml")}).start(); others.append(h)
         repo = new_repo(base / "repo-starts")
         # Kept out of git, as installed packages are.
         (repo / ".git" / "info" / "exclude").write_text("node_modules/\n")
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         # The big one is made first: started one after another, it would go before the others.
-        big, small, other = (h.new_task(project, "say ready", title=t, start=True) for t in ("Big", "Small", "Other"))
+        big, small, other = (h.new_task(project, "say ready", title=t, start=True) for t in ("Big, slow start", "Small", "Other"))
         for t in (big, small, other):
             h.wait(t, idle)
         # Stopped, so that each next turn gets a new sandbox with the files copied in.
@@ -118,12 +120,22 @@ def starts(base, others):
         h.kill(signal.SIGTERM)
         line = [r[0] for r in in_db("DROP TRIGGER put_off", "UPDATE resume_after_limit SET at = 0", "SELECT task_id FROM resume_after_limit")]
         check(line == list(cut), "the three cut turns wait to start again, the big task's first in line", str(line))
+        # The big one's copying goes on until both others have started: started one after another, they never would.
+        held.write_text("")
         h.start()
-        # The order is that of the turns waited for here: a turn's prompt in the conversation is written after the turn, on
-        # a busy disk so much later that the big task's last one is still that of the turn before.
-        began = {t: h.wait(t, lambda v: len(v["turns"]) > before[t], secs=90)["turns"][-1]["id"] for t in cut}
-        order = sorted(cut, key=began.get)
-        check(order[-1] == big, "turns a restart cut start again side by side, not one after another's files are copied", str(order))
+        # Who has started is told by the turns: a turn's prompt in the conversation is written after the turn, on a busy disk
+        # so much later that a task's last one may still be that of the turn before.
+        begun = lambda: [t for t in cut if len(h.task(t)["turns"]) > before[t]]
+        end = time.time() + 90
+        while time.time() < end and not (held.read_text() == "waits" and len(begun()) >= 2):
+            time.sleep(0.1)
+        copied, first = held.read_text(), begun()
+        held.unlink()
+        check(copied == "waits" and first == [small, other], "turns a restart cut start again side by side, not one after another's files are copied",
+              f"the big task's copying: {copied!r}; started meanwhile: {first}")
+        h.wait(big, lambda v: len(v["turns"]) > before[big], secs=90)
+        for t in (small, other):
+            h.wait(t, lambda v: len(v["turns"]) > before[t], secs=90)
         check([len(h.task(t)["turns"]) - before[t] for t in cut] == [1, 1, 1], "each of them once")
         h.kill(signal.SIGTERM)
     except Exception as e:

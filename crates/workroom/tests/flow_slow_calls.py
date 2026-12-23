@@ -59,11 +59,13 @@ def slow_calls(base, others):
     order = [e["action"] for e in h.entries() if e["action"] in ("memory.write", "check.tried")]
     check(order == ["memory.write", "check.tried"], "the record has the note before the check's end", json.dumps(order))
 
-    # Two checks that arrive together: the second is not refused. It waits, and says so at once, and for what.
-    (both, one, two), going = turn([["run_check", {"command": f"echo first; {GATE}"}], ["run_check", {"command": "echo second"}]],
+    # A second check while the first goes on: it is not refused. It waits, and says so at once, and for what. Each is
+    # asked for in a step of its own: of two calls sent at once, a busy machine may take the second first.
+    (a, b, one, two), going = turn([["run_check", {"command": f"echo first; {GATE}"}]], [["run_check", {"command": "echo second"}]],
                                    'wrs [["wait_for", {"run": 2, "seconds": 18}]]', 'wrs [["wait_for", {"run": 3, "seconds": 18}]]',
-                                   meanwhile=lambda: stands(2) + stands(3), let_go=lambda: open_gate(h, slow))
-    # In these the first is still going when the second comes, and the second says for which it waits.
+                                   meanwhile=lambda: until(lambda: stands(3), "the second check to be asked for") and stands(2) + stands(3),
+                                   let_go=lambda: open_gate(h, slow))
+    both = a + b
     check(not both[0]["error"] and not both[1]["error"] and "Run 3 waits in line" in both[1]["text"] and "run 2 (`echo first" in both[1]["text"]
           and going == ["running", "waiting"],
           "a second check waits in line, and the agent is told at once that it waits and for what", json.dumps([going, both])[:900])
@@ -82,7 +84,7 @@ def slow_calls(base, others):
 
     # A turn that ends while a check waits in line: it is not made on work that is handed over, and that is said. The
     # one that goes ends by itself, and the next turn still gets its result.
-    turn([["run_check", {"command": f"{GATE}; echo went on"}], ["run_check", {"command": "echo never"}]])
+    turn([["run_check", {"command": f"{GATE}; echo went on"}]], [["run_check", {"command": "echo never"}]])
     going = stands(5)
     open_gate(h, slow)
     late = turn('wrs [["wait_for", {"run": 5, "seconds": 18}], ["wait_for", {"run": 6, "seconds": 5}], ["wait_for", {"run": 99}]]')[0]

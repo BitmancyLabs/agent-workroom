@@ -59,6 +59,7 @@ The person actions covered so far, and their tests:
 | Finish a task when newer work changed the same file: let the agent combine the two, then finish | `crates/workroom/tests/pages-base.mjs` |
 | Finish several at once, two of them on the same file: the agent combines them by itself, and you look at the result | `crates/workroom/tests/pages-finish-combine.mjs` |
 | Finish a task when another task changed the same Word document: choose which version to keep, and get the other one back | `crates/workroom/tests/pages-versions.mjs` |
+| Find with Ctrl K what was said in any conversation, open it at that place, and reach every page | `crates/workroom/tests/pages-find-said.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
 | Preview a changed Markdown, CSV or picture file in Review & finish | `crates/workroom/tests/pages-task.mjs` |
