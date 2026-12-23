@@ -11,7 +11,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { Field, FormDialog, Segmented, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
 import { Choose, type Option } from "../lib/Choose";
-import { isChatProject } from "../lib/chats";
+import { projectsIn } from "../lib/here";
 import { useAllGoals } from "../lib/goals";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
@@ -91,8 +91,7 @@ function AskDialog({ task, st, open, onClose }: { task: any; st: any; open: bool
   const org = st?.projects?.find((p: any) => p.id === task.project_id)?.org || "default";
   const goals = (useAllGoals({ enabled: open }).data?.goals ?? []).filter((g) => g.ok && g.org === org && g.status === "active");
   const goalOptions: Option[] = goals.map((g): Option => [g.id, g.name, g.id === task.goal ? "This task's own goal" : g.about || "A goal from the Goals page"]);
-  const projects: Option[] = (st?.projects ?? [])
-    .filter((p: any) => !isChatProject(st, p.id) && (p.org || "default") === org)
+  const projects: Option[] = projectsIn(st, org)
     .map((p: any): Option => [String(p.id), p.name, p.path ?? ""]);
   const project = d.project || String(task.project_id);
   const close = () => { setD(EMPTY); setMissing(""); onClose(); };

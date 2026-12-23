@@ -11,7 +11,7 @@ import { StateBadge } from "@/components/workbench/state-badge";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { isChatProject } from "../lib/chats";
+import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { useOrgAgents } from "../lib/queries";
@@ -19,6 +19,7 @@ import { ago, useNow } from "../lib/time";
 import { CATEGORY_DOT, nextMoveWords, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../lib/toast";
 import { openProjectDialog } from "../views/AddProject";
+import { addedHere, noProjectYet } from "../views/Projects";
 import { newTask } from "../lib/newTask";
 import { CardPanel, stateOf } from "./CardPanel";
 import { FinishBadge } from "../task/finish";
@@ -50,10 +51,11 @@ const elapsed = (s: number) => {
 
 export default function BoardPage() {
   const st = useAppState();
-  const projects: { id: number; name: string; org?: string }[] = useMemo(() => (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id)), [st]);
+  const here = useHere();
+  const projects: { id: number; name: string; org?: string }[] = here?.projects ?? [];
   // Where the board is, in the address: #board?project=2&workflow=letters&card=7 opens that project's board on that
-  // workflow with that card beside it, so a reload or a kept link comes back to it. Without them: the project this
-  // browser chose last, on its own workflow.
+  // workflow with that card beside it, so a reload or a kept link comes back to it. Without them: the project of the open
+  // organization this browser chose last, else its first, on its own workflow.
   const route = useRoute();
   const pid = Number(route.query.project) || stored();
   const project = projects.find((p) => p.id === pid) ?? projects[0];
@@ -80,15 +82,15 @@ export default function BoardPage() {
       purpose="Every work item in the open project, in the steps of its workflow. Drag a card to move it; open one to see it and write to its agent beside the board."
       actions={project ? <Button className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => newTask(project.id)}><Plus />New task</Button> : undefined}
     >
-      {!st ? <BoardSkeleton />
+      {!here ? <BoardSkeleton />
         : !project ? (
-          <div className="rounded-2xl border bg-card"><EmptyState icon={<Columns3 className="size-5" />} title="No project yet" body="A board shows the work items of a project. Add the folder agents work in first."
+          <div className="rounded-2xl border bg-card"><EmptyState icon={<Columns3 className="size-5" />} title={noProjectYet(here)} body={`A board shows the work items of a project. Add the folder agents work in first.${addedHere(here)}`}
             action={<Button className="rounded-full" onClick={() => openProjectDialog()}><FolderPlus />Add a project</Button>} /></div>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2" id="board-bar">
               <Picker name="board-project" label="Project" variant="chip" value={String(project.id)} onChange={pick}
-                options={projects.map((p) => ({ value: String(p.id), label: p.name, description: p.org && p.org !== "default" ? p.org : undefined }))} />
+                options={projects.map((p) => ({ value: String(p.id), label: p.name }))} />
               <Picker name="board-workflow" label="Workflow" variant="chip" value={b?.workflow.id ?? wf}
                 onChange={(v) => setWf(v === b?.default ? "" : v)}
                 options={(wfs.data?.workflows ?? []).filter((w) => w.ok).map((w) => ({

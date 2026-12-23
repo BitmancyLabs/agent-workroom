@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
 import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
-import { isChatProject } from "../lib/chats";
+import { projectsIn } from "../lib/here";
 import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
@@ -46,9 +46,7 @@ type Project = { id: number; name: string };
 
 function useOrgProjects(org: string): Project[] {
   const st = useAppState();
-  return useMemo(() => (st?.projects ?? [])
-    .filter((p: { id: number; org?: string }) => (p.org || "default") === org && !isChatProject(st, p.id))
-    .map((p: Project) => ({ id: p.id, name: p.name })), [st, org]);
+  return useMemo(() => projectsIn(st, org).map((p: Project) => ({ id: p.id, name: p.name })), [st, org]);
 }
 
 // Which workflow is open, at which step and in which tab, is said by the address (#workflows/ORG/ID?step=S&view=text),
@@ -205,8 +203,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
     queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
   const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
-  const projectCheck = checkPrefill(((st?.projects ?? []) as { org?: string; check_command?: string }[])
-    .find((p) => (p.org || "default") === org && (p.check_command ?? "").trim())?.check_command);
+  const projectCheck = checkPrefill(projectsIn(st, org).find((p) => (p.check_command ?? "").trim())?.check_command);
   const checkText = check ?? projectCheck;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));

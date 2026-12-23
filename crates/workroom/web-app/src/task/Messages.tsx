@@ -13,6 +13,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { placeName } from "../lib/chats";
+import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
 import { ago, clockTime } from "../lib/time";
@@ -195,10 +196,12 @@ export function MessagesPane({ id }: { id: number }) {
 // A held message in Needs you: what it says, who sent it to whom, why it is held, and the two answers.
 // Its words are plain text, exactly as the agent wrote them.
 export function HeldCard({ m, st, confirm, onOpen }: { m: any; st: any; confirm: ReturnType<typeof useConfirm>[1]; onOpen: () => void }) {
+  const at = st?.tasks?.find((t: any) => t.id === m.to_task)?.project_id;
+  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
   const to = m.to_title ? `the agent on “${m.to_title}”` : `item ${m.to_task}'s agent`;
   return (
     <WaitCard className="held-msg" data-message={m.id} data-task={m.to_task} tone="amber" icon={MessagesSquare} kind="Message held"
-      project={placeName(st, st?.tasks?.find((t: any) => t.id === m.to_task)?.project_id)} ts={m.created_ts} title={m.to_title || `Item ${m.to_task}`}
+      project={nameOf(at)} ts={m.created_ts} title={m.to_title || `Item ${m.to_task}`}
       from={<><FromTask who={m.from_name || "an agent"} id={m.from_task} title={m.from_title} />{m.needs_reply ? " · asks for an answer" : ""}</>}
       actions={<>
         <CardButton main className="need-release" onClick={() => void releaseMessage(m.id)}>Release</CardButton>

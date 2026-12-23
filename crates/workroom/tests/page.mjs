@@ -68,7 +68,7 @@ try {
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
   // Compared with the settings Workroom itself lists, not with a number, which every new setting would change.
   const known = execFileSync(bin, ["config", "list"], { env: w.env, encoding: "utf8" }).trim().split("\n").map((l) => l.split(" ")[0]).sort();
-  const onPage = await b.evaluate("[...document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])')].map((e) => e.dataset.key).sort()");
+  const onPage = await b.evaluate("[...document.querySelectorAll('#settings .setting[data-key]:not([data-key^=\"browser.\"])')].map((e) => e.dataset.key).sort()");
   ok(known.includes("agent.egress") && known.join() === onPage.join(), "the Settings panel lists every setting, each once",
     `not on the page: ${known.filter((k) => !onPage.includes(k))}; on the page: ${onPage}`);
   ok(/given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));

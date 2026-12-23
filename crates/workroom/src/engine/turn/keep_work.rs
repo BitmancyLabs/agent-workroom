@@ -3,6 +3,9 @@
 
 use super::*;
 
+/// The largest file that is looked at for a sign-in token.
+const LARGEST_READ: usize = 8 << 20;
+
 /// What became of the work of a turn.
 #[derive(Default)]
 pub(super) struct KeptWork {
@@ -341,6 +344,11 @@ impl Engine {
     /// at that git may ignore. Gives what to say when a file that would be committed was one. An error means that one
     /// may still be there.
     ///
+    /// What a file already held on the very same line before this work does not hold it back: it is in the project's
+    /// history as it is, so putting the file back would only lose the work. That is said each time, and only what is
+    /// new counts. Before this work is the last commit; while a merge is in progress it is the project's side of it
+    /// alone, so that a line the project took out meanwhile does not come back with the task's side.
+    ///
     /// A file that is not committed (git ignores it, or it is build output) is removed when its text holds a token
     /// shape, and that is told but does not fail the turn. A binary one that is not committed is not looked at: build
     /// tools copy the text of the sources into what they make, and a program whose sources hold token-shaped test
@@ -362,19 +370,26 @@ impl Engine {
             .collect();
         others.sort();
         others.dedup();
-        let holds_token = |path: &str, text_only: bool| {
+        let text_of = |path: &str| {
             let file = wt.join(path);
-            let small =
-                std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= (8 << 20));
-            small
-                && std::fs::read(&file).is_ok_and(|b| {
-                    !(text_only && b.contains(&0)) && has_token(&String::from_utf8_lossy(&b))
-                })
+            let small = std::fs::symlink_metadata(&file)
+                .is_ok_and(|m| m.is_file() && m.len() <= LARGEST_READ as u64);
+            let bytes = small.then(|| std::fs::read(&file).ok()).flatten()?;
+            Some((
+                String::from_utf8_lossy(&bytes).into_owned(),
+                bytes.contains(&0),
+            ))
         };
         let mut removed = Vec::new();
+        let mut removed_where = Vec::new();
         for path in others {
-            if holds_token(&path, true) {
+            let found = match text_of(&path) {
+                Some((text, false)) => tokens_in_file(&text, "").0,
+                _ => continue,
+            };
+            if !found.is_empty() {
                 worktree::restore_path(wt, &path)?;
+                removed_where.push(say_where(&path, &found));
                 removed.push(path);
             }
         }
@@ -383,7 +398,7 @@ impl Engine {
                 task_id,
                 sid,
                 "note",
-                json!({"text": format!("Removed from the worktree, as they held what looks like a sign-in token: {}. They were not going to be committed (ignored or build output).", removed.join(", "))}),
+                json!({"text": format!("Removed from the worktree, as they held what looks like a sign-in token: {}. They were not going to be committed (ignored or build output).", removed_where.join(", "))}),
             );
             self.note(
                 task_id,
@@ -392,17 +407,37 @@ impl Engine {
                 json!({"session": sid, "files": removed}),
             );
         }
-        let mut found = Vec::new();
+        let (mut found, mut found_where, mut were_there) = (Vec::new(), Vec::new(), Vec::new());
+        let project = worktree::merge_head(wt);
+        let before_this = project.as_deref().unwrap_or("HEAD");
         for path in committed {
-            if holds_token(&path, false) {
+            let Some((text, _)) = text_of(&path).filter(|(text, _)| has_token(text)) else {
+                continue;
+            };
+            let before = worktree::blob_at(wt, before_this, &path, LARGEST_READ)
+                .map(|(bytes, _)| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
+            let (new, old) = tokens_in_file(&text, &before);
+            if new.is_empty() {
+                were_there.push(say_where(&path, &old));
+            } else {
                 worktree::restore_path(wt, &path)?;
+                found_where.push(say_where(&path, &new));
                 found.push(path);
             }
+        }
+        if !were_there.is_empty() {
+            self.emit(
+                task_id,
+                sid,
+                "note",
+                json!({"text": format!("Kept, though it holds what looks like a sign-in token: {}. The same line was in the file before this work.", were_there.join(", "))}),
+            );
         }
         if found.is_empty() {
             return Ok(None);
         }
-        let text = format!("{TOKENS_NOT_KEPT}: {}", found.join(", "));
+        let text = format!("{TOKENS_NOT_KEPT}: {}", found_where.join(", "));
         self.emit(
             task_id,
             sid,

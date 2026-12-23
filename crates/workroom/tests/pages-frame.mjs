@@ -24,7 +24,9 @@ try {
   await b.evaluate("location.hash = 'cockpit'");
   await b.until("location.hash === '#overview' && !document.querySelector('#view-overview').hidden", "the old #cockpit link to open the Overview");
   ok(true, "an old #cockpit link opens the Overview and the address reads #overview");
-  await w.open("overview");
+  // With one organization there is nothing to switch (pages-org-switch.mjs): a second one brings the switcher.
+  await w.post("/api/orgs", { name: "Letters desk" });
+  await b.reload();
   await b.click("#org-switch"); await b.wait("#orgs-open", 5000); await b.click("#orgs-open");
   await b.until("location.hash === '#orgs'", "Manage organizations");
   ok((await b.text("#view-orgs")).startsWith("Organizations"), "the organization menu opens Manage organizations", await b.text("#view-orgs"));

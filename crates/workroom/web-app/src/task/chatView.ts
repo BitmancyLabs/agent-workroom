@@ -290,10 +290,10 @@ export function chatView(st: any, v: any, textBack: View["textBack"], agentPick:
 // task whose title holds them; a word cannot hold a space, so "find-where" finds "Find where…" too.
 const MAX_PAST_TASKS = 12;
 const dashed = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
-export function pastTasks(st: any, self: number, q: string): PastTask[] {
+export function pastTasks(st: any, self: number, q: string, nameOf = (id: number) => placeName(st, id)): PastTask[] {
   const w = q.trim().toLowerCase();
   return (st?.tasks ?? [])
     .filter((t: any) => t.id !== self && !t.room && (!w || String(t.title ?? "").toLowerCase().includes(w) || dashed(String(t.title ?? "")).includes(w)))
     .slice(0, MAX_PAST_TASKS)
-    .map((t: any) => ({ id: t.id, title: t.title || `Task ${t.id}`, project: placeName(st, t.project_id), task: t }));
+    .map((t: any) => ({ id: t.id, title: t.title || `Task ${t.id}`, project: nameOf(t.project_id), task: t }));
 }

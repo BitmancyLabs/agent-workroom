@@ -17,7 +17,7 @@ import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
 import { loginOf, loginOptions, preferredLogin, readiness, type Account, type Readiness } from "@/lib/accounts";
 import { lower1 } from "../lib/words";
-import { isChatProject } from "../lib/chats";
+import { projectsIn } from "../lib/here";
 import { useConfirm } from "@/components/workbench/confirm";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
@@ -102,7 +102,7 @@ function ReadyChip({ r, className }: { r: Ready | null; className?: string }) {
 
 // A task started as an agent goes in a project of the agent's organization: the first one, as the list has them.
 function projectOf(st: any, org: string): number | undefined {
-  return st?.projects?.find((p: any) => !isChatProject(st, p.id) && (p.org ?? "default") === org)?.id;
+  return projectsIn(st, org)[0]?.id;
 }
 const noProject = (org: string, orgName: string) => org === "default" ? "Add a project first" : `Put a project in ${orgName} first`;
 
