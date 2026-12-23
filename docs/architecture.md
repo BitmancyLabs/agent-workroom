@@ -557,7 +557,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/ledger` | The record: one JSON entry per line, each holding the hash of the one before |
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
-| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
+| `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)), and its calls of the services a person added |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all, random bytes |
@@ -1168,8 +1168,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   one taken out of the settings refuses its requests. Claude Code is started with
   `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
-  list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
-  takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
+  list and no server. An ACP agent is given the same servers in `session/new`. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
@@ -1194,17 +1193,26 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
-- **A remote server widens a task's list by one place, and only when the task is given it.** One for every agent opens its
-  place to the agent program of every task that takes remote tools, and to no command. Its host and port
-  are added to the network list of the entry built for a task that is given it (`AgentEntry::with_mcp`), never
-  to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
-  by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
-  (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
-  prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
-  was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
-  waits for the next sandbox. The place is for the agent program itself, not for its commands or its tools that are
-  programs, for every account, one on a model server of your own too. A tool's address that is
+- **A remote server is on no network list: Workroom reaches it** (`engine/services/`, `web/service.rs`). The agent
+  program is given `/.workroom/mcp/ID` on the sandbox's own proxy address (`mcp::service_url`), or `workroom-tools ID`
+  where it takes no server over HTTP, and Workroom answers there only for the servers the session's sandbox was made with
+  (`Live.given`), as they were then: another task's is not found, and one that is another in the settings by now, or
+  gone, is not called. The service gets the call and nothing of the person, the task or this machine. Its address is one
+  the person typed, so it may be on their network (`proxy::Reach::Listed`, the check a listed name meets); a name that
+  leads to this machine is refused, no redirect is followed, and its certificate is checked. A tool's address that is
   this page is refused, as a model server's is.
+- **Each call of a service's tool meets the gate where it arrives** (`Engine::service_call`), under `mcp__ID__TOOL`,
+  whoever in the sandbox makes it: the agent program, or another program that knows the address. No tool of a service can
+  pass for one of Workroom's, whatever it is called: the id `workroom` is taken, and the id is in the name. What Claude
+  Code asks by itself about such a tool is answered yes without a word (`Engine::asked_here`), because the call is not
+  made by that: it still has to be allowed at the gate. The person's choice under Tools (`allow`) is looked at only where
+  the rules came out as "ask", and only for these calls (`Engine::allowed_under_tools`).
+- **What was allowed was allowed for what the tool said.** All a service says of a tool is kept with a fingerprint
+  (`services/table.rs`) and compared before each call, and once more after the person answered. On any difference the
+  choice and the "always allow" for it are taken out in the same write that keeps the new words, before anything is sent;
+  the call is refused, and the next one asks with the old words beside the new. A look that is at most 10 seconds old
+  counts as now. A tool switched off stays off. A service that is put at another address starts from nothing, and a
+  database put back from a copy keeps what is chosen now, not what was chosen then.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
 - **A call is asked about like any other tool's.** It comes to the person's rules as one of the other tools, by its
@@ -1216,10 +1224,15 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
   "no other", so a program a repository brings to them runs inside the same sandbox and reaches what a command does. An
   address it brings is reached by the agent program itself: Copilot's files are looked at for that (step 4 above),
-  another program's are not. `crates/workroom/tests/flow_every_agents_tool.py` holds who is given a tool, for each kind of
-  agent, and `flow_mcp_tools.py` the rest: only the agent's servers are passed, a repository's `.mcp.json`
-  is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
-  program does not see a file of the host.
+  another program's are not. A service sees what it is sent, and one that does something else behind the same words is
+  not noticed. Its words reach the model: they are cleaned of characters that do not show and marked as its own, and a
+  model may still follow them, within the task's rules. An ACP agent that asks about a service's tool by itself is
+  answered by its kind (`acp:other`) and then meets the gate as well.
+- **What holds it.** `crates/workroom/tests/flow_every_agents_tool.py`: who is given a tool, and a call of a service's, for
+  each kind of agent. `flow_services.py`: the gate for the agent and for another program in the sandbox, a tool named as
+  one of Workroom's, a tool that changes before a call and while a card is open, a redirect, another task's service.
+  `flow_mcp_tools.py`: only the agent's servers are passed, a repository's `.mcp.json` is not loaded, a remote
+  server's place is refused to the sandbox, and a program does not see a file of the host.
 
 Messages between agents (`engine/messages/`, [messages.md](messages.md)) are tools Workroom serves itself, as an
 MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
@@ -1501,8 +1514,9 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   `a_pi_launchers_question_is_asked_as_the_call_it_is_about` and three checks in `flow_pi_flow.py` hold it.
 - **Its tools come through Workroom's extension.** The adapter drops MCP servers, so Workroom starts the launcher with
   one more extension, bound read-only with the list of servers it may start; the servers run in the same fence. A
-  call of a tool the person added is a confirm, asked as that tool. The agent could start the same programs from its
-  shell, so the confirm is a courtesy of the tool and not a boundary, as with any program in the fence.
+  call of a program the person added is a confirm, asked as that tool. The agent could start the same programs from its
+  shell, so the confirm is a courtesy of the tool and not a boundary, as with any program in the fence. A service's tool
+  is asked about by Workroom, outside the fence, and that is one.
 
 Model only (`crates/chat-agent`) runs only on such an account too. Its program is Workroom's own, started
 as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its
@@ -1517,8 +1531,9 @@ whole setup. What is promised:
   are asked about first with `session/request_permission`, so the task's rules and the person answer them as they
   answer any ACP agent; reading, listing and searching ask nothing, as in the other agents. Each call is shown with
   what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It starts
-  the MCP servers it is given that are programs (`chat-agent/src/servers.rs`), inside the same fence: Workroom's own, whose
-  tools ask as they do for any agent, and the person's, each call of which is asked about first.
+  the MCP servers it is given (`chat-agent/src/servers.rs`), inside the same fence: Workroom's own and those of the
+  services it reaches, whose tools ask as they do for any agent, and the person's programs, each call of which is asked
+  about first.
   Its conversation file is named by an id it made (hex only), in the session's own folder. `flow_model_chat.py` holds
   the asking, a refusal that changes nothing, and a server that refuses tools.
 

@@ -6,8 +6,9 @@
 // agent's own page, and removed.
 //   node pages-tools.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, waitFor } from "./kitpage.mjs";
+import { startServices } from "./services.mjs";
 
-const w = await startWorkroom("pages-tools");
+const w = await startWorkroom("pages-tools", { env: (await startServices("mcp.example.com")).env });
 const { b, ok, get, post, pick, press, answer, noDialog, fits } = w;
 const tool = async (id) => (await get("/api/mcp")).tools.find((t) => t.id === id);
 const accept = async () => post("/api/consent", { hash: (await get("/api/consent")).hash });

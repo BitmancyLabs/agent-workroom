@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "15:20",
+  "kind": "new",
+  "title": "See what a service offers, and choose for each of its tools",
+  "body": "Open a service you added on the Tools page: it lists its tools in plain words, and you choose for each one whether agents ask you, go ahead, or don't get it. Every kind of agent can use it now. If a service changes what a tool says it does, you are asked again and see the old words beside the new.",
+  "open": "tools",
+  "moved": []
+}

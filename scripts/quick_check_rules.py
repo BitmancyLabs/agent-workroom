@@ -54,7 +54,7 @@ RULES = [
     (ENGINE + "glance.rs", "page:needs"),
     (ENGINE + "office.rs", "none"),
     (ENGINE + "office_files.rs", "flow:office_files flow:same_tools"),
-    (ENGINE + "allowed.rs", "flow:office_files flow:same_tools flow:search_stalls"),
+    (ENGINE + "allowed.rs", "flow:office_files flow:same_tools flow:search_stalls flow:services"),
     (ENGINE + "git_view.rs", "flow:walk"),
     (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
     (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
@@ -100,6 +100,7 @@ RULES = [
     (ENGINE + "budgets.rs", "page:accounts"),
     (ENGINE + "abilities.rs", "page:tools"),
     (ENGINE + "mcp.rs", "flow:mcp_tools"),
+    (ENGINE + "services/*", "flow:services flow:every_agents_tool page:services"),
     (ENGINE + "mcp_server.rs", "flow:same_tools flow:messages flow:quick_check flow:memory"),
     (ENGINE + "per_turn.rs", "flow:memory flow:project_files"),
     # Organizations, workflows and what agents do together.

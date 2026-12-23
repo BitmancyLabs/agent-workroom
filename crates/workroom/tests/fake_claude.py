@@ -105,9 +105,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
                            the real program's documentation says it loads without asking when it runs with `-p`
                            (2.1.347 did not, in a folder nobody had trusted: the stand-in takes the wider case)
-  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server that is a program, as the real
-                           program names and asks about an MCP tool; if allowed, start the server, call the tool
-                           with {"text": TEXT} and say what it answered
+  mcpcall SERVER TOOL TEXT ask to use the tool `mcp__SERVER__TOOL` of a loaded server, as the real program names and asks
+                           about an MCP tool; if allowed, start the server, or reach it when it is no program, call the
+                           tool with {"text": TEXT} and say what it answered
+  mcplist SERVER           say the tools a loaded server that is no program lists
   wr TOOL JSON             ask to use Workroom's own tool `mcp__workroom__TOOL` with the input JSON, as the real program
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said;
@@ -915,19 +916,21 @@ while True:
             server_name, _, more = rest.partition(" ")
             tool_name, _, text = more.partition(" ")
             server = mcp_servers().get(server_name)
-            if server is None or "command" not in server:
-                last = f"no MCP server {server_name} that is a program is loaded"
+            if server is None:
+                last = f"no MCP server {server_name} is loaded"
             else:
                 tid, ok, got = tool(f"mcp__{server_name}__{tool_name}", {"text": text}, ask=True)
                 if ok:
                     try:
-                        answer = mcp_call(server, tool_name, got.get("text", ""))
-                        result_of(tid, answer); last = f"tool said: {answer}"
+                        error, answer = (False, mcp_call(server, tool_name, got.get("text", ""))) if "command" in server else workroom_call(server["url"], tool_name, got)
+                        result_of(tid, answer, error); last = ("tool refused: " if error else "tool said: ") + answer
                     except (OSError, ValueError) as e:
                         result_of(tid, f"the server failed: {e}", True); last = f"the MCP server {server_name} failed: {e}"
                 else:
                     result_of(tid, got, True); last = f"not allowed to use the tool: {got}"
             say(last)
+        elif verb == "mcplist":
+            last = f"{rest} " + workroom_call(mcp_servers()[rest]["url"], "list", {})[1]; say(last)
         elif verb == "wr":
             name, _, given = rest.partition(" ")
             try:

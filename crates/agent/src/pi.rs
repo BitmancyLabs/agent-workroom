@@ -821,6 +821,12 @@ mod tests {
     }
 
     #[test]
+    fn the_tools_know_workrooms_program_by_its_path() {
+        let line = format!("const AT_WORKROOM = \"{}\";", crate::mcp::WORKROOM_BRIDGE);
+        assert!(EXTENSION.contains(&line));
+    }
+
+    #[test]
     fn a_script_where_the_sandbox_hides_programs_is_shown_by_its_one_file() {
         let local = |f: &str| PathBuf::from("/usr/local").join(f);
         let mut got = Install {

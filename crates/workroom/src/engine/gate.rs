@@ -312,6 +312,10 @@ impl Engine {
         match decide(&asked, &standing) {
             Gate::Allow(why) => auto(true, &why),
             Gate::Deny(why) => auto(false, &why),
+            // The person's choice for this one tool of a service, where nothing stricter holds.
+            Gate::Ask if self.allowed_under_tools(&asked.tool, &asked.pending) => {
+                auto(true, "allowed under Tools, by a person");
+            }
             Gate::Ask => {
                 let asks = self.ask_person(live, ctx, &asked);
                 if asks.is_none() {

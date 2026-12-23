@@ -11,8 +11,8 @@ FAKE_MCP = str(pathlib.Path(__file__).resolve().parent / "fake_mcp.py")
 def mcp_tools(base, others):
     """Tools: MCP servers of the settings file, named by a named agent's file. A task is given exactly its agent's
     servers and no other: not another tool of the settings, and not one a repository brings in a `.mcp.json`. A
-    server that is a program runs inside the sandbox; a remote one's place is on the network list of the task that
-    uses it and of no other. A tool call is asked about like any other tool's."""
+    server that is a program runs inside the sandbox; a remote one is Workroom's to reach, so its place is on no task's
+    network list (what its tools do is flow_services.py's). A tool call is asked about like any other tool's."""
     import socket, threading
     far = socket.socket(); far.bind(("127.0.0.1", 0)); far.listen(8)
     port = far.getsockname()[1]
@@ -86,7 +86,7 @@ def mcp_tools(base, others):
         c = h.ok("GET", "/api/consent")
         ctext = json.dumps(c["text"])
         check(c["accepted"] is False and c["changed"] == ["the tools (MCP servers) an agent can be given"]
-              and "Tool (MCP server) echo" in ctext and str(server) in ctext and url in ctext and f"adds 127.0.0.1:{port} to the network" in ctext
+              and "Tool (MCP server) echo" in ctext and str(server) in ctext and url in ctext and "Workroom reaches it" in ctext
               and "Tool (MCP server) other" in ctext,
               "\"Before you start\" asks again and names each tool, its program or its address", str(c["changed"]) + ctext[:500])
         early = h.new_task(project, "mcp", title="Early")
@@ -149,22 +149,21 @@ def mcp_tools(base, others):
         v = answer_all(h, t1["id"])
         said = says(v)
         argv = next((x for x in said if x.startswith("args: ")), "")
-        check(f"mcp servers: echo (stdio /opt/workroom/wall/workroom), far (http {url}), {OWN_SERVER}" in said,
+        check(f"mcp servers: echo (stdio /opt/workroom/wall/workroom), far (http http://127.0.0.1:8081/.workroom/mcp/far), {OWN_SERVER}" in said,
               "the agent is given exactly its own servers, and Workroom's: not the settings' other tool, not the repository's", str([x for x in said if "mcp servers" in x]))
         check("--mcp-config /opt/workroom/mcp/servers.json" in argv and "--strict-mcp-config" in argv,
               "Claude Code is started with the list Workroom wrote, and told to load no other", argv[-300:])
-        check("no MCP server other that is a program is loaded" in said and "no MCP server repo-server that is a program is loaded" in said
+        check("no MCP server other is loaded" in said and "no MCP server repo-server is loaded" in said
               and not started.exists(), "a tool the agent's file does not name, and the repository's own server, are not there to call", str(said[-4:]))
         check("tool said: echo: hi" in said and "tool said: no" in said and "tool said: hello" in said and "tool said: --as echo" in said,
               "the server runs inside the sandbox, with its words and its variable: it does not see a file of the host", str(said))
         # Claude Code's sandbox can make namespaces, for the one it puts each command in; its tools are started without that.
         check(said.count("tool said: no") == 2 and "a helper said: made a namespace" in said,
               "a tool program can make no namespace, where a program Claude Code starts by itself can", str(said))
-        check(said.count("proxy said: HTTP/1.1 200 Connection established") == 1 and "tool said: proxy said: HTTP/1.1 403 Forbidden" in said
-              and "proxy said: HTTP/1.1 403 Forbidden" in said,
-              "the remote tool's place is reached by this task's agent itself, not by its other tool's program, and no place beside the list", str(said))
+        check(said.count("proxy said: HTTP/1.1 403 Forbidden") == 2 and "tool said: proxy said: HTTP/1.1 403 Forbidden" in said and not any("200 Connection" in x for x in said),
+              "the remote tool's place is reached by nothing in the sandbox: not by the agent, nor by its other tool's program", str(said))
         sandbox = record_of(h, t1["id"], "session.sandbox")[0]
-        check(sandbox["network"] == ["example.com:443", f"127.0.0.1:{port}"] and [m["id"] for m in sandbox["mcp"]] == ["echo", "far"]
+        check(sandbox["network"] == ["example.com:443"] and [m["id"] for m in sandbox["mcp"]] == ["echo", "far"]
               and any("tool (MCP server) echo: the program" in line for line in sandbox["fence"]),
               "the record and the Sandbox tab say the task's tools and its network list", str(sandbox["network"]) + str(sandbox.get("mcp")))
         shown = json.loads((home / "mcp" / f"s{v['sessions'][0]['id']}" / "servers.json").read_text())
@@ -173,7 +172,7 @@ def mcp_tools(base, others):
         check(shown["mcpServers"]["echo"]["args"] == ["tool-start", "--", "/opt/workroom/mcp-programs/echo/fake_mcp.py", "--as", "echo"],
               "the tool program is started through Workroom's own, which refuses it what other agents are refused", json.dumps(shown))
 
-        # An agent with no tools, and a task with no named agent: no server at all, and not the remote tool's place.
+        # An agent with no tools, and a task with no named agent: no server at all.
         outcomes = {}
         for title, agent in (("Plain", "plain"), ("None", None)):
             body = {"project_id": project, "title": title, "prompt": f"mcp\nargv\nnet 127.0.0.1 {port}\nmcpcall echo echo hi\nmcpcall repo-server echo x"}
@@ -185,10 +184,10 @@ def mcp_tools(base, others):
         for title, (said, sandbox) in outcomes.items():
             argv = next((x for x in said if x.startswith("args: ")), "")
             check(f"mcp servers: {OWN_SERVER}" in said and "--strict-mcp-config" in argv and not started.exists()
-                  and "no MCP server echo that is a program is loaded" in said and "no MCP server repo-server that is a program is loaded" in said,
+                  and "no MCP server echo is loaded" in said and "no MCP server repo-server is loaded" in said,
                   f"{title}: an agent without tools is given no MCP server but Workroom's, the repository's included", str(said))
             check("proxy said: HTTP/1.1 403 Forbidden" in said and not any("200" in x for x in said) and sandbox["network"] == ["example.com:443"]
-                  and sandbox["mcp"] == [], f"{title}: the remote tool's place is not on the network list of a task that does not use it", str(said) + str(sandbox["network"]))
+                  and sandbox["mcp"] == [], f"{title}: the remote tool's place is not on its network list either", str(said) + str(sandbox["network"]))
 
         # A rule that refuses other tools refuses an MCP tool's call too.
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "deny"})
@@ -294,7 +293,8 @@ def mcp_tools(base, others):
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "unset": True})
         h.kill(signal.SIGTERM)
 
-        # An ACP agent is given its servers in `session/new`: a program always, a remote one only when it says it takes them.
+        # An ACP agent is given its servers in `session/new`: Workroom's address for a remote one when it says it takes
+        # such, and a program of Workroom's that passes the calls on when it does not.
         (agents_dir / "acp-tools.md").write_text("---\nname: ACP with tools\nkind: acp\ntools: [echo, far]\n---\n")
         for words, http in (("acp", False), ("acp --mcp-http", True)):
             ha = Workroom(base / f"h-mcp-acp-{int(http)}", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me), "WORKROOM_AGENT_KIND": "acp",
@@ -309,27 +309,16 @@ def mcp_tools(base, others):
                 t = ha.ok("POST", "/api/tasks", body)["id"]
                 ha.ok("POST", f"/api/tasks/{t}/start")
                 seen[title] = ha.wait(t, idle)
-            said, notes = says(seen["Tools"]), [e["data"].get("text", "") for e in seen["Tools"]["events"] if e["kind"] == "note"]
+            said = "\n".join(says(seen["Tools"])).splitlines()
             own = OWN_SERVER if http else OWN_PROGRAM
-            given = f"mcp servers: {own}, " + "echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py)" + (f", far (http {url})" if http else "")
-            none = f"mcp servers: {own}"
-            check(given in "\n".join(said).splitlines() and any(none in x.splitlines() for x in says(seen["None"])),
-                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given {'both servers' if http else 'the server that is a program'} and Workroom's, and a task without tools Workroom's alone",
+            passed_on = "http http://127.0.0.1:8081/.workroom/mcp/far" if http else "stdio /opt/workroom/bin/workroom-tools"
+            given = f"mcp servers: {own}, echo (stdio /opt/workroom/mcp-programs/echo/fake_mcp.py), far ({passed_on})"
+            check(given in said and any(f"mcp servers: {own}" in x.splitlines() for x in says(seen["None"])),
+                  f"an ACP agent that {'takes' if http else 'does not take'} remote tools is given both servers and Workroom's, and a task without tools Workroom's alone",
                   str(said) + str(says(seen["None"])))
-            left_out = [n for n in notes if "does not take remote tools" in n and "far is not offered" in n]
-            check((left_out == []) == http and bool(record_of(ha, seen["Tools"]["task"]["id"], "agent.tools_not_offered")) != http,
-                  f"{'nothing is' if http else 'the remote tool is'} said to be left out for that program", str(notes))
-            # The remote tool's place is opened only for a program that takes the tool: one that is not given it does
-            # not reach the place either. A task without the tool never does.
-            lines = "\n".join(said).splitlines()
-            reached = "proxy said: HTTP/1.1 200 Connection established" in lines
             sandbox = record_of(ha, seen["Tools"]["task"]["id"], "session.sandbox")[0]
-            opened = record_of(ha, seen["Tools"]["task"]["id"], "session.network_opened")
-            check(reached == http and ("proxy said: HTTP/1.1 403 Forbidden" in lines) != http and sandbox["network"] == ["example.com:443"]
-                  and [o["places"] for o in opened] == ([[f"127.0.0.1:{port}"]] if http else [])
-                  and "proxy said: HTTP/1.1 403 Forbidden" in "\n".join(says(seen["None"])).splitlines(),
-                  f"the remote tool's place is {'opened once the program says it takes it' if http else 'not reached by a program that is not given the tool'}",
-                  str(said) + str(sandbox["network"]) + str(opened))
+            check("proxy said: HTTP/1.1 403 Forbidden" in said and sandbox["network"] == ["example.com:443"],
+                  "and the remote tool's place is not reached from its sandbox", str(said) + str(sandbox["network"]))
             ha.kill(signal.SIGTERM)
 
         # A tool taken out while a turn starts (after its sandbox, before the conversation opens): the conversation is
@@ -349,20 +338,6 @@ def mcp_tools(base, others):
               and "[mcp.far]" in shown and v["turns"][-1]["state"] == "failed",
               "a tool gone between the sandbox and the conversation ends the turn, and no conversation opens without it",
               str(says(v)) + str(v["turns"][-1:]) + v["task"]["note"])
-        # A remote tool pointed elsewhere at that moment: its sandbox was made for the old place, and the new one is
-        # never opened on its proxy; the turn ends instead.
-        elsewhere = socket.socket(); elsewhere.bind(("127.0.0.1", 0))
-        moved = f"https://127.0.0.1:{elsewhere.getsockname()[1]}/mcp"
-        t = hs.new_task(ps, "mcp", title="Moved", agent="acp-tools", start=True)
-        hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
-        cfg.write_text(kept.replace(f'url = "{url}"', f'url = "{moved}"'))
-        v = hs.wait(t, lambda v: v["task"]["state"] != "working")
-        cfg.write_text(kept)
-        elsewhere.close()
-        opened = [p for o in record_of(hs, t, "session.network_opened") for p in o["places"]]
-        check(opened == [] and not any(x.startswith("mcp servers:") for x in says(v)) and v["turns"][-1]["state"] == "failed",
-              "a remote tool moved between the sandbox and the conversation opens no new place, and the turn ends",
-              str(opened) + str(says(v)) + str(v["turns"][-1:]))
         hs.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the tool checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")

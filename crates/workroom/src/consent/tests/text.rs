@@ -962,14 +962,14 @@ fn what_a_command_reaches_counts_the_program_a_project_sets_for_itself() {
 }
 
 #[test]
-fn a_remote_tools_address_is_the_agent_programs_alone() {
+fn a_service_is_sent_what_was_allowed_and_no_sandbox_reaches_it() {
     let mut f = facts();
     f.mcp = vec!["docs: the remote server https://docs.example/mcp".into()];
     let good = text(&f)["good_to_know"].to_string();
     assert!(
         good.contains(
-            "only the agent program itself can reach that address, not its commands or the tools that are programs, \
-             unless you list it for them. Workroom adds no key or header for it."
+            "Workroom sends it, outside the sandbox, when your rules or you allow the call; the sandbox itself does \
+             not reach the tool's address."
         ),
         "{good}"
     );

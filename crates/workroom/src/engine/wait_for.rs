@@ -3,7 +3,7 @@
 //! The rule all of Workroom's tools keep: what takes long goes on by itself, and the call that asked for it comes back
 //! within seconds ([`check_line::HELD`]), so nothing else the agent asked for at the same time waits for it. The
 //! agent then waits here, when it has nothing else to do: for a run of a check (`run_check`), or for another agent's
-//! answer (`send_message` with `wait_seconds`). Three tools stay open for longer, while the person decides:
+//! answer (`send_message` with `wait_seconds`), or for a call of a service's tool (`services/`). Three tools stay open for longer, while the person decides:
 //! `ask_user`, whose answer is what it is for, and `web_search` and `read_web_page`, which are asked about first
 //! and then stay open while the web answers (`web.rs`).
 //!
@@ -41,8 +41,8 @@ pub(super) fn mark(tool: &mut Value) {
 }
 
 /// The tool, as `tools/list` gives it: for `runs` of a check, for answers to `messages`, or both; waiting at most
-/// `most` seconds in one call.
-pub(super) fn wait_tool(runs: bool, messages: bool, most: i64) -> Value {
+/// `most` seconds in one call. With `calls`, for a slow call of a service's tool too.
+pub(super) fn wait_tool(runs: bool, messages: bool, calls: bool, most: i64) -> Value {
     let mut what = Vec::new();
     let mut properties = json!({
         "seconds": {"type": "integer", "minimum": 1, "maximum": most, "description": format!("wait at most this long ({most} when not given)")},
@@ -56,6 +56,11 @@ pub(super) fn wait_tool(runs: bool, messages: bool, most: i64) -> Value {
         what.push("the answer to a message you sent with needs_reply (message)");
         properties["message"] = json!({"type": "integer", "description": "the id of your message, as send_message gave it"});
     }
+    if calls {
+        what.push("the result of a call of a service's tool that takes long (call)");
+        properties["call"] =
+            json!({"type": "integer", "description": "the call's number, as the tool gave it"});
+    }
     json!({
         "name": "wait_for",
         "description": format!("Wait for something slow you asked for before: {}. Give one. It comes back as soon as it is there, or after {most} seconds saying that it is not over yet; then call it again. Call it when you have nothing else to do: calls you make after it in the same step may wait until it is back.", what.join(", or ")),
@@ -68,6 +73,8 @@ pub(super) fn wait_tool(runs: bool, messages: bool, most: i64) -> Value {
 pub(super) struct Waited {
     pub text: String,
     pub run: Option<(i64, &'static str)>,
+    /// The result of a service's tool, given as it is in place of the words.
+    pub result: Option<Value>,
     pub sent: proxy::Sent,
 }
 
@@ -75,7 +82,7 @@ impl Engine {
     /// `wait_for`, called by the agent of `task_id` in its turn `turn_id`.
     pub(super) fn wait_for(
         self: &Arc<Self>,
-        task_id: i64,
+        (sid, task_id): (i64, i64),
         turn_id: i64,
         args: &Value,
         caller: proxy::Caller,
@@ -88,27 +95,40 @@ impl Engine {
                 .filter(|s| (1..=most).contains(s))
                 .ok_or_else(|| no(400, format!("seconds is a whole number from 1 to {most}")))?,
         };
-        match (args["run"].as_i64(), args["message"].as_i64()) {
-            (Some(n), None) => {
+        let of = |key: &str| args[key].as_i64();
+        match (of("run"), of("message"), of("call")) {
+            (Some(n), None, None) => {
                 let most = Duration::from_secs(seconds as u64);
                 let (text, state) = self.wait_for_run(task_id, n, most, &caller)?;
                 Ok(Waited {
                     text,
                     run: Some((n, state)),
+                    result: None,
                     sent: proxy::Sent::default(),
                 })
             }
-            (None, Some(id)) => {
+            (None, Some(id), None) => {
                 let (text, sent) = self.wait_for_answer(task_id, turn_id, id, seconds, caller)?;
                 Ok(Waited {
                     text,
                     run: None,
+                    result: None,
                     sent,
+                })
+            }
+            (None, None, Some(n)) => {
+                let most = Duration::from_secs(seconds as u64);
+                let (what, result) = self.wait_for_call(sid, turn_id, n, most, &caller)?;
+                Ok(Waited {
+                    text: format!("Call {n}, {what}, is not over yet. Wait for it again."),
+                    run: None,
+                    result,
+                    sent: proxy::Sent::default(),
                 })
             }
             _ => Err(no(
                 400,
-                "give one of run (a run's number) and message (the id of a message of yours)",
+                "give one of run (a run's number), message (the id of a message of yours) and call (a call's number)",
             )),
         }
     }
@@ -146,9 +166,11 @@ mod tests {
     #[test]
     fn the_tool_names_only_what_the_agent_can_wait_for() {
         let props = |t: &Value| t["inputSchema"]["properties"].clone();
-        let both = wait_tool(true, true, 300);
+        let both = wait_tool(true, true, false, 300);
         assert!(props(&both)["run"].is_object() && props(&both)["message"].is_object());
-        let one = wait_tool(false, true, 50);
+        let one = wait_tool(false, true, false, 50);
         assert!(props(&one)["run"].is_null() && props(&one)["seconds"]["maximum"] == 50);
+        assert!(props(&one)["call"].is_null());
+        assert!(props(&wait_tool(false, false, true, 50))["call"].is_object());
     }
 }

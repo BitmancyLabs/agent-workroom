@@ -114,15 +114,15 @@ fn the_text_names_each_tool_and_a_new_or_changed_one_asks_again() {
         "the program /opt/mcp/docs-server --root /srv/docs in the sandbox",
         "with DOCS_LANG=en",
         "the remote server https://mcp.example.com/mcp",
-        "adds mcp.example.com:443 to the network of a task whose agent uses it",
+        "Workroom reaches it for a task whose agent uses it, call by call",
         "A tool that is a program runs inside the agent's sandbox",
-        "A remote tool is sent whatever the agent passes to it",
+        "A tool on the internet is sent whatever the agent passes to it",
     ] {
         assert!(shown.contains(part), "{part}: {shown}");
     }
     let plain = text(&none).to_string();
     assert!(
-        !plain.contains("MCP") && !plain.contains("remote tool"),
+        !plain.contains("MCP") && !plain.contains("tool on the internet"),
         "{plain}"
     );
     assert!(render(&two).contains("Tool (MCP server) search"));
@@ -600,4 +600,51 @@ fn where_searches_go_is_said_and_another_place_asks_again() {
     assert!(!accepts(Some(&mine), &to(&own("http://searx.example/"))));
     // From off to a service asks too.
     assert!(!accepts(Some(&accepted(&facts())), &to(&Service::Exa)));
+}
+
+/// Until Workroom reached a service itself, its line said that its place joins the task's network. An agent can do less
+/// now, so what was accepted then still holds, for that very address and nothing else.
+#[test]
+fn a_service_accepted_before_workroom_reached_it_itself_is_still_accepted() {
+    use agent::mcp::McpServer;
+    let service = |url: &str| McpServer::parse("search", "", &[], &[], url).unwrap();
+    let was = |line: &str| {
+        let mut then = facts()
+            .with_mcp(&[service("https://mcp.example.com/mcp")])
+            .to_json();
+        then["mcp"] = json!([line]);
+        then
+    };
+    let old = was(
+        "search: the remote server https://mcp.example.com/mcp; adds mcp.example.com:443 to the network of a task \
+         whose agent uses it",
+    );
+    assert!(covers(
+        &old,
+        &facts().with_mcp(&[service("https://mcp.example.com/mcp")])
+    ));
+    for other in [
+        "https://mcp.example.com/mcp2",
+        "https://mcp.example.org/mcp",
+    ] {
+        assert!(
+            !covers(&old, &facts().with_mcp(&[service(other)])),
+            "{other}"
+        );
+    }
+    // A program whose words read like one is compared whole.
+    let program = |n: &str| {
+        let words = ["x: the remote server y".to_string()];
+        McpServer::parse(
+            "docs",
+            "/p",
+            &words,
+            &[("N".to_string(), n.to_string())],
+            "",
+        )
+        .unwrap()
+    };
+    let then = facts().with_mcp(&[program("1")]).to_json();
+    assert!(covers(&then, &facts().with_mcp(&[program("1")])));
+    assert!(!covers(&then, &facts().with_mcp(&[program("2")])));
 }

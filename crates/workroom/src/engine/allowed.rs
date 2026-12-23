@@ -1,6 +1,6 @@
 //! What a tool of Workroom's own does for an agent outside its sandbox (a web request, a file made in its work copy)
 //! is a request like any other: decided by the one gate ([`Engine::gate_permission`]) under the name of Claude Code's
-//! own tool for it, so one rule, one card, one "always allow" and one kind of entry in the record hold for both. The
+//! own tool for it, or of the service's tool that is called (`services/`), so one rule, one card, one "always allow" and one kind of entry in the record hold for both. The
 //! call waits here while the person decides.
 
 use super::gate::{Asked, GateTurn, Looked};
@@ -17,8 +17,9 @@ pub(super) struct Called<'a> {
 
 /// What the person is asked to allow.
 pub(super) struct Wish {
-    /// Claude Code's name for the tool, which the rules go by.
-    pub tool: &'static str,
+    /// The name the rules go by: Claude Code's for a tool of its own like it, or a service's own tool
+    /// (`mcp__ID__TOOL`).
+    pub tool: String,
     /// It in a line, for the record and the notice.
     pub what: String,
     /// What the rules, the card and the record see.
@@ -37,6 +38,11 @@ impl Engine {
     /// Wait until it is allowed, by a rule or by the person: then the session it is done for. An error says why it is
     /// not done.
     pub(super) fn allowed(&self, called: &Called, wish: Wish) -> R<Arc<Live>> {
+        self.allowed_by(called, wish).map(|(live, _)| live)
+    }
+
+    /// The same, and whether it was the person who allowed this very request.
+    pub(super) fn allowed_by(&self, called: &Called, wish: Wish) -> R<(Arc<Live>, bool)> {
         let (sid, task_id, turn_id) = (called.sid, called.task_id, called.turn_id);
         let live = lock(&self.live)
             .get(&sid)
@@ -55,7 +61,7 @@ impl Engine {
         let (to, answer) = sync_channel::<Value>(1);
         let (tool, undone) = (wish.tool, wish.undone);
         let asked = Asked {
-            tool: tool.to_string(),
+            tool: tool.clone(),
             what: wish.what,
             names: wish.names,
             call: Value::Null,
@@ -75,10 +81,18 @@ impl Engine {
         let asks = self.gate_permission(&live, &turn, asked, &|allowed, why| {
             *decided.borrow_mut() = Some((allowed, why.to_string()));
         });
+        let by_person = asks.is_some();
         match (asks, decided.into_inner()) {
             (Some(perm_id), _) => {
                 let handed = self
-                    .wait_for_person(&live, called.caller, (task_id, sid), perm_id, tool, &answer)
+                    .wait_for_person(
+                        &live,
+                        called.caller,
+                        (task_id, sid),
+                        perm_id,
+                        &tool,
+                        &answer,
+                    )
                     .map_err(|why| {
                         no(
                             409,
@@ -101,6 +115,6 @@ impl Engine {
         if live.stop_asked.load(Ordering::SeqCst) {
             return Err(no(409, format!("{undone}: your turn was stopped.")));
         }
-        Ok(live)
+        Ok((live, by_person))
     }
 }

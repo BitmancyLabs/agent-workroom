@@ -481,6 +481,19 @@ fn reach_within(then: &Value, now: &Value) -> bool {
         && rules_within(&then["rules"], &now["rules"])
 }
 
+/// Is this the tool that was accepted? Its line is the same; or it is the same service at the same address, whose line
+/// said until Workroom reached it itself that its place joins the task's network. It does not now: an agent can do less.
+fn same_tool(then: &str, now: &str) -> bool {
+    const SERVICE: &str = ": the remote server ";
+    let service = |line: &str| {
+        let (who, _) = line.split_once("; ")?;
+        // Of the line itself, not of a word a program is given.
+        let (id, _) = who.split_once(SERVICE)?;
+        agent::mcp::id_ok(id).is_ok().then(|| who.to_string())
+    };
+    then == now || service(now).is_some_and(|now| service(then) == Some(now))
+}
+
 /// Does an acceptance of the facts `then` (as `to_json` wrote them) cover the facts `now`? It does when no agent, of
 /// any project, can do more now than it could then: a change that only takes away needs no new acceptance.
 pub fn covers(then: &Value, now: &Facts) -> bool {
@@ -522,7 +535,7 @@ pub fn covers(then: &Value, now: &Facts) -> bool {
     if !now
         .mcp
         .iter()
-        .all(|line| tools_then.contains(&line.as_str()))
+        .all(|line| tools_then.iter().any(|then| same_tool(then, line)))
         || !tool_users_within(then.get("mcp_users"), now)
     {
         return false;

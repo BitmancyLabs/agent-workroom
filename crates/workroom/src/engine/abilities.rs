@@ -354,6 +354,7 @@ mod tests {
                 searches: Some(Service::Exa),
                 own: Own::Nothing,
             }),
+            services: false,
             wait_most: 300,
         }
     }

@@ -93,7 +93,7 @@ export default function ToolsPage() {
       )}
       <Abilities />
       <AddedTools q={q} />
-      {adding && <ToolDialog tool={null} programsOnly={q.data?.programs_only ?? []} onClose={() => setAdding(false)} />}
+      {adding && <ToolDialog tool={null} onClose={() => setAdding(false)} />}
     </Page>
   );
 }

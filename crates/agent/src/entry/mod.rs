@@ -260,11 +260,8 @@ pub struct ToldNetwork {
 }
 
 impl AgentEntry {
-    /// This entry as the agent of a task that uses these MCP servers. A remote server's place is added to the
-    /// network list, of this entry alone, when the agent is Claude Code, which is always given remote servers. An
-    /// ACP agent is given them only when it says at `initialize` that it takes them, after its sandbox is made, so
-    /// for it the place is held back ([`AgentEntry::held_places`]) and opened on the session's proxy only then. A
-    /// program is looked for on this machine: an absolute path by where it
+    /// This entry as the agent of a task that uses these MCP servers. A service on the internet changes nothing of
+    /// what the sandbox reaches: Workroom calls it itself. A program is looked for on this machine: an absolute path by where it
     /// leads, a bare name in the tool folders and then in the system's places, as the fence's PATH would find it.
     /// One that is not there, is no file, or lies where private files are ([`mcp_program_place`]) is refused, and
     /// so is the whole entry: a task is not started with fewer tools than its agent names.
@@ -278,14 +275,7 @@ impl AgentEntry {
         for server in servers {
             let at = |why: String| format!("the tool {} ([mcp.{}]): {why}", server.id, server.id);
             let (command, bind) = match &server.transport {
-                Transport::Http { host, port, .. } => {
-                    if self.protocol() == Protocol::ClaudeStream
-                        && !self.egress.iter().any(|(h, p)| h == host && p == port)
-                    {
-                        self.egress.push((host.clone(), *port));
-                    }
-                    (String::new(), None)
-                }
+                Transport::Http { .. } => (String::new(), None),
                 Transport::Stdio { command, .. } if command.starts_with('/') => {
                     mcp_program_place(
                         command,
@@ -379,16 +369,9 @@ impl AgentEntry {
         Ok(self)
     }
 
-    /// The places of this entry's remote tools that are not on its network list: an ACP agent's, which its session's
-    /// proxy refuses until the program has said that it takes remote servers. Each once.
-    pub fn held_places(&self) -> Vec<(String, u16)> {
-        let mut out: Vec<(String, u16)> = Vec::new();
-        for place in self.mcp.iter().filter_map(|m| m.server.place()) {
-            if !self.egress.contains(&place) && !out.contains(&place) {
-                out.push(place);
-            }
-        }
-        out
+    /// Has it a tool that is a service, which Workroom reaches for it?
+    pub fn uses_services(&self) -> bool {
+        self.mcp.iter().any(|m| m.server.place().is_some())
     }
 
     /// The read-only binds of the MCP servers' programs that the fence does not show already (source, destination).

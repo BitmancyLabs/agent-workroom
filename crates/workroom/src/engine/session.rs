@@ -624,17 +624,14 @@ impl Engine {
                 .push(format!("/tmp/cc-daemon-{}", fence::sys::uid()));
         }
         start.work_read_only = read_only;
-        // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
-        // agent's remote tools need one too: their places are held back from the list until the program says at
-        // `initialize` that it takes remote servers (`acp.rs`), and opened on this proxy only then.
-        let held = agent.held_places();
-        let tunnels = !agent.tunnel_places().is_empty() || !held.is_empty();
+        // A way out is needed for a place on the network list, and for a local-model account's own server.
+        let tunnels = !agent.tunnel_places().is_empty();
         let net = tunnels || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
         // Where a place is for the agent program itself alone, the session's proxy must know which process that is.
         let open = agent.open_places();
-        let agent_alone = !held.is_empty() || agent.egress.iter().any(|p| !open.contains(p));
+        let agent_alone = agent.egress.iter().any(|p| !open.contains(p));
         start.say_bridge = agent_alone;
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
         // the agent's own may listen on 127.0.0.1:8081.
@@ -792,7 +789,7 @@ impl Engine {
         // of Workroom's that the sandbox cannot write.
         let pi_tools = match &agent.pi {
             Some(install) => {
-                let (servers, _) = agent::mcp::acp_servers(&agent.mcp, false, messages);
+                let servers = agent::mcp::acp_servers(&agent.mcp, false, messages);
                 if !servers.is_empty() {
                     let shown = self.home.join("pi").join(format!("s{sid}"));
                     crate::fsutil::private_dir(&shown)
@@ -1048,17 +1045,9 @@ impl Engine {
             .mcp
             .iter()
             .map(|m| match (&m.server.transport, &m.bind) {
-                (agent::mcp::Transport::Http { url, host, port }, _)
-                    if held.contains(&(host.clone(), *port)) =>
-                {
-                    format!(
-                        "tool (MCP server) {}: the remote server {url}; {host}:{port} is opened for it only once the \
-                         agent program says it takes remote tools",
-                        m.server.id
-                    )
-                }
-                (agent::mcp::Transport::Http { url, host, port }, _) => format!(
-                    "tool (MCP server) {}: the remote server {url}; {host}:{port} is on this task's network list for it",
+                (agent::mcp::Transport::Http { url, .. }, _) => format!(
+                    "tool (MCP server) {}: the service {url}, which Workroom calls itself for each call you allow; this \
+                     sandbox does not reach it",
                     m.server.id
                 ),
                 (_, Some((src, dst))) => format!(
@@ -1201,8 +1190,8 @@ impl Engine {
             steerable: Mutex::new(None),
             sign_in,
             built_for,
-            held: agent.held_places(),
-            given: agent.mcp.iter().map(|m| m.server.id.clone()).collect(),
+            given: agent.mcp.iter().map(|m| m.server.clone()).collect(),
+            services: services::OfSession::default(),
             handed_from: Mutex::new(handed_from),
             remake: AtomicBool::new(false),
             warm: Mutex::new(None),

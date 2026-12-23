@@ -2,7 +2,7 @@
 // Pi's extension API and tests/fake_mcp.py as the servers. Needs Node.js and Python 3.
 //   node pi-tools.mjs
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -49,6 +49,18 @@ try {
     events.session_start({}, ctx);
     assert.equal(notices.length, 1);
     assert.match(notices[0], /The tool gone is not there in this turn/);
+  });
+  await check("a service's tool, which Workroom answers for, is not asked about here: Workroom asks where the call arrives", async () => {
+    const AT = '"/opt/workroom/bin/workroom-tools"', source = readFileSync(join(dir, "workroom-tools.mjs"), "utf8");
+    assert.ok(source.includes(`const AT_WORKROOM = ${AT};`));
+    writeFileSync(join(dir, "again.mjs"), source.replace(AT, '"python3"'));
+    const { default: again } = await import(pathToFileURL(join(dir, "again.mjs")).href);
+    asked.length = 0;
+    const own = new Map(), on = {};
+    await again({ registerTool: (tool) => own.set(tool.name, tool), on: (name, then) => { on[name] = then; } });
+    assert.equal((await own.get("mcp__docs__echo").execute("1", { text: "hi" }, undefined, undefined, ctx)).content[0].text, "echo: hi");
+    assert.deepEqual(asked, []);
+    on.session_shutdown?.();
   });
   await check("where a message of the model's begins and ends is said, and nobody else's", () => {
     notices.length = 0;

@@ -1,8 +1,8 @@
 //! Tools over the API: the MCP servers of this machine (`agent::mcp`), each a table `[mcp.ID]` of the settings
 //! file, listed, added, changed and removed.
 //!
-//! - `GET /api/mcp` lists every tool: what it is (a program in the sandbox, or a remote server and the place it adds
-//!   to a network list), which named agents name it, in which organization, and what is wrong: a program that is
+//! - `GET /api/mcp` lists every tool: what it is (a program in the sandbox, or a remote server and what it offers,
+//!   `services/table.rs`), which named agents name it, in which organization, and what is wrong: a program that is
 //!   not found, and each named agent's file that names a tool this machine does not have.
 //! - `POST /api/mcp`, `/api/mcp/ID` and `/api/mcp/ID/remove` write the table. A change is checked as a start would
 //!   check it, written to the file and to the record (`settings.mcp.add`, `.change`, `.remove`, by "person"); one
@@ -121,6 +121,9 @@ impl Engine {
                 let mut v = server.json();
                 v["name"] = json!(here.mcp_names.get(&server.id));
                 v["every"] = json!(here.mcp_every.contains(&server.id));
+                if let agent::mcp::Transport::Http { url, .. } = &server.transport {
+                    v["offers"] = self.service_view(&server.id, url).unwrap_or(Value::Null);
+                }
                 v["agents"] = users
                     .iter()
                     // Those that are used: an agent that also names a tool this machine does not have is not.
@@ -156,8 +159,6 @@ impl Engine {
         Ok(json!({
             "tools": tools,
             "problems": problems,
-            // The programs offered here that take no tool on the internet, in words: the page says so.
-            "programs_only": self.programs_only(),
             "file": settings::file_path().map(|p| p.display().to_string()),
             "keys": MCP_KEYS,
             "problem": self.agents_problem(),
@@ -201,19 +202,6 @@ impl Engine {
             }
             Ok(())
         })
-    }
-
-    /// The agent programs offered here that take only tools that are programs, by their names: Pi, which Workroom
-    /// hands its tools itself, and Model only, Workroom's own agent (`chat-agent`). What another program takes is
-    /// known only once it runs.
-    fn programs_only(&self) -> Vec<&'static str> {
-        let here = self.agents();
-        let offered = here.offered("");
-        [AgentKind::Pi, AgentKind::Model]
-            .into_iter()
-            .filter(|kind| offered.iter().any(|a| a.kind == *kind))
-            .map(|kind| kind.name())
-            .collect()
     }
 
     /// The tool whose change since `asked` (a time) means a request of the task `task_id` for `tool` is not to be

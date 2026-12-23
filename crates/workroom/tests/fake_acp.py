@@ -66,6 +66,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            was opened with (streamable HTTP: initialize, the initialized notice, then tools/call), as
                            an agent calls a remote tool it was given without asking, and say what it said
   wrgive SECONDS TOOL JSON the same, giving up on the call after SECONDS, as an MCP client with a short timeout does
+  mcpcall SERVER TOOL TEXT call the tool TOOL of the server SERVER with {"text": TEXT}, with no question of its own, and
+                           say what it answered; TOOL `list` says the server's tools
 Its conversations are kept in its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
 It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
 commands, and takes images; after each prompt it reports how full its conversation is (12000 tokens a turn, of
@@ -193,8 +195,8 @@ def offer():
     return {"configOptions": options()}
 
 
-def workroom_call(name, arguments, timeout):
-    """One call of a tool on the `workroom` server it was given, over HTTP or as a program, or (as Pi's adapter, which
+def workroom_call(name, arguments, timeout, of="workroom"):
+    """One call of a tool on the server `of` that it was given, over HTTP or as a program, or (as Pi's adapter, which
     passes no server on) that the launcher it starts was given; what to say."""
     import http.client, select, subprocess, urllib.parse
     given = mcp_given
@@ -205,9 +207,9 @@ def workroom_call(name, arguments, timeout):
         if "-e" in words:
             with open(os.path.join(os.path.dirname(words[words.index("-e") + 1]), "servers.json")) as f:
                 given = json.load(f)
-    server = next((s for s in given if s.get("name") == "workroom"), None)
+    server = next((s for s in given if s.get("name") == of), None)
     if server is None:
-        return "no workroom server was given"
+        return f"no {of} server was given"
     headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
     if server.get("type") == "http":
         where = urllib.parse.urlsplit(server["url"])
@@ -546,6 +548,9 @@ def run_prompt(msg):
             save()
         elif verb == "exists":
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
+        elif verb == "mcpcall":
+            of, name, text = (rest.split(" ", 2) + ["", ""])[:3]
+            last = f"{of} said: " + workroom_call(name, {"text": text}, 20, of); say(sid, last)
         elif verb in ("wr", "wrgive"):
             timeout = 600
             if verb == "wrgive":

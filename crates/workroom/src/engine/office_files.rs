@@ -397,7 +397,7 @@ impl Engine {
         self.allowed(
             called,
             Wish {
-                tool: "Write",
+                tool: "Write".into(),
                 what: clip(&path, 500),
                 input: json!({"file_path": path, "content": file.shown}),
                 names: Looked::Paths {

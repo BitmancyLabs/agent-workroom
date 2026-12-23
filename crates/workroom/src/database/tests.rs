@@ -44,6 +44,7 @@ fn data_by(t: &TestDir, open: impl Fn(&Path) -> Connection, projects: &str) -> s
          INSERT INTO queued (id, task_id, text, created_ts) VALUES (1, 1, 'wait', 1); \
          INSERT INTO rules (id, task_id, tool, created_ts) VALUES (1, 1, 'Edit', 1), (2, 1, 'Bash', 1); \
          INSERT INTO project_rules (id, project_id, tool, prefix, created_ts, until_ts) VALUES (1, 1, 'Bash', 'ls', 1, 0); \
+         INSERT INTO service_tools (server, tool, url, print, said, choice, ts) VALUES ('docs', 'find', 'u', 'p', '{}', 'allow', 1), ('docs', 'send', 'u', 'p', '{}', 'allow', 1); \
          INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt) VALUES (1, 1, 5, 1, 'p'); \
          INSERT INTO permissions (id, session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) \
            VALUES (1, 1, 1, 1, 'r', 'Bash', '{}', 'pending', 1); \
@@ -332,6 +333,7 @@ fn went_on(home: &Path) -> copies::Copy {
              INSERT INTO meter (turn_id, started_ts, task_id, state, cost_usd) VALUES (4, 9, 1, 'done', 5.0); \
              DELETE FROM rules WHERE tool = 'Bash'; UPDATE project_rules SET until_ts = 77; \
              INSERT INTO project_rules (id, project_id, tool, prefix, created_ts) VALUES (2, 1, 'Bash', 'rm', 9); \
+             UPDATE service_tools SET choice = 'off' WHERE tool = 'find'; DELETE FROM service_tools WHERE tool = 'send'; \
              UPDATE tasks SET mode = 'ask' WHERE id = 2;",
         )
         .unwrap();
@@ -412,6 +414,16 @@ fn a_copy_put_back_brings_the_work_back_and_leaves_the_record_and_the_permission
     assert_eq!(
         all(&home, "SELECT prefix, until_ts FROM project_rules"),
         [json!({"prefix": "ls", "until_ts": 77})]
+    );
+    assert_eq!(
+        all(
+            &home,
+            "SELECT tool, choice FROM service_tools ORDER BY tool"
+        ),
+        [
+            json!({"tool": "find", "choice": "off"}),
+            json!({"tool": "send", "choice": "ask"})
+        ]
     );
     assert_eq!(all(&home, "SELECT * FROM budget_allowed").len(), 0);
     assert_eq!(

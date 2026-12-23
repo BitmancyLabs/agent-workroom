@@ -197,33 +197,6 @@ fn a_listed_place_is_reached_and_every_other_request_is_refused() {
     );
 }
 
-/// A place known only once the program in the sandbox has said what it takes is refused until it is allowed,
-/// and reached from then on.
-#[test]
-fn a_place_allowed_later_is_refused_until_then() {
-    let far = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = far.local_addr().unwrap().port();
-    std::thread::spawn(move || for _ in far.incoming() {});
-    let place = Place::new("later");
-    let sock = place.0.join("relay.sock");
-    let proxy = Proxy::start(&sock, vec![("example.com".into(), 443)]).unwrap();
-    let connect = format!("CONNECT 127.0.0.1:{port} HTTP/1.1\r\n\r\n");
-    assert_eq!(ask(&sock, &connect).0, "HTTP/1.1 403 Forbidden");
-    proxy.allow_also(&[("127.0.0.1".into(), port), ("127.0.0.1".into(), port)]);
-    assert_eq!(
-        ask(&sock, &connect).0,
-        "HTTP/1.1 200 Connection established"
-    );
-    assert_eq!(
-        *proxy.allow.read().unwrap(),
-        vec![
-            ("example.com".to_string(), 443),
-            ("127.0.0.1".to_string(), port)
-        ],
-        "a place is listed once"
-    );
-}
-
 /// A session's next sandbox starts its proxy at the same path while the last one's turn is still ending. The
 /// old proxy ending later must leave the new socket: removing it cut the next agent off from the network
 /// ("relay.sock: No such file or directory") for the rest of the session.
