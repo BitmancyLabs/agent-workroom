@@ -98,6 +98,37 @@ def kept(base, others):
         check(status == 200 and (family / "menu.txt").read_text() == "monday: curry\n" and not copy.exists(),
               "the task's work can be kept again, this time keeping the person's version", f"{status} {said}")
 
+        # The same without a choice: what was undone comes in again, whole, whatever happened before or meanwhile.
+        for n, how in enumerate(("at once", "after an update", "undone after a question")):
+            trip, more, paid = family / f"trip{n}.txt", family / f"list{n}.txt", f"field trip: signed, paid {n}\n"
+            w = h.new_task(p, f"writenow {trip.name} museum\nwritenow {more.name} tickets", title="Trip\nto town", mode="accept-edits", start=True)
+            h.wait(w, lambda v: idle(v) and v["turns"])
+            first, _ = h.finish(w)
+            if n == 2:
+                (family / "forms.txt").write_text(paid)
+                h.ok("POST", f"/api/tasks/{w}/prompt", {"text": "say what did you do"})
+                h.wait(w, lambda v: len(v["turns"]) == 2 and v["task"]["state"] == "merged")
+            h.ok("POST", f"/api/tasks/{w}/unkeep")
+            gone = not trip.exists() and not more.exists()
+            (family / "forms.txt").write_text(paid)
+            if n == 1:
+                h.ok("POST", f"/api/tasks/{w}/update")
+                h.wait(w, idle)
+            changed = {f["path"] for f in h.ok("GET", f"/api/tasks/{w}/diff")["files"]}
+            status, said = h.finish(w)
+            check(first == 200 and gone and changed == {trip.name, more.name} and status == 200 and trip.is_file() and more.is_file()
+                  and trip.read_text().strip() == "museum" and more.read_text().strip() == "tickets" and (family / "forms.txt").read_text() == paid,
+                  f"undone and kept again, {how}: the work is in the folder whole, beside what the person changed", f"{status} {said} {changed} {names()}")
+
+        # One that had nothing new for the folder has nothing to undo: the last change there is somebody else's.
+        (family / "forms.txt").write_text("field trip: my own words\n")
+        q = h.new_task(p, "say nothing to do", title="Nothing", mode="accept-edits", start=True)
+        h.wait(q, lambda v: idle(v) and v["turns"])
+        first, _ = h.finish(q)
+        status, said = h.call("POST", f"/api/tasks/{q}/unkeep")
+        check(first == 200 and status == 409 and "nothing to undo" in said.get("error", "") and (family / "forms.txt").read_text() == "field trip: my own words\n",
+              "an undo of a task that changed nothing takes nothing of the person's out", f"{first} {status} {said}")
+
         # A file the person keeps out of the saved versions has no copy anywhere. An agent that takes the rule away and
         # makes a file of that name does not get to write over it: the person moves theirs first, and then it goes in.
         (family / ".gitignore").write_text("private.txt\n")
