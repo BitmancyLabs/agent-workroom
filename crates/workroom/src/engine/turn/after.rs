@@ -63,6 +63,7 @@ impl Engine {
         said: &str,
         silence: crate::workflows::Silence,
     ) {
+        let mut trial_tells = false;
         match after {
             TurnAfter::Again { prompt, by, extra } => self.start_again(ctx, &prompt, &by, *extra),
             // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -75,7 +76,7 @@ impl Engine {
                     self.check_after_turn(ctx.task_id);
                 }
                 // The task that makes a quick check from the person's sentences: what it made is tried.
-                self.own_words_after_turn(ctx.task_id);
+                trial_tells = self.own_words_after_turn(ctx.task_id);
                 // The task's workflow, when its step says what follows a turn.
                 self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
                 // A team chat's agent: its answer goes into the room, and the next one speaks.
@@ -86,8 +87,12 @@ impl Engine {
         self.send_queued(ctx.task_id);
         // Else a message from another agent that waits and asks for an answer starts the next turn.
         self.messages_after_turn(ctx.task_id);
-        // When nothing more runs on the item now, the bell says it waits for the person (or failed).
-        self.notice_after_turn(ctx.task_id, ctx.turn_id, said);
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_NOTICE_HOLD"));
+        // When nothing more runs on the item now, the bell says it waits for the person (or failed). Not where they hear
+        // that from the trial of the quick check it made.
+        if !trial_tells {
+            self.notice_after_turn(ctx.task_id, ctx.turn_id, said);
+        }
     }
 
     /// Start the turn again at once, for whoever set it off. Where that cannot be, the item and all that waits for its

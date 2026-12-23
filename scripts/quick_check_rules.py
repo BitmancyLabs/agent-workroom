@@ -65,9 +65,11 @@ RULES = [
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
     (ENGINE + "quick_check.rs", "flow:check_fix flow:own_words"),
     # A quick check made from the person's own sentences: Workroom's part, and the reader it puts in the project.
-    (ENGINE + "own_words.rs", "flow:own_words page:own-words"),
-    (ENGINE + "own_words/ask.rs", "flow:own_words page:own-words"),
-    (ENGINE + "own_words/look.py", "checks:own_words flow:own_words"),
+    (ENGINE + "own_words.rs", "flow:own_words_alone flow:own_words_between flow:own_words page:own-words"),
+    (ENGINE + "own_words/ask.rs", "flow:own_words_alone flow:own_words page:own-words"),
+    (ENGINE + "own_words/first.rs", "flow:own_words_alone"),
+    (ENGINE + "own_words/mend.rs", "flow:own_words_between flow:own_words_alone page:own-words"),
+    (ENGINE + "own_words/look.py", "checks:own_words flow:own_words_alone flow:own_words"),
     # How every part of a command counts, wherever one is run.
     (ENGINE + "parts/*", "flow:every_part page:every-part flow:check_fix"),
     (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
@@ -345,7 +347,7 @@ RULES = [
     (TESTS + "flow_adding.py", "flow:walk"),
     (TESTS + "flowlib.py","flow:walk flow:kept flow:quick_check"),
     (TESTS + "fake_claude.py", "flow:walk flow:check_fix flow:quick_check flow:links page:live"),
-    (TESTS + "own_words_samples.py", "checks:own_words flow:own_words"),
+    (TESTS + "own_words_samples.py", "checks:own_words flow:own_words flow:own_words_alone flow:own_words_between"),
     (TESTS + "few_namespaces.py", "flow:first_install page:commands page:trial"),
     (TESTS + "hanging_sandbox.py", "flow:first_install page:trial"),
     (TESTS + "fake_acp.py", "flow:acp_flow flow:hermes_flow flow:pi_flow"),

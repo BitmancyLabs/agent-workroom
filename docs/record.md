@@ -116,6 +116,7 @@ prints it as it is. Another document that names an action names one of these.
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.quick_check` | set the quick check to {command} | Workroom |
 | `project.own_words` | asked for a quick check made from {count} sentences of their own | Workroom |
+| `check.described` | looked at the project's files for the agent that makes the quick check | Workroom |
 | `check.shown` | tried the quick check made from the person's sentences, before they were asked: {state} | Workroom |
 | `project.own_words_yes` | said yes to the quick check made from their sentences | Workroom |
 | `project.ready_build` | set the build made ready for new tasks to {command} | Workroom |

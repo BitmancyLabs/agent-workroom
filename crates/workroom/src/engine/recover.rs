@@ -320,6 +320,7 @@ impl Engine {
         self.flow_recover_waiting(Some(task_id));
         self.checks_after_restart(job.check_by.into_iter().map(|by| (task_id, by)).collect());
         self.check_waits_again(Some(task_id));
+        self.own_words_after_cut(task_id);
     }
 
     /// One turn that was running when the last Workroom ended: end what is left of it, bring back what the agent had

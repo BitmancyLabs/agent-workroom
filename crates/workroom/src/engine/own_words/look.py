@@ -6,7 +6,8 @@ project: change that one, not this one.
   python3 quick-check/look.py           look at what a task changed (Workroom names the files)
   python3 quick-check/look.py FILE...   look at these files
   python3 quick-check/look.py --all     look at every file of the project
-  python3 quick-check/look.py --show    try each sentence on an example and on a made-up mistake
+  python3 quick-check/look.py --show    try each sentence on an example and on a made-up mistake, and on every file
+  python3 quick-check/look.py --describe    say in short what the project's files hold, with no rules.py needed
 
 rules.py holds SENTENCES, a list with one entry for each of the person's sentences, word for word:
 
@@ -51,7 +52,10 @@ import json
 import os
 import posixpath
 import re
+import signal
 import sys
+import time
+import traceback
 import urllib.parse
 import xml.etree.ElementTree as ET
 import zipfile
@@ -72,6 +76,11 @@ OTHERS = {
 }
 MOST = 50 * 1024 * 1024  # the most bytes read of one file, or of one part of a Word or Excel file
 SHOWN = 200  # the most findings that are printed
+SECONDS = 40  # how long the files are gone through for --show and --describe, which are waited for
+WHOLE = 95  # how long all of --show may take: Workroom ends it somewhat later
+STARTED = time.monotonic()
+ROOM = 24000  # the most bytes --show says: no more of an output is sure to be kept
+DESCRIBED = 12000  # and --describe, which goes into an agent's message
 
 
 class CannotRead(Exception):
@@ -95,6 +104,8 @@ def seen(text):
 
 
 class Cell:
+    __slots__ = ("text", "format")
+
     def __init__(self, text, format=""):
         self.text, self.format = seen(text), format
 
@@ -103,14 +114,22 @@ class Table:
     def __init__(self, name, cells, where=None):
         """`where` says the place of a row and column, for a table that has no sheet and cells."""
         self.name, self.cells, self.where, self.missed = name, cells, where, []
+        self._size = (0, 0, 0)
+
+    def size(self):
+        """(how many cells, height, width). Rules ask for the last two all the time, so they are counted again only when
+        there are more or fewer cells than before."""
+        if self._size[0] != len(self.cells):
+            self._size = (len(self.cells), max(r for r, _ in self.cells), max(c for _, c in self.cells))
+        return self._size
 
     @property
     def height(self):
-        return max((r for r, _ in self.cells), default=0)
+        return self.size()[1]
 
     @property
     def width(self):
-        return max((c for _, c in self.cells), default=0)
+        return self.size()[2]
 
     def text(self, row, column):
         cell = self.cells.get((row, column))
@@ -159,7 +178,7 @@ class Table:
         column, exact = found[0], bool(same(row))
         across = range(1, self.width + 1)
         first = next((r for r in range(row + 1, self.height + 1) if any(is_value(self.text(r, c)) for c in across)), None)
-        used = {c for r, c in self.cells if r > row and self.text(r, c).strip()}
+        used = {c for (r, c), cell in self.cells.items() if r > row and cell.text.strip()}
 
         def rival(r):
             """Whether the line r could be the titles too."""
@@ -202,6 +221,23 @@ class File:
         self.name, self.notes, self.markdown = name, list(notes), markdown
         self._lines, self._tables, self._links = lines and list(lines), list(tables), list(links)
         self.missed = []  # the tables a rule wanted a column of that is not there, and how that is said
+        self._filled = None  # the lines of a file that is all tables, once they were asked for
+
+    def copy(self, most=None):
+        """The same file again, to change it. `most`: only the first so many rows or lines of it, and its last three."""
+        out = File(self.name, self._lines, [], self._links, self.notes, self.markdown)
+        if most and out._lines:
+            out._lines = out._lines[:most] + out._lines[most:][-3:]
+        for t in self._tables:
+            row = {r: r for r in range(1, t.height + 1)}
+            if most and t.height > most + 3:
+                row = {**{r: r for r in range(1, most + 1)}, **{t.height - 2 + n: most + 1 + n for n in range(3)}}
+            out._tables.append(Table(t.name, {(row[r], c): cell for (r, c), cell in t.cells.items() if r in row}, t.where))
+        return out
+
+    def size(self):
+        """How many cells and lines it has."""
+        return len(self._lines or ()) + sum(len(t.cells) for t in self._tables)
 
     @property
     def tables(self):
@@ -214,7 +250,9 @@ class File:
     def lines(self):
         if self._lines is not None:
             return list(self._lines)
-        return [(t.place(r, c), t.cells[r, c].text) for t in self._tables for r, c in sorted(t.cells) if t.cells[r, c].text.strip()]
+        if self._filled is None:
+            self._filled = [(t.place(r, c), t.cells[r, c].text) for t in self._tables for r, c in sorted(t.cells) if t.cells[r, c].text.strip()]
+        return list(self._filled)
 
     @property
     def links(self):
@@ -222,6 +260,7 @@ class File:
 
     def change(self, place, becomes):
         """Put `becomes` at `place`, in memory only, and give what was there."""
+        self._filled = None
         for i, (at, was) in enumerate(self._links):
             if at == place:
                 self._links[i] = (at, becomes)
@@ -501,9 +540,13 @@ def read_excel(name, raw):
     # Set by programs that write formulas and leave the working out to Excel: a result of 0 in such a file is none.
     left_out = any(attribute(c, "fullCalcOnLoad") in ("1", "true") for c in below(book, "calcPr"))
 
+    dated, columns, kinds = {}, {}, {}  # what is worked out once for all cells: of a format, of letters, of a tag
+
     def as_shown(value, form):
         value = as_number(value)
-        if is_date(form):
+        if form not in dated:
+            dated[form] = is_date(form)
+        if dated[form]:
             try:
                 day = begins + datetime.timedelta(days=float(value))
                 return day.date().isoformat() if day.time() == datetime.time() else day.isoformat(" ", "minutes")
@@ -523,20 +566,30 @@ def read_excel(name, raw):
         for row in below(page, "sheetData", "row"):
             r, c = int(attribute(row, "r") or r + 1), 0
             for cell in below(row, "c"):
-                at = re.fullmatch(r"([A-Z]+)(\d+)", attribute(cell, "r") or "")
-                c = sum((ord(x) - 64) * 26 ** i for i, x in enumerate(reversed(at[1]))) if at else c + 1
-                kind, style = attribute(cell, "t") or "n", int(attribute(cell, "s") or 0)
+                at = (cell.get("r") or "").rstrip("0123456789")
+                if at not in columns:
+                    columns[at] = sum((ord(x) - 64) * 26 ** i for i, x in enumerate(reversed(at))) if re.fullmatch("[A-Z]+", at) else 0
+                c = columns[at] or c + 1
+                kind, style = cell.get("t") or "n", int(cell.get("s") or 0)
                 form = of_style[style] if style < len(of_style) else ""
-                value = "".join(v.text or "" for v in below(cell, "v"))
+                value, sums = "", []
+                for part_of in cell:
+                    if part_of.tag not in kinds:
+                        kinds[part_of.tag] = bare(part_of.tag)
+                    if kinds[part_of.tag] == "v":
+                        value += part_of.text or ""
+                    elif kinds[part_of.tag] == "f":
+                        sums.append(part_of.text or "")
                 if kind == "s" and value:
                     value = strings[int(value)]
                 elif kind == "inlineStr":
                     value = "".join(joined(i) for i in below(cell, "is"))
                 elif kind == "b" and value:
                     value = "TRUE" if value == "1" else "FALSE"
-                formula = "".join(f.text or "" for f in below(cell, "f"))
-                links += [(f"{table.place(r, c)}, link", to) for to in re.findall(r'HYPERLINK\("([^"]+)"', formula)]
-                if below(cell, "f") and (not value and kind != "str" or left_out and kind == "n" and not float(value or 0)):
+                formula = "".join(sums)
+                if "HYPERLINK" in formula:
+                    links += [(f"{table.place(r, c)}, link", to) for to in re.findall(r'HYPERLINK\("([^"]+)"', formula)]
+                if sums and (not value and kind != "str" or left_out and kind == "n" and not float(value or 0)):
                     formulas[r, c], value = formula, ""
                 elif kind == "n" and value:
                     numbers[r, c] = decimal.Decimal(value)
@@ -588,7 +641,10 @@ def worked_out(formulas, numbers, table):
         if not re.fullmatch(r"[A-Z]+\d+:[A-Z]+\d+", part):
             return None
         (r1, c1), (r2, c2) = map(at, part.split(":"))
-        return total(value((r, c), True) for r, c in list(table.cells) if r1 <= r <= r2 and c1 <= c <= c2)
+        few = (r2 - r1 + 1) * (c2 - c1 + 1) < len(table.cells)  # a sum in each row looks at its own row alone
+        within_it = ((r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1) if (r, c) in table.cells) if few \
+            else ((r, c) for r, c in list(table.cells) if r1 <= r <= r2 and c1 <= c <= c2)
+        return total(value(cell, True) for cell in within_it)
 
     def result(cell):
         if cell in under_way:
@@ -807,8 +863,191 @@ def look(asked):
 
 # ---------------------------------------------------------------- showing that it works
 
-def shown(entry, own):
-    """What the person is shown of one sentence before they say yes. `problem` says what is not as it should be."""
+def fault_of(e):
+    """What went wrong in a rule, for the agent that wrote it: Python's words, and the line of rules.py."""
+    at = [f.lineno for f in traceback.extract_tb(e.__traceback__) if os.path.basename(f.filename) == "rules.py"]
+    return f"{type(e).__name__}: {e}"[:300] + (f" (rules.py, line {at[-1]})" if at else "")
+
+
+class TooLong(BaseException):
+    """What runs was given no more time. No Exception, so that a rule that takes those does not take this one."""
+
+
+class Slow(Exception):
+    """Why a rule was not tried to its end, in words, where the rule is not at fault: a file is too big, or the time was up."""
+
+
+class Endless(Exception):
+    """A rule that does not come to an end, in words for the agent that wrote it."""
+
+
+def within(what, works, waits):
+    """What `what` gives. TooLong, "work" when it worked for longer than `works` seconds, and "time" when `waits` seconds
+    went by: a computer that is busy with other things takes long over the smallest rule. A loop in which nothing is
+    called may not hear the clock (Python 3.10): that one is ended by Workroom, with the whole trial."""
+    if not hasattr(signal, "setitimer"):
+        return what()
+    clocks, on = ((signal.ITIMER_PROF, signal.SIGPROF, works, "work"), (signal.ITIMER_REAL, signal.SIGALRM, waits, "time")), [True]
+
+    def over(kind):
+        def ring(*_):
+            if on:
+                raise TooLong(kind)
+        return ring
+    try:
+        try:
+            for clock, sign, seconds, kind in clocks:
+                signal.signal(sign, over(kind))
+                signal.setitimer(clock, max(seconds, 0.01), 0.5)  # again and again: a rule may catch the first
+            return what()
+        finally:
+            on.clear()
+    finally:
+        for clock, *_ in clocks:
+            signal.setitimer(clock, 0)
+
+
+BIG = 20000  # the cells and lines of a file that can take a rule long, however good it is
+
+
+def allowed(file):
+    """How many seconds a rule may work on a file."""
+    return min(3 + file.size() / 4000, 30)
+
+
+SHORT = 3  # how many seconds it may work on a short part of one
+
+
+def never_ends(entry, file, worked):
+    """Whether a rule that worked for `worked` seconds on this file does not come to an end, by how long it takes over a
+    short part of it. One that would have ended had it looked at every pair of the rows is slow, and no more."""
+    rows = max([t.height for t in file.tables] + [len(file._lines or ())])
+    while file.size() > 500 and rows > 20:
+        rows //= 16
+        part, since = file.copy(rows), time.process_time()
+        try:
+            within(lambda: found_by(entry, part), SHORT, 2 * SHORT)
+        except TooLong as e:
+            if e.args[0] == "time":
+                return False
+            file, worked = part, SHORT
+            continue
+        except Exception:  # it says nothing of the time it takes
+            return False
+        return (time.process_time() - since) * 16 * 16 + 1 < worked
+    return True
+
+
+class Trial:
+    """The person's files and the rules, each file read once and each rule run on it once."""
+
+    def __init__(self, entries, own):
+        self.entries, self.own, self.ends = entries, own, STARTED + WHOLE
+        self.keep = {n for e in entries for n in (e.get("example"), (e.get("mistake") or {}).get("in")) if n}
+        self.read_ones, self.ran, self.took = {}, {}, {}
+
+    def left(self, ends):
+        left = ends - time.monotonic()
+        if left <= 0:
+            raise self.no_time()
+        return left
+
+    def no_time(self):
+        name, (_, size) = max(self.took.items(), key=lambda one: one[1][0], default=("", (0, 0)))
+        return Slow(f"{name} is so big that the time was up before this was tried" if size > BIG
+                    else "the time was up before this was tried: this computer is very busy")
+
+    def spent(self, name, since, size):
+        self.took[name] = (self.took.get(name, (0, 0))[0] + time.monotonic() - since, size)
+
+    def file(self, name, ends=None):
+        if name in self.read_ones:
+            return self.read_ones[name]
+        since, left = time.monotonic(), self.left(ends or self.ends)
+        try:
+            file = within(lambda: read(name), 40, left)
+        except TooLong as e:
+            big = os.path.getsize(os.path.join(TOP, name))
+            self.spent(name, since, big // 20)
+            raise Slow(f"{name} is too big to try it on ({big / 1e6:.1f} MB)") if e.args[0] == "work" else self.no_time()
+        self.spent(name, since, file.size())
+        if name in self.keep:
+            self.read_ones[name] = file
+        return file
+
+    def run(self, n, file, ends=None):
+        """What the rule of the sentence `n` finds in a file, whether it could check none of its tables, and which not."""
+        entry, limit = self.entries[n], allowed(file)
+        since, left = time.monotonic(), self.left(ends or self.ends)
+        try:
+            return within(lambda: (found_by(entry, file), none_checked(file), not_checked(file)), limit, left)
+        except TooLong as e:
+            if e.args[0] == "time":
+                self.spent(file.name, since, file.size())
+                raise self.no_time()
+            if never_ends(entry, file, limit):
+                raise Endless(f"it worked on {file.name} for {limit:.0f} seconds and did not come to its end, and the size of the file is not why")
+            raise Slow(f"{file.name} is too big to try it on ({file.size():,} filled cells and lines)")
+        finally:
+            self.spent(file.name, since, file.size())
+
+    def once(self, n, name):
+        """The same of a file as it is, by its name."""
+        if (n, name) not in self.ran:
+            try:
+                self.ran[n, name] = self.run(n, self.file(name))
+            except (Slow, Endless) as e:
+                self.ran[n, name] = e
+        if isinstance(self.ran[n, name], Exception):
+            raise self.ran[n, name]
+        return self.ran[n, name]
+
+
+def gone_through(trial):
+    """What each rule makes of the person's own files as they are, and how many of them there was no time for."""
+    seen = [{"found": [], "missed": [], "clean": "", "fault": None, "left": 0} for _ in trial.entries]
+    ends = time.monotonic() + SECONDS
+    # What the sentences are tried on needs to be read in any case: first, so that the time does not end before it.
+    order = sorted(trial.own, key=lambda name: name not in trial.keep)
+    for n, name in enumerate(order):
+        try:
+            file = trial.file(name, ends)
+        except CannotRead:
+            continue
+        except Slow:
+            for one in seen:
+                one["left"] += 1
+            if time.monotonic() < ends:
+                continue
+            for one in seen:
+                one["left"] += len(order) - n - 1
+            break
+        for i, one in enumerate(seen):
+            if "rule" not in trial.entries[i] or one["fault"]:
+                continue
+            try:
+                wrong, none, missed = trial.run(i, file, ends)
+                if name in trial.keep:
+                    trial.ran[i, name] = wrong, none, missed
+                one["found"] += [f"{name}, {place}: {words}" for place, words in wrong]
+                one["missed"] += [f"{name}{f' ({at})' if at else ''}: {why}" for at, why in missed]
+                if not wrong and not none:
+                    one["clean"] = one["clean"] or name
+            except Slow as why:
+                one["left"] += 1
+                if name in trial.keep and time.monotonic() < ends:
+                    trial.ran[i, name] = why
+            except Endless as why:
+                one["fault"] = (f"its rule does not come to an end at {name}", str(why), True)
+            except Exception as e:
+                one["fault"] = (f"its rule stops with a fault of its own at {name}", fault_of(e), False)
+    return seen
+
+
+def shown(trial, n, seen):
+    """What the person is shown of one sentence before they say yes. `problem` says what is not as it should be, and
+    `fault` what Python says of it, for the agent alone. `slow`: the rule is not at fault, it could not be tried."""
+    entry, own = trial.entries[n], trial.own
     row = {"sentence": str(entry.get("sentence", ""))[:400]}
     if "rule" not in entry:
         row.update(can=False, needs=entry.get("cannot"), why=str(entry.get("why", ""))[:300])
@@ -816,62 +1055,190 @@ def shown(entry, own):
             row["problem"] = 'it has no rule, and "cannot" is neither "judge" nor "internet"'
         return row
     row["can"] = True
+    if seen["fault"] and seen["fault"][2]:  # one that never ends is not waited for again
+        row["problem"], row["fault"] = seen["fault"][:2]
+        return row
     example, mistake = entry.get("example", ""), entry.get("mistake") or {}
-    name, place, becomes = mistake.get("in") or example, mistake.get("at", ""), str(mistake.get("becomes", ""))
+    name = example
     try:
+        name, place, becomes = mistake.get("in") or example, mistake.get("at", ""), str(mistake.get("becomes", ""))
         for one in {example, name} - {""}:
             if one not in own:
                 row["problem"] = f"{one} is not a file the person had before this task" if os.path.exists(os.path.join(TOP, one)) \
                     else f"there is no file {one}"
                 return row
         if example:
-            right = read(example)
-            wrong = found_by(entry, right)
-            if none_checked(right):
-                row["problem"] = f"it does not look at {example}, the example it should let through: {not_checked(right)[0][1]}"
+            wrong, none, missed = trial.once(n, example)
+            if none:
+                row["problem"] = f"it does not look at {example}, the example it should let through: {missed[0][1]}"
                 return row
             if wrong:
                 row["problem"] = f"it finds something in {example}, the example it should let through: {wrong[0][0]}: {wrong[0][1]}"
                 return row
-        else:
-            for one in own:
-                try:
-                    tried = read(one)
-                    if not found_by(entry, tried) and not none_checked(tried):
-                        row["problem"] = f"no example is named, though it finds nothing wrong in {one}"
-                        return row
-                except CannotRead:
-                    pass
+        elif seen["clean"]:
+            row["problem"] = f"no example is named, though it finds nothing wrong in {seen['clean']}"
+            return row
         if not name:
             row["problem"] = "no made-up mistake is named"
             return row
-        before, file = found_by(entry, read(name)), read(name)
+        before, file = set(trial.once(n, name)[0]), trial.file(name).copy()
         was = file.change(place, becomes)
-        new = [f for f in found_by(entry, file) if f not in before]
+        new = [f for f in trial.run(n, file)[0] if f not in before]
         row.update(example=example, file=name, place=place, was=was[:200], becomes=becomes[:200])
         if was == becomes:
             row["problem"] = f"the made-up mistake changes nothing at {place} of {name}"
         elif not new:
             row["problem"] = f"it does not catch its made-up mistake ({name}, {place})"
+        elif seen["fault"]:
+            row["problem"], row["fault"] = seen["fault"][:2]
         else:
             row["says"] = f"{name}, {new[0][0]}: {new[0][1]}"[:400]
+    except Slow as why:
+        row.update(problem=str(why), slow=True)
+    except Endless as why:
+        row.update(problem=f"its rule does not come to an end at {name}", fault=str(why))
     except CannotRead as why:
         row["problem"] = str(why)
     except Exception as e:
-        row["problem"] = f"the rule has a fault ({type(e).__name__}: {e})"[:300]
+        row.update(problem=f"its rule stops with a fault of its own{f' at {name}' if name else ''}", fault=fault_of(e))
     return row
 
 
 def show():
     # What the task wrote itself is no example of the person's.
     made = set(named_in("WORKROOM_CHANGED_FILES") or [])
-    own = [n for n in every_file() if n not in made]
-    return [shown(entry, own) for entry in rules()]
+    try:
+        entries = within(rules, 10, WHOLE)
+    except TooLong:
+        raise RuntimeError("rules.py does not come to an end when it is read") from None
+    trial = Trial(entries, [n for n in every_file() if n not in made])
+    seen = gone_through(trial)
+    rows = [shown(trial, n, one) for n, one in enumerate(seen)]
+    # What it finds in the person's own files is no fault of the rules: it is theirs to read. As much as there is room for.
+    for most in (3, 1, 0):
+        for row, one in zip(rows, seen):
+            if row["can"]:
+                row.update(finds=len(one["found"]), found=[f[:300] for f in one["found"][:most]],
+                           misses=len(one["missed"]), missed=[m[:200] for m in one["missed"][:most]], left=one["left"])
+        said = json.dumps(rows, ensure_ascii=False)
+        if len(said.encode("utf-8", "replace")) <= ROOM:
+            break
+    return said
+
+
+# ---------------------------------------------------------------- what the files hold, for an agent that writes the rules
+
+def brief(text, most):
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[:most - 1] + "…"
+
+
+def row_said(t, r):
+    """A row of a table in short, after the place of its first cell; a date with how Excel shows it."""
+    cell = lambda c: brief(t.text(r, c), 40) + (f" [{t.format(r, c)}]" if is_date(t.format(r, c)) else "")
+    return f"{t.place(r, 1)}: " + " | ".join(cell(c) for c in range(1, min(t.width, 12) + 1)) + (" | …" if t.width > 12 else "")
+
+
+def table_said(t):
+    """(the head of a table, its first and last rows, what it is like): two that are alike need no telling twice."""
+    lines = {r: t.words_only(r, []) for r in range(1, min(t.height, 60) + 1)}
+    row = max(lines, key=lambda r: (len(lines[r]), -r), default=0)
+    titles = [t.text(row, c) for c in sorted(lines[row])] if row else []
+    if not any(t.find(title) for title in titles[:12]):
+        row, titles = 0, []
+    t.missed.clear()
+    full = sorted({r for (r, _), cell in t.cells.items() if cell.text.strip()})
+    first = [r for r in full if r <= row + 2][:6] if row else full[:3]
+    last = [r for r in full[-3:] if r not in first]
+    head = f"{len(full)} filled rows, {t.width} columns, " + (f"titles at {t.place(row, 1)}: {', '.join(brief(x, 40) for x in titles[:20])}" if titles
+                                                          else "and it is not clear which line holds the titles of its columns")
+    ends = tuple(cell.text for (r, _), cell in sorted(t.cells.items()) if full and r == full[-1] and cell.text.strip() and not is_value(cell.text))
+    forms = tuple(t.format(row + 1, c) for c in range(1, t.width + 1))
+    return head, [row_said(t, r) for r in first] + (["…"] if last and last[0] > first[-1] + 1 else []) + [row_said(t, r) for r in last], (row, tuple(titles), ends, forms)
+
+
+def cut(line, most):
+    """A line of no more than so many bytes: a Chinese letter takes three."""
+    held = line.encode("utf-8", "replace")
+    return line if len(held) <= most else held[:most - 3].decode("utf-8", "ignore") + "…"
+
+
+def file_said(name, file, known):
+    """What a file holds, in lines. `known`: the tables told of so far, by what they are like."""
+    out, tables = [], [t for t in file.tables if filled(t)]
+    if file._lines is not None:
+        full = [(place, text) for place, text in file.lines if text.strip()]
+        out += [f"{place}: {brief(text, 100)}" for place, text in full[:8 if name.lower().endswith(".docx") else 3]]
+        if len(full) > len(out):
+            out.append(f"… {len(full)} filled lines in all")
+    links = file.links
+    out += [f"{place} leads to {brief(to, 80)}" for place, to in links[:3]] + ([f"… {len(links)} links in all"] if len(links) > 3 else [])
+    for n, t in enumerate(tables):
+        if sum(map(len, out)) > 2500:
+            out.append(f"… and {len(tables) - n} more tables: {brief(', '.join(x.place(1, 1).split(',')[0] for x in tables[n:]), 200)}")
+            break
+        called = "" if name.lower().endswith(".csv") else f"sheet {t.name}" if t.name and not t.where else t.place(1, 1)
+        head, rows, like = table_said(t)
+        if like[1] and like in known:
+            out.append(f"{called or 'it'}: the same titles, and names in its last row, as {known[like]}")
+            continue
+        known[like] = f"{called} of {name}" if called else name
+        out += [f"{called}: {head}" if called else head] + rows
+    return out + [f"not read of it: {note}" for note in file.notes]
+
+
+def describe():
+    """What the project's files hold, short enough for a message, and how much was left out of it. The kinds an agent has
+    no tool to open go first, and then a file of each folder before the second of one."""
+    names, order, so_far = every_file(), {}, {}
+    for name in names:
+        ending = os.path.splitext(name)[1].lower()
+        rank = 0 if ending in (".docx", ".xlsx") else 1 if ending == ".csv" else 2 if ending in TEXTS else 3
+        alike = (os.path.dirname(name), ending)
+        order[name] = (rank, so_far.get(alike, 0))
+        so_far[alike] = so_far.get(alike, 0) + 1
+    own = sorted((n for n in names if order[n][0] < 3), key=lambda n: (*order[n], n))
+    others = [n for n in names if order[n][0] == 3]
+    ends, out, room, known, told = time.monotonic() + SECONDS, [], DESCRIBED - 1500, {}, set()
+    size = lambda lines: sum(len(line.encode("utf-8", "replace")) + 1 for line in lines)
+    for name in own:
+        left = ends - time.monotonic()
+        if left <= 0 or room < 100:
+            break
+        before = dict(known)
+        try:
+            lines = [f"{name}:"] + ["  " + line for line in within(lambda: file_said(name, read(name), known), SECONDS, left)]
+        except CannotRead as why:
+            lines = [f"{name}: the check cannot read it: {brief(str(why), 200)}"]
+        except TooLong:
+            known = before
+            continue
+        except Exception:  # whatever is odd in one file, the others are told of
+            known, lines = before, [f"{name}: what it holds could not be told in short"]
+        if size(lines) > min(room, DESCRIBED // 4):
+            lines = [cut(line, 200) for line in lines]
+        if size(lines) > room:  # no reason to leave out what comes after it: a small one may still have room
+            known, ends = before, min(ends, time.monotonic() + 10)
+            continue
+        out, room = out + lines, room - size(lines)
+        told.add(name)
+    print(f"{len(names)} files in the project, {len(own)} of a kind the check reads.")
+    print("\n".join(out))
+    rest = [n for n in own if n not in told]
+    if rest:
+        kinds = sorted({os.path.splitext(n)[1].lower() for n in rest})
+        print(f"Left out here, for want of room or time: {len(rest)} more files ({', '.join(f'{sum(n.lower().endswith(k) for n in rest)} {k}' for k in kinds)}), "
+              f"such as {', '.join(brief(n, 80) for n in rest[:5])}.")
+    if others:
+        print(f"Of a kind the check never reads: {len(others)}, such as {', '.join(brief(n, 80) for n in others[:5])}.")
 
 
 def main(asked):
     if asked == ["--show"]:
-        print("SHOWN " + json.dumps(show(), ensure_ascii=False))
+        print("SHOWN " + show())
+        return 0
+    if asked == ["--describe"]:
+        describe()
         return 0
     return look(asked)
 
@@ -882,6 +1249,6 @@ if __name__ == "__main__":
     try:
         code = main(sys.argv[1:])
     except Exception as e:
-        print(f"I could not look: the check itself has a fault ({type(e).__name__}: {e}).")
+        print(f"I could not look: the check itself has a fault ({fault_of(e)}).")
         code = 1
     sys.exit(code)

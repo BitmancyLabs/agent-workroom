@@ -23,21 +23,53 @@ be true of the work, one sentence to a line (12 at most):
 Workroom never offers this by itself and never makes one unasked. When you press Make a quick check, an ordinary task
 starts. Its agent writes the check into the project's own files, in a folder `quick-check/`, so you review and finish it
 like any other work. `rules.py` there is the agent's: one small rule a sentence. `look.py` reads the files and is the same
-in every project; Workroom wrote it, and tries no other.
+in every project; Workroom wrote it, puts it there itself, and tries no other.
+
+**From the button to the card with the examples you are asked nothing.** The agent has no reason to run a command, which
+you would be asked to allow:
+
+- before it starts, Workroom looks at the project's files with `look.py`, in a sandbox with no network and no sign-in, and
+  gives the agent in short what they hold: the sheets, the first and last rows, the titles of the columns, the first lines
+  of a text. With many files it tells of some from each folder, Word and Excel files first, and says how many it left out.
+  A file that is odd or too long to tell of is left out alone;
+- the agent writes `rules.py` with its file tools, and nothing else;
+- Workroom tries it. When a rule does not work (a mistake that is not caught, an example that is refused, a fault in it),
+  the agent is given what the trial said and mends its rules, three times in a row at most. After that you read in plain
+  words what could not be made to work, and can say that sentence in other words. What you write begins a new count. After
+  a Stop, or a turn that failed, the rules go back to the agent only when you say so.
+
+What comes between loses nothing. When Workroom restarts during the trial, the trial is made again and goes on from there.
+When you write to the agent during it, you are told how it came out, or the rules go back, once your own turn has ended;
+and when that turn brought other rules, those are tried and the older ones are not mended.
+
+In the card's place you read meanwhile what is waited for: also that the agent's account rests after its usage limit, and
+until when. An agent that asks for a command all the same is not answered
+for you: the request is shown as ever, the card's place says that it waits for you, and you can press Deny. In a
+project whose agents ask before each edit, the edits of this one task go ahead: they are made in its own copy, and you
+see them before you finish it. Where the rules let no agent change files, the button says so and nothing starts. On a
+workflow of your own, the workflow says what follows a turn, so rules that do not work wait for you there.
 
 **You see it work before you say yes.** After the agent's turn Workroom itself tries the check, in the check's sandbox,
 and the task shows for each sentence:
 
 - one file of yours that it lets through (or that none of your files keeps to the sentence yet), and one made-up mistake
   with what the check says about it. The mistake is made in memory; no file of yours is changed;
+- what the check finds in your files as they are now, and where it cannot check them. That is for you to read, and no
+  reason to change the rules: your files may really have it wrong;
 - or that it is not checked, and why. A program cannot judge "sounds friendly": give a workflow a review step for that
   ([A check against a rubric](workflows.md#a-check-against-a-rubric-for-work-that-is-not-code)). Whether an outside link
   still works needs the internet, which a check does not have.
 
-When a sentence was left out, a mistake is not caught or an example is refused, the card says so, and there is no yes to
-press. Beyond that trial nothing runs before your yes. Once the task is finished, the check is the project's quick check,
-in the place of the one that was set; the Quick check box in the settings takes it away again, and undoing the task in a
-plain folder brings back the one from before.
+When a sentence was left out, a mistake is not caught or an example is refused, and mending did not help, the card says
+so, and there is no yes to press. Beyond that trial nothing runs before your yes. Once the task is finished, the check is
+the project's quick check, in the place of the one that was set; the Quick check box in the settings takes it away again,
+and undoing the task in a plain folder brings back the one from before.
+
+**A file can be too big for the trial.** It has about a minute and a half for all sentences. A workbook of 10,000 rows and
+12 columns took about 3 seconds with 12 sentences. When a rule works longer on a big file than it is given, Workroom tries
+it on a short part of the file. If it ends there, the file is too big: the card names it, and the agent is not sent to mend
+anything. Put a smaller copy in the project, or tell the agent to try the check on another file. If it does not end there
+either, the rule never ends, and that goes back to the agent.
 
 **Your yes belongs to exactly the files you were shown.** Each time an agent asks for the check, Workroom compares the
 files with those. When a later task changed a rule, when somebody changed one by hand, or when a check was made again and
