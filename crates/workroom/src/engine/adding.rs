@@ -193,13 +193,12 @@ impl Engine {
         let shown = worktree::shown_url(&url);
         let repo = worktree::clone(&url, &dest, CLONE_TIME).map_err(|e| no(400, e))?;
         let path = dest.to_string_lossy().into_owned();
-        self.rec(
+        self.happened(
             "person",
             "project.clone",
             "page",
             json!({"url": shown, "path": path, "branch": repo.branch, "head": repo.head}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         Ok(json!({"path": path, "branch": repo.branch}))
     }
 
@@ -221,13 +220,12 @@ impl Engine {
         })?;
         std::fs::create_dir(&dest).map_err(|e| no(400, format!("{}: {e}", dest.display())))?;
         let path = dest.to_string_lossy().into_owned();
-        self.rec(
+        self.happened(
             "person",
             "project.new_folder",
             "page",
             json!({"path": path}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         Ok(json!({"path": path}))
     }
 

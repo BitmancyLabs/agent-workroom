@@ -289,13 +289,12 @@ impl Engine {
                 params![task_id, id],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "proposal.accept",
             &subject(task_id),
             json!({"proposal": id, "from": p["from_task"], "project": project, "task": task_id, "request": request}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(0, 0, "state", json!({"proposal": id}));
         let started = if body["start"] == json!(false) {
             Value::Null
@@ -332,13 +331,12 @@ impl Engine {
             ));
         }
         let from = p["from_task"].as_i64().unwrap_or(0);
-        self.rec(
+        self.happened(
             "person",
             "proposal.dismiss",
             &subject(from),
             json!({"proposal": id, "title": p["title"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(0, 0, "state", json!({"proposal": id}));
         Ok(json!({"ok": true}))
     }

@@ -980,13 +980,12 @@ impl Engine {
             Ok((name, size, measure(&worktree, "", &HashSet::new())))
         });
         let (name, size, left) = done?;
-        self.rec(
+        self.happened(
             "person",
             "work.cleared",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let fits = left.share(&limits()) <= 1.0;
         let next = if fits {
             "It is small enough for the agent now: send your message again, or press again what you pressed."
@@ -1072,13 +1071,12 @@ impl Engine {
         self.drop_task_lives(task_id);
         // The gate is held here, so the look that lets old ones go (`forget_set_aside`) is not at it.
         move_back(&worktree, &path, &kept).map_err(not)?;
-        self.rec(
+        self.happened(
             "person",
             "work.put_back",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,

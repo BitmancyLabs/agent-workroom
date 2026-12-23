@@ -295,13 +295,12 @@ impl Engine {
             return Ok(false);
         };
         stop.store(true, Ordering::SeqCst);
-        self.rec(
+        self.happened(
             "person",
             "workflow.stop",
             &subject(task_id),
             json!({"what": if self.is_making(task_id) { "made_files" } else { "run_command" }}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.tell(
             task_id,
             0,

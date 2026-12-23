@@ -41,8 +41,7 @@ impl Engine {
             )
         })?;
         if kept > 0 {
-            self.rec(by, "task.update_waits", &subject(task_id), json!({}))
-                .map_err(|e| no(500, e))?;
+            self.happened(by, "task.update_waits", &subject(task_id), json!({}));
         }
         Ok(kept > 0)
     }

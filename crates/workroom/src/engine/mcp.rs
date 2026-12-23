@@ -292,7 +292,7 @@ impl Engine {
             match self.drop_tool_grants(id) {
                 Ok(0) => {}
                 Ok(n) => {
-                    let _ = self.rec(
+                    self.happened(
                         "workroom",
                         "settings.mcp.grants_dropped",
                         "settings",

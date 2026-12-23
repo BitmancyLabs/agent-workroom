@@ -14,7 +14,7 @@ const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`t
 import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
-import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
+import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
 import { AskNew, askTitle, AskWrites, commandOf, COMMAND_TOOLS, PLAN_TOOL, planOf, useAnswer, webAsk } from "../task/Asks";
 import { CardButton, CardGrid, Exactly, Fold, MD_IN_CARD, WaitCard, widest } from "../task/WaitCard";
@@ -215,7 +215,7 @@ function Happened({ st }: { st: any }) {
         const title = task ? taskTitleOf(st, Number(task)) : "";
         const who = you ? "you" : whoWords(e);
         const words = local(actionWords(e));
-        return [<span key={`t${e.seq}`} className="ts">{clockTime(e.ts)}</span>,
+        return [<span key={`t${e.seq}`} className="ts">{clockTime(happenedAt(e))}</span>,
           <span key={`w${e.seq}`} className={`who ${you ? "you" : task ? "task" : ""} ${/problem|refus|deny/.test(e.action) ? "bad" : ""}`}>{who}</span>,
           <span key={`x${e.seq}`} className="what" title={words}>{task && title ? `${words} · ${title}` : words}</span>];
       }) : <span className="empty-note">Nothing yet.</span>}

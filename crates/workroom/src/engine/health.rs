@@ -134,6 +134,19 @@ fn entry(c: &Check, value: Value, unit: &str, now: i64) -> Value {
 pub(crate) fn record_check(verified: Result<&Value, &str>) -> Check {
     const NAME: &str = "record:intact";
     match verified {
+        Ok(v) if v["ok"] == true && v["waiting"].is_object() => check(
+            NAME,
+            // Steps that are on the disk go in by themselves; those that are not are lost by a stop.
+            match v["waiting"]["only_in_memory"].as_str() {
+                Some("") => Status::Warn,
+                _ => Status::Fail,
+            },
+            format!(
+                "the record checks out as far as it goes: {}",
+                v["waiting"]["words"].as_str().unwrap_or("")
+            ),
+            vec![],
+        ),
         Ok(v) if v["ok"] == true => check(
             NAME,
             Status::Pass,
@@ -157,6 +170,22 @@ pub(crate) fn record_check(verified: Result<&Value, &str>) -> Check {
 }
 
 impl Engine {
+    /// The steps that wait to go into the record, for the page; null when none does.
+    pub(super) fn record_waiting(&self) -> Value {
+        self.recorder.waiting().json()
+    }
+
+    /// [`Engine::verify`], and under `waiting` the steps that happened and are not in the record yet, as they are now
+    /// (a check of an earlier moment may be given again; this never is).
+    pub fn verify_and_waiting(&self, fresh: bool) -> R<Value> {
+        let mut answer = self.verify(fresh)?;
+        answer["waiting"] = self.record_waiting();
+        if answer["waiting"].is_object() {
+            answer["check"] = record_check(Ok(&answer)).json();
+        }
+        Ok(answer)
+    }
+
     /// How this Workroom is, and whether it can go on with its work.
     pub fn health(&self) -> Value {
         let now = now();
@@ -196,7 +225,7 @@ impl Engine {
             ),
         }
 
-        let verified = self.verify(false);
+        let verified = self.verify_and_waiting(false);
         let entries = verified
             .as_ref()
             .map_or(Value::Null, |v| v["entries"].clone());

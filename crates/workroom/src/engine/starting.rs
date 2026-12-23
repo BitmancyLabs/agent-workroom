@@ -21,7 +21,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::recover::AT_ONCE;
-use super::{lock, no, now, subject, Engine, R};
+use super::{lock, now, subject, Engine, R};
 
 #[derive(Default)]
 pub(super) struct Gate {
@@ -153,13 +153,12 @@ impl Engine {
             Some(true) => return Ok(true),
             Some(false) => {}
         }
-        self.rec(
+        self.happened(
             "person",
             "session.stop",
             &subject(task_id),
             json!({"starting": true, "program_was_running": false}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.tell(
             task_id,
             0,

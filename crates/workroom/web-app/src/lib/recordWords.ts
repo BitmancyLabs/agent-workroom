@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { clockTime } from "./time";
 import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, capital, local, short } from "./words";
@@ -119,10 +120,15 @@ export function whoWords(e: any) {
   }
   return capital(e.actor);
 }
+// When an entry's step happened. An entry's own time is when it was written; one whose step had to wait for the record
+// (its disk was busy) says when it happened in `late`.
+export const happenedAt = (e: any): number => e.detail?.late?.happened ?? e.ts;
+export const lateWords = (e: any): string => (e.detail?.late
+  ? `This happened at ${clockTime(happenedAt(e))} and was written down at ${clockTime(e.ts)}, because the record could not be written sooner.\n` : "");
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).
 export function detailWords(d: any) {
   if (!d || typeof d !== "object") return String(d ?? "");
-  return Object.entries(d).filter(([, v]) => v !== "" && v !== null && !(typeof v === "object" && !Object.keys(v as object).length)).map(([k, v]) => {
+  return Object.entries(d).filter(([k, v]) => k !== "late" && v !== "" && v !== null && !(typeof v === "object" && !Object.keys(v as object).length)).map(([k, v]) => {
     const t = local(typeof v === "string" ? v : JSON.stringify(v));
     return `${k}: ${t.length > 200 ? `${t.slice(0, 200)}…` : t}`;
   }).join("\n");

@@ -4,6 +4,7 @@
 //!   separators=(",", ":"), ensure_ascii=True)`, so a record can be checked without this program);
 //! - `chain`: making the chain and checking it;
 //! - `record`: append (lock, intent, `fsync`, anchor copy) and finishing or cutting an append a stop cut short;
+//! - `waiting`: the steps that happened and wait until the record can take them;
 //! - `report`: checking a record and saying in words what does not fit;
 //! - `decision`: decision entries and their weekly count of picks and reversals per area.
 
@@ -13,6 +14,7 @@ pub mod hex;
 pub mod json;
 pub mod record;
 pub mod report;
+pub mod waiting;
 
 pub use chain::{entry_hash, rehash, verify_chain, GENESIS};
-pub use record::{AnchorCopy, Intent, NewEntry, Record};
+pub use record::{AnchorCopy, Failed, Intent, NewEntry, Record};

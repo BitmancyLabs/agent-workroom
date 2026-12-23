@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::chain::{self, entry_hash, GENESIS};
 use crate::json::{self, Value};
+use crate::waiting::Found;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -321,8 +322,31 @@ fn check_lines(
     head
 }
 
-/// The report as text.
-pub fn text(r: &Report) -> String {
+/// The report as text, with what waits to go into the record (`waiting::not_in`).
+pub fn text(r: &Report, waiting: &Found) -> String {
+    result_text(r) + &waiting_text(waiting)
+}
+
+fn waiting_text(waiting: &Found) -> String {
+    let mut out = String::new();
+    if !waiting.steps.is_empty() {
+        out += &format!(
+            "WAITING: {} step(s) that happened are not in the record yet: it could not be written just then. They are kept in \
+             waiting.ndjson beside it, and Workroom adds them as soon as it can while it runs.\n",
+            waiting.steps.len()
+        );
+    }
+    if waiting.damaged > 0 {
+        out += &format!(
+            "DAMAGED: {} line(s) of waiting.ndjson beside the record, where steps wait to go into it, cannot be read. \
+             Workroom keeps the file as it is, under another name, when it starts next, and says so in the record.\n",
+            waiting.damaged
+        );
+    }
+    out
+}
+
+fn result_text(r: &Report) -> String {
     let mut out = format!("Record file: {}\n", r.file);
     let head: String = r.head.chars().take(16).collect();
     out += &format!(
@@ -369,7 +393,7 @@ fn js_str(s: &str) -> String {
 }
 
 /// The report as JSON, indented by two.
-pub fn json_text(r: &Report) -> String {
+pub fn json_text(r: &Report, waiting: &Found) -> String {
     let mut out = String::from("{\n");
     out += &format!("  \"ok\": {},\n", r.ok);
     out += &format!("  \"file\": {},\n", js_str(&r.file));
@@ -377,6 +401,8 @@ pub fn json_text(r: &Report) -> String {
     out += &format!("  \"anchored\": {},\n", r.anchored);
     out += &format!("  \"anchor_copy\": {},\n", r.anchor_copy);
     out += &format!("  \"head\": {},\n", js_str(&r.head));
+    out += &format!("  \"waiting\": {},\n", waiting.steps.len());
+    out += &format!("  \"waiting_damaged\": {},\n", waiting.damaged);
     if r.problems.is_empty() {
         out += "  \"problems\": []\n";
     } else {

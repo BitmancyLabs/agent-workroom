@@ -35,7 +35,7 @@ impl Engine {
                 let settings = crate::settings::file_path();
                 match backup::make(&me.home, settings.as_deref(), keep, now) {
                     Ok(made) => {
-                        let _ = me.rec(
+                        me.happened(
                             "workroom",
                             "workroom.backup",
                             "workroom",
@@ -47,7 +47,7 @@ impl Engine {
                     Err(e) => {
                         eprintln!("workroom: the backup could not be made: {e}");
                         *lock(&me.backup_next) = now + backup::AGAIN_SECS;
-                        let _ = me.rec("workroom", "workroom.backup", "workroom", json!({"error": e}));
+                        me.happened("workroom", "workroom.backup", "workroom", json!({"error": e}));
                     }
                 }
                 me.backing_up.store(false, Ordering::Relaxed);

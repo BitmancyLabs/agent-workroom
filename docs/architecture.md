@@ -583,6 +583,29 @@ to name. This is what databases and other logs do with a record cut short at the
 logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
 change both the file and the database: the anchor copy never did.
 
+What a step does when the record cannot be written depends on whether it has happened (`crates/workroom/src/recorder.rs`):
+
+- `Engine::rec` is for what comes **before** the act: a person's request, a turn's start, a permission. It waits 5
+  seconds at most, then fails, and its caller does nothing or undoes what it did. So nothing is done that the record
+  does not hold.
+- `Engine::happened` (and `note`, for what Workroom says by itself) is for what **has** happened and cannot be undone: a
+  turn's end, a merge, a file sent. It tries for a second. Failing that, the step is appended to `record/waiting.ndjson`
+  (mode 0600, written whole and flushed, `crates/ledger/src/waiting.rs`), beside the record and in no sandbox. A thread
+  that is there only while something waits tries again twice a second.
+
+Nothing overtakes a step that waits: later steps queue behind it, and `rec` writes what waits before its own entry. A
+late step goes through the same append as any other (lock, intent, chain, anchor copy, keys taken out), and carries an id. A stop
+between the append and the shortening of the file leaves the step in both; so a step whose append may have landed is
+looked up in the record by its id before it is written again. Each lands exactly once, whatever moment Workroom is killed at, also when
+another program (`workroom consent accept`) wrote entries in between. When the waiting file cannot be written either,
+the steps are held in memory, the page says in red that they are lost if Workroom stops, and the health check fails.
+What this does not hold: a step whose process is killed in that first second, before it stands anywhere, is as if the
+kill had come just before the step.
+
+This follows what audit systems do: HashiCorp Vault refuses a request that no audit device can log, auditd lets its
+administrator choose what a full disk means, and services that must not lose a message write it to an outbox first and let
+the reader drop a repeat by its id.
+
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
@@ -615,6 +638,12 @@ out, from where the chain stood. Anything else, and every entry is worked out ag
 `workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
 working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
 "Check it all again" on the page, and the command, always work out every entry.
+
+The engine's work shares one database connection, one user at a time, so while one write waits for a stalled disk or
+another program, everybody else waits behind it. What an open page shows (`GET /api/state` and `GET /api/tasks/N`) is
+therefore read on a second connection that cannot write (`page_reads.rs`): in the database's write-ahead mode a reader
+waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
+to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).

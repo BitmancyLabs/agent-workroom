@@ -611,7 +611,7 @@ impl Engine {
                         json!({"said": failed.said, "details": failed.details, "when": now()})
                             .to_string(),
                     );
-                    let _ = self.rec(
+                    self.happened(
                         "person",
                         "project.packages",
                         &format!("project/{project_id}"),
@@ -634,13 +634,12 @@ impl Engine {
             });
             let _ = std::fs::write(top.join("about.json"), about.to_string());
             let _ = std::fs::remove_file(top.join("failed.json"));
-            self.rec(
+            self.happened(
                 "person",
                 "project.packages",
                 &format!("project/{project_id}"),
                 json!({"project": project_id, "ok": true, "count": count, "bytes": bytes, "lists": found, "left_out": left}),
-            )
-            .map_err(|e| no(500, format!("the download could not be written to the record: {e}")))?;
+            );
             self.emit(0, 0, "state", json!({"project": project_id}));
             Ok(())
         })();

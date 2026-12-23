@@ -330,13 +330,12 @@ impl Engine {
             return Err(no(409, "this ask was decided already"));
         }
         let at = format!("{SHARE_ROOT}/{name}");
-        self.rec(
+        self.happened(
             "person",
             "share.allow",
             &subject(task_id),
             json!({"share": id, "folder": folder, "at": at, "for": scope, "project": project_id, "what": s["what"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -394,13 +393,12 @@ impl Engine {
             ));
         }
         let task_id = s["task_id"].as_i64().unwrap_or(0);
-        self.rec(
+        self.happened(
             "person",
             "share.decline",
             &subject(task_id),
             json!({"share": id, "what": s["what"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -456,13 +454,12 @@ impl Engine {
             )
         })?;
         let at = format!("{SHARE_ROOT}/{name}");
-        self.rec(
+        self.happened(
             "person",
             "share.add",
             &if task_id != 0 { subject(task_id) } else { format!("project/{project_id}") },
             json!({"share": id, "folder": folder, "at": at, "for": scope, "project": project_id, "task": task_id}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(task_id, 0, "state", json!({"share": id}));
         Ok(json!({"ok": true, "share": id, "at": at}))
     }
@@ -491,7 +488,7 @@ impl Engine {
             ));
         }
         let task_id = s["task_id"].as_i64().unwrap_or(0);
-        self.rec(
+        self.happened(
             "person",
             "share.remove",
             &if s["scope"] == "task" {
@@ -500,8 +497,7 @@ impl Engine {
                 format!("project/{}", s["project_id"])
             },
             json!({"share": id, "folder": s["folder"], "for": s["scope"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             if s["scope"] == "task" { task_id } else { 0 },
             0,
