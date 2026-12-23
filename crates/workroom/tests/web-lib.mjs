@@ -952,6 +952,7 @@ try {
     assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
     assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
     assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
+    assert.equal(line("No sandbox, as you chose for this project: the agent runs as you, on this computer. 3 files handed in. Network: open."), "The agent runs with no sandbox");
     assert.equal(line("Anything else stays as it is."), "Anything else stays as it is.");
   });
   check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {

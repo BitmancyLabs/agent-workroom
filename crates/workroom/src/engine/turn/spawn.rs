@@ -36,7 +36,8 @@ impl Engine {
             let mut extra = composer::Extra::stored_in(&row);
             extra.mentions = composer::mentions_in(&text, &ctx.worktree);
             self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
-            let mut content = vec![json!({"type": "text", "text": extra.text_after(&text)})];
+            let mut content =
+                vec![json!({"type": "text", "text": ctx.words(&extra.text_after(&text))})];
             content.extend(extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -193,15 +194,16 @@ impl Engine {
         let web = self.web_for(ctx.task_id);
         let mut system = format!(
             "{}{}",
-            with_network(
+            where_it_runs(
                 &for_folder(AUTHOR_NOTE, self.task_is_kept(ctx.task_id)),
+                ctx.open.is_some(),
                 &agent.told_network(),
                 web.as_ref(),
             ),
             self.chat_note(ctx.task_id)
         );
         if ctx.read_only {
-            system.push_str(READER_NOTE);
+            system.push_str(reads_only(ctx.open.is_some()));
         }
         system.push_str(&self.guidance_note(ctx));
         if let Some(text) = self.org_note(ctx) {
@@ -229,17 +231,24 @@ impl Engine {
             system.push_str(&text);
         }
         system.push_str(&self.project_notes(ctx));
-        add(&["--append-system-prompt", &system]);
+        add(&["--append-system-prompt", &ctx.words(&system)]);
         // The folders the person shared are read-only binds below /opt/ref: the program's file tools refuse a path
         // outside its working folders (`blockReadsOutsideWorkingDirectories`, the wall), so the place is named as one
         // of them. Nothing there can be written: the binds are read-only. `--add-dir` takes every word up to the next
         // flag, so a flag follows it.
         if self.has_shares(ctx) {
             add(&["--add-dir", super::super::shares::SHARE_ROOT]);
+            // With no sandbox the folders are links there, and the program looks at where a link leads.
+            for (folder, _) in agent.extra_ro.iter().filter(|_| ctx.open.is_some()) {
+                add(&[folder]);
+            }
         }
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
         add(&["--setting-sources", "user"]);
+        if let Some(open) = &ctx.open {
+            add(&["--settings", &open.claude_settings().to_string_lossy()]);
+        }
         // Of its own web tools, those that do not work here are off: it is given Workroom's (`web.rs`), and not two of
         // each. The flag takes every word up to the next flag, and one always follows it.
         if let Some(off) = web.as_ref().and_then(|w| w.switched_off()) {
@@ -443,7 +452,7 @@ impl Engine {
         }
         // A stop that came while the program was being started found nothing to end. It is ended now.
         if live.stop_asked.load(Ordering::SeqCst) {
-            end_program(&child);
+            live.end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -524,7 +533,7 @@ impl Engine {
                         // As a stop does: the program's group, and its whole systemd scope when it has one, so that
                         // a process of the turn that left the group and holds its output does not keep the turn
                         // reading.
-                        end_program(&child);
+                        live.end_program(&child);
                         end_at_once(&live);
                         break;
                     }
@@ -532,8 +541,9 @@ impl Engine {
             })
         });
         let user_message = || {
-            let mut content =
-                vec![json!({"type": "text", "text": ctx.extra.text_after(&ctx.prompt)})];
+            let mut content = vec![
+                json!({"type": "text", "text": ctx.words(&ctx.extra.text_after(&ctx.prompt))}),
+            ];
             content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
@@ -592,7 +602,7 @@ impl Engine {
             if end.error.is_none() {
                 if let Some(why) = launcher.look(live, ran_a_tool(&end)) {
                     end.error = Some(why);
-                    end_program(&child);
+                    live.end_program(&child);
                     end_at_once(live);
                 }
             }
@@ -614,7 +624,7 @@ impl Engine {
                 Ok(warm::Out::TooLong) => {
                     end.error =
                         Some("the agent sent a line longer than 16 MiB; the turn was ended".into());
-                    end_program(&child);
+                    live.end_program(&child);
                     break;
                 }
                 Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -808,13 +818,11 @@ impl Engine {
         );
         // How it is ended when the disk is almost full: as a stop does, or as a program kept ready is.
         let end = move || {
-            if weak
-                .upgrade()
-                .is_some_and(|live| warm::end_if_kept(&live, &child))
-            {
-                return true;
+            match weak.upgrade() {
+                Some(live) if warm::end_if_kept(&live, &child) => return true,
+                Some(live) => live.end_program(&child),
+                None => end_program(&child),
             }
-            end_program(&child);
             if let Some(unit) = &unit {
                 kill_unit(unit);
             }
@@ -907,6 +915,9 @@ impl Engine {
         end.stderr = redact(&lock(&program.tail)).into_owned();
         if let Some(status) = status {
             end.outcome = Some(lock(&live.fence).outcome(&program.run, status));
+        }
+        if let Some(why) = lock(&live.ended_for).take() {
+            end.error = Some(why);
         }
         if let Some(why) = program.scratch.as_ref().and_then(|w| w.ended()) {
             let said = format!(

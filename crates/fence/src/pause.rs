@@ -302,6 +302,28 @@ pub fn hold(root: u32, wait: Duration) -> Result<Vec<Id>, String> {
     Ok(held)
 }
 
+/// End `root` and every process below it: for a program with no fence around it, whose processes nothing else ends with
+/// it, also those that left its group. They are held still first, so that none starts another meanwhile, for at most
+/// `wait`; where that is not done in time, those that are there then are ended.
+pub fn end_tree(root: u32, wait: Duration) {
+    let there = hold(root, wait).unwrap_or_else(|_| {
+        let all = Processes::now();
+        let tree = all.tree(root);
+        tree.into_iter().filter_map(|pid| all.id(pid)).collect()
+    });
+    for id in there {
+        let Some(pid) = i32::try_from(id.pid).ok().and_then(Pid::from_raw) else {
+            continue;
+        };
+        // Asked after the handle is open, so that the answer is about the process that is ended.
+        if let Ok(handle) = rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()) {
+            if Id::of(id.pid) == Some(id) {
+                let _ = rustix::process::pidfd_send_signal(&handle, Signal::KILL);
+            }
+        }
+    }
+}
+
 /// Whether each of `held` ([`hold`]) still lives. A held process runs nothing and so cannot end by itself: one that is
 /// gone was ended from outside, by a person or by a system short of memory. What is above it does not notice before it
 /// is let go.
@@ -443,6 +465,30 @@ mod tests {
             })
         );
         assert_eq!(parse_stat("nothing here"), None);
+    }
+
+    #[test]
+    fn a_tree_is_ended_with_what_left_its_group() {
+        use std::io::BufRead;
+        let mut root = std::process::Command::new("/bin/sh")
+            .args(["-c", "setsid sleep 60 & echo $!; wait"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(root.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let below = Id::of(line.trim().parse().unwrap()).unwrap();
+        end_tree(root.id(), Duration::from_secs(5));
+        assert!(!root.wait().unwrap().success());
+        let since = Instant::now();
+        while Processes::now().lives(below) {
+            assert!(since.elapsed() < Duration::from_secs(5), "it still runs");
+            std::thread::sleep(LOOK_EVERY);
+        }
+        // One that is gone: nothing to end, and no other process with its number.
+        end_tree(root.id(), Duration::from_millis(50));
     }
 
     #[test]

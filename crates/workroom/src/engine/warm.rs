@@ -324,9 +324,11 @@ pub(super) fn take(live: &Live, key: &str, conversation: &str, acp: bool) -> Tak
 
 impl Engine {
     /// The key of this turn's program when it may be kept ready after the turn ([`key_of`]); `None` when programs
-    /// are not kept (the setting is off) or the turn only reads the work (its sandbox ends with it).
+    /// are not kept (the setting is off), the turn only reads the work (its sandbox ends with it), or it has no sandbox:
+    /// what such a program started can leave its tree, and would not be held still with it.
     pub(super) fn warm_key(&self, ctx: &TurnCtx, argv: &[OsString]) -> Option<String> {
-        (self.agents().warm_secs > 0 && !ctx.read_only).then(|| key_of(argv, ctx))
+        (self.agents().warm_secs > 0 && !ctx.read_only && ctx.open.is_none())
+            .then(|| key_of(argv, ctx))
     }
 
     /// At most [`MOST_KEPT`] programs are kept: past that, the ones kept longest ago are ended.

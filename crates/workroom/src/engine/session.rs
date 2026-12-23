@@ -1,7 +1,9 @@
 //! A session: the answers to what its agent asks, and the fence it runs behind.
 
+use super::no_sandbox::server_at;
 use super::*;
 use crate::keys;
+use crate::settings::sandbox_off::{Began, Runs};
 
 impl Engine {
     pub fn answer(self: &Arc<Self>, perm_id: i64, body: &Value) -> R<Value> {
@@ -419,7 +421,17 @@ impl Engine {
     /// (`access: read`). Such a sandbox is made anew for each turn, from the worktree as it is then, and is never
     /// the one a turn that writes runs in: the two differ in what they are made of, so one is ended before the
     /// other is made.
-    pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
+    ///
+    /// Where the person chose no sandbox for the project and it holds for who `began` the turn, the session is made the
+    /// same way without one (`no_sandbox.rs`): it is asked here, before each turn, and is a reason of its own to make the
+    /// session again.
+    pub(super) fn live_for(
+        &self,
+        sid: i64,
+        task: &Value,
+        read_only: bool,
+        began: Began,
+    ) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let task_id = task["id"].as_i64().unwrap_or(0);
@@ -461,6 +473,11 @@ impl Engine {
         if browsers {
             built_for.push_str(" with browsers");
         }
+        let runs = self.agent_runs(task_id, &agent, began)?;
+        let is_open = runs == Runs::Open;
+        if is_open {
+            built_for.push_str(" with no sandbox");
+        }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
             let at = task["worktree"]
@@ -488,7 +505,7 @@ impl Engine {
         self.emit_passing(
             task_id,
             "preparing",
-            json!({"text": "Getting the sandbox ready: copying the work copy in"}),
+            json!({"text": if is_open { "Getting the work copy ready" } else { "Getting the sandbox ready: copying the work copy in" }}),
         );
         // A model server's address that is this page: the page answers the agent's own requests, so it is never one.
         if let Some(server) = &agent.server {
@@ -505,10 +522,14 @@ impl Engine {
         }
         // A place on the network list that is this page: the same, for the list the person wrote. (The proxy itself
         // joins no other listed name to this machine: `proxy::is_inner`.)
+        // With no sandbox no list holds the agent, which reaches the page as any program of the person's does.
         for (setting, places) in [
             ("agent.egress", &agent.egress),
             ("agent.commands_egress", &agent.commands_egress),
-        ] {
+        ]
+        .into_iter()
+        .filter(|_| !is_open)
+        {
             if let Some((host, port)) = places
                 .iter()
                 .find(|(host, port)| self.is_this_page(host, *port))
@@ -587,10 +608,28 @@ impl Engine {
         crate::fsutil::private_dir(&dir).map_err(|e| no(500, e))?;
         let login = self.home.join("login").join(format!("s{sid}"));
         crate::fsutil::private_dir(&login).map_err(|e| no(500, e))?;
-        self.keep_login_link(&login, &agent);
         let claude = agent.protocol() == Protocol::ClaudeStream;
+        let open = match is_open {
+            true => Some(
+                self.open_session(sid, began, &agent)
+                    .map_err(|e| no(500, e))?,
+            ),
+            // What an agent with no sandbox could change is not gone on with in one.
+            false => {
+                self.forget_open(sid);
+                None
+            }
+        };
 
-        let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
+        let backend = if is_open {
+            Backend::None
+        } else {
+            Backend::Bwrap
+        };
+        let mut start = Start::new(backend, &agent.id, &dir, &self.cfg.fence_bin);
+        start.chosen = open.as_ref().and_then(|_| {
+            fence::none::Chosen::new("no sandbox for this project's agents (agent.sandbox = off)")
+        });
         start.limits = crate::copy_size::limits();
         start.login_dir = Some(login.clone());
         // Its home folder stays in memory (`home_on_disk` is off): an agent has a sign-in.
@@ -606,21 +645,22 @@ impl Engine {
         // A way out is needed for a place on the network list, and for a local-model account's own server.
         let tunnels = !agent.tunnel_places().is_empty();
         let net = tunnels || agent.server.is_some() || messages;
-        start.relay = net;
-        start.socat_bridge = net;
+        // With no sandbox the program connects by itself: only Workroom's own tools are reached through the socket.
+        start.relay = if is_open { messages } else { net };
+        start.socat_bridge = net && !is_open;
         // With a way out, hold the Node debugger's port inside the fence before the agent begins, so that a command
         // cannot open the inspector (`SIGUSR1` on a Node runtime) and drive the agent out with its sign-in. The holder is
         // the `workroom` binary shown at `wall::FENCED_WORKROOM`, bound just below for every agent with egress. Without a
         // way out the door leads nowhere, so it is not held. Harmless for an agent that is not Node and for Claude Code,
         // which ends at the signal rather than opening the port.
-        start.hold_inspector = net.then(|| wall::FENCED_WORKROOM.to_string());
+        start.hold_inspector = (net && !is_open).then(|| wall::FENCED_WORKROOM.to_string());
         // Where a place is for the agent program itself alone, the session's proxy must know which process that is.
-        let open = agent.open_places();
-        let agent_alone = agent.egress.iter().any(|p| !open.contains(p));
+        let open_places = agent.open_places();
+        let agent_alone = !is_open && agent.egress.iter().any(|p| !open_places.contains(p));
         start.say_bridge = agent_alone;
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
         // the agent's own may listen on 127.0.0.1:8081.
-        start.workroom_port = messages;
+        start.workroom_port = messages && !is_open;
         // Where the sandbox is shown Workroom itself, it is this start's own copy (`programs.rs`): the installed file
         // may be the next version's by now. For Model only that is the agent program too.
         let this_program = crate::programs::own(&self.cfg.program_bin.to_string_lossy());
@@ -636,7 +676,9 @@ impl Engine {
         // be used, the file itself is shown for the whole turn, and the sandbox's description says so.
         let mut sign_in = None;
         let mut not_taken_out = None;
-        if let Some(file) = agent.login_file.as_ref().filter(|f| f.exists()) {
+        // Claude Code with no sandbox is told where the person's own is kept instead (below).
+        let shown_file = agent.login_file.as_ref().filter(|_| !(claude && is_open));
+        if let Some(file) = shown_file.filter(|f| f.exists()) {
             let shown_dir = self.home.join("sign-in").join(format!("s{sid}"));
             match crate::fsutil::private_dir(&shown_dir)
                 .and_then(|()| entry::SignInShown::try_new(file, &shown_dir))
@@ -657,7 +699,9 @@ impl Engine {
         }
         // The wall, for Claude Code. Its settings go in before the operator's extra binds: of two binds at one place
         // the later wins, and the record says when that happened.
-        if claude {
+        if let Some(open) = &open {
+            start.ro_binds.extend(open.binds());
+        } else if claude {
             start.ro_binds.push((
                 self.home.join("wall").to_string_lossy().into_owned(),
                 wall::FENCED_SETTINGS_DIR.to_string(),
@@ -694,7 +738,7 @@ impl Engine {
         // which has the tool, and whose commands run with no network; nor when the program is not there to show.
         let run_check_cmd =
             !claude && self.check_tool_for(task_id) && Path::new(&this_program).is_file();
-        if run_check_cmd {
+        if run_check_cmd && !is_open {
             start.ro_binds.push((
                 this_program.clone(),
                 crate::run_check_cli::FENCED_RUN_CHECK.to_string(),
@@ -702,7 +746,7 @@ impl Engine {
         }
         // Workroom's own tools as a program (`tools_bridge.rs`), shown the same way: whether the agent program takes
         // remote tools is known only once it runs.
-        if !claude && messages {
+        if !claude && messages && !is_open {
             start.ro_binds.push((
                 this_program.clone(),
                 agent::mcp::WORKROOM_BRIDGE.to_string(),
@@ -720,7 +764,12 @@ impl Engine {
         start.ro_binds.extend(agent.mcp_binds());
         if claude && (!agent.mcp.is_empty() || messages) {
             let shown = self.home.join("mcp").join(format!("s{sid}"));
-            let list = agent::mcp::claude_config(&agent.mcp, messages).to_string();
+            let list = if is_open {
+                agent::mcp::claude_programs(&programs_here(&agent, messages, &start))
+            } else {
+                agent::mcp::claude_config(&agent.mcp, messages)
+            }
+            .to_string();
             crate::fsutil::private_dir(&shown)
                 .and_then(|()| {
                     std::fs::write(shown.join("servers.json"), list)
@@ -733,7 +782,9 @@ impl Engine {
             ));
         }
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
-        let wall_lines = if claude {
+        let wall_lines = if is_open {
+            vec!["wall: none: the agent's own commands and tools can read its sign-in, and every other file of yours".into()]
+        } else if claude {
             let mut lines = wall::lines(wall::replaced_by(&agent.extra_ro));
             if sign_in.is_some() {
                 lines.push("sign-in: shown from Workroom's data folder; when another Claude session renews it during a turn, the agent is shown the new one".into());
@@ -756,13 +807,8 @@ impl Engine {
         let hermes_state = login.join(".hermes-install-state");
         if agent.hermes.is_some() {
             let managed = self.home.join("hermes").join(format!("s{sid}"));
-            let base_url = match &agent.server {
-                Some(server) if server.bridged() => fence::bwrap::SANDBOX_PROXY_URL.to_string(),
-                Some(server) => server.base_url(),
-                None => String::new(),
-            };
             let text = match &agent.server {
-                Some(server) => agent::hermes::managed_config(server, &base_url),
+                Some(server) => agent::hermes::managed_config(server, &server_at(server, is_open)),
                 None => {
                     return Err(no(
                         409,
@@ -788,12 +834,18 @@ impl Engine {
         // of Workroom's that the sandbox cannot write.
         let pi_tools = match &agent.pi {
             Some(install) => {
-                let servers = agent::mcp::acp_servers(&agent.mcp, false, messages);
+                let shown = self.home.join("pi").join(format!("s{sid}"));
+                let (servers, at) = if is_open {
+                    let at = shown.to_string_lossy().into_owned();
+                    (programs_here(&agent, messages, &start), at)
+                } else {
+                    let at = agent::pi::FENCED_TOOLS_DIR.to_string();
+                    (agent::mcp::acp_servers(&agent.mcp, false, messages), at)
+                };
                 if !servers.is_empty() {
-                    let shown = self.home.join("pi").join(format!("s{sid}"));
                     crate::fsutil::private_dir(&shown)
                         .and_then(|()| {
-                            install.tools_files(&servers).iter().try_for_each(
+                            install.tools_files(&servers, &at).iter().try_for_each(
                                 |(name, text, program)| {
                                     let file = shown.join(name);
                                     use std::os::unix::fs::PermissionsExt;
@@ -825,7 +877,7 @@ impl Engine {
         // in its own folder before each turn ([`Engine::write_pi_files`]).
         let pi_base_url = match (&agent.pi, &agent.server) {
             (None, _) => None,
-            (Some(_), Some(server)) => Some(pi_base_url(server)),
+            (Some(_), Some(server)) => Some(server_at(server, is_open)),
             (Some(_), None) => {
                 return Err(no(
                     409,
@@ -840,6 +892,21 @@ impl Engine {
         env.insert(own.to_string(), login.to_string_lossy().into_owned());
         for (name, value) in agent.kind.env() {
             env.insert(name.to_string(), value.to_string());
+        }
+        // Claude Code keeps its sign-in in this folder, apart from its settings: the person's own, with the lock their
+        // other sessions take to renew it.
+        let own_sign_in = agent.login_file.as_ref().filter(|_| claude && is_open);
+        if own_sign_in.is_some_and(|f| !f.ends_with(CLAUDE_SIGN_IN)) {
+            return Err(no(
+                409,
+                format!("with no sandbox Claude Code finds its sign-in only in a file named {CLAUDE_SIGN_IN}, and this account's has another name: give the account the folder it was signed in to"),
+            ));
+        }
+        if let Some(folder) = own_sign_in.and_then(|f| f.parent()) {
+            env.insert(
+                "CLAUDE_SECURESTORAGE_CONFIG_DIR".into(),
+                folder.to_string_lossy().into_owned(),
+            );
         }
         if !claude {
             // This program's home folder is its own (above), not the sandbox's, where a read-only bind of a tool's
@@ -895,7 +962,18 @@ impl Engine {
             env.insert("PLAYWRIGHT_BROWSERS_PATH".into(), b.clone());
         }
         let path = shown_browsers.path(agent.fenced_path());
-        let path = if run_check_cmd {
+        let path = if is_open {
+            // The person's own programs, as a command in their terminal finds them, after the ones named for the agent.
+            let theirs = std::env::var("PATH").unwrap_or_default();
+            let named = path.unwrap_or_default();
+            let named = named.trim_end_matches(agent::entry::FENCED_PATH);
+            let own = if run_check_cmd {
+                format!("{}:", crate::run_check_cli::FENCED_BIN_DIR)
+            } else {
+                String::new()
+            };
+            Some(format!("{own}{named}{theirs}"))
+        } else if run_check_cmd {
             Some(format!(
                 "{}:{}",
                 crate::run_check_cli::FENCED_BIN_DIR,
@@ -907,7 +985,7 @@ impl Engine {
         if let Some(path) = path {
             env.insert("PATH".into(), path);
         }
-        if tunnels {
+        if tunnels && !is_open {
             for name in ["HTTPS_PROXY", "https_proxy"] {
                 env.insert(
                     name.to_string(),
@@ -919,7 +997,7 @@ impl Engine {
         // These variables are set for such an account only. An account with a sign-in is never given a base
         // address, a token or a key: Claude Code would prefer them to its sign-in.
         if let Some(server) = agent.server.as_ref().filter(|_| claude) {
-            for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
+            for (name, value) in server.env(&server_at(server, is_open)) {
                 env.insert(name.to_string(), value);
             }
         }
@@ -938,7 +1016,7 @@ impl Engine {
         if agent.kind == AgentKind::Model {
             match &agent.server {
                 Some(server) if server.bridged() => {
-                    for (name, value) in chat_agent::env_for(server, fence::bwrap::SANDBOX_PROXY_URL) {
+                    for (name, value) in chat_agent::env_for(server, &server_at(server, is_open)) {
                         env.insert(name.to_string(), value);
                     }
                 }
@@ -967,7 +1045,7 @@ impl Engine {
             .as_ref()
             .filter(|s| (agent.hermes.is_some() || agent.pi.is_some()) && s.bridged())
         {
-            for (name, value) in server.env(fence::bwrap::SANDBOX_PROXY_URL) {
+            for (name, value) in server.env(&server_at(server, is_open)) {
                 if name.contains("PROXY") || name.contains("proxy") {
                     env.insert(name.to_string(), value);
                 }
@@ -975,7 +1053,7 @@ impl Engine {
         }
         // The message tools are reached on the bridge's second port itself, never through a proxy: a program that
         // would send `http://` there through one is told not to, for that one address.
-        if messages {
+        if messages && !is_open {
             for name in ["NO_PROXY", "no_proxy"] {
                 let have = env.get(name).cloned().unwrap_or_default();
                 env.insert(name.to_string(), no_proxy_with_messages(&have));
@@ -1000,7 +1078,25 @@ impl Engine {
         let worktree_dir = Path::new(task["worktree"].as_str().unwrap_or(""));
         let handed_from = worktree::head(worktree_dir).unwrap_or_default();
         let handed = self.hand_in_or_clear(&mut fence, task, sid, worktree_dir)?;
-        let egress = if net {
+        let egress = if is_open {
+            match fence.sock_dir().map(|dir| dir.join("relay.sock")) {
+                Some(sock) => {
+                    if let Some(open) = &open {
+                        self.open_programs(open, &this_program, &sock)
+                            .map_err(|e| no(500, e))?;
+                    }
+                    // Workroom's tools and nothing else: no place is reached through it.
+                    let local = Some(self.workroom_local(sid));
+                    let started = Proxy::start_checked(&sock, vec![], vec![], None, None, local);
+                    Some(
+                        started.map_err(|e| {
+                            fail("Workroom's tools could not be given", e.to_string())
+                        })?,
+                    )
+                }
+                None => None,
+            }
+        } else if net {
             let sock = fence
                 .sock_dir()
                 .ok_or_else(|| no(500, "the sandbox has no socket folder"))?
@@ -1018,25 +1114,41 @@ impl Engine {
             let local = messages.then(|| self.workroom_local(sid));
             // Only the agent program itself gets a tunnel, and commands and tool programs to what is open to them.
             let listed = agent.tunnel_places();
-            let started = Proxy::start_checked(&sock, listed, open, server, keyed, local);
+            let started = Proxy::start_checked(&sock, listed, open_places, server, keyed, local);
             Some(started.map_err(|e| fail("the network proxy could not start", e.to_string()))?)
         } else {
             None
         };
         let mut lines = fence.describe().map(|d| d.lines).unwrap_or_default();
+        if let Runs::Held(why) = runs {
+            lines.push(format!("sandbox: on: {}", why.why()));
+        }
         lines.extend(wall_lines.iter().cloned());
+        let place = if is_open {
+            "with no sandbox"
+        } else {
+            "inside this sandbox"
+        };
         lines.push(match &git_view {
+            Some((view, _)) if is_open => format!(
+                "git: a copy of the task's repository at {}, named by the work copy's .git file. Workroom commits the \
+                 work, as before; nothing keeps the agent from the project's own repository",
+                view.display()
+            ),
             Some((view, _)) => format!(
                 "git: the task's repository, read-only at {} (named by the work copy's .git file): its branches, history and an index of the \
                  commit the work copy holds, brought up to date before each turn; git status, diff and log work there, \
                  and nothing in it can be changed. Workroom commits the work, as before",
                 view.display()
             ),
-            None => "git: none in this sandbox (a quick chat, or a repository whose objects were not found)".into(),
+            None => "git: none (a quick chat, or a repository whose objects were not found)".into(),
         });
         let tools: Vec<String> = tools
             .iter()
-            .map(|(src, dst)| format!("tools: {src}, read-only at {dst}"))
+            .map(|(src, dst)| match is_open {
+                true => format!("tools: {src}"),
+                false => format!("tools: {src}, read-only at {dst}"),
+            })
             .collect();
         lines.extend(tools.iter().cloned());
         let mcp: Vec<String> = agent
@@ -1044,45 +1156,59 @@ impl Engine {
             .iter()
             .map(|m| match (&m.server.transport, &m.bind) {
                 (agent::mcp::Transport::Http { url, .. }, _) => format!(
-                    "tool (MCP server) {}: the service {url}, which Workroom calls itself for each call you allow; this \
-                     sandbox does not reach it",
+                    "tool (MCP server) {}: the service {url}, which Workroom calls itself for each call you allow{}",
+                    m.server.id,
+                    if is_open { "" } else { "; this sandbox does not reach it" }
+                ),
+                (_, Some((src, dst))) if !is_open => format!(
+                    "tool (MCP server) {}: the program {src}, read-only at {dst}, run {place}",
                     m.server.id
                 ),
-                (_, Some((src, dst))) => format!(
-                    "tool (MCP server) {}: the program {src}, read-only at {dst}, run inside this sandbox",
-                    m.server.id
-                ),
+                (_, Some((src, _))) => {
+                    format!("tool (MCP server) {}: the program {src}, run {place}", m.server.id)
+                }
                 (_, None) => format!(
-                    "tool (MCP server) {}: the program {}, run inside this sandbox",
+                    "tool (MCP server) {}: the program {}, run {place}",
                     m.server.id, m.command
                 ),
             })
             .collect();
         lines.extend(mcp.iter().cloned());
+        let tools_at = if is_open {
+            "as a program of the session's".to_string()
+        } else {
+            format!("at {}", agent::mcp::WORKROOM_URL)
+        };
         if with_messages {
             lines.push(format!(
-                "messages: Workroom's own tools (list_peers, send_message, read_messages) at {}, answered by Workroom \
-                 through this sandbox's proxy, which reaches no other place for them",
-                agent::mcp::WORKROOM_URL
+                "messages: Workroom's own tools (list_peers, send_message, read_messages) {tools_at}, answered by Workroom{}",
+                if is_open {
+                    ""
+                } else {
+                    " through this sandbox's proxy, which reaches no other place for them"
+                }
             ));
         }
         if self.check_tool_for(task_id) {
             let command = if run_check_cmd {
                 format!(
                     "; the same as a command at {} (`run-check [--quick | COMMAND]`)",
-                    crate::run_check_cli::FENCED_RUN_CHECK
+                    fence.here(crate::run_check_cli::FENCED_RUN_CHECK)
                 )
             } else {
                 String::new()
             };
             lines.push(format!(
-                "check: Workroom's own tool run_check at {}, which runs the project's check, its quick check, or one \
+                "check: Workroom's own tool run_check {tools_at}, which runs the project's check, its quick check, or one \
                  command of the agent's, on the work copy as it is, in the check's sandbox with what you let the check \
-                 use{command}",
-                agent::mcp::WORKROOM_URL,
+                 use{command}"
             ));
         }
         match (&shown_browsers.browsers, &shown_browsers.path_front) {
+            (Some(b), _) if is_open => lines.push(format!(
+                "browsers: this machine's Playwright browsers, {b} (PLAYWRIGHT_BROWSERS_PATH), since the project's check \
+                 uses a browser"
+            )),
             (Some(b), front) => lines.push(format!(
                 "browsers: this machine's Playwright browsers, read-only at {b} (PLAYWRIGHT_BROWSERS_PATH){}, and \
                  /etc/fonts, since the project's check uses a browser; they reach no more of the network than the agent \
@@ -1098,9 +1224,8 @@ impl Engine {
         }
         if with_ask {
             lines.push(format!(
-                "questions: Workroom's own tool ask_user at {}, which shows the agent's question to you and gives it \
-                 your answer, answered by Workroom through this sandbox's proxy",
-                agent::mcp::WORKROOM_URL
+                "questions: Workroom's own tool ask_user {tools_at}, which shows the agent's question to you and gives it \
+                 your answer"
             ));
         }
         let network = agent.reaches();
@@ -1126,6 +1251,11 @@ impl Engine {
                 server.base_url(),
                 server.key.as_ref().map_or("", |k| k.header.as_str())
             )),
+            Some(server) if is_open => lines.push(format!(
+                "model: {} on your own server {}; no sign-in is given to it",
+                server.model,
+                server.base_url()
+            )),
             Some(server) => lines.push(format!(
                 "model: {} on your own server {}, the only place this agent reaches; no sign-in is shown to it",
                 server.model,
@@ -1138,24 +1268,36 @@ impl Engine {
             .iter()
             .map(|(p, why)| json!([p, why]))
             .collect();
-        self.emit(
-            task_id,
-            sid,
-            "note",
-            json!({
-                "text": format!("Sandbox ready ({}). {} files handed in. Network: {}.", Backend::Bwrap.label(), handed.files,
-                    if network.is_empty() { "none".to_string() } else { format!("only {}", network.join(", ")) }),
-                "lines": lines,
-            }),
-        );
+        let ready = if is_open {
+            format!(
+                "No sandbox, as you chose for this project: the agent runs as you, on this computer. {} files handed in. \
+                 Network: open.",
+                handed.files
+            )
+        } else {
+            format!(
+                "Sandbox ready ({}). {} files handed in. Network: {}.",
+                backend.label(),
+                handed.files,
+                if network.is_empty() {
+                    "none".to_string()
+                } else {
+                    format!("only {}", network.join(", "))
+                }
+            )
+        };
+        self.emit(task_id, sid, "note", json!({"text": ready, "lines": lines}));
+        // Nothing holds the network of an agent with no sandbox, and Workroom does not see it.
+        let not_held = is_open.then(|| json!("open: not held, and not seen by Workroom"));
+        let held_to = |places: Vec<String>| not_held.clone().unwrap_or(json!(places));
         self.note(
             task_id,
             "workroom",
             "session.sandbox",
             json!({
-                "session": sid, "backend": Backend::Bwrap.label(), "scope": scoped, "network": network,
-                "commands_network": if claude { Vec::new() } else { agent.commands_reach() },
-                "tools_network": agent.commands_reach(),
+                "session": sid, "backend": backend.label(), "scope": scoped, "network": held_to(network),
+                "commands_network": held_to(if claude { Vec::new() } else { agent.commands_reach() }),
+                "tools_network": held_to(agent.commands_reach()),
                 "work": if read_only { "read-only" } else { "writable" },
                 "model_server": agent.server.as_ref().map(|s| match &s.key {
                     // That a key is added, and in which header. Nothing of the key.
@@ -1168,6 +1310,7 @@ impl Engine {
                 }),
                 "sign_in": match (&agent.login_file, &sign_in) {
                     (None, _) => "none",
+                    (Some(_), None) if is_open => "the agent program's own sign-in file, used where it is",
                     (Some(_), Some(_)) => "the agent program's own sign-in file, shown read-only until its conversation is open",
                     (Some(_), None) => "the agent program's own sign-in file, bound read-only",
                 },
@@ -1178,7 +1321,11 @@ impl Engine {
             }),
         );
         let live = Arc::new(Live {
+            task_id,
+            sid,
             fence: Mutex::new(fence),
+            open,
+            ended_for: Mutex::new(None),
             egress,
             started: super::launchers::Started::of(&agent),
             turn: Mutex::new(None),
@@ -1248,18 +1395,19 @@ impl Engine {
     /// program looks. If the agent program put a file of its own there, the file is removed unread and the link is
     /// made again. Nothing on the way there is followed: the folder is the agent's to write, and a link it made on
     /// the way (`.copilot` leading to the person's own `~/.copilot`) is removed, not walked through ([`login_place`]).
-    pub(super) fn keep_login_link(&self, login: &Path, agent: &AgentEntry) {
+    pub(super) fn keep_login_link(&self, login: &Path, agent: &AgentEntry, live: &Live) {
         let Some(name) = agent.login_link().filter(|_| agent.login_file.is_some()) else {
             return;
         };
         let Ok(Some((dir, last))) = login_place(login, name, true) else {
             return;
         };
+        let shown = lock(&live.fence).here(entry::FENCED_LOGIN_FILE);
         let right = fence::sys::readlink_at(&dir, &last)
-            .is_ok_and(|to| Path::new(&to) == Path::new(entry::FENCED_LOGIN_FILE));
+            .is_ok_and(|to| Path::new(&to) == Path::new(&shown));
         if !right {
             let _ = fence::sys::unlink_at(&dir, &last);
-            let _ = fence::sys::symlink_at(entry::FENCED_LOGIN_FILE.as_ref(), &dir, &last);
+            let _ = fence::sys::symlink_at(shown.as_ref(), &dir, &last);
         }
     }
 
@@ -1322,13 +1470,12 @@ impl Engine {
         &self,
         login: &Path,
         agent: &AgentEntry,
-        task_id: i64,
-        sid: i64,
+        live: &Live,
     ) -> Result<bool, String> {
         let (Some(_), Some(server)) = (&agent.pi, &agent.server) else {
             return Ok(false);
         };
-        let base_url = pi_base_url(server);
+        let base_url = server_at(server, live.open.is_some());
         // Pi's folder was there before this turn: a file missing from it now, or a link on the way, was the agent's.
         let had = std::fs::symlink_metadata(login.join(".pi")).is_ok();
         let mut changed = false;
@@ -1356,10 +1503,10 @@ impl Engine {
             if was.is_some() || had {
                 changed = true;
                 self.note(
-                    task_id,
+                    live.task_id,
                     "workroom",
                     "session.settings_replaced",
-                    json!({"session": sid, "file": rel}),
+                    json!({"session": live.sid, "file": rel}),
                 );
             }
         }
@@ -1367,13 +1514,17 @@ impl Engine {
     }
 }
 
-/// The address Pi is given for the account's server: the sandbox's own when the server is reached through it.
-fn pi_base_url(server: &agent::server::ModelServer) -> String {
-    if server.bridged() {
-        fence::bwrap::SANDBOX_PROXY_URL.to_string()
-    } else {
-        server.base_url()
-    }
+/// The file Claude Code keeps its sign-in in, in the folder named to it.
+const CLAUDE_SIGN_IN: &str = ".credentials.json";
+
+/// The agent's tools as programs, for one with no sandbox: Workroom's own and the services among them, and the
+/// programs, each where it is on this machine. `start` has the places they are named by already.
+fn programs_here(agent: &AgentEntry, messages: bool, start: &Start) -> Vec<Value> {
+    let places = fence::none::Places::new(&start.ro_binds);
+    agent::mcp::placed(
+        agent::mcp::acp_servers(&agent.mcp, false, messages),
+        |word| places.here(word),
+    )
 }
 
 /// The most of a settings file read to see whether it holds anything ([`holds_nothing`]). One larger holds something.

@@ -690,7 +690,12 @@ impl Engine {
             return None;
         }
         Some(format!(
-            "\n\nThe person shared these folders with you, read-only (you cannot change them):\n{}",
+            "\n\nThe person shared these folders with you, read-only ({}):\n{}",
+            if ctx.open.is_some() {
+                "nothing but your own care keeps you from changing them: do not"
+            } else {
+                "you cannot change them"
+            },
             lines.join("\n")
         ))
     }

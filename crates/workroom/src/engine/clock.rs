@@ -38,6 +38,9 @@ impl Engine {
                         engine.flow_recover_waiting(None);
                         seen.stamp(now());
                     }
+                    // Turns with no sandbox where that is no longer let through.
+                    engine.open_tick();
+                    seen.stamp(now());
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.

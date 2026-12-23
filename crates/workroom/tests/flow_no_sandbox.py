@@ -1,0 +1,145 @@
+"""The flow check's `no_sandbox` part, in Workrooms of its own: `flow.py WORKROOM --only no_sandbox` runs it alone.
+What the parts share is in flowlib.py."""
+import json, pathlib
+from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, until, Workroom
+
+
+# fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
+# seconds: 20
+def no_sandbox(base, others):
+    """An agent with no sandbox, where the person chose that: it runs as the person, with their files and network in
+    reach, still in a copy of the project whose changes are brought back and committed, with every tool of Workroom's
+    and the same questions before it writes or runs something. Only what a person started runs so where the computer
+    says `attended`: work that another agent's message starts is in the sandbox, and says why. An organization that
+    requires the sandbox ends what runs without one. Nobody can choose it yet: a start for tests stands in for that."""
+    cfg = base / "open-settings" / "config.toml"
+    bin_dir, me = base / "open-bin", base / "open-home"
+    for folder in (cfg.parent, bin_dir, me / ".claude"):
+        folder.mkdir(parents=True)
+    sign_in = me / ".claude" / ".credentials.json"
+    sign_in.write_text("not a real sign-in\n")
+    outside = base / "open-outside.txt"
+    outside.write_text("a file of the person's\n")
+    h = Workroom(base / "h-open", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_LOGIN_FILE": str(sign_in), "HOME": str(me),
+                                   "WORKROOM_TEST_SANDBOX_OFF": "attended"}).start(); others.append(h)
+    repo = new_repo(base / "repo-open")
+    project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    h.ok("POST", f"/api/projects/{project}/check-command", {"command": "grep -q open made.txt"})
+    notes_of = lambda v: [e["data"] for e in v["events"] if e["kind"] == "note"]
+    ready = lambda v: [n for n in notes_of(v) if n.get("text", "").startswith(("Sandbox ready", "No sandbox"))]
+
+    def turn(t, text):
+        before = len(says(h.task(t)))
+        h.prompt(t, text)
+        return says(answer_all(h, t))[before:]
+
+    # What the person started runs with none, and says so in the conversation and the record.
+    t = h.new_task(project, f"write made.txt by an open agent\nbash cat {outside}\nenv CLAUDE_SECURESTORAGE_CONFIG_DIR\nenv HTTPS_PROXY\n"
+                            "env NO_PROXY\nargv\nmcp\nwr list", title="Open", start=True)
+    v = h.wait(t, lambda v: v["permissions"])
+    wt = pathlib.Path(v["task"]["worktree"])
+    check(v["permissions"][0]["tool"] == "Write" and not (wt / "made.txt").exists(), "with no sandbox a change is still asked about first", json.dumps(v["permissions"])[:300])
+    v = answer_all(h, t)
+    said = says(v)
+    got = json.dumps([e["data"] for e in v["events"] if e["kind"] in ("result", "tool_result")])
+    check((wt / "made.txt").read_text() == "by an open agent\n" and git(repo, "show", f"{v['task']['branch']}:made.txt").strip() == "by an open agent",
+          "its work comes back and is committed as any agent's", str(said)[-600:])
+    check("a file of the person's" in json.dumps(v["events"]), "it reads a file outside its working folder", got[-600:])
+    check(f"CLAUDE_SECURESTORAGE_CONFIG_DIR={sign_in.parent}" in said and sign_in.read_text() == "not a real sign-in\n",
+          "Claude Code is told where the person's own sign-in is kept", str(said)[-600:])
+    check("HTTPS_PROXY is not set" in said and "NO_PROXY is not set" in said, "it connects by itself: no way out of Workroom's is named to it", str(said)[-600:])
+    words = ready(v)
+    check(len(words) == 1 and words[0]["text"].startswith("No sandbox, as you chose") and any("runs as you" in l for l in words[0]["lines"])
+          and not any("this sandbox" in l or "read-only at" in l for l in words[0]["lines"]),
+          "the conversation says that there is no sandbox, and claims nothing one would hold", json.dumps(words)[:1500])
+    sandbox = record_of(h, t, "session.sandbox")[-1]
+    check(sandbox["backend"] == "not fenced" and "not held" in sandbox["network"] and "not held" in sandbox["commands_network"], "so does the record", json.dumps(sandbox)[:600])
+    args = next(x for x in said if x.startswith("args: "))
+    settings = h.home / "open" / f"s{v['sessions'][0]['id']}" / "settings.json"
+    check(f"--settings {settings}" in args and "No sandbox holds you" in args and "/opt/workroom" not in args and "/etc/claude-code" not in args,
+          "the agent is told that nothing holds it, and is given no place that only a sandbox has", args[:1500])
+    tools = next(x for x in said if x.startswith("mcp servers: "))
+    check(f"workroom (stdio {h.home}/open/" in tools and any("list_peers" in x and "run_check" in x for x in said),
+          "Workroom's tools are given to it as a program, and answer", str(said)[-900:])
+
+    # The same conversation goes on, in the same session.
+    said = turn(t, "say again\nwr run_check {}\nwr list_peers {}")
+    v = h.task(t)
+    check("turn 2" in " ".join(said) and len(ready(v)) == 1, "the next turn goes on with the conversation, in the session that is there", str(said))
+    check(any(x.startswith("workroom said: ") and "passed" in x for x in said) and any('"peers"' in x for x in said), "its tools for the check and for messages work", str(said)[-900:])
+
+    # A shared folder is found where it is.
+    notes = base / "open-notes"; notes.mkdir(); (notes / "plan.txt").write_text("the plan in the notes\n")
+    took = h.ok("POST", "/api/shares", {"task_id": t, "folder": str(notes), "for": "task"})
+    h.wait(t, idle)
+    said = turn(t, f"cat {took['at']}/plan.txt\nargv")
+    check(any("the plan in the notes" in x for x in said) and f"--add-dir {settings.parent}/ref {notes}" in " ".join(said), "a folder shared with it is named where it finds it", str(said)[-900:])
+
+    # A stop ends what it left running, also what left its group.
+    h.prompt(t, "ticker ticks.txt\nsleep 30")
+    ticks = lambda: list(h.home.rglob("ticks.txt"))
+    until(lambda: ticks() and ticks()[0].stat().st_size > 0, "the ticker's file")
+    ticking = f">> '{ticks()[0]}'".encode()
+    h.ok("POST", f"/api/tasks/{t}/stop")
+    h.wait(t, idle)
+    left = [p.name for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and ticking in read(p / "cmdline")]
+    check(left == [], "a stop ends every process below the agent's program, one in a session of its own too", str(left))
+
+    # Work that another agent's message starts is in the sandbox, and says why; so does that of an account with a key.
+    other = h.new_task(project, "say here", title="Asked", start=True)
+    h.wait(other, idle)
+    turn(t, f'wr send_message {{"to": {other}, "text": "bash cat {outside}", "needs_reply": true}}')
+    v = h.wait(other, lambda v: len(v["turns"]) == 2 and (idle(v) or v["permissions"]))
+    v = answer_all(h, other)
+    last = ready(v)[-1]
+    check([r["text"].split()[0] for r in ready(v)][:2] == ["No", "Sandbox"] and any("sandbox: on: " in l and "began by itself" in l for l in last["lines"]),
+          "what another agent's message starts runs in the sandbox where only the person's own may go without", json.dumps(ready(v))[:900])
+    check("a file of the person's" not in json.dumps(v["events"]), "and there it does not read the person's file")
+
+    # An organization that requires the sandbox holds for the whole computer, at once.
+    h.prompt(t, "sleep 60")
+    h.wait(t, lambda v: v["turns"][-1]["state"] == "running")
+    folder = cfg.parent / "orgs" / "clinic"
+    folder.mkdir(parents=True)
+    (folder / "org.md").write_text("---\nschema_version: 1\nname: Clinic\nsandbox.off: never\n---\n")
+    v = h.wait(t, idle)
+    outcome = v["turns"][-1]["outcome"]
+    check("an organization on this computer requires it" in outcome and "Clinic" not in json.dumps(v["events"]) and "Its work so far is kept" in outcome,
+          "a turn with no sandbox ends as soon as an organization requires one, and says so without naming it", outcome)
+    said = turn(t, f"say back\nbash cat {outside}")
+    v = h.task(t)
+    check(ready(v)[-1]["text"].startswith("Sandbox ready") and any("requires it" in l for l in ready(v)[-1]["lines"]) and any("back" in x for x in said),
+          "its next turn goes on in the sandbox", json.dumps(ready(v)[-1])[:600])
+    check(not settings.parent.exists(), "and nothing that the agent could change before is gone on with")
+    h.proc.terminate(); h.proc.wait(timeout=30)
+
+    # An agent of another kind, on a computer where also what began by itself may run so.
+    token = base / "open-agy-sign-in"
+    token.write_text("not a real sign-in\n")
+    rel = ".gemini/antigravity-cli/antigravity-oauth-token"
+    a = Workroom(base / "h-open-acp", {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
+                                       "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_CONFIG": str(base / "open-acp-settings" / "config.toml"),
+                                       "WORKROOM_TEST_SANDBOX_OFF": "always"}).start(); others.append(a)
+    project = a.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-acp"))})["id"]
+    a.ok("POST", f"/api/projects/{project}/check-command", {"command": "echo 3 passed"})
+    t = a.new_task(project, f"writenow b.txt hi\nsignin\nmcp\nwr list_peers {{}}\nbash cat {outside}\nbash run-check", title="Open too", start=True)
+    v = answer_all(a, t)
+    said, out = "\n".join(says(v)), json.dumps(v["events"])
+    sid = v["sessions"][0]["id"]
+    check((pathlib.Path(v["task"]["worktree"]) / "b.txt").read_text() == "hi\n" and "a file of the person's" in out and "3 passed" in out,
+          "an agent of another kind runs so too, and its command `run-check` runs the project's check", out[-1500:])
+    check(f"{a.home}/open/s{sid}/bin/workroom-tools" in said and '"peers"' in said, "it is given Workroom's tools as a program", said[-900:])
+    check("no sign-in at" in said and token.read_text() == "not a real sign-in\n" and list((a.home / "sign-in" / f"s{sid}").iterdir()) == [],
+          "its sign-in is there until its conversation is open, and is taken out before the prompt", said[-900:])
+    other = a.new_task(project, "say here", title="Asked too", start=True)
+    answer_all(a, other)
+    a.prompt(t, f'wr send_message {{"to": {other}, "text": "say woken", "needs_reply": true}}')
+    v = a.wait(other, lambda v: idle(v) and len(v["turns"]) == 2)
+    check(all(r["text"].startswith("No sandbox") for r in ready(v)), "where the computer says `always`, so does what another agent's message starts", json.dumps(ready(v))[:600])
+
+
+def read(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""

@@ -560,6 +560,15 @@ impl Session {
         }
     }
 
+    /// Where a place that a fence would show is for this session's program: the host's own path where there is no fence
+    /// ([`none::Places::here`]), and the same word behind one.
+    pub fn here(&self, word: &str) -> String {
+        match self.backend {
+            Backend::Bwrap => word.to_string(),
+            Backend::None => none::Places::new(&self.spec.extra_ro_binds).here(word),
+        }
+    }
+
     /// The scope that command `n` runs in, with its name.
     fn scope_of(&self, n: u32) -> (Option<Scope>, Option<String>) {
         let unit = format!("workroom-s-{}-{n}.scope", self.id);

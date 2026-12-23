@@ -30,9 +30,9 @@ const marks = process.env.WORKROOM_MARKS_MESSAGES === "1";
 delete process.env.WORKROOM_MARKS_MESSAGES;
 
 class Server {
-  constructor({ name, command, args = [], env = [] }) {
+  constructor({ name, command, args = [], env = [], _meta }) {
     this.name = name;
-    this.asks = name !== OWN && command !== AT_WORKROOM;
+    this.asks = name !== OWN && command !== AT_WORKROOM && !_meta?.["workroom/answers"];
     this.next = 1;
     this.waiting = new Map();
     this.gone = null;
