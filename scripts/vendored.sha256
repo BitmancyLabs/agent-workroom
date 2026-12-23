@@ -8,4 +8,4 @@
 # Latchwise (https://github.com/Ait0u5hi/latchwise) conformance/sign_in_check.py. This copy is newer than the file
 # there: it adds --live-path (SI-26). The source commit is added here once that version is on GitHub.
 # Apache-2.0, Copyright 2026 The latchwise authors (NOTICE names it too).
-bb68b992a42b8682a2f91798440a6096413a3df043702d8912d7b4cb46b9a224  scripts/sign_in_check.py
+4ee96a3935124318cccb3c022d3e77b0f8589188749ef5e7068fc94ac1d8e720  scripts/sign_in_check.py

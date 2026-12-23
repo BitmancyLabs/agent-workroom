@@ -165,7 +165,9 @@ def open_live(app: App, path: str, jar: str):
     try:
         sock = socket.create_connection((app.host, app.port), timeout=app.timeout)
         if app.scheme == "https":
-            sock = ssl.create_default_context().wrap_socket(sock, server_hostname=app.host)
+            context = ssl.create_default_context()
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            sock = context.wrap_socket(sock, server_hostname=app.host)
         # Connection: close says what should happen after the response: an app that ends the stream and
         # would keep the connection for a next request must still close it, so the end of the response is
         # the end of the connection the check watches (SI-26).
@@ -409,13 +411,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.password_env:
         password = os.environ.get(args.password_env)
         if not password:
-            print(f"{args.password_env} is empty or unset", file=sys.stderr)
+            print("the variable named by --password-env is empty or unset", file=sys.stderr)
             return 2
     door_key = None
     if args.door_key_env:
         door_key = os.environ.get(args.door_key_env)
         if not door_key:
-            print(f"{args.door_key_env} is empty or unset", file=sys.stderr)
+            print("the variable named by --door-key-env is empty or unset", file=sys.stderr)
             return 2
     try:
         app = App(args.base)
