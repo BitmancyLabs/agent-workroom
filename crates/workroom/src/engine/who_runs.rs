@@ -131,7 +131,7 @@ pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqli
 impl Engine {
     fn dir_of_row(&self, row: &Value) -> R<String> {
         let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
-        Ok(project.path)
+        Ok(project.folder().to_string())
     }
 
     /// The program `who` ran: as kept, else (a row from before it was kept) as the settings say now.
@@ -369,14 +369,15 @@ impl Engine {
             Some(_) => vec![],
             None => self.starting.under_way().iter().map(|s| s.0).collect(),
         };
+        let projects = project_folder::ROWS;
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
+                &format!("SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
                  (SELECT COUNT(*) FROM sessions s WHERE s.task_id = t.id AND s.agent_session != '') AS talks \
-                 FROM tasks t JOIN projects p ON p.id = t.project_id \
+                 FROM tasks t JOIN {projects} p ON p.id = t.project_id \
                  WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'discarded') ELSE t.id = ?1 END \
-                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')",
+                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')"),
                 params![only.unwrap_or(0)],
             )
         });
@@ -395,7 +396,7 @@ impl Engine {
     }
 
     fn settle_program(&self, row: &Value, switched: Option<(&str, &str)>) -> R<()> {
-        let dir = text(row, "path");
+        let dir = row.folder().to_string();
         // What the settings run now, where the row holds another program or none yet.
         let now_runs = |kind: &str, held: &str| {
             let offered = self.agent_of_kind(&dir, kind).map(|a| RunsAs::of(kind, &a));

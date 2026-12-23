@@ -227,6 +227,8 @@ pub enum Trouble {
     Newer(i64),
     /// There is no room for the copy that is made before a change. Nothing was changed.
     NoRoom(String),
+    /// Another program wrote to it while it was copied, so the copy is not what would be changed. Nothing was changed.
+    Meanwhile,
     /// Anything else, in words.
     Other(String),
 }
@@ -320,9 +322,7 @@ pub(crate) fn open_by<T>(
     let copied = copy(&conn, from)?;
     let tx = write_tx(&conn)?;
     if others(&tx)? != was {
-        return Err(Trouble::Other(
-            "another program changed the database while it was copied, so it was left as it is: is another Workroom running on the same data folder?".into(),
-        ));
+        return Err(Trouble::Meanwhile);
     }
     bring_up(&tx, steps)?;
     #[cfg(debug_assertions)]

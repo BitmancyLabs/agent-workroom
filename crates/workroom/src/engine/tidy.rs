@@ -276,12 +276,13 @@ impl Engine {
         let runs = self.forget_old_after_finish(now);
         let views = self.forget_left_git_views();
         let quick = self.forget_left_quick_checks();
+        let projects = project_folder::ROWS;
         let rows = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id, p.path, p.base_branch FROM tasks t JOIN projects p ON p.id = t.project_id \
-                     WHERE t.state = 'merged' ORDER BY t.id",
+                    &format!("SELECT t.id, p.path, p.base_branch FROM tasks t JOIN {projects} p ON p.id = t.project_id \
+                     WHERE t.state = 'merged' ORDER BY t.id"),
                     [],
                 )
             })
@@ -290,8 +291,8 @@ impl Engine {
         let mut repos = BTreeSet::new();
         for r in rows {
             let task_id = r["id"].as_i64().unwrap_or(0);
-            let repo = PathBuf::from(r["path"].as_str().unwrap_or(""));
-            let base = r["base_branch"].as_str().unwrap_or("");
+            let repo = PathBuf::from(r.folder());
+            let base = r.base_branch();
             if !repo.is_dir() {
                 continue;
             }

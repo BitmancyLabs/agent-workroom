@@ -120,6 +120,7 @@ RULES = [
     (SRC + "main.rs", "flow:walk flow:task_command"),
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
     (SRC + "rows.rs", "flow:walk"),
+    (SRC + "project_folder.rs", "flow:walk flow:project_controls flow:tidy flow:agent_switch"),
     (SRC + "record*.rs", "flow:walk page:words"),
     (SRC + "task_state.rs", "flow:walk flow:archive"),
     (SRC + "task_cli/*", "flow:task_command"),
@@ -348,7 +349,7 @@ RULES = [
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored"),
     (APP + "*", "types web-lib.mjs"),

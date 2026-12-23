@@ -210,7 +210,7 @@ impl Engine {
         if command.is_empty() || task_id == 0 {
             return Err("no command for after Finish".into());
         }
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let dir = PathBuf::from(project.folder());
         let started = now();
         // A folder of its own for each run, also for two in the same second (a run again right after one that failed
         // at once): a second run in the first's folder would find its ending there and never say its own.
@@ -239,10 +239,7 @@ impl Engine {
                 let vars = [
                     ("WORKROOM_TASK", task_id.to_string()),
                     ("WORKROOM_BRANCH", branch.to_string()),
-                    (
-                        "WORKROOM_BASE",
-                        project["base_branch"].as_str().unwrap_or("").to_string(),
-                    ),
+                    ("WORKROOM_BASE", project.base_branch().to_string()),
                     ("WORKROOM_MERGE_COMMIT", merged.to_string()),
                     ("WORKROOM_PROJECT", dir.to_string_lossy().into_owned()),
                     ("WORKROOM_AFTER_FINISH", line),

@@ -38,6 +38,7 @@ mod page_reads;
 mod password;
 mod paths;
 mod pinned;
+mod project_folder;
 mod record;
 mod record_actions;
 mod record_entry;

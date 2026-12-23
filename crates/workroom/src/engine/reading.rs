@@ -71,7 +71,7 @@ impl StateRows {
     /// Every row of the state, in one call of `Engine::db`: nothing another thread writes comes between two of these
     /// queries (`page_reads.rs` reads as of one moment; the connection for everything is held throughout).
     fn read(c: &Connection) -> Result<StateRows, String> {
-        let projects = db::rows(c, "SELECT * FROM projects ORDER BY id", [])?;
+        let projects = project_folder::all(c)?;
         let tasks = db::rows(
             c,
             "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
@@ -334,7 +334,7 @@ impl Engine {
         agents: &crate::settings::Agents,
         granted: &[Value],
     ) {
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let own: Vec<&str> = agents
             .own
             .get(&dir)
@@ -680,18 +680,15 @@ impl Engine {
             let d = worktree::diff(wt, base, max_patch).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-                base_tip = worktree::head_of(
-                    Path::new(project["path"].as_str().unwrap_or("")),
-                    project["base_branch"].as_str().unwrap_or(""),
-                )
-                .unwrap_or_default();
+                base_tip = worktree::head_of(Path::new(project.folder()), project.base_branch())
+                    .unwrap_or_default();
             }
             (d, worktree::head(wt).unwrap_or_default(), wt.to_path_buf())
         } else {
             // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
             // project folder, to the branch's tip while it is there, else to the last commit the task kept.
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = Path::new(project["path"].as_str().unwrap_or(""));
+            let repo = Path::new(project.folder());
             let branch = task["branch"].as_str().unwrap_or("");
             let head = if !branch.is_empty() && worktree::branch_exists(repo, branch) {
                 worktree::head_of(repo, branch).unwrap_or_default()
@@ -749,7 +746,7 @@ impl Engine {
             (wt.to_path_buf(), worktree::head(wt).unwrap_or_default())
         } else {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+            let repo = PathBuf::from(project.folder());
             let branch = task["branch"].as_str().unwrap_or("");
             let head = if !branch.is_empty() && worktree::branch_exists(&repo, branch) {
                 worktree::head_of(&repo, branch).unwrap_or_default()

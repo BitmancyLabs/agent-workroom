@@ -504,6 +504,10 @@ the engine. A command such as `workroom config` is a file of its own (`config_cl
 the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
 
+Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
+file, `project_folder.rs`: everything else asks the project, and `tests/checks/test_project_folder.py` refuses a read
+of those columns anywhere else.
+
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
 `tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
