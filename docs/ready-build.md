@@ -14,7 +14,8 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   work, nor what is not committed. It runs in the sandbox the project's check runs in, after the check's prepare step.
 - It does so when that branch has moved, or the command has. One at a time for all projects, at the lowest priority, and
   behind every other command that waits for room on the machine ([agents.md](agents.md#heavy-commands-wait-for-each-other)).
-  The next one goes on from the one before, so it takes as long as what changed.
+  The next one goes on from the one before, so it takes as long as what changed. Once it has begun it is a heavy command
+  like any other, and may take 45 minutes at most.
 - What it keeps is what the command leaves in folders at the top of the project that its ignore rules leave out
   (`target/`, `build/`, `out/`). A build that goes elsewhere has to be told to go there.
 - A new build takes the place of the last once it is whole. One that failed, or was cut off, changes nothing: the
@@ -39,7 +40,13 @@ Workroom does two things so that a tool finds the copy good, and most tools need
 - Tools that write whole paths into what they build: the build and the runs that start from it see the work at the same
   place, `/workroom/work`, whichever task it is.
 
-A tool that also goes by something else, such as a file's number on the disk, builds again.
+A tool that also goes by something else, such as a file's number on the disk, builds again. So does everything in a task
+that has a link lead elsewhere than it did when the build was made: the time of the file behind a link says nothing of
+that, so nothing of the copy is used.
+
+An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
+copy, as in a project without a ready one. Give your command a folder of its own (as this repository does) where you
+want the copy to be used all the same.
 
 ## This repository's own
 

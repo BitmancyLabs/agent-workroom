@@ -306,6 +306,25 @@ pub fn ignores(dir: &Path, path: &str) -> bool {
         .is_ok_and(|s| s.code() == Some(0))
 }
 
+/// The same by the rules of the files in `tree`, a folder with the files of one of `repo`'s commits.
+pub fn ignores_in(repo: &Path, tree: &Path, path: &str) -> bool {
+    if tree == repo {
+        return ignores(repo, path);
+    }
+    let Ok(git_dir) = one_line(repo, &["rev-parse", "--absolute-git-dir"]) else {
+        return false;
+    };
+    let work_tree = tree.to_string_lossy();
+    let words = ["--git-dir", &git_dir, "--work-tree", &work_tree];
+    let asked = ["check-ignore", "-q", "--no-index", "--", path];
+    command(tree, &[&words[..], &asked].concat())
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.code() == Some(0))
+}
+
 /// Is `path` (below `dir`) left out by the ignore rules and tracked in no part: something a commit cannot hold, such
 /// as installed packages, that a check may be told to carry in from the worktree.
 pub fn ignored_untracked(dir: &Path, path: &str) -> bool {

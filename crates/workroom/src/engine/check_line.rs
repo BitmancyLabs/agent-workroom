@@ -810,6 +810,42 @@ mod tests {
     }
 
     #[test]
+    fn a_ready_made_build_lets_those_that_came_after_it_go_first() {
+        let lines = Lines::default();
+        let one = || Has {
+            most: 1,
+            ..Has::default()
+        };
+        let never = || false;
+        let first = lines.place(1, "The project's check", &one, &never, &|| {});
+        let order = Mutex::new(Vec::new());
+        let until = |n: usize| {
+            let clock = Instant::now();
+            while lines.waiting(&one).len() != n {
+                assert!(clock.elapsed() < Duration::from_secs(10));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let _place = lines.last_place("The project's ready-made build", &one, &never);
+                lock(&order).push(0);
+            });
+            until(1);
+            for (t, n) in [(3, 2), (4, 3)] {
+                let (lines, order, one, never) = (&lines, &order, &one, &never);
+                s.spawn(move || {
+                    let _place = lines.place(t, "The project's setup", one, never, &|| {});
+                    lock(order).push(t);
+                });
+                until(n);
+            }
+            drop(first);
+        });
+        assert_eq!(*lock(&order), [3, 4, 0]);
+    }
+
+    #[test]
     fn a_run_that_waits_for_the_machine_holds_no_call_and_ends_with_the_turn() {
         let lines = Lines::default();
         let (a, b) = (lines.join(1, "a").unwrap(), lines.join(1, "b").unwrap());

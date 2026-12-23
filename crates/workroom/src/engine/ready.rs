@@ -132,6 +132,10 @@ fn clock() -> Time {
     (d.as_secs() as i64, d.subsec_nanos())
 }
 
+fn time_of(meta: &std::fs::Metadata) -> Time {
+    (meta.mtime(), meta.mtime_nsec() as u32)
+}
+
 fn set_time(at: &Path, time: Time) -> std::io::Result<()> {
     fence::sys::set_mtime(std::fs::File::open(at)?, time)
 }
@@ -153,32 +157,45 @@ fn hash_of(at: &Path) -> std::io::Result<String> {
 /// to have there. One that is as `old` lists it gets the time it had then. Any other is new to the build: its time must
 /// be later than the last run's end, or the tools would take what they built before for built from it (a task's files may
 /// well be older than a ready-made build). It keeps its own time where that is so, and gets the time of now where not.
-/// Gives the list for the next run.
 ///
-/// `touched`: from when on the agent may have written in the folder the work was copied from; none where no agent does.
-/// A file with a later time is new also when its content is as listed: the agent may have changed it, built in that
-/// folder itself, and put it back, and what it built is in the work too, made from the content between. The list of such
-/// a folder's files is only compared with; the one of a commit's files is read whole (`-` for no file), so that another
-/// folder can be compared with it.
-fn settle(work: &Path, old: &Files, touched: Option<Time>) -> std::io::Result<Files> {
+/// Gives the list for the next run, and whether what was built can be used with these files at all. It cannot where a
+/// link leads elsewhere than it did: tools go by the time of the file it leads to, which says nothing of that.
+///
+/// `source` is the folder the work was copied from: a copy's folders have the time of the copying. `touched`: from when
+/// on the agent may have written in `source`; none where no agent does. What has a later time is new also when its
+/// content is as listed: the agent may have changed it, built in that folder itself, and put it back, and what it built
+/// is in the work too, made from the content between. The list of such a folder's files is only compared with; the one
+/// of a commit's files is read whole (`-` for no file), so that another folder can be compared with it.
+fn settle(
+    work: &Path,
+    source: &Path,
+    old: &Files,
+    touched: Option<Time>,
+) -> std::io::Result<(Files, bool)> {
     struct Walk<'a> {
         top: &'a Path,
+        source: &'a Path,
         old: &'a Files,
         touched: Option<Time>,
         now: Time,
         new: BTreeMap<String, Seen>,
+        /// The links that were not there before.
+        links: Vec<PathBuf>,
+        usable: bool,
     }
     impl Walk<'_> {
         fn see(&mut self, rel: String, at: &Path, mut found: Seen) -> std::io::Result<()> {
             let old = self.old.files.get(&rel);
-            let folder = rel.ends_with('/');
             let mut same = false;
             if let Some(o) = old.filter(|o| o.size == found.size) {
-                if !folder && o.was == found.was {
-                    same = true;
-                    found.sha = o.sha.clone();
+                if o.was == found.was {
+                    // A folder's names were read, a file with the time it had was not.
+                    same = found.sha == "-" || found.sha == o.sha;
+                    if same {
+                        found.sha = o.sha.clone();
+                    }
                 } else if self.touched.is_none_or(|from| found.was < from) {
-                    if !folder && o.sha != "-" {
+                    if found.sha == "-" && o.sha != "-" {
                         found.sha = hash_of(at)?;
                     }
                     same = found.sha != "-" && o.sha == found.sha;
@@ -194,6 +211,24 @@ fn settle(work: &Path, old: &Files, touched: Option<Time>) -> std::io::Result<Fi
             };
             set_time(at, found.given)?;
             self.new.insert(rel, found);
+            Ok(())
+        }
+
+        /// A link is listed with a `//` at its end, and by the text of where it leads.
+        fn link(&mut self, rel: &str, at: PathBuf) -> std::io::Result<()> {
+            let text = std::fs::read_link(&at)?;
+            let sha = ledger::hex::sha256_hex(text.as_os_str().as_encoded_bytes());
+            let key = format!("{rel}//");
+            match self.old.files.get(&key) {
+                Some(o) => self.usable &= o.sha == sha,
+                None if self.old.files.contains_key(rel)
+                    || self.old.files.contains_key(&format!("{rel}/")) =>
+                {
+                    self.usable = false;
+                }
+                None => self.links.push(at),
+            }
+            self.new.insert(key, seen(0, (0, 0), sha));
             Ok(())
         }
 
@@ -214,18 +249,18 @@ fn settle(work: &Path, old: &Files, touched: Option<Time>) -> std::io::Result<Fi
                 if meta.is_dir() {
                     self.folder(&format!("{rel}/"))?;
                 } else if meta.is_file() {
-                    let was = (meta.mtime(), meta.mtime_nsec() as u32);
-                    self.see(rel, &at, seen(meta.len(), was, "-".into()))?;
+                    self.see(rel, &at, seen(meta.len(), time_of(&meta), "-".into()))?;
+                } else if meta.is_symlink() {
+                    self.link(&rel, at)?;
                 }
             }
             // A tool that looks at a whole folder goes by the folder's time too. The top one is left alone: the kept
             // build is moved into it after this.
             if !rel.is_empty() {
-                let at = self.top.join(rel);
-                let meta = std::fs::symlink_metadata(&at)?;
-                let was = (meta.mtime(), meta.mtime_nsec() as u32);
+                let was = std::fs::symlink_metadata(self.source.join(rel.trim_end_matches('/')))
+                    .map_or(self.now, |m| time_of(&m));
                 let sha = ledger::hex::sha256_hex(names.join("\0"));
-                self.see(rel.to_string(), &at, seen(0, was, sha))?;
+                self.see(rel.to_string(), &self.top.join(rel), seen(0, was, sha))?;
             }
             Ok(())
         }
@@ -240,16 +275,38 @@ fn settle(work: &Path, old: &Files, touched: Option<Time>) -> std::io::Result<Fi
     }
     let mut walk = Walk {
         top: work,
+        source,
         old,
         touched,
-        now: clock(),
+        // Later than the last run's end, also where the clock was set back since.
+        now: old
+            .ended
+            .map_or(clock(), |(s, n)| clock().max((s, n.saturating_add(1)))),
         new: BTreeMap::new(),
+        links: Vec::new(),
+        usable: true,
     };
     walk.folder("")?;
-    Ok(Files {
+    // A new link is new, and so is the file that a tool finds behind it.
+    let (top, now) = (std::fs::canonicalize(work)?, walk.now);
+    for link in std::mem::take(&mut walk.links) {
+        let Ok(to) = std::fs::canonicalize(link) else {
+            continue;
+        };
+        let listed = to
+            .strip_prefix(&top)
+            .ok()
+            .and_then(|rel| walk.new.get_mut(rel.to_str()?));
+        if let Some(file) = listed {
+            file.given = now;
+            set_time(&to, now)?;
+        }
+    }
+    let files = Files {
         ended: None,
         files: walk.new,
-    })
+    };
+    Ok((files, walk.usable))
 }
 
 /// The bytes a folder takes, a file with several names once.
@@ -292,6 +349,8 @@ pub(super) struct Kept {
     files: Option<Files>,
     /// As [`settle`] takes it.
     touched: Option<Time>,
+    /// What was kept could not be used with the files as they are, so the run builds from nothing.
+    from_nothing: bool,
 }
 
 impl Kept {
@@ -305,7 +364,19 @@ impl Kept {
             // A build of a commit's files is always listed; a task's only when it began as one.
             files: files.or(touched.is_none().then(Files::default)),
             touched,
+            from_nothing: false,
         }
+    }
+
+    /// Does the agent's work copy, `copy`, have a folder of its own for each one that is kept? Then it has built there
+    /// itself, at its own place, and the run is as it is in a project without a ready-made build: it finds that build
+    /// at that place, and what is kept waits for a run that needs it.
+    pub(super) fn waits(&self, copy: &Path) -> bool {
+        let (kept, own) = (check::top_names(&self.folder), check::top_names(copy));
+        self.files.is_some()
+            && self.touched.is_some()
+            && !kept.is_empty()
+            && kept.iter().all(|name| own.contains(name))
     }
 
     /// Does the run find its work at the place the build was made at?
@@ -313,18 +384,22 @@ impl Kept {
         self.files.is_some()
     }
 
-    /// Give the files of `work` their times, before what was built is put beside them.
-    pub(super) fn settle(&mut self, work: &Path) {
+    /// Is this the build of a commit's files, and of no agent's work copy?
+    pub(super) fn of_a_commit(&self) -> bool {
+        self.touched.is_none()
+    }
+
+    /// Give the files of `work`, copied from `source`, their times, before what was built is put beside them.
+    pub(super) fn settle(&mut self, work: &Path, source: &Path) {
         let Some(old) = self.files.take() else {
             return;
         };
-        let new = settle(work, &old, self.touched).unwrap_or_else(|_| {
-            // Files with times nobody can vouch for: nothing that was built is used with them.
-            for name in check::top_names(&self.folder) {
-                check::remove_tree(&self.folder.join(name));
-            }
-            Files::default()
-        });
+        // Files with times nobody can vouch for: nothing that was built is used with them.
+        let (new, usable) = settle(work, source, &old, self.touched).unwrap_or_default();
+        if !usable {
+            self.from_nothing = true;
+            self.empty();
+        }
         // Until the run has ended nobody can say when it did: a list of a run that was cut off says so.
         self.write(&new);
         self.files = Some(new);
@@ -339,13 +414,22 @@ impl Kept {
         }
     }
 
-    /// A list that cannot be written leaves the one before, by which more counts as changed, never less.
+    /// Without its list nobody can say what a build was made from: where that cannot be written the build goes.
     fn write(&self, files: &Files) {
-        let _ = crate::fsutil::write_atomic(
+        let written = crate::fsutil::write_atomic(
             &list_of(&self.folder),
             files.text().as_bytes(),
             crate::fsutil::WriteOpts::PRIVATE,
         );
+        if written.is_err() {
+            self.empty();
+        }
+    }
+
+    fn empty(&self) {
+        for name in check::top_names(&self.folder) {
+            check::remove_tree(&self.folder.join(name));
+        }
     }
 }
 
@@ -539,15 +623,18 @@ impl Engine {
             return;
         }
         let mark = Making(Arc::clone(self));
-        self.drop_unwanted_ready();
-        let due = self.ready_due();
-        if due.is_empty() {
+        let (unwanted, due) = (self.ready_unwanted(), self.ready_due());
+        if unwanted.is_empty() && due.is_empty() {
             return;
         }
-        // A thread that cannot be started takes the mark with it: the next look tries again.
+        // On a thread of its own, the removing too: it waits for a copy that is being made. One that cannot be started
+        // takes the mark with it: the next look tries again.
         let _ = std::thread::Builder::new()
             .name("ready-build".into())
             .spawn(move || {
+                for name in unwanted {
+                    mark.0.drop_ready(&name);
+                }
                 for project_id in due {
                     mark.0.make_ready(project_id);
                 }
@@ -572,6 +659,7 @@ impl Engine {
 
     /// The commit a project's ready-made build is to be made from, when it is not made or tried already.
     fn ready_wanted(&self, project: &Value) -> Option<String> {
+        command_of(project)?;
         let id = project["id"].as_i64()?;
         let tip = worktree::head_of(
             Path::new(project["path"].as_str()?),
@@ -586,40 +674,43 @@ impl Engine {
         (!tried || gone).then_some(tip)
     }
 
-    /// Remove the builds of projects that want none any more.
-    fn drop_unwanted_ready(&self) {
-        let Ok(list) = std::fs::read_dir(self.builds()) else {
-            return;
+    /// What is kept for the ready-made builds of projects that want none any more, and what a cut-off left of one, by
+    /// name: `s3`, `s3.new` and `s3.old` in `check-builds`, `b3` (the files of the commit) in `check-copies`. None of it
+    /// is in use: nothing is being made now (`making_ready`), and a copy of `s3` holds `ready`.
+    fn ready_unwanted(&self) -> Vec<String> {
+        let Ok(projects) =
+            self.db(|c| db::rows(c, "SELECT * FROM projects WHERE archived_ts = 0", []))
+        else {
+            return Vec::new();
         };
-        for entry in list.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            // `s3`, and what a cut-off left of it: `s3.new`, `s3.old`. Nothing makes one now (`making_ready`).
-            let number = name.strip_prefix('s').unwrap_or("");
-            let (number, whole) = match number.split_once('.') {
-                Some((n, _)) => (n, false),
-                None => (number, true),
-            };
-            let Ok(id) = number.parse::<i64>() else {
-                continue;
-            };
-            let Ok(project) = self.db(|c| {
-                db::one(
-                    c,
-                    "SELECT * FROM projects WHERE id = ?1 AND archived_ts = 0",
-                    params![id],
-                )
-            }) else {
-                continue;
-            };
-            let wanted = project.is_some_and(|p| command_of(&p).is_some());
-            if !wanted || !whole {
-                let _held = lock(&self.ready);
-                self.remove_kept(&entry.path(), &format!("ready-{id}"));
-            }
-            if !wanted {
-                self.drop_check_copy(&format!("b{id}"));
-            }
+        let wanted: Vec<i64> = projects
+            .iter()
+            .filter(|p| command_of(p).is_some())
+            .filter_map(|p| p["id"].as_i64())
+            .collect();
+        let of = |dir: PathBuf, letter: char| {
+            check::top_names(&dir).into_iter().filter_map(move |name| {
+                let name = name.into_string().ok()?;
+                let (id, rest) = name
+                    .strip_prefix(letter)
+                    .map(|n| n.split_once('.').unwrap_or((n, "")))?;
+                let id: i64 = id.parse().ok()?;
+                Some((id, letter == 's' && !rest.is_empty(), name))
+            })
+        };
+        of(self.builds(), 's')
+            .chain(of(self.home.join("check-copies"), 'b'))
+            .filter(|(id, left, _)| *left || !wanted.contains(id))
+            .map(|(_, _, name)| name)
+            .collect()
+    }
+
+    fn drop_ready(&self, name: &str) {
+        if name.starts_with('b') {
+            return self.drop_check_copy(name.trim_end_matches(".index"));
         }
+        let _held = lock(&self.ready);
+        self.remove_kept(&self.builds().join(name), &format!("ready-{name}"));
     }
 
     /// Make a project's ready-made build, once the machine has room and nothing else waits for it.
@@ -636,7 +727,7 @@ impl Engine {
         let Ok(project) = self.row("projects", project_id) else {
             return;
         };
-        let Some(commit) = command_of(&project).and_then(|_| self.ready_wanted(&project)) else {
+        let Some(commit) = self.ready_wanted(&project) else {
             return;
         };
         let started = Instant::now();
@@ -733,6 +824,7 @@ impl Engine {
             ),
             (None, &|| {}),
         );
+        let goes_on = goes_on && !kept.from_nothing;
         let bytes = bytes_of(&build);
         let why = match end.state {
             "passed" if check::top_names(&build).is_empty() => {
@@ -803,20 +895,29 @@ mod tests {
             set_time(&self.work().join(name), time).unwrap();
         }
 
-        fn time(&self, name: &str) -> Time {
-            let m = std::fs::metadata(self.work().join(name)).unwrap();
-            (m.mtime(), m.mtime_nsec() as u32)
+        fn link(&self, name: &str, to: &str) {
+            let _ = std::fs::remove_file(self.work().join(name));
+            std::os::unix::fs::symlink(to, self.work().join(name)).unwrap();
         }
-    }
 
-    /// The list a ready-made build has that ended at `ended`, as the copy for a task has it.
-    fn copied(of: &Folder, ended: Time) -> Files {
-        let mut files = settle(&of.work(), &Files::default(), None).unwrap();
-        for f in files.files.values_mut() {
-            f.was = (i64::MIN, 0);
+        fn time(&self, name: &str) -> Time {
+            time_of(&std::fs::metadata(self.work().join(name)).unwrap())
         }
-        files.ended = Some(ended);
-        files
+
+        fn settle(&self, old: &Files, touched: Option<Time>) -> (Files, bool) {
+            settle(&self.work(), &self.work(), old, touched).unwrap()
+        }
+
+        /// The list that a ready-made build of these files has that ended at `ended`, as the copy for a task has it.
+        fn built(&self, ended: Time) -> Files {
+            let (mut files, usable) = self.settle(&Files::default(), None);
+            assert!(usable, "with nothing built before nothing is in the way");
+            for f in files.files.values_mut() {
+                f.was = (i64::MIN, 0);
+            }
+            files.ended = Some(ended);
+            files
+        }
     }
 
     #[test]
@@ -826,7 +927,7 @@ mod tests {
         for name in ["same", "older", "later", "back", "src/deep"] {
             base.put(name, "one", (10, 0));
         }
-        let built = copied(&base, (start.0 + 5, 0));
+        let built = base.built((start.0 + 5, 0));
         let given = base.time("same");
         assert!(given >= start, "a file no list has is new");
 
@@ -837,7 +938,7 @@ mod tests {
         task.put("later", "two", (start.0 + 200, 0));
         task.put("back", "one", (start.0 + 201, 0)); // as it was, but written since the agent began
         task.put("new", "one", (20, 0));
-        let mut first = settle(&task.work(), &built, Some(touched)).unwrap();
+        let mut first = task.settle(&built, Some(touched)).0;
         assert_eq!(task.time("same"), given);
         assert_eq!(task.time("src/deep"), given);
         assert!(task.time("older") >= start && task.time("new") >= start);
@@ -847,42 +948,123 @@ mod tests {
         // The next run gives each file what it had, but for one that changed again, also to what the build had.
         first.ended = Some((start.0 + 300, 0));
         let before = task.time("older");
-        for (name, was) in [("same", (start.0 + 50, 7)), ("older", (20, 0))] {
-            task.put(name, if name == "same" { "one" } else { "two" }, was);
-        }
+        task.put("same", "one", (start.0 + 50, 7));
+        task.put("older", "two", (20, 0));
         task.put("later", "one", (start.0 + 250, 0)); // during the last run
-        let second = settle(&task.work(), &first, Some(touched)).unwrap();
+        let second = task.settle(&first, Some(touched)).0;
         assert_eq!((task.time("same"), task.time("older")), (given, before));
-        assert!(second.files["later"].given != (start.0 + 250, 0));
+        // Later than that run's end, also when the clock says it is earlier now.
+        assert!(task.time("later") > first.ended.unwrap());
 
         // After a run that was cut off nobody knows when it ended: what changed gets the time of now.
         task.put("later", "six", (start.0 + 9000, 0));
-        settle(&task.work(), &second, Some(touched)).unwrap();
+        task.settle(&second, Some(touched));
         assert!(task.time("later") < (start.0 + 9000, 0));
     }
 
     #[test]
-    fn a_folder_that_got_or_lost_a_name_is_new() {
-        let (base, task) = (Folder::new("names"), Folder::new("names-task"));
-        for f in [&base, &task] {
+    fn a_folder_is_new_when_it_got_or_lost_a_name_and_goes_by_the_time_it_has_where_it_was_copied_from(
+    ) {
+        let (base, task, from) = (
+            Folder::new("names"),
+            Folder::new("names-task"),
+            Folder::new("names-from"),
+        );
+        for f in [&base, &task, &from] {
             f.put("src/a", "a", (10, 0));
         }
-        let built = copied(&base, clock());
-        set_time(&task.work().join("src"), (20, 0)).unwrap();
-        settle(&task.work(), &built, Some((30, 0))).unwrap();
+        let ended = clock();
+        let built = base.built(ended);
+        // The copy's own folder is as new as the copying; the one it was copied from is old.
+        let one = |old: &Files, at: Time| {
+            set_time(&from.work().join("src"), at).unwrap();
+            settle(&task.work(), &from.work(), old, Some((30, 0)))
+                .unwrap()
+                .0
+        };
+        let first = one(&built, (20, 0));
         assert_eq!(task.time("src"), base.time("src"));
+        one(&built, (40, 0));
+        assert!(task.time("src") > ended, "the agent has written in it");
         task.put("src/b", "b", (10, 0));
-        set_time(&task.work().join("src"), (20, 0)).unwrap();
-        let ended = built.ended.unwrap();
-        settle(&task.work(), &built, Some((30, 0))).unwrap();
-        assert!(task.time("src") >= ended);
+        for old in [&built, &first] {
+            one(old, (20, 0));
+            assert!(task.time("src") > ended, "it holds another name");
+        }
+    }
+
+    #[test]
+    fn what_was_built_is_not_used_once_a_link_leads_elsewhere() {
+        let (base, task) = (Folder::new("links"), Folder::new("links-task"));
+        for f in [&base, &task] {
+            f.put("one", "one", (10, 0));
+            f.put("two", "two", (10, 0));
+            f.link("current", "one");
+            f.link("src/up", "../two");
+        }
+        let built = base.built(clock());
+        let touched = Some((30, 0));
+        assert!(task.settle(&built, touched).1, "the same links");
+        // Also on the base branch, whose next build goes on from the one before.
+        base.link("current", "two");
+        assert!(!base.settle(&built, None).1);
+        // In place of a file or a folder that was there.
+        task.link("two", "one");
+        assert!(!task.settle(&built, touched).1);
+        std::fs::remove_file(task.work().join("two")).unwrap();
+        task.put("two", "two", (10, 0));
+        std::fs::remove_dir_all(task.work().join("src")).unwrap();
+        task.link("src", ".");
+        assert!(!task.settle(&built, touched).1);
+        // Where nothing was a link is new, and so is the file behind it; one that leads out of the work is no file of it.
+        task.link("src", "nowhere");
+        std::fs::remove_file(task.work().join("src")).unwrap();
+        std::fs::create_dir(task.work().join("src")).unwrap();
+        task.link("src/up", "../two");
+        task.link("added", "src/up");
+        task.link("python", "/usr/bin/env");
+        assert!(task.settle(&built, touched).1);
+        assert!(task.time("two") > built.ended.unwrap());
+        assert_eq!(task.time("one"), base.time("one"));
+    }
+
+    #[test]
+    fn an_agents_own_build_is_used_where_it_has_all_that_is_kept() {
+        let t = testdir::TestDir::new("workroom-ready", "own");
+        let (keep, copy) = (t.path().join("a1"), t.path().join("copy"));
+        for dir in ["out", "gen"] {
+            std::fs::create_dir_all(keep.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(copy.join("out")).unwrap();
+        std::fs::write(list_of(&keep), Files::default().text()).unwrap();
+        let waits = || Kept::at(keep.clone(), Some((1, 0))).waits(&copy);
+        assert!(!waits(), "the agent has only a part of it");
+        std::fs::create_dir_all(copy.join("gen")).unwrap();
+        assert!(waits());
+        std::fs::remove_file(list_of(&keep)).unwrap();
+        assert!(!waits(), "it did not begin as a ready-made one");
+    }
+
+    #[test]
+    fn a_build_goes_when_its_list_cannot_be_written() {
+        let t = testdir::TestDir::new("workroom-ready", "no-list");
+        let keep = t.path().join("a1");
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        let mut kept = Kept::at(keep.clone(), None);
+        kept.ended();
+        assert!(keep.join("out").is_dir());
+        std::fs::remove_file(list_of(&keep)).unwrap();
+        std::fs::create_dir_all(list_of(&keep).join("in the way")).unwrap();
+        kept.ended();
+        assert!(!keep.join("out").exists());
     }
 
     #[test]
     fn a_list_reads_back_as_it_was_written() {
         let f = Folder::new("list");
         f.put("two words", "x", (10, 5));
-        let mut files = copied(&f, (12, 34));
+        f.link("a link", "two words");
+        let mut files = f.built((12, 34));
         assert_eq!(Files::read(&files.text()), Some(files.clone()));
         files.ended = None;
         assert_eq!(Files::read(&files.text()), Some(files));

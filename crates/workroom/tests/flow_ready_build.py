@@ -5,7 +5,8 @@ from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 # A project of texts that are put together, with a build tool that goes by the files' times: out/a from a.txt, and so on.
 # Each thing built is said, and out/places has the folder each was built in, as many tools write it into what they build.
-MAKE = """all: out/a out/b
+# `current` leads to a.txt.
+MAKE = """all: out/a out/b out/current
 out/%: %.txt
 \t@mkdir -p out && echo "built $*" && cp $< $@ && pwd >> out/places
 """
@@ -22,6 +23,7 @@ def ready_build(base, others):
     clock.write_text("0")  # a look at the projects each second
     for name, text in (("Makefile", MAKE), ("a.txt", "first a\n"), ("b.txt", "first b\n"), (".gitignore", "out/\n")):
         (repo / name).write_text(text)
+    (repo / "current.txt").symlink_to("a.txt")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "texts")
     h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
@@ -29,7 +31,7 @@ def ready_build(base, others):
     kept = builds / f"s{p}"
     row = lambda: next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == p)
     said = lambda: json.loads(row()["ready_said"] or "{}")
-    tip = lambda: git(repo, "rev-parse", "HEAD").strip()
+    tip = lambda: git(repo, "rev-parse", "main").strip()
 
     def made(what, state="made"):
         until(lambda: said().get("commit") == tip() and said()["state"] == state, what, secs=60)
@@ -84,6 +86,11 @@ def ready_build(base, others):
     check("built a" in told and "built b" not in told and "first a\nfirst b\n" in told and "odd" not in told,
           "a file the agent put back after a build of its own is built again", told)
 
+    # A link the agent has lead elsewhere: the file behind it is as old as the build, and no time says so.
+    link = task("Link")
+    told = run(link, "make; cat out/current", "helper ln -sf b.txt current.txt\n")
+    check("built current" in told and told.count("first b") == 1, "a link that leads elsewhere is not taken for what was built", told)
+
     # What one task did to its copy stays in it.
     two = task("Two")
     told = run(two, "make; cat out/b")
@@ -91,10 +98,15 @@ def ready_build(base, others):
           "what a task writes in its copy reaches neither the kept build nor another task's copy", told)
 
     # The base branch moves on: the next one is made, from the one before.
-    (repo / "b.txt").write_text("second b\n"); git(repo, "commit", "-q", "-am", "b")
+    # The person has another branch open meanwhile, whose rules do not leave `out` out: those of the commit count.
+    git(repo, "checkout", "-q", "-b", "other"); git(repo, "rm", "-q", ".gitignore"); git(repo, "commit", "-q", "-m", "no rules")
+    side = base / "ready-side"
+    git(repo, "worktree", "add", "-q", str(side), "main")
+    (side / "b.txt").write_text("second b\n"); git(side, "commit", "-q", "-am", "b")
     second = made("the second build")
+    git(repo, "worktree", "remove", "--force", str(side)); git(repo, "checkout", "-q", "main")
     check((kept / "build/out/b").read_text() == "second b\n" and not second["from_nothing"] and not (builds / f"s{p}.new").exists()
-          and (kept / "build/out/places").read_text().count("\n") == 3,
+          and (kept / "build/out/places").read_text().count("\n") == 4,
           "when the base branch moves the build is made again, and only what changed is built", json.dumps(second))
     # A task from before: its b.txt is not the one the build has, and is older than the build. Going by the times it was
     # copied with, the tool would take the build's b for its own.
@@ -135,9 +147,12 @@ def ready_build(base, others):
     del h.env["WORKROOM_TEST_FREE_BYTES"]
     h.kill(); h.start()
     # Tried for this commit already: the next commit is built.
-    (repo / "b.txt").write_text("last b\n"); git(repo, "commit", "-q", "-am", "last b")
-    made("the build after the restart")
-    check((kept / "build/out/a").read_text() == "third a\n" and (kept / "build/out/b").read_text() == "last b\n", "after a restart the next one is made whole")
+    (repo / "b.txt").write_text("last b\n"); (repo / "current.txt").unlink(); (repo / "current.txt").symlink_to("b.txt")
+    git(repo, "commit", "-q", "-am", "last b")
+    last = made("the build after the restart")
+    built = {name: (kept / "build/out" / name).read_text() for name in ("a", "b", "current")}
+    check(built == {"a": "third a\n", "b": "last b\n", "current": "last b\n"} and last["from_nothing"],
+          "after a restart the next one is made whole, and from nothing where a link of the project leads elsewhere now", json.dumps([built, last]))
 
     # What goes, and when.
     own = [builds / f"a{one}", builds / f"a{one}.files"]
@@ -146,5 +161,15 @@ def ready_build(base, others):
     until(lambda: not any(x.exists() for x in own), "the task's copy to go")
     check(there, "a task's copy goes with the task")
     h.ok("POST", url, {"command": "", "ready": ""})
-    until(lambda: not kept.exists() and not (pathlib.Path(h.home) / "check-copies" / f"b{p}").exists(), "the kept build to go", secs=20)
+    copies = pathlib.Path(h.home) / "check-copies"
+    until(lambda: not kept.exists() and not list(copies.glob(f"b{p}*")), "the kept build to go", secs=20)
     check(row()["ready_said"] == "" and (builds / f"a{two}").exists(), "with the command taken away the kept build goes, and the tasks keep their own", str(sorted(os.listdir(builds))))
+    # Also of a project whose build never worked, which has no kept one.
+    never = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-never"))})["id"]
+    of = f"/api/projects/{never}/check-command"
+    h.ok("POST", of, {"command": "", "quick": "true", "ready": "exit 3"})
+    until(lambda: list(copies.glob(f"b{never}*")), "the files of its commit")
+    until(lambda: '"failed"' in next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == never)["ready_said"], "its build to fail")
+    h.ok("POST", of, {"command": "", "ready": ""})
+    until(lambda: not list(copies.glob(f"b{never}*")), "the files of its commit to go", secs=20)
+    check(not list(builds.glob(f"s{never}*")), "nothing is left of a project whose build never worked", str(sorted(os.listdir(builds))))

@@ -251,9 +251,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
    nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
-   neither. A build that failed or was cut off is never used, and one that cannot be compared with the task's files
-   file by file is not either: a file counts as the one the build saw only when its content is the same and the agent
-   has not written it since its first turn (`flow_ready_build.py`, the tests in `engine/ready.rs`).
+   neither. A build that failed or was cut off is never used, nor is one whose links led elsewhere than the task's do. A
+   file counts as the one the build saw only when its content is the same and the agent has not written it since its
+   first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
+   `engine/ready.rs`).
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits

@@ -691,7 +691,8 @@ impl Engine {
         }
         // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
         // copy of the work, under another name.
-        let same_place = matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
+        let waits = matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy));
+        let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
         start.work_same_place = same_place;
         start.now = now();
         let mut fence = match Session::start(start) {
@@ -702,10 +703,10 @@ impl Engine {
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
         // is made here, before the run, and only here: once a task's copies are dropped, nothing makes it again.
         let mut keep = match &mut keeps {
-            Keeps::Folder(kept) => {
+            Keeps::Folder(kept) if !waits => {
                 Some(&mut **kept).filter(|k| crate::fsutil::private_dir(&k.folder).is_ok())
             }
-            Keeps::CheckCopy(_) => None,
+            _ => None,
         };
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
         let read = fence.hand_in(copy);
@@ -717,7 +718,7 @@ impl Engine {
             Ok(_) => {
                 if let Some(keep) = &mut keep {
                     let names = top_names(fence.work_copy());
-                    keep.settle(fence.work_copy());
+                    keep.settle(fence.work_copy(), copy);
                     built_in(&keep.folder, fence.work_copy(), &names);
                     handed = Some(names);
                 }
@@ -764,7 +765,11 @@ impl Engine {
         fence.stop();
         // A run whose work copy was never handed in built nothing worth keeping.
         if let (Some(keep), Some(handed)) = (keep, &handed) {
-            built_out(&keep.folder, fence.work_copy(), handed, repo);
+            // By the ignore rules of the files it was built from: of a commit those are in its copy.
+            let tree = if keep.of_a_commit() { copy } else { repo };
+            built_out(&keep.folder, fence.work_copy(), handed, |name| {
+                worktree::ignores_in(repo, tree, name)
+            });
             keep.ended();
         }
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
@@ -1416,8 +1421,13 @@ fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
 }
 
 /// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
-/// those the repository's own ignore rules leave out, asked of git in the task's worktree by their names.
-fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Path) {
+/// those the project's own ignore rules leave out, asked of git by their names (`ignored`).
+fn built_out(
+    keep: &Path,
+    work: &Path,
+    handed: &[std::ffi::OsString],
+    ignored: impl Fn(&str) -> bool,
+) {
     let mut asked = 0;
     for name in top_names(work) {
         if handed.contains(&name) {
@@ -1437,7 +1447,7 @@ fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Pat
             break;
         }
         asked += 1;
-        if worktree::ignores(repo, &format!("{text}/")) {
+        if ignored(&format!("{text}/")) {
             remove_tree(&keep.join(&name));
             let _ = std::fs::rename(&at, keep.join(&name));
         }
