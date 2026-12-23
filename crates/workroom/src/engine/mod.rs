@@ -79,6 +79,7 @@ mod copilot_login;
 pub mod cuts;
 mod disk_room;
 mod examples;
+mod find_said;
 mod finish_combine;
 mod finish_command;
 mod finish_line;
@@ -938,6 +939,8 @@ pub struct Engine {
     db: Mutex<Connection>,
     /// The connection the page's main answers are read on (`page_reads.rs`).
     reads: Reads,
+    /// The searches of what was said that pages have under way (`find_said.rs`).
+    finding: find_said::Finding,
     /// The record, and the steps that wait to go into it.
     recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,

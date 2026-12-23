@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web web-deps rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps page-built rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -64,10 +64,9 @@ design:
 test-checks:
 	$(PYTHON) -m unittest discover -s tests/checks -p 'test_*.py'
 
-# The page's React program is in crates/workroom/web-app, built into web/ui.js and web/ui.css and committed, so building
-# Workroom needs no Node. After a change there, `make web` builds it again; commit ui.js, ui.css and ui-licences.txt.
+# The page's React program is in crates/workroom/web-app, built into web/ui.js and the files beside it, which git ignores.
+# scripts/build_page.sh builds them when they are missing or older than their source; `make web` checks the types too.
 WEB = crates/workroom/web-app
-WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui-graph.js crates/workroom/web/ui.css crates/workroom/web/ui-licences.txt
 # The most the page's program may weigh, gzipped as the server sends it. A phone fetches it on a first visit. Raised from
 # 450 when the page moved to the design source's kit and shadcn/ui (Base UI, Tailwind's classes): 471 KB then. Raised
 # from 600 for the workflow graph (React Flow, about 86 KB) on top of the new pages: 620 KB then. Raised from 700 when
@@ -75,36 +74,20 @@ WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui-graph.js crates/workr
 # then. The next raise should be a split of the page instead, so a first visit fetches less. Split: the workflow graph
 # (ui-graph.js, about 89 KB) is fetched only when a graph is shown, and is not counted here: 636 KB then.
 WEB_BUDGET_KB = 720
-# `npm ci` runs again only when package-lock.json or Node's version changed since the last one here (a stamp in
-# node_modules, which `npm ci` empties first); in CI it always runs. Remove node_modules to make it run.
-WEB_DEPS = $(WEB)/node_modules/.workroom-installed
-WEB_DEPS_WANT = echo "$$(sha256sum < $(WEB)/package-lock.json | cut -c1-64) $$(node --version)"
 web-deps:
-	@want="$$($(WEB_DEPS_WANT))"; \
-	if [ -z "$${CI:-}" ] && [ -f $(WEB_DEPS) ] && [ "$$(cat $(WEB_DEPS))" = "$$want" ]; then \
-	  echo "web-deps: node_modules is what package-lock.json says already (npm ci not run)"; \
-	else (cd $(WEB) && npm ci --no-audit --no-fund) && echo "$$want" > $(WEB_DEPS); fi
-# What the build reads (the program's folder but its packages, the design's theme) and what it wrote, with the packages'
-# stamp. test-web builds again only when this differs from the last build here; in CI it always builds.
-WEB_BUILT = $(WEB)/node_modules/.workroom-built
-WEB_STATE = { find $(WEB) crates/workroom/web/design -path $(WEB)/node_modules -prune -o -type f -print; \
-  printf '%s\n' $(WEB_OUT); } | LC_ALL=C sort | xargs -d '\n' sha256sum | cat - $(WEB_DEPS) | sha256sum | cut -c1-64
-web: web-deps
-	cd $(WEB) && npx tsc -p . && npm run build
-	@$(WEB_STATE) > $(WEB_BUILT)
+	scripts/build_page.sh --packages
+web:
+	scripts/build_page.sh --types
+page-built:
+	@scripts/build_page.sh
 
-# The committed files are what the source builds, and within the budget, and the page's helpers that need no browser
-# hold (tests/web-lib.mjs), as does the extension Pi gets its tools from (tests/pi-tools.mjs). Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
+# The page's types hold, it builds within the budget, and its helpers that need no browser hold (tests/web-lib.mjs), as
+# does the extension Pi gets its tools from (tests/pi-tools.mjs). Needs Node.js 22.12 or newer with npm on PATH.
 test-web:
-	@if ! command -v npm >/dev/null; then echo "test-web: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
-	@$(MAKE) --no-print-directory web-deps
-	@if [ -z "$${CI:-}" ] && [ -f $(WEB_BUILT) ] && [ "$$(cat $(WEB_BUILT))" = "$$($(WEB_STATE))" ]; then \
-	  echo "test-web: the page's source and built files are as the last make web here left them (not built again)"; \
-	else $(MAKE) --no-print-directory web; fi
+	@command -v npm >/dev/null || { echo "test-web: NOT RUN, there is no npm on this machine" >&2; exit 1; }
+	@$(MAKE) --no-print-directory web
 	node crates/workroom/tests/web-lib.mjs
 	node crates/workroom/tests/pi-tools.mjs
-	@git diff --exit-code --stat -- $(WEB_OUT) \
-	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
 	@extra=$$(git ls-files --others --exclude-standard -- 'crates/workroom/web/*.js'); [ -z "$$extra" ] \
 	  || { echo "test-web: the build wrote a file the server does not serve: $$extra" >&2; exit 1; }
 	@kb=$$(( $$(cat crates/workroom/web/ui.js crates/workroom/web/ui.css | gzip -9 | wc -c) / 1024 )); \
@@ -138,19 +121,19 @@ test-flow:
 # The longest files start first; PAGE_SHARD=K/N runs share K of N, as FLOW_SHARD does.
 PAGE_JOBS ?= 3
 PAGE_SHARD ?=
-test-page:
+test-page: page-built
 	cargo build --locked --workspace
 	$(PYTHON) scripts/side_by_side.py --jobs $(PAGE_JOBS) $(if $(PAGE_SHARD),--shard $(PAGE_SHARD)) $(foreach f,crates/workroom/tests/page.mjs $(sort $(wildcard crates/workroom/tests/pages-*.mjs)),"node $(f) target/debug/workroom")
 
 # Every tab, button and menu of the page tapped as a finger taps it, on phone sizes, in Chromium and, where it is
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
-test-phone:
+test-phone: page-built
 	cargo build --locked --workspace
 	@if [ -n "$${CI:-}" ] && [ -d $(WEB)/node_modules ]; then :; else $(MAKE) --no-print-directory web-deps; fi
 	node crates/workroom/tests/phone.mjs target/debug/workroom
 
 # Build the program and serve the page on this machine.
-run:
+run: page-built
 	cargo build --locked --release --workspace
 	target/release/workroom start
 
@@ -179,7 +162,7 @@ ARCH = $(shell uname -m)
 DIST = workroom-$(VERSION)-$(ARCH)-linux
 # A release program has no test hooks (crates/workroom/src/test_hooks.rs): the name of one in the program would mean the
 # code that reads it was built in.
-dist:
+dist: page-built
 	cargo build --locked --release --workspace
 	@! grep -qa WORKROOM_TEST_ target/release/workroom \
 	  || { echo "dist: the release program holds a WORKROOM_TEST_ name, which is for debug builds only" >&2; exit 1; }

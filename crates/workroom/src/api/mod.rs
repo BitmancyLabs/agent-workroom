@@ -64,14 +64,14 @@ const MAX_OPEN_PER_ADDRESS: usize = 32;
 const KEPT_FOR_ME: usize = 32;
 
 const INDEX_HTML: &str = include_str!("../../web/index.html");
-/// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
-/// needs no Node.
-const UI_JS: &str = include_str!("../../web/ui.js");
+/// The page's React program (the whole page but its markup), built from `web-app/` by scripts/build_page.sh and put here
+/// by `build.rs`.
+const UI_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.js"));
 /// The workflow graph's part of it, which ui.js fetches only when it shows a graph, so a first visit fetches less.
-const UI_GRAPH_JS: &str = include_str!("../../web/ui-graph.js");
-const UI_CSS: &str = include_str!("../../web/ui.css");
+const UI_GRAPH_JS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-graph.js"));
+const UI_CSS: &str = include_str!(concat!(env!("OUT_DIR"), "/ui.css"));
 /// The licences of the packages whose code is in ui.js and ui.css, written by its build.
-const UI_LICENCES: &str = include_str!("../../web/ui-licences.txt");
+const UI_LICENCES: &str = include_str!(concat!(env!("OUT_DIR"), "/ui-licences.txt"));
 const SIGNIN_HTML: &str = include_str!("../../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../../web/signin.js");
 const SIGNIN_CSS: &str = include_str!("../../web/signin.css");

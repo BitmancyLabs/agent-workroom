@@ -208,8 +208,8 @@ jobs:
         # Playwright's WebKit and the libraries it needs; the phone checks fail in CI when it cannot start.
         run: |
           if compgen -G "$HOME/webkit-debs/*.deb" > /dev/null; then sudo cp "$HOME"/webkit-debs/*.deb /var/cache/apt/archives/; fi
+          scripts/build_page.sh --packages
           cd crates/workroom/web-app
-          npm ci --no-audit --no-fund
           npx playwright install --with-deps webkit
       - name: Read Rust's build output from the cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0  # v2.9.3
@@ -244,8 +244,8 @@ jobs:
         if: steps.there.outputs.cache-hit != 'true'
         run: |
           sudo rm -f /var/cache/apt/archives/*.deb
+          scripts/build_page.sh --packages
           cd crates/workroom/web-app
-          npm ci --no-audit --no-fund
           npx playwright install --with-deps webkit
           mkdir -p "$HOME/webkit-debs"
           cp /var/cache/apt/archives/*.deb "$HOME/webkit-debs/"

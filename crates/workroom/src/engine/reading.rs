@@ -462,7 +462,7 @@ impl Engine {
         }))
     }
 
-    fn parse_events(rows: Vec<Value>) -> Vec<Value> {
+    pub(super) fn parse_events(rows: Vec<Value>) -> Vec<Value> {
         rows.into_iter()
             .map(|mut e| {
                 let data = e["data"]
