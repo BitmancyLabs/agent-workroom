@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { useAppState } from "./appState";
+import { callsFrom } from "./call";
 import { queryClient } from "./query";
 import { getRoute, replace, useRoute, type View } from "./route";
 
@@ -27,9 +28,11 @@ export const readOrgs = () => queryClient.prefetchQuery(ORGS);
 
 const KEY = "workroom.org";
 let current: string | null = (() => { try { return localStorage.getItem(KEY); } catch { return null; } })();
+if (current) callsFrom(current);
 const fns = new Set<() => void>();
 export function setOrg(id: string) {
   current = id;
+  callsFrom(id);
   try { localStorage.setItem(KEY, id); } catch { /* private mode */ }
   for (const fn of fns) fn();
 }
@@ -66,6 +69,8 @@ export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   if (usualThisVisit === null && orgs.length && st) usualThisVisit = usualOrg(orgs, st) ?? "";
   const usual = id ? undefined : usualThisVisit || undefined;
   const org = orgs.find((o) => o.id === id) ?? orgs.find((o) => o.id === usual) ?? orgs.find((o) => o.builtin) ?? orgs[0];
+  // The one shown is not always the one chosen (that one may be gone): the calls name what is shown.
+  useLayoutEffect(() => { if (org) callsFrom(org.id); }, [org?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   return { id: org?.id ?? id ?? "default", org, orgs };
 }
 
