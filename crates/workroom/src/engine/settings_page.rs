@@ -244,7 +244,7 @@ impl Engine {
         let s = Settings::load().map_err(unusable)?;
         let mut checks = crate::doctor::every(
             &self.cfg.fence_bin,
-            &crate::doctor::Places::system(),
+            &crate::machine_checks::Places::system(),
             &s,
             Some(&self.home),
             None,

@@ -220,7 +220,7 @@ impl Engine {
     /// How many bytes of the disk are to stay free; 0 for none looked after.
     fn disk_floor(&self) -> u64 {
         self.agents().machine_free_disk.map_or_else(
-            || own_floor(crate::doctor::disk_bytes(&self.home)),
+            || own_floor(crate::disk::disk_bytes(&self.home)),
             |gb| gb << 30,
         )
     }
