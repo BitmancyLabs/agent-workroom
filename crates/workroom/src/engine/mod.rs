@@ -144,6 +144,7 @@ mod update_waits;
 mod verdict;
 mod versions;
 mod wait_for;
+mod waits;
 mod warm;
 mod web;
 mod who_runs;
