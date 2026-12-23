@@ -4,15 +4,16 @@ import threading
 from flowlib import check, new_repo, step_yaml, until, workflow_yaml, Workroom
 
 
-# fits: crates/workroom/src/engine/mod.rs crates/workroom/src/engine/actions/mod.rs crates/workroom/src/engine/reading.rs crates/workroom/src/engine/actions/status.rs crates/workroom/src/engine/workflows.rs
-# seconds: 5
+# fits: crates/workroom/src/engine/mod.rs crates/workroom/src/engine/actions/mod.rs crates/workroom/src/engine/reading.rs crates/workroom/src/engine/actions/status.rs crates/workroom/src/engine/workflows.rs crates/workroom/src/engine/standing.rs
+# seconds: 6
 def view_moment(base, others):
-    """What a task's view and its card on the board say of a task is one moment's: a task read between a workflow's
+    """What a task's view, its card on the board and the answer to where it stands say of a task is one moment's: a task read between a workflow's
     move into a step and what that step does on entering is said to be acted on by its workflow, not to be at rest in
     its new step and waiting for nobody, though the move has ended by the time the answer is put together."""
     # While the first file is there a move stops after it has written the task's new step, and while the second is
     # there a view or a board stops after it has read its rows; each writes `waits` into its file when it stops.
-    moved, viewed = base / "vm-moved", base / "vm-viewed"
+    # While the third is there, the reader of where a task stands stops before it reads the task's row.
+    moved, viewed, stood = base / "vm-moved", base / "vm-viewed", base / "vm-stood"
     try:
         cfg = base / "vm-settings" / "config.toml"
         root = cfg.parent
@@ -21,7 +22,7 @@ def view_moment(base, others):
         (root / "prompts").mkdir()
         (root / "prompts" / "build.md").write_text("waitfor go\noutcome done\n")
         h = Workroom(base / "h-vm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MOVED_HOLD": str(moved),
-                                     "WORKROOM_TEST_VIEW_HOLD": str(viewed)}).start(); others.append(h)
+                                     "WORKROOM_TEST_VIEW_HOLD": str(viewed), "WORKROOM_TEST_STANDING_HOLD": str(stood)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-vm"))})["id"]
         # An agent's turn ends with a word, the workflow moves the item on by itself, and the new step asks the person.
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("ask", "todo",
@@ -71,9 +72,40 @@ def view_moment(base, others):
             step, w = read(t)
             check(step == "mine" and w["busy"] is False and w["waiting"] and (where != "task's view" or [o["word"] for o in w["offered"]] == ["go"]),
                   f"and read once the move has ended, the {where} says the item waits for the person", str(w)[:300])
+
+        # Where a task stands (`GET /api/tasks/N/status`, what `workroom task wait` asks) looks at the task before a
+        # person's move begins and reads its row after the move has written it: the other way round in time.
+        t = h.new_task(pa, "say hi", title="Asked where it stands during a move", workflow="ask")
+        status = lambda: h.ok("GET", f"/api/tasks/{t}/status")
+        stood.write_text("")
+        got = []
+
+        def asks():
+            try:
+                got.append(status())
+            except Exception as e:  # said in the check below, not lost with the thread
+                got.append({"failed": repr(e)[:300]})
+        asker = threading.Thread(target=asks, daemon=True)
+        asker.start()
+        stops(stood)       # the task is at rest, and its row is not read yet
+        moved.write_text("")
+        mover = threading.Thread(target=lambda: h.call("POST", f"/api/tasks/{t}/move", {"step": "mine"}), daemon=True)
+        mover.start()
+        stops(moved)       # the task is in its new step, and the step has asked nobody yet
+        stood.unlink()
+        asker.join(60)
+        said = got[0] if got else {"failed": "the answer did not come back"}
+        check(said.get("standing") == "working" and said.get("needs_you") is False,
+              "a task asked where it stands just as a move begins is said to be worked on, not to be at rest in the step it was moved to",
+              str({k: said.get(k) for k in ("standing", "needs_you", "failed")}))
+        moved.unlink()
+        mover.join(60)
+        said = until(lambda: (lambda s: s["needs_you"] and s)(status()), "the task to need the person", secs=20, every=0.05)
+        check(said["standing"] == "decide", "and asked once the move has ended, it waits for the person's word", str(said.get("standing")))
     except Exception as e:
         check(False, "the view_moment part ran to its end", repr(e)[:600])
     finally:
         # Nothing of the Workroom stays stopped at a file, whatever went wrong above.
         moved.unlink(missing_ok=True)
         viewed.unlink(missing_ok=True)
+        stood.unlink(missing_ok=True)
