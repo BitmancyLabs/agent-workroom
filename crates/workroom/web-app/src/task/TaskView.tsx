@@ -11,6 +11,7 @@ import { plainWhy } from "../lib/plain";
 import { Said } from "@/components/app/said";
 import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
+import { useHere } from "../lib/here";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
@@ -149,6 +150,7 @@ function isNarrow(frame: HTMLElement) {
 
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
   const st = useAppState();
+  const here = useHere();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
   const [pending, setPending] = useState<Pending[]>([]);
   // One clock for the time worked, read again each second while the agent works: the working line and the details'
@@ -392,7 +394,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
     accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
-    tasks: (q) => pastTasks(st, id, q),
+    tasks: (q) => pastTasks(st, id, q, here?.nameOf),
     // Built by the server from the task; a refusal says why in a toast.
     summary: (n) => api("GET", `/api/tasks/${n}/summary`).catch((e: Error) => { toast(e.message, true); return null; }),
     ours: (name) => { ours(name); },

@@ -52,6 +52,11 @@ def orgs(base, others):
         check(v["org"] == "newsroom" and 'org = "newsroom"' in cfg.read_text() and state[pb]["org"] == "newsroom" and state[pa]["org"] == "default"
               and state[pb]["own_settings"] == [],
               "a project is put in an organization with one key of its table in the settings file, and has no settings of its own for it", cfg.read_text())
+        # Added into one: asked before anything is made of the folder.
+        extra = new_repo(base / "repo-org-c")
+        status, said = h.call("POST", "/api/projects", {"path": str(extra), "org": "nobody"})
+        check(status == 400 and said.get("error") == 'there is no organization "nobody"' and len(h.ok("GET", "/api/state")["projects"]) == 2,
+              "a folder is not added as a project of an organization that is not there", str(said))
         offered = lambda project: [a["id"] for a in h.ok("GET", f"/api/projects/{project}/agents")["agents"]]
         check(offered(pb) == ["editor"] and offered(pa) == ["writer"] and [a["id"] for a in h.ok("GET", "/api/orgs/default/agents")["agents"]] == ["writer"],
               "a project offers the named agents of its own organization and not another's", f"{offered(pa)} {offered(pb)}")
@@ -244,6 +249,10 @@ def orgs(base, others):
         check(removed["actor"] == "person" and removed["detail"]["org"] == "newsroom" and files.get("orgs/newsroom/org.md") == good
               and "editor-rule" in files.get("orgs/newsroom/agents/editor.md", ""),
               "the record keeps what its files said", str(removed["detail"])[:400])
+        h.ok("POST", "/api/orgs", {"name": "Archive"})
+        pc = h.ok("POST", "/api/projects", {"path": str(extra), "org": "archive"})["id"]
+        check({p["id"]: p["org"] for p in h.ok("GET", "/api/state")["projects"]}[pc] == "archive" and h.entries("project.org")[-1]["detail"]["org"] == "archive",
+              "a project added into an organization is in it from the start, and the record says so", json.dumps(h.entries("project.org")[-1])[:300])
         h.ok("POST", "/api/orgs/research/remove")
         check(not research.exists(), "an organization whose org.md is wrong can still be removed, and an empty folder goes with it")
         done = h.task(t["id"])["task"]

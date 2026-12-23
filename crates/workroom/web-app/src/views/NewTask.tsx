@@ -12,6 +12,9 @@ import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Ta
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import { useAllGoals } from "../lib/goals";
+import { useHere } from "../lib/here";
+import { openProjectDialog } from "./AddProject";
+import { noProjectYet } from "./Projects";
 import { modelsOf } from "../task/chatView";
 import { attachWords } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
@@ -112,7 +115,7 @@ export function agentModelBody(st: any, projectId: string, kind: string, model: 
 }
 
 // The project menu's choices: each project by its name, with its folder.
-export const projectOptions = (projects: any[]): Option[] => projects.map((p): Option => [String(p.id), p.name, p.path]);
+export const projectOptions = (projects: any[], nameOf?: (id: number) => string): Option[] => projects.map((p): Option => [String(p.id), nameOf?.(p.id) ?? p.name, p.path]);
 // The file-edits choice a form sends: the one picked when the rules leave it, else the first the rules leave.
 export const modeOf = (edits: Option[], mode: string) => (edits.some(([v]) => v === mode) ? mode : edits[0][0]);
 // What a form sends to make a task on a project (POST /api/tasks): a title from the prompt's first line when none is
@@ -174,9 +177,13 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  // A paused or archived project takes no new task: it is not offered (pages/ProjectControls.tsx).
-  const projects: any[] = (st?.projects ?? []).filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
-  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects)];
+  const here = useHere();
+  // The open organization's projects, and the one this was opened for, should it be in another. A paused or archived
+  // project takes no new task: it is not offered (pages/ProjectControls.tsx).
+  const [askedFor, setAskedFor] = useState("");
+  const projects: any[] = [...(here?.projects ?? []), ...(st?.projects ?? []).filter((p: any) => String(p.id) === askedFor && here?.otherOf(p.id))]
+    .filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
+  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
   // Another project may be in another organization, with other named agents.
@@ -207,6 +214,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
+        setAskedFor(asked.project ?? "");
         seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry ?? null); setMissing(null); held.clear();
         // A chat carried into a task keeps the agent it ran as, where the project offers it.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
@@ -270,6 +278,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
           <AgentModel idPrefix="task" st={st} projectId={chosen} kind={kind} model={model} onKind={(k) => { setKind(k); if (namedNow && k !== (namedNow.account || namedNow.kind)) setNamed(""); }} onModel={setModel} />
           <Choose id="task-mode" name="task-mode" label="File edits" icon={ShieldCheck} value={modeNow} disabled={edits.length < 2} onChange={setMode} options={edits} />
         </div>
+        {here?.many && !here.projects.length ? <p id="task-no-project" className="dim small">{`${noProjectYet(here)}, so this is a quick chat. `}
+          <button type="button" className="link" onClick={() => { hide("task-dialog"); openProjectDialog(); }}>Add a project to it</button></p> : null}
         {namedNow?.instructions && !chat ? <p id="task-named-note" className="dim small">The agent is told {namedNow.name}'s instructions, as they are now. Change them on the Agents page.</p> : null}
         <div className="row spaced">
           <button id="task-create" className="primary" type="button" disabled={!open || (carry !== null && !projects.length)} onClick={() => void create()}>{chat ? "Start chat" : "Create task"}</button>

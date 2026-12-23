@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-23",
+  "time": "02:21",
+  "kind": "fixed",
+  "title": "Switching organization switches the whole page",
+  "body": "With one organization open, the lists still showed the projects and tasks of the others. Now they show only its own. What waits on you still shows from all of them, with whose it is. If you have one organization, the switcher is gone.",
+  "open": "overview",
+  "moved": [
+    {
+      "was": "Manage organizations, for someone with one organization",
+      "now": "Settings, General, Organizations"
+    }
+  ]
+}

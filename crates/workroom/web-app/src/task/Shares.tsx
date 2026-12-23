@@ -13,7 +13,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { FolderPick } from "@/components/app/folder-pick";
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
-import { CHAT_WORDS, isChatProject } from "../lib/chats";
+import { CHAT_WORDS, isChatProject, placeName } from "../lib/chats";
+import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { toast } from "../lib/toast";
@@ -30,6 +31,7 @@ function FolderField({ id, value, set, st, skip }: { id: string; value: string; 
   const [browsing, setBrowsing] = useState(false);
   const projects: any[] = (st?.projects ?? []).filter((x: any) => !isChatProject(st, x.id) && x.id !== skip);
   const picked = projects.find((p) => p.path === value);
+  const nameOf = useHere()?.nameOf ?? ((id: number) => placeName(st, id));
   return (
     <div className="stack">
       <div className="flex min-w-0 items-center gap-2">
@@ -45,8 +47,8 @@ function FolderField({ id, value, set, st, skip }: { id: string; value: string; 
       </div>
       {projects.length ? (
         <Select value={picked ? String(picked.id) : ""} onValueChange={(v: string | null) => { const p = projects.find((x) => String(x.id) === v); if (p) set(p.path); }}>
-          <SelectTrigger className="share-project max-w-full border-solid data-[size=default]:h-10" aria-label="One of your projects"><SelectValue placeholder="Or pick one of your projects">{picked?.name ?? "Or pick one of your projects"}</SelectValue></SelectTrigger>
-          <SelectContent>{projects.map((x) => <SelectItem key={x.id} value={String(x.id)}>{x.name}</SelectItem>)}</SelectContent>
+          <SelectTrigger className="share-project max-w-full border-solid data-[size=default]:h-10" aria-label="One of your projects"><SelectValue placeholder="Or pick one of your projects">{picked ? nameOf(picked.id) : "Or pick one of your projects"}</SelectValue></SelectTrigger>
+          <SelectContent>{projects.map((x) => <SelectItem key={x.id} value={String(x.id)}>{nameOf(x.id)}</SelectItem>)}</SelectContent>
         </Select>
       ) : null}
     </div>
@@ -58,6 +60,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
   const chat = isChatProject(st, s.project_id);
+  const other = useHere()?.otherOf(s.project_id);
   const allow = async (scope: "task" | "project") => {
     setBusy(true); setWhy("");
     try {
@@ -74,7 +77,7 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   };
   return (
     <WaitCard className={cn("share-ask", here && "mt-2 max-w-3xl")} data-share={s.id} data-task={s.task_id} tone="amber" icon={FolderOpen} kind={here ? "The agent asks to read a folder" : "Asks to read a folder"}
-      project={chat ? CHAT_WORDS : s.project_name} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
+      project={chat ? CHAT_WORDS : [s.project_name, other].filter(Boolean).join(" · ")} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
       actions={<>
         <CardButton main className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{chat ? "Allow for this chat" : "Allow for this task"}</CardButton>
         {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}

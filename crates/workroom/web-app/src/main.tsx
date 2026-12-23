@@ -10,6 +10,7 @@ import { live, type LiveEvent } from "./live";
 import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
 import { getConsent, loadConsent, showConsent } from "./lib/consent";
+import { readOrgs } from "./lib/org";
 import { queryClient } from "./lib/query";
 import { taskChanged } from "./lib/queries";
 import { getRoute } from "./lib/route";
@@ -49,11 +50,13 @@ function onEvent(e: LiveEvent) {
 }
 
 async function boot() {
+  const orgs = readOrgs();
   // A consent that cannot be read stops no one from seeing their tasks: an agent's start asks for it again anyway.
   await loadConsent(false).catch((e) => toast(`"Before you start" could not be read: ${e.message}`, true));
   let last = 0;
   try { last = (await loadState()).last_event ?? 0; }
   catch (e) { toast(`The program did not answer: ${(e as Error).message}`, true); }
+  await orgs;
   markReady();
   // A first run (no project yet, setup not done or skipped in this browser) opens the setup steps.
   const st = getAppState();

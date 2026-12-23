@@ -6,6 +6,11 @@ import { FolderGit2 } from "lucide-react";
 import { NothingYet } from "@/components/app/nothing-yet";
 import { openProjectSettings } from "../lib/openSettings";
 import { go, place } from "../lib/route";
+import type { Here } from "../lib/here";
+
+// What a list of projects says when the open organization has none, and that one added now is put in it.
+export const noProjectYet = (here: Here) => (here.many ? `No project in ${here.name} yet` : "No project yet");
+export const addedHere = (here: Here) => (here.many ? ` One you add now is put in ${here.name}.` : "");
 
 // A project's check, in short: the command, or that there is none, and the way to its settings, where it is changed.
 function CheckSummary({ p }: { p: any }) {
@@ -22,13 +27,13 @@ function CheckSummary({ p }: { p: any }) {
   );
 }
 
-export function ProjectTable({ st }: { st: any }) {
-  if (!st) return null;
-  if (!st.projects.length) return <NothingYet icon={FolderGit2} title="No project yet" body="A project is a folder agents work in, on copies of their own." label="Add a project" run={openProjectDialog} />;
+export function ProjectTable({ here }: { here: Here | null }) {
+  if (!here) return null;
+  if (!here.projects.length) return <NothingYet icon={FolderGit2} title={noProjectYet(here)} body={`A project is a folder agents work in, on copies of their own.${addedHere(here)}`} label="Add a project" run={openProjectDialog} />;
   return (
     <table className="projects">
       <thead><tr>{["project", "folder", "base", "check command", "its own settings"].map((x) => <th key={x}>{x}</th>)}</tr></thead>
-      <tbody>{st.projects.map((p: any) => (
+      <tbody>{here.projects.map((p: any) => (
         <tr data-project={p.id} key={p.id}>
           <td className="p-name"><button type="button" className="project-page-open link" title="The project's page" onClick={() => go(place("project", [String(p.id)]))}>{p.name}</button>
             {p.archived_ts > 0 ? <span className="p-held dim small"> archived</span> : p.paused_ts > 0 ? <span className="p-held dim small"> paused</span> : null}</td><td className="mono dim p-path">{p.path}</td>{p.history ? <td className="dim small p-base" data-label="base" title="Workroom keeps this folder's history itself">kept by Workroom</td> : <td className="mono p-base" data-label="base">{p.base_branch}</td>}

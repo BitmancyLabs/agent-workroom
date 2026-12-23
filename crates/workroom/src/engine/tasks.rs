@@ -79,9 +79,18 @@ impl Engine {
     /// Add a folder as a project. A folder git does not track yet is refused, unless the request says `keep_history`:
     /// then Workroom keeps its history itself, in its data folder, and writes nothing into the folder
     /// (`engine/kept.rs`); or `start_tracking`: then it is made a repository first (`git init` and a first commit of
-    /// its files). Either is written to the record before the project is.
-    pub fn add_project(&self, body: &Value) -> R<Value> {
+    /// its files). Either is written to the record before the project is. `org` puts it in that organization, asked
+    /// before anything is made; without it the project is where the settings file has its folder, or in the built-in one.
+    pub fn add_project(self: &Arc<Self>, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
+        let dir = real.to_string_lossy();
+        let org = body["org"]
+            .as_str()
+            .map(str::trim)
+            .filter(|o| !o.is_empty() && self.agents().org_of(&dir) != *o);
+        if let Some(org) = org {
+            self.may_be_in(&dir, org)?;
+        }
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
             .map_err(|why| no(400, format!("this folder is not added as a project: {why}")))?;
@@ -152,6 +161,9 @@ impl Engine {
                 "kept": !history.is_empty()}),
         );
         self.emit(0, 0, "state", json!({"project": id}));
+        if let Some(org) = org {
+            self.set_project_org(id, org)?;
+        }
         self.row("projects", id)
     }
 

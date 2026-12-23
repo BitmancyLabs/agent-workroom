@@ -20,7 +20,8 @@ import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { chooseOrg, useOrg } from "../lib/org";
+import { orgName, switchOrg, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
@@ -49,6 +50,7 @@ import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../view
 import { ConsentBanner, ConsentDialog } from "../views/Consent";
 import { CHAT, newTask } from "../lib/newTask";
 import { NewTask } from "../views/NewTask";
+import { noProjectYet } from "../views/Projects";
 import { placeName } from "../lib/chats";
 import { openSettings } from "../lib/openSettings";
 import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
@@ -88,7 +90,10 @@ export function Shell() {
   const [banner, bannerRef] = usePlace();
   const els = useMemo(() => ({ taskDialog: byId("task-dialog"), projectDialog: byId("project-dialog"), projectCheck: byId("project-check"), consent: byId("consent"),
     settings: byId("settings"), projectSettings: byId("project-settings"), setup: byId("setup") }), []);
-  const projectName = (id: number) => placeName(st, id);
+  const here = useHere();
+  const projectName = here?.nameOf ?? ((id: number) => placeName(st, id));
+  useNewOrgs();
+  useOrgOfPlace();
   const openId = route.view === "task" ? route.task : null;
   useNoticeWaiting(st, openId);
 
@@ -138,11 +143,11 @@ export function Shell() {
   const [sideOpen, setSideOpen] = useKeptOpen(SIDE_KEY);
   return (
     <SidebarProvider className="min-h-0 flex-1" open={sideOpen} onOpenChange={setSideOpen}>
-      <Side st={st} view={route.view} openId={openId} />
+      <Side st={st} here={here} view={route.view} openId={openId} />
       {/* The width beside the side column is what the pages lay themselves out by (container "main"), not the window's:
           with the column open, a window of 900 px leaves a page about 640. */}
       <div data-slot="sidebar-inset" className="@container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-        <Top st={st} projectName={projectName} />
+        <Top st={st} here={here} projectName={projectName} />
         <Updated now={st?.page_build} />
         <Restarting now={st?.restart} />
         <NotWritten />
@@ -180,12 +185,12 @@ export function Shell() {
 
 // ------------------------------------------------------------------ the top bar
 
-function Top({ st, projectName }: { st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function Top({ st, here, projectName }: { st: any; here: Here | null; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
     <header id="top" className="kit @container/top flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
       <MenuButton />
       <SideButton />
-      <Jump st={st} projectName={projectName} />
+      <Jump st={st} here={here} projectName={projectName} />
       <span className="flex-1"></span>
       <WallButton st={st} />
       <RecordButton />
@@ -321,6 +326,7 @@ function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no
     [LayoutDashboard, "Overview", "What runs, what waits, what just happened", () => go("overview")],
     [Inbox, "Needs you", "Every agent that waits on you", () => go("needs")],
     [ListChecks, "Tasks", "Every task, and the projects' check commands", () => go("tasks")],
+    [Building2, "Organizations", "Sets of projects and agents kept apart: add one, or put a project in another", () => go("orgs")],
     [Bot, "Agents", "Your named agents, and each agent program's sign-in", () => go("agents")],
     [ScrollText, "Record", "Every step, and whether it checks out", () => go("record")],
     [ShieldCheck, "Sandbox", "Where agents run and what they reach", () => go("sandbox")],
@@ -339,22 +345,22 @@ function matchTasks(st: any, raw: string, projectName: (id: number) => string, o
   return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id);
 }
 type Item = { task?: Task; cmd?: Cmd };
-function jumpResults(st: any, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
   const tasks = matchTasks(st, raw, projectName, true).slice(0, q ? 8 : 6);
   // Typed words find a project too, by its name: its own page opens.
   const projects: Cmd[] = !q ? [] : (st?.projects ?? []).filter((p: any) => p.id !== st?.chats_project && p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
-    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
+    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, [here?.otherOf(p.id), "The project's page: its tasks, its instructions, its coordinator"].filter(Boolean).join(" · "), () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const cmds = [...projects, ...commands(st).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))];
   return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
 }
-function Jump({ st, projectName }: { st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function Jump({ st, here, projectName }: { st: any; here: Here | null; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const items = useMemo(() => jumpResults(st, text, projectName), [st, text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const items = useMemo(() => jumpResults(st, here, text, projectName), [st, here, text]); // eslint-disable-line react-hooks/exhaustive-deps
   const on = Math.max(0, Math.min(at, items.length - 1));
   useEffect(() => { if (open) menu.current?.querySelector(`#jump-${on}`)?.scrollIntoView({ block: "nearest" }); }, [open, on]);
   const run = (i: number) => {
@@ -488,27 +494,33 @@ function LeadLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// The organization this browser looks at, and the others to switch to.
-function OrgSwitcher() {
+// How many wait on the person in another organization.
+const WAITS = "flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[11px] text-wb-s-amber wb-num";
+// The organization this browser looks at, and the others to switch to, with a mark where something waits on the person
+// in one of them. With only one there is nothing to switch, and it is not there (Settings says how to add another).
+function OrgSwitcher({ here }: { here: Here | null }) {
   const { org, orgs } = useOrg();
   const { setOpenMobile } = useSidebar();
-  if (!orgs.length) return null;
+  if (orgs.length < 2) return null;
+  const waitingIn = (id: string) => here?.others.find((o) => o.org.id === id)?.waiting ?? 0;
+  const waiting = orgs.reduce((n, o) => n + waitingIn(o.id), 0);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger id="org-switch" className="wb-press mt-3 flex w-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="grid size-6 flex-none place-items-center rounded-md bg-primary/10 text-primary"><Building2 className="size-3.5" /></span>
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block font-mono text-[10.5px] text-muted-foreground">Organization</span>
-          <span className="block truncate font-semibold">{org?.name ?? "Default"}</span>
+          <span className="block truncate font-semibold">{org ? orgName(org) : "Default"}</span>
         </span>
+        {waiting ? <span id="org-waiting" className={WAITS} title={`${waiting} in other organizations ${waiting === 1 ? "waits" : "wait"} on you`}><span className="sr-only">Waiting in other organizations: </span>{waiting}</span> : null}
         <ChevronsUpDown className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-60">
         <DropdownMenuGroup>
           <DropdownMenuLabel>Organizations</DropdownMenuLabel>
           {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); chooseOrg(o.id); }}>
-              <Building2 className="size-4" /><span className="flex-1 truncate">{o.name}</span>{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
+            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); switchOrg(o.id); }}>
+              <Building2 className="size-4" /><span className="flex-1 truncate">{orgName(o)}</span>{waitingIn(o.id) ? <span className={WAITS} data-waiting={waitingIn(o.id)} title="Waiting on you">{waitingIn(o.id)}</span> : null}{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>
@@ -523,12 +535,13 @@ function OrgSwitcher() {
 
 // The side column: what to do first (a new task, a quick chat), where to go, the quick chats and every task under its
 // project, with a dot for where each stands; Settings and the rest at the bottom left. On a phone it is a sheet.
-function Side({ st, view, openId }: { st: any; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function Side({ st, here, view, openId }: { st: any; here: Here | null; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, isMobile } = useSidebar();
   const needs = needsOf(st);
-  // An archived project leaves the column with its tasks; the search and the Tasks list still find it.
-  const projects: any[] = (st?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
-  const tasks: Task[] = st?.tasks ?? [];
+  // The open organization's. An archived project leaves the column with its tasks; the search and the Tasks list still
+  // find it.
+  const projects: any[] = (here?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const tasks: Task[] = here?.tasks ?? [];
   // A team chat's agents speak in quick chats of their own: those are the team chat's, listed with it, not here.
   // A project's coordinator talks in a quick chat of its own: that one is listed under its project, not here.
   const chats = tasks.filter((t) => t.chat && !t.room && !t.lead_of).slice(0, 8);
@@ -547,8 +560,8 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
               <div className="font-mono text-[11px] text-muted-foreground">{st ? `version ${st.version}` : "connecting…"}</div>
             </div>
           </div>
-          <OrgSwitcher />
-          {isMobile && <PhoneFind st={st} />}
+          <OrgSwitcher here={here} />
+          {isMobile && <PhoneFind st={st} here={here} />}
           <div className="flex gap-2 pt-3">
             <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" onClick={() => { close(); newTask(); }}><Plus />New task</Button>
             <Button id="chat-new" variant="outline" className="wb-press h-9 rounded-full" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => { close(); newTask(CHAT); }}><MessageSquare />Chat</Button>
@@ -560,12 +573,12 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             <SidebarMenu className="nav">
               <NavItem view="overview" now={view} icon={LayoutDashboard} words="Overview" />
               <NavItem view="needs" now={view} icon={Inbox} words="Needs you" count={needs} countId="needs-count" warn />
-              <NavItem view="tasks" now={view} icon={ListChecks} words="Tasks" count={st ? tasks.length : ""} countId="tasks-count" />
+              <NavItem view="tasks" now={view} icon={ListChecks} words="Tasks" count={here ? tasks.length : ""} countId="tasks-count" />
               <NavItem view="board" now={view} icon={Columns3} words="Board" />
             </SidebarMenu>
           </SidebarGroup>
           <SidebarGroup>
-            <SidebarGroupLabel className="font-mono text-[11px]">Organization</SidebarGroupLabel>
+            <SidebarGroupLabel id="side-org-label" className="font-mono text-[11px]">{!here ? "" : here.many ? "Organization" : "How work runs"}</SidebarGroupLabel>
             <SidebarMenu>
               <NavItem view="goals" now={view} icon={Target} words="Goals" />
               <NavItem view="agents" now={view} icon={Bot} words="Agents" />
@@ -593,7 +606,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
             <SidebarGroupLabel className="font-mono text-[11px]">Projects</SidebarGroupLabel>
             <SidebarGroupAction id="project-new" title="Add a project" aria-label="Add a project" onClick={() => { close(); openProjectDialog(); }}><Plus /></SidebarGroupAction>
             <div id="projects" className="flex flex-col gap-2">
-              {!st ? null : projects.length ? projects.map((p) => (
+              {!here ? null : projects.length ? projects.map((p) => (
                 <div className="project" data-project={p.id} key={p.id}>
                   <div className={cn("pname group/p flex items-center gap-1 rounded-md pr-1 text-[13px] font-semibold", projectOpen === p.id && "bg-sidebar-accent text-sidebar-accent-foreground")}>
                     {/* The project's name opens its own page: its tasks by where they stand, its box, what every task starts with. */}
@@ -611,7 +624,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
                     <ProjectTasks tasks={tasks.filter((t) => t.project_id === p.id)} projectId={p.id} openId={openId} />
                   </SidebarMenu>
                 </div>
-              )) : <div className="empty-note px-2 text-xs text-muted-foreground">No project yet. The + beside Projects adds one.</div>}
+              )) : <div className="empty-note px-2 text-xs text-muted-foreground">{here.projects.length ? "Every project here is archived. Tasks lists them." : `${noProjectYet(here)}. The + beside Projects adds one.`}</div>}
             </div>
           </SidebarGroup>
         </SidebarContent>
@@ -654,11 +667,12 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
 }
 
 // On a phone, where the top bar has no room for the jump box: find a task by its words.
-function PhoneFind({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function PhoneFind({ st, here }: { st: any; here: Here | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile } = useSidebar();
   const [find, setFind] = useState("");
   const q = find.trim();
-  const hits = q ? matchTasks(st, q, (id) => placeName(st, id)).slice(0, 8) : [];
+  const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
+  const hits = q ? matchTasks(st, q, nameOf).slice(0, 8) : [];
   return (
     <div className="pt-3">
       <label className="flex h-10 items-center gap-2 rounded-full border bg-background px-3.5 text-muted-foreground focus-within:border-ring">
@@ -671,7 +685,7 @@ function PhoneFind({ st }: { st: any }) { // eslint-disable-line @typescript-esl
           <button key={t.id} type="button" data-task={t.id} className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-muted"
             onClick={() => { logAction("find.task", { id: t.id }); setFind(""); setOpenMobile(false); go(`task-${t.id}`); }}>
             <span className={cn("size-1.5 flex-none rounded-full", STAGE_DOT[stageOf(t)])}></span><span className="min-w-0 flex-1 truncate">{t.title}</span>
-            <span className="truncate text-xs text-muted-foreground">{placeName(st, t.project_id)}</span>
+            <span className="truncate text-xs text-muted-foreground">{nameOf(t.project_id)}</span>
           </button>
         )) : <div className="px-2 py-2 text-sm text-muted-foreground">{`No task matches "${find.trim()}".`}</div>}
       </div> : null}

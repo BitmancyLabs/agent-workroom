@@ -817,10 +817,29 @@ is, whichever way the files were written.
 
 An organization's workflows are files of its `workflows/` folder: [workflows.md](workflows.md).
 
-The page's Organizations view (from the organization switcher, "Manage organizations") makes, changes, opens and
-removes organizations and puts each project in one; its Agents view shows the named agents of the organization that is
-open. The New task form offers the named agents of the organization the chosen project is in. Not there yet: moving an
-agent or a project's past tasks from one organization to another.
+### Organizations on the page
+
+With one organization the page does not speak of organizations: there is no switcher. A second one is added from
+Settings, General, "Organizations" (or "Organizations" in the search). From then on the switcher at the top of the
+side column names the one that is open, and goes again when the second is removed. An organization whose file cannot be
+used counts too, so you can reach it and put it right.
+
+Switching switches the whole page. The side column, the Overview, Tasks, the board, the project menu of New task,
+Goals, Agents, Workflows, Schedules and webhooks show the open organization's projects and tasks and no other's; one
+without a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused
+with nothing made where that organization cannot be used). Quick chats and team chats belong to no project and are
+listed whichever is open. Some places show every organization's things on purpose, so that nothing that waits is
+hidden, and name the organization of what is not the open one's: Needs you and its count, the bell, the search, and the
+places about this whole computer (Organizations, the Record, Usage, Accounts, Settings). The switcher shows how many
+things wait on you in the others; the Overview and Tasks say how many open tasks the others have, with a switch to each.
+
+Opening a task or a project of another organization, from Needs you, the search, a notice or a link, opens that
+organization too. Only going there does: a turn that ends elsewhere never moves the page.
+
+The Organizations view ("Manage organizations" in the switcher) makes, changes, opens and removes organizations and
+puts each project in one; the Agents view shows the named agents of the one that is open. The New task form offers the
+named agents of the organization the chosen project is in. Not there yet: moving an agent or a project's past tasks from
+one organization to another.
 
 ## Named agents
 

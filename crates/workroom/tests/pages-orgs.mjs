@@ -11,7 +11,11 @@ const { b, ok, get, post, answer, fits, pick } = w;
 const ORG = "field-notes-desk";
 const orgOf = async (id) => (await get("/api/orgs")).orgs.find((o) => o.id === id);
 const agentsOf = async () => (await get(`/api/orgs/${ORG}/agents`)).agents;
-// A choice in one of the page's menus: its button, then the item with these words.
+// Another organization picked in the side column.
+const switchTo = async (id, name) => {
+  await b.click("#org-switch"); await b.click(`[role=menuitem][data-org=${id}]`, 5000);
+  await b.until(`document.querySelector('#org-switch').innerText.includes(${JSON.stringify(name)})`, `${name} to be open`); await b.settle();
+};
 
 try {
   // A tool of this machine, so an agent can be given one; "Before you start" is accepted again after it.
@@ -74,7 +78,7 @@ try {
   await b.wait(`[data-org=${ORG}] .org-limits`, 5000);
   ok(/Running a command: at most/.test(await b.text(`[data-org=${ORG}] .org-limits`)) && (await get("/api/state")).projects.find((p) => p.id === pid)?.agent.rules.commands === "ask",
     "an organization's limit is set from its Edit dialog, said on its card, and holds the project's own allow to ask", await b.text(`[data-org=${ORG}]`));
-  await w.open("tasks");
+  await w.open("tasks"); await switchTo(ORG, "Field notes desk");
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
   const LV = "#ps-levels-list [data-level-key='rules.commands']";
   await b.wait(LV, 10000);
@@ -115,7 +119,7 @@ try {
     "a task's Why it works this way says who it runs as and that its organization holds its commands to ask", JSON.stringify(why));
   await post(`/api/orgs/${ORG}`, { limits: { "rules.commands": "" } });
   await post(`/api/projects/${pid}/settings`, { key: "rules.commands", unset: true });
-  await w.open("orgs");
+  await w.open("orgs"); await switchTo("default", "Default");
 
   // Open switches to it and goes to its agents.
   await b.click(`[data-org=${ORG}] .org-open`);
@@ -193,8 +197,7 @@ try {
   await b.evaluate(`location.hash = '#agents/${ORG}'`);
   await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-name", 5000);
   await b.type("#ag-name", "Draft of the desk");
-  await b.click("#org-switch"); await b.click("[role=menuitem][data-org=default]", 5000);
-  await b.until("/Default/.test(document.querySelector('#org-switch').innerText)", "the built-in organization"); await b.settle();
+  await switchTo("default", "Default");
   ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "a new agent's draft closes when another organization is picked in the side column");
   await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
   await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "the organization's own agent again");
@@ -316,7 +319,9 @@ try {
   await b.click(`[data-org=${ORG}] .org-remove`); await answer("Remove it");
   await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => !v.orgs.some((o) => o.id === '${ORG}'))`, "the organization to go");
   await b.until(`!document.querySelector('[data-org=${ORG}]')`, "its card to go");
-  ok(await b.evaluate("/Default/.test(document.querySelector('#org-switch').innerText)"), "removing the open organization goes back to the built-in one", await b.text("#org-switch"));
+  await b.gone("#org-switch", 5000).catch(() => {});
+  ok(await b.evaluate("localStorage.getItem('workroom.org') === 'default' && !document.querySelector('#org-switch')"),
+    "removing the open organization goes back to the built-in one, and with it alone there is nothing to switch", await b.evaluate("localStorage.getItem('workroom.org')"));
 
   // Someone new to all of it starts from an example: Household fills the form in plain words, and the organization
   // comes with example workflows and their agents, which they can change or remove.
