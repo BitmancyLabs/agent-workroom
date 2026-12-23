@@ -651,20 +651,7 @@ mod tests {
         ];
         std::fs::write(&file, settings.concat()).unwrap();
         let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, Some(&dir.join("me")), &home).unwrap();
-        let eng = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let eng = crate::engine::tests::engine_with(dir, &settings, Some(&dir.join("me")));
         let project = eng
             .db(|c| {
                 db::insert(
