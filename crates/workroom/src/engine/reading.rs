@@ -369,8 +369,8 @@ impl Engine {
     /// whether it is a quick chat.
     fn add_to_tasks(&self, tasks: &mut [Value], facts: &TaskFacts, chats_id: Option<&Value>) {
         let mut versions = HashMap::new();
-        // The tasks that wait in line for room: what for, and how many are ahead.
-        let mut in_line = self.line_view();
+        // The tasks that wait in line for room (what for, and how many are ahead), or for other tasks to be finished.
+        let mut in_line = self.waits_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
         let all = waits::HoldsAll::default();
@@ -556,7 +556,7 @@ impl Engine {
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
-        let line = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);

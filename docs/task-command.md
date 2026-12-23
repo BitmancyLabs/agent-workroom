@@ -37,7 +37,7 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
 
 | Command | What it does |
 |---|---|
-| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional |
+| `start TEXT` | Makes a task and starts its agent. `--title`, `--agent` and `--model` are optional. With `--after 12,13` it starts by itself once those tasks of the project are finished ([links.md](links.md#starting-after-other-tasks)) |
 | `list` | The open tasks, newest first. `--all` adds the finished, discarded and archived ones |
 | `show TASK` | Where it stands, what waits for an answer, the check, what went wrong, the agent's last reply |
 | `wait TASK` | Returns when the task needs someone or is done. `--timeout SECONDS` limits it |
@@ -105,6 +105,7 @@ For one task also:
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
+| `line` | What the task itself waits for, for room or for other tasks: `for`, `words`, `why`. `null` when it waits for neither |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
@@ -117,7 +118,7 @@ The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `restarting` (Workroom is restarting or was restarted, and the task goes on by itself), `starts_later` (a start was refused, and is tried again), `in_line` (it waits for room to start, or for what `line` says), `waits_for_tasks` (it starts once other tasks are finished), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
 | ends with 3 | `asks`, `before_you_start` ("Before you start" waits to be accepted on the page), `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |

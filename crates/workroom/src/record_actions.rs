@@ -258,6 +258,7 @@ pub const ACTIONS: &[Action] = &[
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
+    a("task.after_gone", "it does not start by itself any more: {why}"),
     a("task.merge", "finished into {into}"),
     a(
         "finish.line",

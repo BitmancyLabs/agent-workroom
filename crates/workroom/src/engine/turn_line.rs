@@ -1425,6 +1425,7 @@ mod tests {
             "backup_next": lock(&e.backup_next),
             "tidied": lock(&e.tidied),
             "lead_settling": lock(&e.lead_settling),
+            "after_looking": lock(&e.after_looking),
             "SAVING_SETTINGS": lock(&settings_page::SAVING_SETTINGS),
             "SAVING_ORG_FILES": lock(&agents_page::SAVING_ORG_FILES),
         }

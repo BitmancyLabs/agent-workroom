@@ -125,6 +125,7 @@ prints it as it is. Another document that names an action names one of these.
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
+| `task.after_gone` | it does not start by itself any more: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
 | `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
 | `finish.line.first` | let the finished work go in first | Workroom |

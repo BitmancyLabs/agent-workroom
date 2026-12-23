@@ -599,6 +599,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
           : v.workflow?.held ? "It came from outside and waits for you to let it in. Nothing of it runs until you do. Read what it brought first:"
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
+          : lineOf(task)?.for === "after" ? "The agent has not started. It starts by itself once the tasks it waits for are finished, and gets a copy of the project with their work in it, and a sandbox. It will be asked:"
           : v.project?.history ? "The agent has not started. Start the agent, and it gets its own copy of your folder to work in, inside a sandbox. Your folder changes only when you keep its work. It will be asked:"
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
           {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}

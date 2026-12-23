@@ -603,6 +603,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // 1 once a task that waits in line has said what holds it, after a long wait for memory: it says so once
         // (`engine::turn_line`)
         ("turn_line", "still_told", "INTEGER NOT NULL DEFAULT 0"),
+        // of a `blocks` link: 1 while the blocked task is to start by itself once the other is finished
+        // (`engine::starts_after`)
+        ("links", "starts", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

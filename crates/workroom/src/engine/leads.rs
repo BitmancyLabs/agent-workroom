@@ -105,6 +105,7 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
                     "workflow": {"type": "string", "description": "the workflow it goes through, by its id in project_status; leave it out for the project's own"},
                     "goal": {"type": "string", "description": "the goal it is in, by its id in project_status"},
                     "summaries": {"type": "array", "items": {"type": "integer"}, "maxItems": lead_choices::MAX_HANDED, "description": "numbers of tasks of the project whose summaries its agent is given, whole, as files with the prompt: hand a report on this way, do not retype it"},
+                    "after": {"type": "array", "items": {"type": "integer"}, "maxItems": starts_after::MAX_AFTER, "description": "numbers of tasks of the project that must be finished first: it is made now, starts by itself once their work is in the project, and has that work in its copy. For work that builds on theirs or changes the same files"},
                 },
                 "required": ["title", "prompt"],
                 "additionalProperties": false,
@@ -477,6 +478,19 @@ impl Engine {
         )?;
         let id = made["id"].as_i64().unwrap_or(0);
         self.note_referred(id, &actor, &referred);
+        if chosen["after"].is_array() {
+            self.emit(
+                lead,
+                0,
+                "note",
+                json!({"text": format!("Made the task “{title}” in {}. It starts by itself after others.", project["name"].as_str().unwrap_or("")), "task": id}),
+            );
+            let waits = self.waits_view().remove(&id).unwrap_or(Value::Null);
+            return Ok(format!(
+                "Made task {id} \u{201c}{title}\u{201d}. {}. It starts by itself, so do not start it again. You hear when its turn ends, or when it cannot start.",
+                waits["words"].as_str().unwrap_or("What it waited for is finished")
+            ));
+        }
         let started = acting::with_principal(&principal, || self.start_task_as(id, &actor));
         self.emit(
             lead,
@@ -540,7 +554,7 @@ impl Engine {
             .collect();
         let source = format!("lead:{lead}");
         let (mut open, mut ended) = (Vec::new(), Vec::new());
-        let in_line = self.line_view();
+        let in_line = self.waits_view();
         for t in rows.iter().take(MAX_STATUS) {
             let id = t["id"].as_i64().unwrap_or(0);
             let done = self.has_ended(t);
@@ -549,7 +563,9 @@ impl Engine {
                 t["title"].as_str().unwrap_or(""),
                 state_words(t, done)
             );
-            if let Some(l) = in_line.get(&id) {
+            if let Some(l) = in_line.get(&id).filter(|l| l["for"] == "after") {
+                line.push_str(&format!("; {}", l["words"].as_str().unwrap_or("")));
+            } else if let Some(l) = in_line.get(&id) {
                 line.push_str(&format!(
                     "; {} ({}); it starts by itself",
                     l["words"].as_str().unwrap_or(""),

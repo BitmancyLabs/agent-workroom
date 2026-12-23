@@ -182,7 +182,8 @@ impl Engine {
     /// A task's place in the line as it is told (`line_view`'s, or null). Nothing of the line starts while "Before you
     /// start" is not accepted or a restart waits, whatever room there is; what holds this task alone is said first.
     pub(super) fn say_line(&self, task_id: i64, line: Value, all: &HoldsAll) -> Value {
-        if line.is_null() {
+        // One that waits for other tasks says so (`starts_after.rs`), with what holds it once they are finished.
+        if line.is_null() || line["for"] == "after" {
             return line;
         }
         let restart = all.restart(self);

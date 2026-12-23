@@ -106,6 +106,7 @@ RULES = [
     (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
     (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
+    (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
     (ENGINE + "reach.rs", "flow:messages flow:session_reading flow:goals flow:leads"),
     (ENGINE + "reading.rs", "flow:session_reading"),
     (ENGINE + "proposals.rs", "flow:leads flow:requests page:requests"),

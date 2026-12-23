@@ -183,7 +183,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
                     below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
                     that, as the item's page offers it. */}
-                {v?.task?.state === "new" && !card.status.held && (builtin ? (
+                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>

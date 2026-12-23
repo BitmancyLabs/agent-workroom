@@ -178,7 +178,8 @@ impl Engine {
     /// Make the task's worktree and branch, and start the agent on it. A start that failed part-way (the sandbox
     /// could not be made, say) left the worktree and the session behind: pressing Start again uses them.
     pub fn start_task(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.start_task_as(task_id, "person")
+        self.start_before(task_id)
+            .unwrap_or_else(|| self.start_task_as(task_id, "person"))
     }
 
     /// [`Engine::start_task`], by whoever starts it: the person, or a project's coordinator (`leads.rs`), whose

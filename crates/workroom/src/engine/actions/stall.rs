@@ -47,8 +47,9 @@ impl Engine {
             return None;
         }
         let flow = Flow::of(&task);
-        // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in.
-        if flow.waiting_for_person() == "held" {
+        // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in. Nor
+        // has one that starts once other tasks are finished.
+        if flow.waiting_for_person() == "held" || flow.starts_after() {
             return None;
         }
         if (!claimed && lock(&self.flowing).contains(&task_id))

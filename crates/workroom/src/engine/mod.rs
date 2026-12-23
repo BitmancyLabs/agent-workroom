@@ -142,6 +142,7 @@ mod shell;
 mod space;
 mod standing;
 mod starting;
+mod starts_after;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -982,6 +983,8 @@ pub struct Engine {
     disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
+    /// Tasks whose wait for other tasks is being looked at or ended (`starts_after.rs`).
+    after_looking: Mutex<HashSet<i64>>,
 }
 
 /// What a set of files looked like: which file each is, its size and its modification and status-change times.

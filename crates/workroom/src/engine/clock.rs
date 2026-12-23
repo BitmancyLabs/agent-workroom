@@ -28,6 +28,8 @@ impl Engine {
                     seen.stamp(now());
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
+                    // Tasks that start after others: what held one back may be over, or Workroom has just started.
+                    engine.after_soon();
                     seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());

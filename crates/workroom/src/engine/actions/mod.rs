@@ -207,6 +207,7 @@ impl Flow {
         self.0["why"] = json!("");
         self.0["running"] = Value::Null;
         self.0["limit"] = json!(false);
+        self.0["after"] = Value::Null;
         self
     }
 
@@ -230,6 +231,11 @@ impl Flow {
     /// The item waits for the items it made to end, and goes on by itself then.
     pub(super) fn waits_for_items(&self) -> bool {
         self.0["kids"] == "waiting"
+    }
+
+    /// Nothing of the item's workflow has run: it begins once the tasks it waits for are finished (`starts_after.rs`).
+    pub(super) fn starts_after(&self) -> bool {
+        self.0["after"] == json!(true)
     }
 
     fn moves(&self) -> i64 {
@@ -406,6 +412,11 @@ const BUSY: &str = "the task's workflow is acting on it now; wait for it, or sto
 /// The same while the project's made files are written again (`made.rs`).
 const MAKING: &str =
     "Workroom is running the command that writes this project's made files again; wait for it, or stop it";
+
+/// Was this refused only because the task's workflow, or the command for its made files, had the task just then?
+pub(super) fn is_busy(refused: &Refusal) -> bool {
+    [BUSY, MAKING].contains(&refused.text.as_str())
+}
 
 impl Engine {
     fn me(&self) -> Option<Arc<Engine>> {
