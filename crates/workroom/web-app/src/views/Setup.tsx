@@ -57,7 +57,7 @@ function Checks() {
   useEffect(() => { void run(); }, []);
   const mark: Record<Check["status"], [string, string]> = { pass: ["✓", "ok"], warn: ["!", "warn"], fail: ["✕", "bad"] };
   // Claude Code cannot run commands here and another agent on offer can work, or the trial took too long to know
-  // (`UNKNOWN` in doctor.rs): a warning that is not passed over.
+  // (`UNKNOWN` in machine_checks.rs): a warning that is not passed over.
   const partly: Check | undefined = d?.ok ? d.checks.find((c: Check) => c.name === "commands" && c.status !== "pass") : undefined;
   const [sum, said] = !d?.ok ? ["bad", "something blocks agents: see the fixes"]
     : partly?.words.startsWith("Workroom could not find out") ? ["warn", "nothing found that blocks agents; whether Claude Code can run commands here is not known"]

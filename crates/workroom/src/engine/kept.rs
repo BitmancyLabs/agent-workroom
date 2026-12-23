@@ -69,7 +69,7 @@ impl Engine {
         if !is_kept(&project) {
             return Ok(json!({"groups": [], "cut": false}));
         }
-        let dir = Path::new(project["path"].as_str().unwrap_or(""));
+        let dir = Path::new(project.folder());
         let now = worktree::left_out_of(dir, look_time()).map_err(|e| no(409, e))?;
         let groups: Vec<Value> = crate::first_project::left_out_groups(&now.left)
             .into_iter()
@@ -84,7 +84,7 @@ impl Engine {
         if !is_kept(project) {
             return Ok(());
         }
-        let dir = Path::new(project["path"].as_str().unwrap_or(""));
+        let dir = Path::new(project.folder());
         let saved = worktree::save_folder(dir, &format!("{YOUR_OWN}{why}"))
             .map_err(|e| {
                 no(
@@ -126,7 +126,7 @@ impl Engine {
                 "this task's work is not kept in your folder, so there is nothing to undo",
             ));
         }
-        let folder = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let folder = PathBuf::from(project.folder());
         self.save_kept(
             &project,
             &format!("the keep of task {task_id}'s work was undone"),
@@ -143,10 +143,7 @@ impl Engine {
             )
         })?;
         // The task gets its own copy back, with its work, as it was before the keep.
-        let (branch, base) = (
-            task["branch"].as_str().unwrap_or(""),
-            project["base_branch"].as_str().unwrap_or(""),
-        );
+        let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
         let head = task["head_sha"].as_str().unwrap_or("");
         let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
         let copy = if branch.is_empty() || head.is_empty() || wt.as_os_str().is_empty() {
@@ -196,5 +193,5 @@ impl Engine {
 
 /// Whether a project row is a plain folder whose history Workroom keeps.
 pub(super) fn is_kept(project: &Value) -> bool {
-    project["history"].as_str().is_some_and(|h| !h.is_empty())
+    project.is_kept()
 }

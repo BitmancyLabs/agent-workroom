@@ -447,7 +447,7 @@ impl Engine {
     /// The agent a project's checks, setups and workflows' commands run as: the one its folder's settings give, with
     /// its downloaded packages shown.
     pub(super) fn project_agent(&self, project: &Value) -> AgentEntry {
-        let mut agent = self.agent_for(project["path"].as_str().unwrap_or(""));
+        let mut agent = self.agent_for(project.folder());
         if let Some(id) = project["id"].as_i64() {
             agent.extra_ro.extend(self.packages_bind(id));
         }
@@ -477,7 +477,7 @@ impl Engine {
     /// when that Python is older than the project asks for, the gap with the newer one this computer has.
     pub fn project_packages(&self, project_id: i64) -> R<Value> {
         let project = self.project(project_id)?;
-        let dir = PathBuf::from(&project.path);
+        let dir = PathBuf::from(project.folder());
         let dest = self.packages_dir(project_id);
         let read = |name: &str| -> Value {
             std::fs::read_to_string(dest.with_file_name(name))
@@ -532,7 +532,7 @@ impl Engine {
         if project.is_chats() {
             return Err(no(409, "a quick chat has no packages"));
         }
-        let dir = PathBuf::from(&project.path);
+        let dir = PathBuf::from(project.folder());
         let found = crate::first_project::python_lists(&dir);
         if found.is_empty() {
             return Err(no(
@@ -661,7 +661,7 @@ impl Engine {
         let Ok(project) = self.project(task.project_id) else {
             return;
         };
-        let dir = PathBuf::from(&project.path);
+        let dir = PathBuf::from(project.folder());
         let found = crate::first_project::python_lists(&dir);
         if found.is_empty() || self.packages_bind(task.project_id).is_some() {
             return;

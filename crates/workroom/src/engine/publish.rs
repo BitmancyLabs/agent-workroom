@@ -78,8 +78,8 @@ impl Engine {
                 "this folder's work goes in with Keep the work: there is nowhere else to send it",
             ));
         }
-        let dir = PathBuf::from(&project.path);
-        let base = project.base_branch.clone();
+        let dir = PathBuf::from(project.folder());
+        let base = project.base_branch().to_string();
         let branch = task.branch.clone();
         if branch.is_empty() || !worktree::branch_exists(&dir, &branch) {
             return Err(no(

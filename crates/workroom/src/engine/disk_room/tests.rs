@@ -277,3 +277,85 @@ fn what_went_from_a_finished_copy_can_be_put_back_for_a_day() {
     assert!(!kept(&id).exists());
     assert_eq!(e.put_back(1, &json!({"id": id})).unwrap_err().status, 409);
 }
+
+#[test]
+fn the_less_is_free_the_shorter_a_task_must_have_been_still() {
+    let of = |free: u64| still_secs(free * GB, 80 * GB);
+    assert_eq!(of(80), 3600);
+    assert_eq!(of(60), 2100);
+    assert_eq!((of(40), of(39), of(0)), (600, 600, 600));
+    assert_eq!(still_secs(0, 0), 600);
+    let (_dir, e) = engine("disk-room-shorter");
+    let (longer, shorter) = (task(&e, 1, "idle", 50 * 60), task(&e, 2, "idle", 20 * 60));
+    // Three quarters of the room are left: 35 minutes.
+    e.make_room_on(false, &|| Some(GB / 4 * 3));
+    assert!(!longer.exists() && shorter.is_dir());
+}
+
+#[test]
+fn what_cut_off_runs_left_goes_at_the_start_also_of_a_task_at_work() {
+    use std::os::unix::fs::symlink;
+    let (dir, e) = engine("disk-room-cut");
+    let kept = task(&e, 1, "working", 0);
+    let mut stay = vec![kept];
+    stay.extend(["check-copies/t1", "quick-checks/t1", "sessions/s1/work"].map(|f| holds(&e, f)));
+    let left = [
+        "checks/a1",
+        "checks/c10",
+        "checks/ready-1",
+        "commands/t1",
+        "setups/t1",
+    ]
+    .map(|f| holds(&e, f));
+    // A folder that its run took the permissions from, and a link in the place of one.
+    let shut = left[0].join("target");
+    std::fs::set_permissions(&shut, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    let outside = holds(&e, "mine");
+    symlink(&outside, e.home.join("checks/a2")).unwrap();
+    e.clear_cut_runs();
+    // At once: a run that starts now finds its place free.
+    for at in &left {
+        assert!(!at.exists(), "{}", at.display());
+    }
+    let entry = || {
+        let text = std::fs::read_to_string(crate::paths::record_file(&e.home)).unwrap();
+        text.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| v["action"] == "builds.cleared")
+    };
+    let began = std::time::Instant::now();
+    while entry().is_none() {
+        assert!(began.elapsed().as_secs() < 20, "the record does not say it");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let said = entry().unwrap();
+    assert_eq!(said["detail"]["why"], "cut");
+    assert_eq!(
+        said["detail"]["runs"].as_array().unwrap().len(),
+        5,
+        "{said}"
+    );
+    // What is in a folder nobody may read goes too, and is not counted.
+    assert!(
+        said["detail"]["bytes"].as_u64().unwrap() >= 4 * HELD as u64,
+        "{said}"
+    );
+    let aside = || std::fs::read_dir(e.home.join("worktrees")).unwrap().count();
+    assert_eq!(aside(), 0);
+    // The daily look leaves alone what a thread still counts, and takes what nobody does.
+    let (counted, forgotten) = (
+        holds(&e, "worktrees/.cut-a1.removing-1"),
+        holds(&e, "worktrees/.cut-a2.removing-2"),
+    );
+    lock(&e.disk_room.going).insert(counted.clone());
+    e.tidy_tick(now());
+    let began = std::time::Instant::now();
+    while forgotten.exists() && began.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(counted.join("target/debug/a.o").is_file() && aside() == 1);
+    for at in stay.iter().chain([&outside]) {
+        assert!(at.join("target/debug/a.o").is_file(), "{}", at.display());
+    }
+    drop(dir);
+}

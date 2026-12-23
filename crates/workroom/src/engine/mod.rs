@@ -33,6 +33,7 @@ pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
 use crate::page_reads::{self, Reads};
+use crate::project_folder::{self, WorksIn};
 use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
@@ -142,6 +143,7 @@ mod task_facts;
 use task_agent::*;
 mod tasks;
 mod tidy;
+pub mod track;
 mod turn;
 mod turn_line;
 mod update_waits;
@@ -871,7 +873,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, the one in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1047,20 +1049,15 @@ impl Engine {
         // and the settings say why. The start is not refused for it: no project is taken out of the database, so
         // a Workroom that knew such a project before the rule would not start again, and the account could not be
         // changed from the page.
-        let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
+        let in_database = project_folder::all(&conn)?;
+        let projects: Vec<PathBuf> = in_database
             .iter()
-            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .map(|p| PathBuf::from(p.folder()))
             .collect();
         // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
         // repository in the data folder (`engine/kept.rs`).
-        for r in db::rows(
-            &conn,
-            "SELECT path, history FROM projects WHERE history != ''",
-            [],
-        )? {
-            if let (Some(path), Some(git_dir)) = (r["path"].as_str(), r["history"].as_str()) {
-                worktree::keep_history(Path::new(path), Path::new(git_dir));
-            }
+        for p in in_database.iter().filter(|p| p.is_kept()) {
+            worktree::keep_history(Path::new(p.folder()), Path::new(p.history()));
         }
         let mut agents_now = cfg.agents.clone();
         let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
@@ -1157,6 +1154,7 @@ impl Engine {
         // Before anything else can happen to a task whose work was going into its project.
         engine.finish_after_restart();
         engine.drop_cut_making();
+        engine.start_track();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);
@@ -1210,10 +1208,15 @@ impl Engine {
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
+        let from = if table == "projects" {
+            project_folder::ROWS
+        } else {
+            table
+        };
         self.db(|c| {
             db::one(
                 c,
-                &format!("SELECT * FROM {table} WHERE id = ?1"),
+                &format!("SELECT * FROM {from} WHERE id = ?1"),
                 params![id],
             )
         })?
@@ -1238,7 +1241,7 @@ impl Engine {
         self.db(|c| {
             db::typed_one(
                 c,
-                "SELECT * FROM projects WHERE id = ?1",
+                &format!("SELECT * FROM {} WHERE id = ?1", project_folder::ROWS),
                 params![id],
                 rows::Project::from_row,
             )

@@ -906,9 +906,9 @@ impl Engine {
 
 /// Every project's folder.
 pub(super) fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
-    Ok(db::rows(c, "SELECT path FROM projects", [])?
+    Ok(project_folder::all(c)?
         .iter()
-        .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+        .map(|p| PathBuf::from(p.folder()))
         .collect())
 }
 

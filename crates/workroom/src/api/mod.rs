@@ -24,8 +24,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::doctor;
+use crate::checks;
 use crate::engine::{lock, no, now, Config, Engine, Refusal, R};
+use crate::machine_checks;
 use crate::password;
 use crate::settings::{self, Settings};
 
@@ -573,15 +574,15 @@ fn start(words: &[String]) -> Result<(), String> {
         std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
     let fence_bin = exe.with_file_name("workroom-fence");
     // What every agent needs from this machine. A task would fail without it, later and with less to go on.
-    let machine = doctor::machine(&fence_bin, &doctor::Places::system());
-    if doctor::blocking(&machine) > 0 {
-        let failed: Vec<doctor::Check> = machine
+    let machine = machine_checks::machine(&fence_bin, &machine_checks::Places::system());
+    if checks::blocking(&machine) > 0 {
+        let failed: Vec<checks::Check> = machine
             .into_iter()
-            .filter(|c| c.status == doctor::Status::Fail)
+            .filter(|c| c.status == checks::Status::Fail)
             .collect();
         return Err(format!(
             "this machine is not ready for agents:\n{}Run `workroom doctor` for every check.",
-            doctor::render(&failed)
+            checks::render(&failed)
         ));
     }
     let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
@@ -589,15 +590,15 @@ fn start(words: &[String]) -> Result<(), String> {
         eprintln!("workroom: warning: {why}");
     }
     // A warning, not a stop: other agents work without it, and the page says it too.
-    let commands = doctor::commands_check(
+    let commands = machine_checks::commands_check(
         &fence_bin,
-        &doctor::Places::system(),
+        &machine_checks::Places::system(),
         &settings,
         user_home.as_deref(),
         &home,
     );
-    if let Some(problem) = doctor::commands_problem(commands.as_slice()) {
-        let shown = doctor::render(std::slice::from_ref(problem));
+    if let Some(problem) = machine_checks::commands_problem(commands.as_slice()) {
+        let shown = checks::render(std::slice::from_ref(problem));
         eprint!("workroom: warning:\n{shown}");
     }
     let https = crate::https::load(&settings, host)

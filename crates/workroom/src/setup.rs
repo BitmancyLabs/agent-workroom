@@ -11,9 +11,10 @@ use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use crate::checks::Status;
+use crate::checks::{blocking, render, Status};
 use crate::consent;
 use crate::doctor;
+use crate::machine_checks::{commands_problem, commands_unknown};
 use crate::settings::{self, Settings, Source};
 
 fn ask(question: &str) -> Option<String> {
@@ -127,8 +128,8 @@ fn run(args: &[String]) -> Result<bool, String> {
 
     println!("1. This machine\n");
     let checks = doctor::all(&settings, home.as_deref().map(Path::new), None)?;
-    print!("{}", doctor::render(&checks));
-    let n = doctor::blocking(&checks);
+    print!("{}", render(&checks));
+    let n = blocking(&checks);
     if n > 0 {
         println!(
             "\n{n} {} first, then run `workroom setup` again. Nothing was changed.",
@@ -140,8 +141,8 @@ fn run(args: &[String]) -> Result<bool, String> {
         );
         return Ok(false);
     }
-    match doctor::commands_problem(&checks) {
-        Some(problem) if doctor::commands_unknown(problem) => println!(
+    match commands_problem(&checks) {
+        Some(problem) if commands_unknown(problem) => println!(
             "\nWhether Claude Code can run commands on this computer is not known: see `commands` above. Setup goes on."
         ),
         Some(_) => println!(
