@@ -10,7 +10,6 @@ mod ask;
 mod backup;
 mod budget_table;
 mod budgets;
-mod chat_agent;
 mod checks;
 mod clock;
 mod cmdline;

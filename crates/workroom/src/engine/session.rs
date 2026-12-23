@@ -933,7 +933,7 @@ impl Engine {
         if agent.kind == AgentKind::Model {
             match &agent.server {
                 Some(server) if server.bridged() => {
-                    for (name, value) in crate::chat_agent::env_for(server, fence::bwrap::SANDBOX_PROXY_URL) {
+                    for (name, value) in chat_agent::env_for(server, fence::bwrap::SANDBOX_PROXY_URL) {
                         env.insert(name.to_string(), value);
                     }
                 }

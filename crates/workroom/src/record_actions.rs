@@ -427,6 +427,10 @@ pub const ACTIONS: &[Action] = &[
         "cleared from the task's copy of the project: {paths}",
     ),
     a(
+        "builds.cleared",
+        "removed files that a run builds again ({size})",
+    ),
+    a(
         "work.put_back",
         "put back into the task's copy of the project: {paths}",
     ),
@@ -855,11 +859,13 @@ mod tests {
         }
     }
 
-    /// Every action written by this crate's source, with where.
+    /// Every action written by this crate's source and by Model only's program, with where.
     fn written() -> BTreeMap<String, Vec<String>> {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
         let mut files = Vec::new();
         rust_files(&src, &mut files);
+        rust_files(&chat, &mut files);
         let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in files {
             if f.ends_with("record_actions.rs") {
@@ -867,7 +873,8 @@ mod tests {
             }
             let text = std::fs::read_to_string(&f).unwrap();
             for (action, line) in written_in(&text) {
-                let at = format!("{}:{line}", f.strip_prefix(&src).unwrap().display());
+                let name = f.strip_prefix(&src).or_else(|_| f.strip_prefix(&chat));
+                let at = format!("{}:{line}", name.unwrap().display());
                 all.entry(action).or_default().push(at);
             }
         }

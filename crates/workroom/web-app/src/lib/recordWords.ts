@@ -71,6 +71,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "work.takeback": (d) => `brought back ${d.written ?? 0} file${d.written === 1 ? "" : "s"}${d.removed ? `, ${d.removed} removed` : ""}`,
   "work.left_out": (d) => `left out of the commit as build output: ${(d.build_output ?? []).join(", ")}`,
   "work.cleared": (d) => `cleared from the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
+  "builds.cleared": (d) => `removed files that a run builds again (${d.size ?? ""})`,
   "work.put_back": (d) => `put back into the task's copy of the project: ${(d.paths ?? []).join(", ")}`,
   "check.run": (d) => `check ${CHECK_ENDS[d.state] ?? "could not run"} on ${short(d.head).slice(0, 7)}`,
   "workroom.backup": (d) => (d.error ? `could not make a backup: ${d.error}` : `made the backup ${d.name ?? ""}`),

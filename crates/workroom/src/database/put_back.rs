@@ -456,7 +456,28 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
             .map_err(err)?;
         }
     }
-    Ok(())
+    cut_finishes(conn, then)
+}
+
+/// A finish that was going in when Workroom stopped, with no start since to look at what it left staged in the project:
+/// only its row in the line knows of that. It is kept with the project, as a start does (`Engine::finish_recover`), or the
+/// next finish would be refused over a change that nobody can name. Where nothing was left, the next look says so. One with
+/// something `still` to be done has its work in: it left nothing staged.
+fn cut_finishes(conn: &Connection, then: &str) -> Result<(), String> {
+    let there = columns(conn, "main", "finish_line")?;
+    if there.is_empty() || columns(conn, then, "finish_half")?.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        &format!(
+            "INSERT OR REPLACE INTO {then}.finish_half (project_id, task_id, seen, was, tip) \
+             SELECT f.project_id, f.task_id, f.seen, t.base_sha, f.tip FROM main.finish_line f \
+             JOIN main.tasks t ON t.id = f.task_id WHERE f.state = 'going' AND f.tip != '' AND f.still = ''"
+        ),
+        [],
+    )
+    .map(|_| ())
+    .map_err(err)
 }
 
 /// Stop what the copy says ran or waited to run: the table, the columns this needs, what is done to it.
