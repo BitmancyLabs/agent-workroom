@@ -198,15 +198,15 @@ struct Settled {
     files: Files,
     /// Why what was built before cannot be used with them; none when it can.
     why_not: Option<String>,
-    /// Why only what Cargo built can be ([`cargos::keep_only`]); none when all of it can.
-    only_cargos: Option<String>,
+    /// Why only what Cargo built can be, and what of that ([`cargos::keep_only`]); none when all of it can.
+    only_cargos: Option<(String, cargos::Stays)>,
 }
 
 /// How far what was built fits the files as they are.
 #[derive(Debug, PartialEq)]
 enum Fit {
     Whole,
-    OnlyCargos(String),
+    OnlyCargos(String, cargos::Stays),
     Not(String),
 }
 
@@ -228,8 +228,10 @@ enum Fit {
 /// - **A makefile** has a time, but `make` does not look at it. Any change of one is as that of a link.
 /// - **Cargo** (`cargos`: some of what is kept is its) knows by itself what it built from a file that is gone, and goes by
 ///   no makefile. So for those two what it built is used, and nothing else ([`cargos::keep_only`]). As a macro may read a
-///   whole folder and tell nobody, all files are new to it where one is gone: the project's own packages are built again,
-///   and only those from elsewhere, which are most of the work, are not.
+///   whole folder and tell nobody, all files are new to it where one is gone, and what it built from the project's files
+///   is not used: the project's own packages are built again, and only those from elsewhere, which are most of the work,
+///   are not. A package that is kept in the project (`cargo vendor`) has no times that Cargo looks at: another content
+///   of one of its files is as a file that is gone.
 ///
 /// Once a task has built from nothing, its own runs go on from each other as they do without a ready-made build: the
 /// rules for its ignored folders, for files that are gone and for makefiles are then not asked any more.
@@ -267,6 +269,10 @@ fn settle(
         /// Did Cargo build some of what is kept? And the first thing found that no time can tell, but Cargo can.
         cargos: bool,
         only_cargos: Option<String>,
+        /// What Cargo built from the project's files is not used either: a package kept in it has changed.
+        all_again: bool,
+        /// Cargo's settings are as they were, and give build scripts no variables.
+        same_settings: bool,
     }
     impl Walk<'_> {
         /// Nothing that was built can be used, and why, unless `fine`.
@@ -318,6 +324,15 @@ fn settle(
                     self.need_but_for_cargo(!self.strict() || !is_makefile(&rel), || {
                         format!("{rel} is new or has changed")
                     });
+                    if self.strict() && self.is_vendored(&rel) {
+                        self.all_again = true;
+                        self.need_but_for_cargo(false, || {
+                            format!(
+                                "{rel}, of a package kept in the project, is new or has changed"
+                            )
+                        });
+                    }
+                    self.same_settings &= !cargos::is_settings(&rel);
                     if self.ignored.contains(&rel) {
                         self.own.push((found.was, rel.clone(), false));
                     } else {
@@ -327,6 +342,15 @@ fn settle(
             }
             self.new.insert(rel, found);
             Ok(())
+        }
+
+        /// Is this a file of a package that `cargo vendor` put into the project? Each has a list of its files' sums.
+        fn is_vendored(&self, rel: &str) -> bool {
+            let folders = Path::new(rel).ancestors().skip(1);
+            !rel.ends_with('/')
+                && folders
+                    .map(|f| self.top.join(f).join(".cargo-checksum.json"))
+                    .any(|p| std::fs::symlink_metadata(p).is_ok())
         }
 
         /// May what is kept have been built from files of a commit that are not here?
@@ -457,6 +481,8 @@ fn settle(
         why_not: None,
         cargos,
         only_cargos: None,
+        all_again: false,
+        same_settings: true,
     };
     walk.need(old.ended.is_some(), || {
         "the run that built last was cut off".into()
@@ -477,6 +503,10 @@ fn settle(
             walk.need_but_for_cargo(false, || {
                 format!("{first} was there and is not in this task")
             });
+            walk.all_again = true;
+            walk.same_settings &= !gone.iter().any(|g| cargos::is_settings(g));
+        }
+        if walk.all_again {
             walk.changed.clear();
             for (path, seen) in &walk.new {
                 if seen.sha != OWN && !path.ends_with("//") {
@@ -511,6 +541,14 @@ fn settle(
             set_time(&work.join(path), seen.given)?;
         }
     }
+    let stays =
+        cargos::Stays {
+            own: !walk.all_again,
+            scripts: walk.same_settings
+                && walk.new.keys().filter(|p| cargos::is_settings(p)).all(|p| {
+                    std::fs::read_to_string(work.join(p)).is_ok_and(|t| !t.contains("env"))
+                }),
+        };
     Ok(Settled {
         files: Files {
             ended: None,
@@ -518,7 +556,7 @@ fn settle(
             files: walk.new,
         },
         why_not: walk.why_not,
-        only_cargos: walk.only_cargos,
+        only_cargos: walk.only_cargos.map(|why| (why, stays)),
     })
 }
 
@@ -745,7 +783,7 @@ impl Kept {
             return Fit::Not(why);
         }
         self.write_begun();
-        only_cargos.map_or(Fit::Whole, Fit::OnlyCargos)
+        only_cargos.map_or(Fit::Whole, |(why, stays)| Fit::OnlyCargos(why, stays))
     }
 
     /// The run builds from nothing, and what the task builds from now on is its own.
@@ -1030,31 +1068,24 @@ impl Engine {
         let was_ready = kept.files.as_ref().is_some_and(|f| f.ready);
         let fit = kept.settle((work, copy), &from, ignored);
         let keep_only_cargos =
-            |kept: &Kept| cargos::keep_only(&kept.folder, fence::bwrap::SANDBOX_WORK);
+            |kept: &Kept, stays| cargos::keep_only(&kept.folder, fence::bwrap::SANDBOX_WORK, stays);
         let said = match (first, fit) {
             (None, Fit::Whole) => return,
             // It goes on from what is there, as Cargo does in any folder: nothing that the person has to know.
-            (None, Fit::OnlyCargos(_)) => {
-                if keep_only_cargos(kept).is_err() {
+            (None, Fit::OnlyCargos(_, stays)) => {
+                if keep_only_cargos(kept, stays).is_err() {
                     kept.start_anew();
                 }
                 return;
             }
-            (Some(build), fit @ (Fit::Whole | Fit::OnlyCargos(_))) => {
+            (Some(build), fit @ (Fit::Whole | Fit::OnlyCargos(..))) => {
                 let clock = Instant::now();
-                let only = match &fit {
-                    Fit::OnlyCargos(why) => {
-                        format!(" Only what Cargo built in it is used: {}.", clip(why, 300))
-                    }
-                    _ => String::new(),
-                };
-                let copied = Self::copy_build(&build, &kept.folder).and_then(|()| {
-                    if only.is_empty() {
-                        Ok(())
-                    } else {
-                        keep_only_cargos(kept)
-                    }
-                });
+                let mut only = String::new();
+                let mut copied = Self::copy_build(&build, &kept.folder);
+                if let Fit::OnlyCargos(why, stays) = &fit {
+                    only = format!(" Only what Cargo built in it is used: {}.", clip(why, 300));
+                    copied = copied.and_then(|()| keep_only_cargos(kept, *stays));
+                }
                 match copied {
                     Ok(()) => {
                         kept.write_begun();

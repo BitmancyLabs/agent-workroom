@@ -86,11 +86,17 @@ from a file that is gone:
 
 - only what Cargo itself puts in such a folder is used. Everything beside it goes, also the programs by their plain names
   (`target/debug/NAME`), which Cargo puts back where it still has their source;
-- the build scripts of the project's own packages run again, in empty folders;
-- where a file is gone, all of the project's own packages are built again. What stays is what they use from elsewhere,
-  which is most of the work in most projects.
+- the build scripts of the project's own packages run again, in empty folders. So do those of packages from elsewhere
+  that name a folder of the project, and all of them where the project's `.cargo/config.toml` gives them variables, or
+  has changed, or where something lies beside what Cargo built that one of them may have put there;
+- where a file is gone, all that was built from files in the project goes, and is built again. What stays is what comes
+  from elsewhere, which is most of the work in most projects. Packages kept in the project (`cargo vendor`) are built
+  again too, also when a file of one has changed: Cargo does not look at those.
 
 It is the same when a task gets another makefile or loses a file later, or brings the base branch in.
+
+What Cargo itself does not notice in a folder it built in before, it does not notice here: a macro or a build script that
+reads a file which has changed, and does not say so. The project's check starts from nothing and finds it.
 
 ## This repository's own
 

@@ -214,7 +214,7 @@ def ready_build(base, others):
     # What Cargo built is used all the same, and nothing beside it. Here is a folder laid out as Cargo's: that the real one
     # builds what it has to is checked in engine/ready_cargo_tests.rs.
     cargos = "out/cargo/debug/deps/one-0123456789abcdef"
-    h.ok("POST", url, {"command": "", "ready": f"make; cd out; mkdir -p cargo/debug/build cargo/debug/deps cargo/debug/.fingerprint; echo '{{}}' > cargo/.rustc_info.json; echo by cargo > ../{cargos}"})
+    h.ok("POST", url, {"command": "", "ready": f"make; cd out; mkdir -p cargo/debug/build cargo/debug/deps cargo/debug/.fingerprint; echo '{{}}' > cargo/.rustc_info.json; echo by cargo > ../{cargos}; echo 'x: /elsewhere/one.rs' > ../{cargos}.d"})
     until(lambda: (kept / "build" / cargos).exists(), "the build with a folder of Cargo's", secs=60)
     six = task("Six")
     told, notes = run(six, f"cat {cargos}; make", "helper rm note.md\n"), of_ready(six)

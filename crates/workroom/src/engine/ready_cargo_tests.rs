@@ -110,8 +110,8 @@ impl Place {
         let mut kept = Kept::at(self.kept(), Some((OLD.0 + 2000, 0)));
         let ignored = Ok(vec!["target/".to_string()]);
         let fit = kept.settle((&self.work(), &self.work()), &self.kept(), ignored);
-        if let Fit::OnlyCargos(_) = fit {
-            cargos::keep_only(&self.kept(), self.work().to_str().unwrap()).unwrap();
+        if let Fit::OnlyCargos(_, stays) = fit {
+            cargos::keep_only(&self.kept(), self.work().to_str().unwrap(), stays).unwrap();
         }
         std::fs::rename(self.kept().join("target"), self.work().join("target")).unwrap();
         let (good, said) = self.cargo();
@@ -120,7 +120,7 @@ impl Place {
 }
 
 fn gone(fit: &Fit, name: &str) -> bool {
-    matches!(fit, Fit::OnlyCargos(why) if why.contains(name))
+    matches!(fit, Fit::OnlyCargos(why, _) if why.contains(name))
 }
 
 #[test]
@@ -282,4 +282,180 @@ fn a_changed_file_is_built_and_one_that_is_as_it_was_is_not() {
     assert_eq!(fit, Fit::Whole);
     assert!(good && said.contains("Compiling other "), "{said}");
     assert!(!said.contains("Compiling own "), "{said}");
+}
+
+/// A package that lies outside the project, as those from a registry do, and that `own` uses. Its `N` is what its build
+/// script wrote into `n`.
+fn uses_elsewhere(p: &mut Place, script: &str) {
+    for (name, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"elsewhere\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        ),
+        ("build.rs", script),
+        (
+            "src/lib.rs",
+            "pub const N: &str = include_str!(concat!(env!(\"OUT_DIR\"), \"/n\"));\n",
+        ),
+    ] {
+        let at = p.dir.path().join("elsewhere").join(name);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, text).unwrap();
+    }
+    let toml = p.files.get_mut("own/Cargo.toml").unwrap();
+    toml.push_str("[dependencies]\nelsewhere = { path = \"../../elsewhere\" }\n");
+}
+
+/// Cargo goes by the name and number of a package that is kept in the project, and not by its files.
+#[test]
+fn a_package_kept_in_the_project_is_built_again_when_a_file_of_it_is_gone_or_another() {
+    let part = "pub fn n() {}\n";
+    for (n, other) in [None, Some("")].into_iter().enumerate() {
+        let mut p = Place::new(&format!("vendored{n}"));
+        let (toml, lib) = (
+            "[package]\nname = \"dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            "pub mod part;\n",
+        );
+        let sum = |text: &str| ledger::hex::sha256_hex(text);
+        let sums = format!(
+            "{{\"files\":{{\"Cargo.toml\":\"{}\",\"src/lib.rs\":\"{}\",\"src/part.rs\":\"{}\"}},\"package\":\"{}\"}}",
+            sum(toml),
+            sum(lib),
+            sum(part),
+            sum("dep")
+        );
+        for (name, text) in [
+            (
+                ".cargo/config.toml",
+                "[source.crates-io]\nreplace-with = \"here\"\n[source.here]\ndirectory = \"vendor\"\n",
+            ),
+            ("vendor/dep/Cargo.toml", toml),
+            ("vendor/dep/src/lib.rs", lib),
+            ("vendor/dep/src/part.rs", part),
+            ("vendor/dep/.cargo-checksum.json", &sums),
+            (
+                "own/tests/one.rs",
+                "#[test]\nfn one() {\ndep::part::n();\n}\n",
+            ),
+        ] {
+            p.files.insert(name, text.into());
+        }
+        let own = p.files.get_mut("own/Cargo.toml").unwrap();
+        own.push_str("[dependencies]\ndep = \"0.1\"\n");
+        p.build();
+        match other {
+            Some(text) => p.files.insert("vendor/dep/src/part.rs", text.into()),
+            None => p.files.remove("vendor/dep/src/part.rs"),
+        };
+        let (fit, good, said) = p.run();
+        assert!(gone(&fit, "vendor/dep/src/part.rs"), "{fit:?}");
+        assert!(!good, "{said}");
+    }
+}
+
+/// The project's own settings may lead a build script from elsewhere into the project, and it says so or not.
+#[test]
+fn a_build_script_from_elsewhere_that_reads_the_project_runs_again() {
+    for (n, says) in [
+        "println!(\"cargo::rerun-if-env-changed=NATIVE\");",
+        "println!(\"cargo::rustc-link-search=native={at}\");",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut p = Place::new(&format!("env{n}"));
+        uses_elsewhere(
+            &mut p,
+            &format!(
+                "fn main() {{\nlet at = std::env::var(\"NATIVE\").unwrap();\n{says}\n\
+                 let n = std::fs::read_dir(&at).unwrap().count().to_string();\n\
+                 std::fs::write(std::env::var(\"OUT_DIR\").unwrap() + \"/n\", n).unwrap();\n}}\n"
+            ),
+        );
+        p.files.insert(
+            ".cargo/config.toml",
+            "[env]\nNATIVE = { value = \"native\", relative = true }\n".into(),
+        );
+        p.files.insert("native/a.txt", "a".into());
+        p.files.insert("native/b.txt", "b".into());
+        p.files.insert(
+            "own/tests/one.rs",
+            "#[test]\nfn one() {\nprintln!(\"NATIVE {}\", elsewhere::N);\n}\n".into(),
+        );
+        p.build();
+        p.files.remove("native/b.txt");
+        let (fit, good, said) = p.run();
+        assert!(gone(&fit, "native/b.txt"), "{fit:?}");
+        assert!(good && said.contains("NATIVE 1"), "{says}: {said}");
+    }
+}
+
+#[test]
+fn a_test_that_is_gone_is_not_there_to_be_found_among_what_was_built() {
+    let mut p = Place::new("found");
+    p.files
+        .insert("own/tests/two.rs", "#[test]\nfn two() {}\n".into());
+    p.files.insert(
+        "other/tests/looks.rs",
+        "#[test]\nfn looks() {\n\
+         let at = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../target/debug/deps\");\n\
+         for e in std::fs::read_dir(at).unwrap() {\n\
+         println!(\"THERE {}\", e.unwrap().file_name().to_str().unwrap());\n}\n}\n"
+            .into(),
+    );
+    p.build();
+    p.files.remove("own/tests/two.rs");
+    let (fit, good, said) = p.run();
+    assert!(gone(&fit, "own/tests/two.rs"), "{fit:?}");
+    assert!(good && said.contains("THERE one-"), "{said}");
+    assert!(!said.contains("THERE two-"), "{said}");
+}
+
+/// What such a script put beside the programs goes with all that Cargo did not make. So it has to be put there again.
+#[test]
+fn a_build_script_from_elsewhere_that_writes_beside_what_cargo_built_runs_again() {
+    let mut p = Place::new("beside");
+    uses_elsewhere(
+        &mut p,
+        "fn main() {\nprintln!(\"cargo::rerun-if-changed=build.rs\");\n\
+         let out = std::env::var(\"OUT_DIR\").unwrap();\n\
+         std::fs::write(format!(\"{out}/n\"), \"1\").unwrap();\n\
+         std::fs::write(format!(\"{out}/../../../libnative.so\"), \"x\").unwrap();\n}\n",
+    );
+    p.files.insert(
+        "own/tests/one.rs",
+        "#[test]\nfn one() {\nprintln!(\"N {}\", elsewhere::N);\n\
+         std::fs::metadata(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../target/debug/libnative.so\")).unwrap();\n}\n"
+            .into(),
+    );
+    p.build();
+    p.files.insert("Makefile", "all: other\n".into());
+    let (fit, good, said) = p.run();
+    assert!(gone(&fit, "Makefile"), "{fit:?}");
+    assert!(good, "{said}");
+}
+
+/// One that writes only where it is told to stays, and nothing from elsewhere is built again.
+#[test]
+fn a_build_script_from_elsewhere_that_keeps_to_its_folder_does_not_run_again() {
+    let mut p = Place::new("keeps");
+    uses_elsewhere(
+        &mut p,
+        "fn main() {\nlet out = std::env::var(\"OUT_DIR\").unwrap();\n\
+         println!(\"cargo::rerun-if-changed=build.rs\");\n\
+         println!(\"cargo::rustc-link-search=native={out}\");\n\
+         std::fs::write(format!(\"{out}/n\"), \"1\").unwrap();\n}\n",
+    );
+    p.files.insert("own/src/main.rs", "fn main() {}\n".into());
+    p.files
+        .insert("own/examples/shown.rs", "fn main() {}\n".into());
+    let toml = p.files.get_mut("other/Cargo.toml").unwrap();
+    toml.push_str("[lib]\ncrate-type = [\"cdylib\", \"rlib\"]\n");
+    p.files.insert("own/text.txt", "x".into());
+    p.build();
+    p.files.remove("own/text.txt");
+    let (fit, good, said) = p.run();
+    assert!(gone(&fit, "own/text.txt"), "{fit:?}");
+    assert!(good && said.contains("Compiling own "), "{said}");
+    assert!(!said.contains("Compiling elsewhere "), "{said}");
 }
