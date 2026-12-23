@@ -49,6 +49,13 @@ const MOST_FOLDERS: usize = 20_000;
 /// The folders cargo makes in a profile's folder (`target/debug`), and the files beside the programs it built.
 const PROFILE_FOLDERS: [&str; 5] = [".fingerprint", "build", "deps", "examples", "incremental"];
 const PROFILE_FILES: [&str; 3] = [".cargo-lock", ".cargo-artifact-lock", ".cargo-build-lock"];
+/// The files it writes beside those folders.
+const CARGO_NOTES: [&str; 4] = [
+    "CACHEDIR.TAG",
+    ".rustc_info.json",
+    ".rustdoc_fingerprint.json",
+    ".future-incompat-report.json",
+];
 /// What cargo puts at the end of the name of something it built.
 const CARGO_ENDINGS: [&str; 11] = [
     "", ".exe", ".rlib", ".rmeta", ".so", ".a", ".dylib", ".dll", ".lib", ".wasm", ".pdb",
@@ -188,18 +195,12 @@ fn only_cargos(folder: &Path) -> bool {
 
 /// A folder that holds nothing but profiles of cargo's, themselves or in a folder for each target, and its notes.
 fn only_profiles(folder: &Path) -> bool {
-    const NOTES: [&str; 4] = [
-        "CACHEDIR.TAG",
-        ".rustc_info.json",
-        ".rustdoc_fingerprint.json",
-        ".future-incompat-report.json",
-    ];
     let inside = names(folder);
     inside.iter().any(|n| is_dir(&folder.join(n)))
         && inside.iter().all(|n| {
             let at = folder.join(n);
             if !is_dir(&at) {
-                NOTES.contains(&n.as_str())
+                CARGO_NOTES.contains(&n.as_str())
             } else if profile(&at) {
                 only_cargos(&at)
             } else {
@@ -210,8 +211,13 @@ fn only_profiles(folder: &Path) -> bool {
 
 /// Holds nothing but a cache of cargo's or of a Python tool's.
 fn cache(folder: &Path, name: &str) -> bool {
+    cache_of(folder, name, &names(folder))
+}
+
+/// [`cache`], going by these names of what is in the folder.
+fn cache_of(folder: &Path, name: &str, inside: &[String]) -> bool {
     let only = |known: &[&str], version: bool| {
-        names(folder).iter().all(|n| {
+        inside.iter().all(|n| {
             known.contains(&n.as_str()) || (version && n.starts_with(|c: char| c.is_ascii_digit()))
         })
     };
@@ -220,12 +226,12 @@ fn cache(folder: &Path, name: &str) -> bool {
         // One folder for each crate, with the compiler's sessions (`s-...`) in it.
         "incremental" => {
             folder.parent().is_some_and(profile)
-                && names(folder).iter().all(|n| {
+                && inside.iter().all(|n| {
                     let krate = folder.join(n);
                     is_dir(&krate) && names(&krate).iter().all(|s| s.starts_with("s-"))
                 })
         }
-        "__pycache__" => names(folder)
+        "__pycache__" => inside
             .iter()
             .all(|n| (n.ends_with(".pyc") || n.contains(".pyc.")) && is_file(&folder.join(n))),
         ".pytest_cache" => only(&["CACHEDIR.TAG", ".gitignore", "README.md", "v"], false),
@@ -239,6 +245,11 @@ fn cache(folder: &Path, name: &str) -> bool {
 /// what the tool writes there. Of other tools the folder is not known well enough to tell a person's file from
 /// theirs: those are left to the person.
 fn tool_made(folder: &Path, name: &str) -> bool {
+    tool_made_of(folder, name, &names(folder))
+}
+
+/// [`tool_made`], going by these names of what is in the folder.
+fn tool_made_of(folder: &Path, name: &str, inside: &[String]) -> bool {
     const MAVEN: &[&str] = &[
         "classes",
         "test-classes",
@@ -289,10 +300,188 @@ fn tool_made(folder: &Path, name: &str) -> bool {
         ".next" if beside(folder, "package.json") => (NEXT, &[]),
         _ => return false,
     };
-    names(folder).iter().all(|n| {
+    inside.iter().all(|n| {
         known.contains(&n.as_str())
             || (files.iter().any(|e| n.ends_with(e)) && is_file(&folder.join(n)))
     })
+}
+
+/// Did a tool make this folder, as what is in it shows? A folder's name says only which tool to look for: a person may
+/// keep their target groups in a folder called `target`. A name no tool is known by is never one, and neither is a
+/// folder without the marks a tool leaves, which is then taken for a person's own. This is the one rule for what a
+/// commit and a plain folder's history leave out ([`BUILD_OUTPUT`]), and for where an agent's search does not look
+/// (`dist`, `build` and Python's `.venv` as well). What the system leaves in a folder (`.DS_Store`) says nothing either
+/// way. A folder of another name is a tool's only where cargo built in it: such a one is asked about in a person's own
+/// `target` ([`may_be_built`]). It says nothing of whether the folder may be deleted: that is [`Tree::caches`] and
+/// [`Tree::build_folders`], which ask for more.
+pub fn made_by_a_tool(folder: &Path) -> bool {
+    if !is_dir(folder) {
+        return false;
+    }
+    let name = name_of(folder);
+    let any_beside = |files: &[&str]| files.iter().any(|f| beside(folder, f));
+    match name.as_str() {
+        "node_modules" => installed_packages(folder),
+        "target" => {
+            cargos_whole(folder, 2)
+                || (any_beside(&["pom.xml"])
+                    && [
+                        "classes",
+                        "test-classes",
+                        "maven-archiver",
+                        "maven-status",
+                        "surefire-reports",
+                    ]
+                    .iter()
+                    .any(|n| is_dir(&folder.join(n))))
+                || (any_beside(&["build.sbt"])
+                    && names(folder)
+                        .iter()
+                        .any(|n| n == "streams" || n.starts_with("scala-")))
+        }
+        "__pycache__" => {
+            let inside = entries(folder);
+            !inside.is_empty()
+                && inside.iter().all(|(n, kind)| {
+                    kind.is_file()
+                        && (n.contains(".pyc.")
+                            || [".pyc", ".pyo", ".nbi", ".nbc"]
+                                .iter()
+                                .any(|e| n.ends_with(e)))
+                })
+        }
+        ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => {
+            let inside = entry_names(folder);
+            !inside.is_empty() && cache_of(folder, &name, &inside)
+        }
+        ".venv" | "venv" => is_file(&folder.join("pyvenv.cfg")),
+        "dist" | "build" => {
+            cargo_builds_here(folder)
+                || is_file(&folder.join("CMakeCache.txt"))
+                || tool_made_of(folder, &name, &entry_names(folder))
+                || (any_beside(&["package.json", "pyproject.toml", "setup.py"])
+                    && only_built_files(folder))
+        }
+        _ => cargo_builds_here(folder),
+    }
+}
+
+/// Is the folder at `rel` (from the top) one to ask [`made_by_a_tool`] about when files are taken in? One with a name of
+/// [`BUILD_OUTPUT`], or any folder in a `target`: where that is a person's own, a program may be built inside it.
+pub fn may_be_built(rel: &str) -> bool {
+    let mut up = rel.rsplit('/');
+    up.next().is_some_and(|name| BUILD_OUTPUT.contains(&name)) || up.any(|name| name == "target")
+}
+
+/// What is in the folder, each with what it is, but for what the system and office programs leave ([`CLUTTER`]).
+fn entries(folder: &Path) -> Vec<(String, std::fs::FileType)> {
+    std::fs::read_dir(folder)
+        .map(|r| {
+            r.flatten()
+                .filter_map(|e| {
+                    Some((
+                        e.file_name().to_string_lossy().into_owned(),
+                        e.file_type().ok()?,
+                    ))
+                })
+                .filter(|(n, kind)| !is_clutter(n, kind.is_dir()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn entry_names(folder: &Path) -> Vec<String> {
+    entries(folder).into_iter().map(|(n, _)| n).collect()
+}
+
+/// How many entries of one folder are looked into for a tool's marks, so that a huge folder holds nothing up.
+const MOST_LOOKED_INTO: usize = 2000;
+
+/// Holds packages npm, pnpm or Yarn installed: one of their notes, or a package with its `package.json`. What a tool
+/// keeps there without any package has a name that starts with a dot (`.cache`, `.vite`).
+fn installed_packages(folder: &Path) -> bool {
+    let inside = entries(folder);
+    let package = |at: &Path| is_file(&at.join("package.json"));
+    !inside.is_empty()
+        && (inside.iter().all(|(n, _)| n.starts_with('.'))
+            || [
+                ".bin",
+                ".package-lock.json",
+                ".modules.yaml",
+                ".pnpm",
+                ".yarn-integrity",
+                ".yarn-state.yml",
+            ]
+            .iter()
+            .any(|n| inside.iter().any(|(i, _)| i == n))
+            || inside
+                .iter()
+                .filter(|(_, kind)| !kind.is_file())
+                .take(MOST_LOOKED_INTO)
+                .any(|(n, _)| {
+                    let at = folder.join(n);
+                    package(&at)
+                        || (n.starts_with('@')
+                            && names(&at)
+                                .iter()
+                                .take(MOST_LOOKED_INTO)
+                                .any(|below| package(&at.join(below))))
+                }))
+}
+
+/// Did cargo build right here: is its own note in the folder, or is it a profile's folder?
+fn cargo_builds_here(folder: &Path) -> bool {
+    is_file(&folder.join(".rustc_info.json")) || profile(folder)
+}
+
+/// Is a `target` cargo's as a whole? It is when cargo built right in it, or a profile's folder lies in it (a note of the
+/// person's beside those changes nothing). Where cargo was sent to folders below it (`target/mt/ARCH/release`), it is
+/// only while there is nothing else: a person's own `target` with a program built inside it is theirs, and the folder
+/// inside is asked about by itself. `deeper` is how many more folders down to look.
+fn cargos_whole(folder: &Path, deeper: usize) -> bool {
+    let inside = entries(folder);
+    let folders = || inside.iter().filter(|(_, kind)| kind.is_dir());
+    cargo_builds_here(folder)
+        || folders()
+            .take(MOST_LOOKED_INTO)
+            .any(|(n, _)| profile(&folder.join(n)))
+        || (deeper > 0
+            && folders().next().is_some()
+            && inside.iter().all(|(n, kind)| {
+                let at = folder.join(n);
+                if kind.is_dir() {
+                    n != "target"
+                        && !is_file(&at.join("Cargo.toml"))
+                        && cargos_whole(&at, deeper - 1)
+                } else {
+                    CARGO_NOTES.contains(&n.as_str())
+                }
+            }))
+}
+
+/// Holds files, and among the first few hundred none but what a tool that packs a web page or a Python package writes.
+fn only_built_files(folder: &Path) -> bool {
+    const ENDINGS: [&str; 14] = [
+        ".js", ".mjs", ".cjs", ".css", ".map", ".html", ".json", ".ts", ".wasm", ".woff", ".woff2",
+        ".whl", ".tar.gz", ".py",
+    ];
+    let mut open = vec![folder.to_path_buf()];
+    let mut files = 0;
+    while let Some(at) = open.pop() {
+        for (name, kind) in entries(&at) {
+            if kind.is_dir() {
+                open.push(at.join(&name));
+            } else if ENDINGS.iter().any(|e| name.ends_with(e)) {
+                files += 1;
+            } else {
+                return false;
+            }
+            if files + open.len() > 300 {
+                return files > 0;
+            }
+        }
+    }
+    files > 0
 }
 
 /// Does the folder look like one a build tool writes to? Only for what a person is told of it.
@@ -398,34 +587,31 @@ impl Tree<'_> {
             .collect()
     }
 
-    fn left_out_paths(&self) -> Result<Vec<String>, String> {
-        let listed: std::collections::BTreeSet<String> = self
-            .listed(&["--others", "--ignored", "--exclude-standard", "--directory"])?
-            .iter()
-            .map(|p| p.trim_end_matches('/').to_string())
-            .filter(|p| !p.is_empty())
-            .collect();
-        // Git names a folder that no rule leaves out as well when all that is in it is left out: only what the rules
-        // themselves leave out is taken.
-        let around: std::collections::BTreeSet<&str> = listed
-            .iter()
-            .flat_map(|p| p.match_indices('/').map(|(i, _)| &p[..i]))
-            .collect();
-        Ok(listed
-            .iter()
-            .filter(|p| !around.contains(p.as_str()))
-            .cloned()
-            .collect())
+    pub(crate) fn left_out_paths(&self) -> Result<Vec<String>, String> {
+        Ok(only_ruled_out(
+            self.listed(&["--others", "--ignored", "--exclude-standard", "--directory"])?
+                .iter()
+                .map(|p| p.trim_end_matches('/').to_string())
+                .collect(),
+        ))
     }
 
     /// The build-output folders ([`BUILD_OUTPUT`]) that no ignore rule leaves out, and that a task's commits leave out
-    /// all the same ([`commit_work`]). Only for a person to decide on: the project has no rule that says so.
+    /// all the same ([`commit_work`]). Only for a person to decide on: the project has no rule that says so. Where a
+    /// plain folder's history holds a file in such a folder, only what else is in it is named.
     pub fn build_output_without_a_rule(&self) -> Result<Vec<LeftOut>, String> {
-        let mut seen = std::collections::BTreeMap::new();
+        let mut seen = Seen::default();
         let mut found: Vec<String> = self
             .listed(&["--others", "--exclude-standard", "--directory"])?
             .iter()
-            .filter_map(|p| build_output_of(self.worktree, p, &mut seen))
+            .filter_map(|p| {
+                let folder = build_output_at(self.top(), self.worktree, p, &mut seen)?;
+                Some(if seen.holds_some_of(&folder) {
+                    p.trim_end_matches('/').to_string()
+                } else {
+                    folder
+                })
+            })
             .collect();
         found.sort();
         found.dedup();

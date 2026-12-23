@@ -11,6 +11,19 @@ use super::*;
 /// How the message of a save of the person's own changes starts ([`Engine::save_kept`]).
 pub(super) const YOUR_OWN: &str = "Your own changes, saved before ";
 
+/// How long the project's page looks for what is left out. A check can make it shorter, so that it need not fill a disk
+/// to run out of time: `WORKROOM_TEST_LOOK_MS`, in a debug build only.
+fn look_time() -> std::time::Duration {
+    #[cfg(debug_assertions)]
+    if let Some(ms) = std::env::var("WORKROOM_TEST_LOOK_MS")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+    {
+        return std::time::Duration::from_millis(ms);
+    }
+    std::time::Duration::from_secs(3)
+}
+
 impl Engine {
     /// Whether a task's project is a plain folder Workroom keeps the history of: what the task says is then said
     /// without git words.
@@ -52,6 +65,23 @@ impl Engine {
         let repo = worktree::start_history(dir, &git_dir, "Workroom starts keeping this folder")
             .map_err(|e| no(500, e))?;
         Ok((repo, git_dir))
+    }
+
+    /// What a plain folder's history, and so every task's copy, leaves out, by name and in everyday words
+    /// (`first_project::left_out_groups`). `cut` says that it stopped looking after a few seconds, so there may be more.
+    /// It only reads, and nothing waits for it. Nothing for a git project of the person's own: its rules are theirs.
+    pub fn left_out(&self, project_id: i64) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if !is_kept(&project) {
+            return Ok(json!({"groups": [], "cut": false}));
+        }
+        let dir = Path::new(project["path"].as_str().unwrap_or(""));
+        let now = worktree::left_out_of(dir, look_time()).map_err(|e| no(409, e))?;
+        let groups: Vec<Value> = crate::first_project::left_out_groups(&now.left)
+            .into_iter()
+            .map(|g| json!({"why": g.why, "own": g.own, "paths": g.paths, "more": g.more}))
+            .collect();
+        Ok(json!({"groups": groups, "cut": now.cut}))
     }
 
     /// Save a kept project's folder as it is now, before `why` ("task 4 started"). Nothing for a git project of the

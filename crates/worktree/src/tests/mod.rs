@@ -7,6 +7,7 @@ mod clone;
 mod commit;
 mod history;
 mod in_name;
+mod left_out;
 mod made;
 mod made_again;
 mod merge;

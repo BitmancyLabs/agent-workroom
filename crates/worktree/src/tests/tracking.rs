@@ -47,6 +47,7 @@ fn a_plain_folder_starts_tracking_with_one_commit_and_build_output_left_out() {
     std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
     std::fs::write(dir.join("draft.md"), "words\n").unwrap();
     std::fs::write(dir.join("node_modules/x/i.js"), "1\n").unwrap();
+    std::fs::write(dir.join("node_modules/x/package.json"), "{}\n").unwrap();
     assert!(inspect(&dir).is_err());
     assert_eq!(can_start_tracking(&dir), Ok(()));
     let repo = start_tracking(&dir, "Start tracking").unwrap();
