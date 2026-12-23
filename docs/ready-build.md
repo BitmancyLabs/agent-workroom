@@ -22,6 +22,7 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   (`target/`, `build/`, `out/`). A build that goes elsewhere has to be told to go there.
 - A new build takes the place of the last once it is whole. One that failed, or was cut off, changes nothing: the
   settings say why and show what it printed, and it is tried again, from nothing, when the branch moves.
+  Every part of the command counts, not only its last: one that may fail is written `PART || true`.
 - A task gets its copy at its agent's first test run, and the conversation says so. The copy is the task's own: nothing
   done to it reaches the kept build or another task.
 - **The project's check never uses any of it.** It starts from the commit, as before.
