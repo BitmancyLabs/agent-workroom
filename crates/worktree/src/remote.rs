@@ -255,6 +255,10 @@ pub fn fast_forward(repo: &Path, base: &str, up: &Upstream) -> Result<FastForwar
                     wt.display()
                 ));
             }
+            let unsaved = never_saved(&wt, &format!("{from}..{to}"))?;
+            if !unsaved.is_empty() {
+                return Err(never_saved_words(&wt, &unsaved, "try again"));
+            }
             let (code, out, err) = run(
                 &wt,
                 &[
