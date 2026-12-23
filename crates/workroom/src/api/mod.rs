@@ -13,7 +13,7 @@
 //!
 //!   workroom start [--home DIR] [--host ADDRESS] [--port N]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use signin::address_key;
 
 use crate::checks;
 use crate::engine::{lock, no, now, Config, Engine, Refusal, R};
@@ -792,18 +793,6 @@ impl Drop for Slot {
                     held.by.remove(from);
                 }
             }
-        }
-    }
-}
-
-/// The address a connection is counted under: an IPv4 address as it is, an IPv6 one by its /64, the block one
-/// network is given, so that the many addresses of one network count as one.
-fn address_key(ip: IpAddr) -> String {
-    match ip.to_canonical() {
-        IpAddr::V4(v4) => v4.to_string(),
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
         }
     }
 }

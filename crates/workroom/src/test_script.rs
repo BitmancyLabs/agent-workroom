@@ -31,6 +31,7 @@ pub fn sources() -> Vec<PathBuf> {
         "../basics/src",
         "../chat-agent/src",
         "../settings/src",
+        "../signin/src",
     ]
     .map(|folder| Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
     .into()
