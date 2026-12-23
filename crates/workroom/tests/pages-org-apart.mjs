@@ -11,8 +11,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
+import { startServices, tool } from "./services.mjs";
 
-const w = await startWorkroom("pages-org-apart");
+const services = await startServices("garden.example.com", "quokka.example.com");
+const w = await startWorkroom("pages-org-apart", { env: services.env });
 const { b, ok, get, post, fits } = w;
 const LAB = "quokka-lab";
 const has = (css) => b.evaluate(`!!document.querySelector(${JSON.stringify(css)})`);
@@ -30,6 +32,10 @@ async function settle(org, word, project) {
   for (const name of ["scribe", "critic"]) await post(`/api/orgs/${org}/agents`, { name: `${W} ${name}`, kind: "claude", instructions: `${word} rule` });
   await post("/api/mcp", { id: `${word}-tool`, command: "/bin/cat" });
   await post(`/api/mcp/${word}-tool/users`, { agents: [{ org, id: `${word}-scribe` }] });
+  await services.set(`${word}.example.com`, { tools: [tool("find", `Finds ${word} papers`)] });
+  await post("/api/mcp", { name: `${W} papers`, id: `${word}-papers`, url: `https://${word}.example.com/mcp`, users: { agents: [{ org, id: `${word}-scribe` }] } });
+  await post(`/api/mcp/${word}-papers/look`);
+  await post(`/api/mcp/${word}-papers/choice`, { tool: "find", choice: "off" });
   await post(`/api/orgs/${org}/goals`, { name: `${W} launch` });
   await post(`/api/projects/${project}/settings`, { key: "rules.edits", value: "ask" });
   await post("/api/budgets", { id: `${word}-month`, scope: `org:${org}`, measure: "turns", limit: 100, period: "month" });

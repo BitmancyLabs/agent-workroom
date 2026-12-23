@@ -595,6 +595,7 @@ impl Engine {
             let tool = p["tool"].as_str().unwrap_or("").to_string();
             say_offer(p, &tool, &input, &allowed);
             p["input"] = input;
+            p["service"] = self.service_asked(p["tool"].as_str().unwrap_or(""));
             // How many days "always allow" for the project holds (`rules.project_allow_days`), 0 for until taken back.
             p["allow_days"] = json!(days);
         }

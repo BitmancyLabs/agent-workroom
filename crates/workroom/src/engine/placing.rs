@@ -30,7 +30,7 @@ fn thing_of(entry: &Value) -> Option<String> {
         named("account", "id")
     } else if action.starts_with("account.") {
         named("account", "account")
-    } else if action.starts_with("settings.mcp.") {
+    } else if action.starts_with("settings.mcp.") || action.starts_with("service.tool_") {
         named("tool", "id")
     } else if action.starts_with("hook.") {
         named("hook", "id")
@@ -502,6 +502,10 @@ mod tests {
             ("settings.account.add", json!({"id": "press-login"})),
             ("account.rest", json!({"account": "press-login"})),
             ("settings.mcp.add", json!({"id": "printer"})),
+            (
+                "service.tool_choice",
+                json!({"id": "printer", "tool": "find", "choice": "off"}),
+            ),
             ("hook.add", json!({"id": "letters"})),
             // One that is gone, by what the entry says of it.
             (

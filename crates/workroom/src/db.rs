@@ -133,6 +133,12 @@ CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEX
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,
   PRIMARY KEY (org, id));
 CREATE TABLE IF NOT EXISTS mcp_changes (id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
+-- what each service whose tools the person added says of them, and their choice for each (`engine/services/`)
+CREATE TABLE IF NOT EXISTS service_tools (server TEXT NOT NULL, tool TEXT NOT NULL, url TEXT NOT NULL, print TEXT NOT NULL,
+  said TEXT NOT NULL, was TEXT NOT NULL DEFAULT '', choice TEXT NOT NULL DEFAULT 'ask', gone INTEGER NOT NULL DEFAULT 0,
+  ts INTEGER NOT NULL, PRIMARY KEY (server, tool));
+CREATE TABLE IF NOT EXISTS service_looks (server TEXT PRIMARY KEY, url TEXT NOT NULL, ts INTEGER NOT NULL,
+  problem TEXT NOT NULL, details TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS hook_seen (hook TEXT NOT NULL, msg_id TEXT NOT NULL, expires INTEGER NOT NULL,
   task_id INTEGER NOT NULL, PRIMARY KEY (hook, msg_id));
 CREATE TABLE IF NOT EXISTS workflow_prompts (sha TEXT PRIMARY KEY, org TEXT NOT NULL, path TEXT NOT NULL, text TEXT NOT NULL,

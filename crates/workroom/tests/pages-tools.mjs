@@ -1,13 +1,14 @@
-// seconds: 30
-// fits: crates/workroom/web-app/src/pages/added-tools.tsx
+// seconds: 40
+// fits: crates/workroom/web-app/src/pages/added-tools.tsx crates/workroom/web-app/src/components/app/form.tsx
 // The Tools page as a person goes through it, on a phone and at a desktop's width: a new install shows what every agent
 // can already do; a row opens to its calls and leads to the setting that decides it; that setting changed there changes
 // the row; and a tool of one's own is added in plain words, given to an agent and then to every agent, seen on the
-// agent's own page, and removed.
+// agent's own page, and removed. The form's buttons are in view however long the form is.
 //   node pages-tools.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, waitFor } from "./kitpage.mjs";
+import { startServices } from "./services.mjs";
 
-const w = await startWorkroom("pages-tools");
+const w = await startWorkroom("pages-tools", { env: (await startServices("mcp.example.com")).env });
 const { b, ok, get, post, pick, press, answer, noDialog, fits } = w;
 const tool = async (id) => (await get("/api/mcp")).tools.find((t) => t.id === id);
 const accept = async () => post("/api/consent", { hash: (await get("/api/consent")).hash });
@@ -151,10 +152,60 @@ async function walk(width, height, at) {
   await accept();
 }
 
+// The form is longer than the window: its two buttons are in view all the same, whatever it is scrolled to, and a list of
+// agents that goes on looks like one.
+async function longForm(width, height, at) {
+  await b.viewport(width, height);
+  await w.open("tools");
+  await b.click("#tool-add"); await b.wait("#tool-form li[data-agent]");
+  await b.settle();
+  // Both buttons, each whole, inside the window and the dialog, with nothing lying over it.
+  const buttons = () => b.evaluate(`(() => {
+    const box = document.querySelector("[data-slot=dialog-content]").getBoundingClientRect();
+    return [...document.querySelectorAll("#tool-form [data-slot=dialog-footer] button")].map((x) => {
+      const r = x.getBoundingClientRect(), on = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return x.innerText + (r.top >= Math.max(0, box.top) && r.bottom <= Math.min(innerHeight, box.bottom) && x.contains(on) ? " seen" : " hidden");
+    }).join(", ");
+  })()`);
+  const scroll = (to) => b.evaluate(`(() => { const d = document.querySelector("[data-slot=dialog-content]"); d.scrollTop = ${to}; return d.scrollHeight - d.clientHeight; })()`);
+  const over = await scroll(0);
+  ok(over > 40 && (await buttons()) === "Cancel seen, Add tool seen", `${at}: a form longer than the window opens with Cancel and Add tool in view`, `${over}px more; ${await buttons()}`);
+  await w.shot(`tools-add-long-${width}.png`);
+  const words = await dialog();
+  ok(/lets agents use something outside Workroom/.test(words) && words.indexOf("lets agents use") < words.indexOf("need no sign-in"), `${at}: it says what a tool is before it says that none with a sign-in works yet`, words);
+  const list = await b.evaluate(`(() => {
+    const ul = document.querySelector("#tool-form li[data-agent]").parentElement, end = ul.getBoundingClientRect().bottom;
+    const cut = [...ul.children].some((li) => { const r = li.getBoundingClientRect(); return r.top < end - 8 && r.bottom > end + 8; });
+    return { more: ul.scrollHeight > ul.clientHeight, cut };
+  })()`);
+  ok(list.more && list.cut && /15 agents\. Scroll the list/.test(words), `${at}: a list of 15 agents ends in the middle of a row, and says how many there are`, JSON.stringify(list));
+  await scroll(99999);
+  ok((await buttons()) === "Cancel seen, Add tool seen", `${at}: scrolled to its end they are there too`, await buttons());
+  await b.click("#tool-form-save");
+  const seen = (css) => `(() => { const x = document.querySelector("#tool-form ${css}"), foot = document.querySelector("#tool-form [data-slot=dialog-footer]"); if (!x) return false; const r = x.getBoundingClientRect(); return r.top >= 0 && r.bottom <= foot.getBoundingClientRect().top; })()`;
+  await b.until(`${seen("input[name=name]")} && document.activeElement?.name === "name"`, "the empty name in view, with the focus in it");
+  ok(true, `${at}: pressed there with no name, it goes to the name that is missing`);
+  await b.type("#tool-form input[name=name]", "Tracker");
+  await b.type("#tool-form input[name=url]", "http://mcp.example.com/mcp");
+  await scroll(0);
+  await b.click("#tool-form-save");
+  await b.until(seen("p[role=alert].rounded-lg"), "the refusal in view");
+  ok(!(await get("/api/mcp")).tools.length, `${at}: and what the server refuses comes into view`);
+  await press("Cancel"); await noDialog();
+}
+
 let error;
 try {
   for (const name of ["Ada", "Bo"]) await post("/api/orgs/default/agents", { name, kind: "claude" });
   await walk(390, 844, "phone");
   await walk(1280, 900, "desktop");
+  for (let n = 3; n <= 15; n++) await post("/api/orgs/default/agents", { name: `Agent ${n}`, kind: "claude" });
+  await longForm(390, 844, "phone, long form");
+  await longForm(1440, 900, "desktop, long form");
+  // A window too low for both, as a phone on its side: the buttons give the room to the fields, and are at the form's end.
+  await b.viewport(844, 390);
+  await b.click("#tool-add"); await b.wait("#tool-form"); await b.settle();
+  ok((await b.evaluate(`getComputedStyle(document.querySelector("#tool-form [data-slot=dialog-footer]")).position`)) === "static", "a low window: the buttons do not lie over the fields");
+  await press("Cancel"); await noDialog();
 } catch (e) { error = e; }
 await w.done(error);

@@ -75,15 +75,16 @@ fn web(site: &Site, names: &str) -> Web {
     Web::new(Ok(other_tls())).with_stand_ins(StandIns::parse(&all.join(",")))
 }
 
-fn get(web: &Web, address: &str, own: bool, redirects: usize) -> Result<WebAnswer, String> {
+fn get(web: &Web, address: &str, reach: Reach, redirects: usize) -> Result<WebAnswer, String> {
     web.ask(&WebAsk {
         address: &WebAddress::parse(address)?,
         post: None,
         headers: &[],
-        own,
+        reach,
         redirects,
         time: WEB_TIME,
         enough: &|_| false,
+        wanted: &|| true,
     })
 }
 
@@ -93,15 +94,16 @@ fn hurried(web: &Web, address: &str, status_only: bool) -> Result<WebAnswer, Str
         address: &WebAddress::parse(address)?,
         post: None,
         headers: &[],
-        own: false,
+        reach: Reach::Public,
         redirects: MAX_REDIRECTS,
         time: Duration::from_millis(300),
         enough: &|_| status_only,
+        wanted: &|| true,
     })
 }
 
 fn read(web: &Web, address: &str) -> Result<WebAnswer, String> {
-    get(web, address, false, MAX_REDIRECTS)
+    get(web, address, Reach::Public, MAX_REDIRECTS)
 }
 
 #[test]
@@ -463,13 +465,66 @@ fn the_persons_own_address_is_reached_and_cannot_send_on() {
     });
     let web = Web::new(Ok(other_tls()));
     let at = format!("http://{}", far.at);
-    assert_eq!(get(&web, &at, true, 0).unwrap().body, b"mine");
-    assert_eq!(get(&web, &format!("{at}/on"), true, 0).unwrap().status, 302);
+    assert_eq!(get(&web, &at, Reach::Own, 0).unwrap().body, b"mine");
+    assert_eq!(
+        get(&web, &format!("{at}/on"), Reach::Own, 0)
+            .unwrap()
+            .status,
+        302
+    );
     // Nor can a caller ask for it to be followed.
-    assert!(get(&web, &format!("{at}/on"), true, 1).is_err());
+    assert!(get(&web, &format!("{at}/on"), Reach::Own, 1).is_err());
     assert_eq!(far.asked().len(), 2);
     // The same address, not as the person's own.
     assert!(read(&web, &at).unwrap_err().starts_with("refused"));
+}
+
+#[test]
+fn a_service_is_reached_on_the_persons_network_but_no_name_leads_to_this_machine() {
+    let far = site(|path| {
+        if path == "/on" {
+            sent_on("http://127.0.0.1/")
+        } else {
+            ok("tools")
+        }
+    });
+    let names = "lan.example=100.64.0.7,here.example=127.0.0.1,cloud.example=169.254.169.254";
+    let web = web(&far, names);
+    let ask = |at: &str, redirects| get(&web, at, Reach::Listed, redirects);
+    assert_eq!(ask("http://lan.example:8443/", 0).unwrap().body, b"tools");
+    // A redirect is an answer like another, and nobody can ask for it to be followed.
+    assert_eq!(ask("http://lan.example/on", 0).unwrap().status, 302);
+    assert!(ask("http://lan.example/on", 1).is_err());
+    let asked = far.asked().len();
+    for name in ["here.example", "cloud.example"] {
+        let why = ask(&format!("http://{name}/"), 0).unwrap_err();
+        assert!(why.starts_with("refused"), "{name}: {why}");
+    }
+    assert_eq!(far.asked().len(), asked);
+    // This machine itself, when that is what was typed.
+    assert_eq!(ask(&format!("http://{}/", far.at), 0).unwrap().status, 200);
+}
+
+#[test]
+fn an_answer_nobody_waits_for_any_more_is_given_up_long_before_its_time() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let web = Web::new(Ok(other_tls()));
+    let started = std::time::Instant::now();
+    let why = web
+        .ask(&WebAsk {
+            address: &WebAddress::parse(&format!("http://{at}/")).unwrap(),
+            post: None,
+            headers: &[],
+            reach: Reach::Listed,
+            redirects: 0,
+            time: Duration::from_secs(60),
+            enough: &|_| false,
+            wanted: &|| false,
+        })
+        .unwrap_err();
+    assert!(why.contains("nobody waits"), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

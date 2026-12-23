@@ -523,6 +523,12 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
             ))?;
         }
     }
+    // A service's tool goes ahead only by what the person chooses now, which is put in after this (`COUNTS`).
+    if !columns(conn, then, "service_tools")?.is_empty() {
+        run(format!(
+            "UPDATE {then}.service_tools SET choice = 'ask' WHERE choice = 'allow'"
+        ))?;
+    }
     if !columns(conn, then, "budget_allowed")?.is_empty() {
         run(format!("DELETE FROM {then}.budget_allowed"))?;
     }
@@ -531,8 +537,15 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 
 /// What Workroom counts or remembers so that a limit holds, which going back does not undo: what agents used
 /// (`meter`, for budgets), which budgets were told of, the webhooks taken in (one is not taken twice), and when a tool
-/// server was changed (an answer given for the tool before it does not hold for the one after).
-const COUNTS: &[&str] = &["meter", "budget_marks", "hook_seen", "mcp_changes"];
+/// server was changed (an answer given for the tool before it does not hold for the one after); and what each service
+/// says of its tools now, with what the person chooses for them now.
+const COUNTS: &[&str] = &[
+    "meter",
+    "budget_marks",
+    "hook_seen",
+    "mcp_changes",
+    "service_tools",
+];
 
 /// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
 /// is so now. (What a finish that was cut half way left in one.)

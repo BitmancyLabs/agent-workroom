@@ -152,6 +152,7 @@ mod runs_as;
 mod said;
 mod same_files;
 mod scratch;
+mod services;
 mod serving;
 mod session;
 mod session_reading;
@@ -731,13 +732,11 @@ pub struct Live {
     /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
     /// them is said from these, so it is never told of one that came or went while the work was copied in.
     shares: Vec<Value>,
-    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
-    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
-    /// settings may name others by then; those are never opened in this sandbox.
-    held: Vec<(String, u16)>,
-    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
-    /// given to in the settings by then ([`Engine::agent_in_turn`]).
-    given: Vec<String>,
+    /// The tools (MCP servers) the sandbox was made with, as they were then: what the turns in it have, whoever they
+    /// are given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<agent::mcp::McpServer>,
+    /// What this session has open at the services among them (`services.rs`).
+    services: services::OfSession,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one

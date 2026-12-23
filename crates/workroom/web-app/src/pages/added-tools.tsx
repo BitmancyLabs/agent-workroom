@@ -20,6 +20,7 @@ import { useOrgs } from "@/lib/org";
 import { useAgentsOf, type LedTo, type Tool, type Tools } from "@/lib/queries";
 import { go } from "@/lib/route";
 import { ListCard, RowMenu } from "./accounts-shared";
+import { lookAt, offersWords, serviceNote, ServiceTools } from "./service-tools";
 
 export const LINK = "rounded text-left font-medium text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 // A link that stands on a line of its own is as tall as a finger needs.
@@ -43,14 +44,13 @@ const mcpPath = (id: string) => `/api/mcp/${encodeURIComponent(id)}`;
 
 // What a tool's change makes the page read again: who may use one stands in the agents' files too.
 const KEYS = [["mcp"], ["org-agents"]];
-type Saved = { said?: string; consent_needed?: boolean };
+type Saved = { said?: string; consent_needed?: boolean; tool?: { id: string } };
 
 // `tools`: those of the list that are shown (Tools.tsx).
 export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tools: Tool[]; scope: Scope }) {
   const [editing, setEditing] = useState<Tool | null>(null);
   const [choosing, setChoosing] = useState<Tool | null>(null);
   const [dialog, confirm] = useConfirm();
-  const programsOnly = q.data?.programs_only ?? [];
   const remove = async (t: Tool) => {
     const yes = await confirm({
       name: "tool-remove", danger: true, yes: "Remove tool", title: `Remove the tool ${toolName(t)}?`,
@@ -73,24 +73,25 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
         ) : (
           <>
             <ul className="divide-y border-t">
-              {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} programsOnly={programsOnly} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)} />)}
+              {tools.map((t) => <ToolRow key={t.id} t={t} scope={scope} onWho={() => setChoosing(t)} onEdit={() => setEditing(t)} onRemove={() => void remove(t)} />)}
             </ul>
-            <p className="border-t px-5 py-3 text-xs text-muted-foreground">Every call of a tool goes by your rule for other tools, which asks you first unless you changed it.</p>
+            <p className="border-t px-5 py-3 text-xs text-muted-foreground">Every call of a tool goes by your rule for other tools, which asks you first unless you changed it. For a service you can choose for each of its tools: open its row.</p>
           </>
         )}
-      {editing && <ToolDialog tool={editing} scope={scope} programsOnly={programsOnly} onClose={() => setEditing(null)} />}
-      {choosing && <WhoDialog tool={choosing} scope={scope} programsOnly={programsOnly} onClose={() => setChoosing(null)} />}
+      {editing && <ToolDialog tool={editing} scope={scope} onClose={() => setEditing(null)} />}
+      {choosing && <WhoDialog tool={choosing} scope={scope} onClose={() => setChoosing(null)} />}
       {dialog}
     </ListCard>
   );
 }
 
-function ToolRow({ t, scope, programsOnly, onWho, onEdit, onRemove }: { t: Tool; scope: Scope; programsOnly: string[]; onWho: () => void; onEdit: () => void; onRemove: () => void }) {
+function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope; onWho: () => void; onEdit: () => void; onRemove: () => void }) {
   const remote = t.kind === "http";
   const Icon = remote ? Globe : Terminal;
   const what = remote ? t.url ?? "" : [t.command, ...(t.args ?? []).map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
   const env = Object.entries(t.env ?? {});
   const nobody = !t.every && t.agents.length === 0;
+  const note = serviceNote(t);
   return (
     <li data-tool={t.id} className="relative">
       <Collapsible>
@@ -99,9 +100,10 @@ function ToolRow({ t, scope, programsOnly, onWho, onEdit, onRemove }: { t: Tool;
           <span className="flex min-w-0 flex-1 flex-col gap-1 @min-[40rem]/main:flex-row @min-[40rem]/main:items-center @min-[40rem]/main:gap-4">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold">{toolName(t)}</span>
-              <span className="line-clamp-2 text-xs text-muted-foreground" data-who>{whoOf(t, scope)}</span>
+              <span className="line-clamp-2 text-xs text-muted-foreground" data-who>{whoOf(t, scope)}{offersWords(t)}</span>
             </span>
             {!t.ok ? <Pill tone="red" icon={CircleAlert} className="self-start @min-[40rem]/main:self-auto">Not usable</Pill>
+              : note ? <Pill tone={note.tone} icon={CircleAlert} className="self-start @min-[40rem]/main:self-auto">{note.words}</Pill>
               : nobody ? <Pill tone="amber" className="self-start @min-[40rem]/main:self-auto">Not in use</Pill>
               : <Pill tone="green" icon={CircleCheck} className="self-start @min-[40rem]/main:self-auto">Ready</Pill>}
           </span>
@@ -121,7 +123,7 @@ function ToolRow({ t, scope, programsOnly, onWho, onEdit, onRemove }: { t: Tool;
               {env.map(([k, v]) => <span key={k} className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{k}={v}</span>)}
             </div>
           )}
-          {remote ? <RemoteNote programsOnly={programsOnly} place={t.place} /> : <ProgramNote />}
+          {remote ? <><RemoteNote /><ServiceTools t={t} /></> : <ProgramNote />}
         </CollapsibleContent>
       </Collapsible>
       <div className="absolute right-3 top-3">
@@ -135,11 +137,10 @@ function ToolRow({ t, scope, programsOnly, onWho, onEdit, onRemove }: { t: Tool;
   );
 }
 
-function RemoteNote({ programsOnly, place }: { programsOnly: string[]; place?: string }) {
+function RemoteNote() {
   return (
-    <p className="text-pretty text-xs text-muted-foreground">
-      {place ? <>Tasks that have it may reach <span className="font-mono">{place.replace(/:443$/, "")}</span> for it. </> : "Tasks that have it may reach its address for it. "}
-      {programsOnly.length > 0 && <span data-programs-only>{listed(programsOnly)} {programsOnly.length === 1 ? "takes" : "take"} only tools that are programs, so tasks that run as {programsOnly.length === 1 ? "it" : "them"} go without this one.</span>}
+    <p data-remote-note className="text-pretty text-xs text-muted-foreground">
+      Workroom calls it for your agents, whichever kind they are, and hands them the answer. An agent itself never reaches it.
     </p>
   );
 }
@@ -161,6 +162,9 @@ const whoStart = (t: Tool | null): Who => ({ every: t?.every ?? false, picked: (
 /** As the server takes it. For every agent, the picked ones are left as they are, for when it is taken back. */
 const whoBody = (w: Who) => (w.every ? { every: true } : { agents: w.picked.map((k) => ({ org: k.slice(0, k.indexOf("/")), id: k.slice(k.indexOf("/") + 1) })) });
 
+// How many agents the list shows whole before it scrolls.
+const SHOWN = 5;
+
 // The agents of the shown organizations to pick from. Those picked in another one stay picked, and are said by number.
 function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange: (w: Who) => void }) {
   const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id));
@@ -176,7 +180,10 @@ function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange:
         : agents.length === 0 ? (
           <p className="text-pretty text-xs text-muted-foreground">You have no agents of your own yet. <button type="button" className={LINK} onClick={() => go("agents")}>Make one</button>, or give it to every agent.</p>
         ) : (
-          <ul className="max-h-60 divide-y overflow-y-auto rounded-xl border">
+          <>
+          {/* Cut through a row, not between two: a list that goes on looks like one. */}
+          {agents.length > SHOWN && <p id="tool-who-more" className="text-xs text-muted-foreground">{agents.length} agents. Scroll the list to see them all.</p>}
+          <ul className="max-h-[16.75rem] divide-y overflow-y-auto rounded-xl border">
             {agents.map((a) => {
               const k = keyOf(a), id = `tool-who-${a.org}-${a.id}`;
               return (
@@ -190,6 +197,7 @@ function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange:
               );
             })}
           </ul>
+          </>
         )}
       {!who.every && elsewhere > 0 && <p id="tool-who-elsewhere" className="text-xs text-muted-foreground">{`${elsewhere} ${elsewhere === 1 ? "agent" : "agents"} in other organizations ${elsewhere === 1 ? "has" : "have"} it too, and ${elsewhere === 1 ? "keeps" : "keep"} it.`}</p>}
       {nobody && <p id="tool-nobody" className="text-xs font-medium text-wb-s-amber">Nobody may use it until you pick an agent, or every agent.</p>}
@@ -197,7 +205,7 @@ function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange:
   );
 }
 
-function WhoDialog({ tool, scope, programsOnly, onClose }: { tool: Tool; scope: Scope; programsOnly: string[]; onClose: () => void }) {
+function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose: () => void }) {
   const [who, setWho] = useState<Who>(() => whoStart(tool));
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -214,7 +222,6 @@ function WhoDialog({ tool, scope, programsOnly, onClose }: { tool: Tool; scope: 
     <FormDialog id="tool-who-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Save"
       title={`Who may use ${toolName(tool)}?`} description="Taking it back holds from a task’s next turn. Giving it to more agents asks “Before you start” again.">
       <WhoPicker who={who} scope={scope} onChange={setWho} />
-      {tool.kind === "http" && programsOnly.length > 0 && <RemoteNote programsOnly={programsOnly} place={tool.place} />}
       <Refusal text={refused} />
     </FormDialog>
   );
@@ -242,7 +249,7 @@ const argsOf = (text: string) => (text === "" ? [] : text.split("\n"));
 const envLines = (text: string) => text.split("\n").filter((l) => l.trim() !== "");
 const envOf = (text: string) => Object.fromEntries(envLines(text).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
 
-export function ToolDialog({ tool, scope, programsOnly, onClose }: { tool: Tool | null; scope: Scope; programsOnly: string[]; onClose: () => void }) {
+export function ToolDialog({ tool, scope, onClose }: { tool: Tool | null; scope: Scope; onClose: () => void }) {
   const editing = tool !== null;
   const start = useMemo(() => formOf(tool), [tool]);
   const [f, setF] = useState<TForm>(start);
@@ -280,13 +287,15 @@ export function ToolDialog({ tool, scope, programsOnly, onClose }: { tool: Tool 
       : await send<Saved>("/api/mcp", { ...(f.id.trim() ? { id: f.id.trim() } : {}), ...body, users: whoBody(who) }, KEYS);
     setBusy(false);
     if (!r) { setRefused(error); return; }
+    // A service is asked at once what it offers: the row shows it, or why there was no answer.
+    if (!program && r.tool) void lookAt(r.tool.id);
     if (r.consent_needed) setConsent(true); else onClose();
   };
   if (consent) return <ReadAgain onClose={onClose} />;
   return (
     <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} wide
       title={editing ? `Edit ${toolName(tool)}` : "Add a tool"} submit={editing ? "Save" : "Add tool"}
-      description="No key, token or password goes here: there is no place for one yet, and a value that looks like one is refused.">
+      description={editing ? undefined : "A tool lets agents use something outside Workroom, such as your documents or a tracker. Whoever makes it says how to add it: an address, or a program to run."}>
       <Field label="Name" error={missing.name} hint="What you call it, such as Company documents.">
         {(p) => <TextInput {...p} name="name" autoComplete="off" maxLength={60} value={f.name} onChange={(e) => set("name", e.target.value)} />}
       </Field>
@@ -304,12 +313,13 @@ export function ToolDialog({ tool, scope, programsOnly, onClose }: { tool: Tool 
         </div>
       ) : (
         <div className="grid gap-2">
-          <Field label="Address" error={missing.url} hint="The address the service gives for its tools (its MCP server). It starts with https://.">
+          <Field label="Address" error={missing.url} hint="The service’s help pages give it: look for “MCP server”. It starts with https://.">
             {(p) => <TextInput {...p} name="url" mono autoComplete="off" spellCheck={false} placeholder="https://mcp.example.com/mcp" value={f.url} onChange={(e) => set("url", e.target.value)} />}
           </Field>
-          <RemoteNote programsOnly={programsOnly} />
+          <RemoteNote />
         </div>
       )}
+      <p id="tool-no-key" className="text-pretty text-xs text-muted-foreground">For now only tools that need no sign-in, key or password work. Don’t type one in here: it would be refused.</p>
       {!editing && <WhoPicker who={who} scope={scope} onChange={setWho} />}
       {(program || !editing) && (
         <Collapsible open={more} onOpenChange={setMore}>

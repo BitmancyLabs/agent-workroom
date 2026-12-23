@@ -1075,9 +1075,9 @@ fn good_to_know(s: &Setup) -> Vec<String> {
         .any(|line| line.contains(": the remote server "))
     {
         good.push(
-            "A remote tool is sent whatever the agent passes to it, and its address joins the network list of a \
-             task that uses it: only the agent program itself can reach that address, not its commands or the tools \
-             that are programs, unless you list it for them. Workroom adds no key or header for it."
+            "A tool on the internet is sent whatever the agent passes to it. Workroom sends it, outside the sandbox, \
+             when your rules or you allow the call; the sandbox itself does not reach the tool's address. Workroom \
+             adds no key for it, and cannot check what the service does with what it is sent."
                 .to_string(),
         );
     }

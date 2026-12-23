@@ -262,6 +262,18 @@ pub const ACTIONS: &[Action] = &[
         "settings.mcp.grants_dropped",
         "took out the \"always allow\" answers of the tool {id}, changed in the settings file",
     ),
+    a(
+        "service.tool_changed",
+        "found that the service {id} says something else of its tool {tool}",
+    ),
+    a(
+        "service.tool_choice",
+        "chose {choice} for the tool {tool} of the service {id}",
+    ),
+    a(
+        "service.called",
+        "called the tool {tool} of the service {service} at {place}",
+    ),
     a("account.key.set", "kept a key for the account {account}"),
     a(
         "account.program_run",
@@ -418,7 +430,7 @@ pub const ACTIONS: &[Action] = &[
         "session.settings_replaced",
         "put back a settings file of Workroom's the agent changed: {file}",
     ),
-    a(
+    old(
         "session.network_opened",
         "opened {places} for the agent's remote tools",
     ),
@@ -467,7 +479,7 @@ pub const ACTIONS: &[Action] = &[
         "agent.sign_in_renewed",
         "showed the agent a sign-in renewed during its turn",
     ),
-    a(
+    old(
         "agent.tools_not_offered",
         "did not offer the agent tools it cannot take: {tools}",
     ),

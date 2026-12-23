@@ -102,7 +102,7 @@ export default function ToolsPage() {
       <Abilities />
       {q.data && <ScopeLine id="tools-scope" scope={scope} more={scope.all ? undefined : tools.length - shown.length} />}
       <AddedTools q={q} tools={shown} scope={scope} />
-      {adding && <ToolDialog tool={null} scope={scope} programsOnly={q.data?.programs_only ?? []} onClose={() => setAdding(false)} />}
+      {adding && <ToolDialog tool={null} scope={scope} onClose={() => setAdding(false)} />}
     </Page>
   );
 }

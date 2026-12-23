@@ -1100,7 +1100,7 @@ agents = "every"
 | `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/bin`, `/bin`). The sandbox puts an empty folder of its own over `/usr/local/bin`, so a program there is named by its path, and is then shown by its one file |
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
-| `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
+| `url` | A remote tool, which Workroom calls for the agent: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
 
 A table has `command` or `url`, not both.
 
@@ -1140,28 +1140,44 @@ Workroom's data folder, any account's login folder) is refused. So is one the sa
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
 into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
 
-**A remote tool adds one place to the network of the tasks that have it.** Its host and port join the network list of a
-task that is given the tool, and of no other task: not of the same project's other agents, when the tool is only for
-one of them. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
-its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
-the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
-the next turn's sandbox is made for the new place. Only the agent program itself reaches that place: its commands and
-its tools that are programs do not, unless you open the place to them (`agent.commands_egress`), and Claude Code's
-commands not even then. Workroom sends the server nothing itself and adds no header.
+**A remote tool is reached by Workroom, not by the agent.** The agent program is given an address of Workroom's own for
+it, inside the sandbox, and Workroom calls the service from outside: so every kind of agent has the tool, Pi and Model
+only too, and the service's place is on no task's network list. The service hears the name of the tool and the words of
+the call, and nothing of you, the project or this machine. Only what the agent's task was given is there: another task's
+service is not. One whose `url` changed in the settings while a turn runs is not called until the next turn.
+
+Workroom speaks the protocol's version of 2026-07-28 and, to a service that does not know it, those from 2025-03-26 on.
+It does not follow a redirect (the row says where it leads), gives a service no key and no sign-in yet, and answers
+nothing a service asks back. The address may be on your own network, as you typed it; a name that leads to this machine
+is refused.
+
+**You choose for each tool of a service.** Its row on the Tools page lists what it offers, in its own words, with three
+choices for each: *Ask me* (as it starts), *Allow*, and *Off* (agents are not told of it, and a call is refused).
+*Allow* counts where your rules would ask; a rule that denies stays. *Ask me* and *Off* also take back an "Always allow"
+for that tool. Workroom asks a service what it offers when you add it, when you press **Look again**, when an agent
+starts with it, and before a call.
+
+**A tool that changes asks again.** What a service says of a tool is all that you and the agent go by, and it can say
+something else tomorrow. When the description, the words it takes or anything else it says of a tool is not what it was,
+*Allow* and every "Always allow" for it are gone before anything is sent, and the next request shows the old words beside
+the new. A call the agent wrote for the tool as it was, or that you allowed before it changed, is not sent. A service
+that does something else behind the same words cannot be told from one that does not.
+
+**A call that takes long** comes back to the agent with a number after some 15 seconds, and the agent gets its result
+with Workroom's `wait_for`. A call is given up after 10 minutes, or when the turn ends; a turn has at most eight open.
 
 **No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
 (`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
 and none it would find itself: not a `.mcp.json` in the repository, not its own `.claude.json`, not a plugin's. With
 no tools it gets `--strict-mcp-config` alone, and so no server. There is no setting that lets a repository's own
 `.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
-gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
-agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
-offered to that program (once in a task, when the tool is one for every agent). Pi and Model only get the tools that are
-programs, not the remote ones; the page says so beside a remote tool when either is offered here.
+gets the servers as `mcpServers` of `session/new` and `session/load`. One that said at `initialize` that it takes servers
+over HTTP (`mcpCapabilities.http`) gets Workroom's address for a remote tool; any other, and Pi and Model only, gets
+`workroom-tools` for it, a program in the sandbox that passes each request on to Workroom.
 
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
-tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
+tool's name and its input (for a remote one also where it goes and what the service says of the tool); "Always allow" holds for that tool of that server, in the task or in every task of the
 project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
 out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
 `settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. A change
@@ -1173,7 +1189,9 @@ it. An ACP agent's request comes by
 the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
 answers (`acp:...`) of every task that has the tool, and of those tasks' projects; for a tool that is or was every
 agent's, those of every task and project, and giving a tool to every agent takes them out too. A new name alone takes
-out nothing. A tool taken back, from every agent or from one of them, on the Tools page or on the agent's own, takes its
+out nothing. A remote tool's call is asked about by Workroom itself, where it arrives, under the name
+`mcp__ID__TOOL` for every kind of agent, and also when a program or a command in the sandbox makes it. An ACP agent that
+asks about such a call by itself, as its kind, is asked about twice. A tool taken back, from every agent or from one of them, on the Tools page or on the agent's own, takes its
 answers with it in the same way, so that an agent given it again asks first; one taken out of an agent's file in a text
 editor does not. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
@@ -1189,10 +1207,12 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
 
 | Request | What it does |
 |---|---|
-| `GET /api/mcp` | Every tool: `id`, its `name` or null, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), whether it is for `every` agent, and the named `agents` whose files list it. `programs_only` names the agent programs offered here that take no remote tool. `problems` lists each agent file that names a tool this machine does not have |
+| `GET /api/mcp` | Every tool: `id`, its `name` or null, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, for a remote one what it `offers` (below), `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), whether it is for `every` agent, and the named `agents` whose files list it. `problems` lists each agent file that names a tool this machine does not have |
 | `POST /api/mcp` | Add one: `{"name", "command", "args", "env"}` or `{"name", "url"}`. With no `id`, one is made from the name. `users` says who may use it, as below; without it, nobody yet |
 | `POST /api/mcp/ID` | Change one; a key left out stays as it is, and who may use it is not changed here |
 | `POST /api/mcp/ID/users` | Who may use it: `{"every": true}`, or `{"agents": [{"org", "id"}]}`, exactly these named agents (an empty list: nobody). Their files are written as the Agents page writes them. With `every`, the files stay as they are, so the same agents are picked when you take it back from the rest |
+| `POST /api/mcp/ID/look` | Ask a remote one now what it offers: `tools`, each with its `name`, `description`, `takes`, `reads_only` (what the service claims), `choice`, `print` (a fingerprint of all that is said of it), `gone`, and `was` when it said something else at your last say; and `look`, when it was asked and what was wrong |
+| `POST /api/mcp/ID/choice` | Choose for one of its tools: `{"tool", "choice": "ask" \| "allow" \| "off", "print"}`. `allow` is refused when `print` is not what the service says now |
 | `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
 
 `workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
@@ -1203,8 +1223,10 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
   can, the sign-in file included while it is shown, and it does what the agent asks of it: a server that reads any
   file it is asked for reads that one too. The wall's hook and the rule on requests that name the sign-in catch the
   plain cases. Add only a program you would run yourself.
-- A remote tool is sent whatever the agent passes to it, as any place on the network list is. Workroom does not
-  look at what is sent, and does not check who answers at the address.
+- A remote tool is sent whatever the agent passes to it: an agent that read the project can put it in a call. The card
+  shows it all; with *Allow* nobody reads it first. Workroom checks the service's certificate, not who runs it, and a
+  service's claim that a tool only reads is shown as a claim.
+- What a service answers goes to the agent marked as text from the web, not instructions; a model may still follow it.
 - An ACP agent reads MCP lists of its own: Antigravity CLI `.agents/mcp_config.json` in the working folder, Copilot
   CLI `.mcp.json` and `.github/mcp.json` there (when it trusts the folder) and a GitHub server built into it. ACP has
   no word for "these and no other", so a repository can bring such a server to those programs. One that is a program
@@ -1212,9 +1234,9 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
   itself: a turn of Copilot's is refused when its lists name a place that is the agent program's alone
   ([Who gets to the network](#who-gets-to-the-network)); Antigravity's list is not looked at. The lists in the agent's own home folder are removed
   before each turn (the table under [What each needs](#what-each-needs)).
-- What the tools of a server are is the server's to say, and can change between turns.
+- What the tools of a server that is a program are is its own to say, and can change between turns.
 
-Checked so far: with the stand-in programs and a stand-in server, in the real sandbox (`make test-flow`). Claude Code
+Checked so far: with the stand-in programs, a stand-in server and stand-in services, in the real sandbox (`make test-flow`). Claude Code
 2.1.347, without a sign-in, started with a list in this format and `--strict-mcp-config`, connected to the stand-in
 server and offered its tools as `mcp__echo__...`; no real model has called one through Workroom yet. That version
 did not load a `.mcp.json` from a folder nobody had trusted even without the flag; its documentation says `claude -p`
@@ -1226,7 +1248,7 @@ for each ability ("Search the web", "Ask you a question"), not for each call, wi
 is one. A row opens to the calls it is made of. The rows are the server's (`GET /api/abilities`, which only reads:
 `engine/abilities.rs`), and a test holds them to the tools agents are handed (`engine/mcp_server.rs`): one with no row
 fails it, and so does a row with a tool that is gone. A project, an organization or an agent can be set apart from what
-is said there. **Added by you** lists every tool of the settings with who may use it and what is wrong, and adds,
+is said there. **Added by you** lists every tool of the settings with who may use it, what a remote one offers and what is wrong, and adds,
 changes, gives and removes tools through the requests above; when "Before you start" asks again after that, it says so.
 The Agents view gives a named agent its tools (a switch for each tool of this machine), written to its file's `tools`; a
 tool for every agent is on there and is changed on the Tools page.
@@ -1454,8 +1476,8 @@ extension is asked of you as before.
 
 **Its tools.** The adapter drops the MCP servers it is given, so Workroom hands them over itself: the launcher is
 started with one more extension (`-e /opt/workroom/pi/workroom-tools.mjs`, read-only in the sandbox), which starts
-Workroom's own server and each [tool](#tools-mcp-servers) of the named agent that is a program, and gives Pi their
-tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
+Workroom's own server and each [tool](#tools-mcp-servers) the task is given, a remote one through Workroom, and gives Pi
+their tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
 that does not start is said in the task, and the rest of the tools are given all the same.
 
 **What the adapter says itself.** pi-acp sends its own notes ("Context nearing limit, running automatic

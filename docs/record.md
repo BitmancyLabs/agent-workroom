@@ -145,6 +145,9 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.mcp.users` | gave the tool {id} to every agent, or took it back (every agent: {every}) | Workroom |
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
 | `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
+| `service.tool_changed` | found that the service {id} says something else of its tool {tool} | Workroom |
+| `service.tool_choice` | chose {choice} for the tool {tool} of the service {id} | Workroom |
+| `service.called` | called the tool {tool} of the service {service} at {place} | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |
 | `account.program_run` | ran {command} for the account {account} from the page | Workroom |
 | `account.program_run_end` | the {what} run of the account {account} ended (exit code {exit_code}) | Workroom |
@@ -218,7 +221,7 @@ prints it as it is. Another document that names an action names one of these.
 | `session.settings_removed` | removed a settings file the agent wrote: {file} | Workroom |
 | `session.started_afresh` | forgot the conversation had with {from}: {account} runs {to} now | Workroom |
 | `session.settings_replaced` | put back a settings file of Workroom's the agent changed: {file} | Workroom |
-| `session.network_opened` | opened {places} for the agent's remote tools | Workroom |
+| `session.network_opened` | opened {places} for the agent's remote tools | earlier versions |
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
@@ -231,7 +234,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |
-| `agent.tools_not_offered` | did not offer the agent tools it cannot take: {tools} | Workroom |
+| `agent.tools_not_offered` | did not offer the agent tools it cannot take: {tools} | earlier versions |
 | `permission.ask` | asks to use {tool} | Workroom |
 | `permission.answer` | answered a request to use {tool} | Workroom |
 | `permission.rule` | answered by a rule: {what} | Workroom |

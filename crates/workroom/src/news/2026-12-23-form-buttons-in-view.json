@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "19:40",
+  "kind": "fixed",
+  "title": "Long forms keep their buttons in view",
+  "body": "“Add a tool” and every other form that is longer than the window now show Cancel and the button all the time. “Add a tool” also says first what a tool is, and where to find its address.",
+  "open": "tools",
+  "moved": []
+}

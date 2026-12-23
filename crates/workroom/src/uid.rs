@@ -247,6 +247,11 @@ mod tests {
         ("notices", "tells of something else, on this computer"),
         ("news_told", "a mark that news was told"),
         ("mcp_changes", "a mark that a tool server was changed"),
+        (
+            "service_tools",
+            "of a tool server, which is a line of the settings, by name",
+        ),
+        ("service_looks", "how the last look at a tool server went"),
         ("hook_seen", "a mark that a webhook was taken in"),
         ("project_files", "of a project, by name"),
         ("database_log", "what was done to this database"),

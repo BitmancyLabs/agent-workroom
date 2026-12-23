@@ -5,8 +5,10 @@
 //! - a program that speaks MCP on its standard input and output (`command`, `args`, `env`). It is started by the
 //!   agent program inside the agent's sandbox, so it sees what the agent program sees and reaches the network only
 //!   through the agent's own list;
-//! - a remote server (`url`, HTTPS only). Its host and port are added to the network list of a task whose agent
-//!   uses it, and of no other task.
+//! - a service on the internet (`url`, HTTPS only). Workroom reaches it itself, outside every sandbox
+//!   (`workroom/src/engine/services.rs`): the agent program is given an address of Workroom's own for it
+//!   ([`service_url`]), so every kind of agent has its tools, each call meets the person's rules, and the service's
+//!   place joins no network list.
 //!
 //! What a table may not hold: a key, a token or a password. There is no place for a header; a value that looks
 //! like a credential, in `args`, `env` or `url`, is refused, and so is an `env` name that looks like one
@@ -37,8 +39,14 @@ pub const WORKROOM: &str = "workroom";
 /// Where Workroom's own server is reached from inside the sandbox: the bridge's second port, on the proxy's own path.
 pub const WORKROOM_URL: &str = "http://127.0.0.1:8081/.workroom/mcp";
 /// The same server as a program, for an agent that takes no remote tools: where the sandbox shows it
-/// (`workroom/src/tools_bridge.rs`).
+/// (`workroom/src/tools_bridge.rs`). With a service's id as its one word it is that service ([`service_url`]).
 pub const WORKROOM_BRIDGE: &str = "/opt/workroom/bin/workroom-tools";
+
+/// Where the tools of the service `id` are reached from inside the sandbox: Workroom answers there, and asks the
+/// person's rules about each call before it calls the service.
+pub fn service_url(id: &str) -> String {
+    format!("{WORKROOM_URL}/{id}")
+}
 
 /// How a server is reached.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,8 +58,7 @@ pub enum Transport {
         args: Vec<String>,
         env: Vec<(String, String)>,
     },
-    /// A remote server over HTTPS. `url` is as it is given to the agent program; `host` and `port` are the one
-    /// place it adds to the network list.
+    /// A service over HTTPS, which Workroom reaches itself. `url` is the one address it is ever asked at.
     Http {
         url: String,
         host: String,
@@ -337,7 +344,7 @@ impl McpServer {
         })
     }
 
-    /// The one place a remote server adds to its agent's network list.
+    /// The one place a service is reached at.
     pub fn place(&self) -> Option<(String, u16)> {
         match &self.transport {
             Transport::Http { host, port, .. } => Some((host.clone(), *port)),
@@ -376,8 +383,8 @@ impl McpServer {
                 }
                 line
             }
-            Transport::Http { url, host, port } => format!(
-                "{}: the remote server {url}; adds {host}:{port} to the network of a task whose agent uses it",
+            Transport::Http { url, .. } => format!(
+                "{}: the remote server {url}; Workroom reaches it for a task whose agent uses it, call by call",
                 self.id
             ),
         }
@@ -417,14 +424,15 @@ fn quoted(word: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpUse {
     pub server: McpServer,
-    /// A program's path inside the fence. Empty for a remote server.
+    /// A program's path inside the fence. Empty for a service.
     pub command: String,
     /// The program's file on this machine and where the fence shows it, read-only, when it is not shown already
     /// (in `/usr`, or in a tool folder).
     pub bind: Option<(String, String)>,
 }
 
-/// How long Claude Code waits for one answer of Workroom's own server, in milliseconds: longer than the longest
+/// How long Claude Code waits for one answer of Workroom's own server, or of a service through it, in milliseconds:
+/// longer than the longest
 /// wait for a reply that `send_message` takes, so the program does not give up on a call that is still waiting.
 /// Without it, Claude Code ends a request to a server over HTTP after 60 seconds.
 pub const WORKROOM_TIMEOUT_MS: u64 = 330_000;
@@ -456,39 +464,42 @@ pub fn claude_config(servers: &[McpUse], messages: bool) -> Value {
                     "env": env.iter().map(|(n, v)| (n.clone(), json!(v))).collect::<Map<String, Value>>(),
                 })
             }
-            Transport::Http { url, .. } => json!({"type": "http", "url": url}),
+            Transport::Http { .. } => json!({
+                "type": "http", "url": service_url(&one.server.id), "timeout": WORKROOM_TIMEOUT_MS,
+            }),
         };
         out.insert(one.server.id.clone(), entry);
     }
     json!({ "mcpServers": out })
 }
 
-/// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1), and the ids left out. Every
-/// agent takes a program (stdio); a remote server is given only to an agent that said it takes them
-/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) is given to every agent: over HTTP
-/// to one that takes that, else as a program ([`WORKROOM_BRIDGE`]).
-pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> (Vec<Value>, Vec<String>) {
-    let (mut out, mut left_out) = (Vec::new(), Vec::new());
-    if messages {
-        out.push(if http {
-            json!({"type": "http", "name": WORKROOM, "url": WORKROOM_URL, "headers": []})
+/// The `mcpServers` of an ACP `session/new` or `session/load` (protocol version 1). Every agent takes a program
+/// (stdio); a server over HTTP is given only to an agent that said it takes them
+/// (`agentCapabilities.mcpCapabilities.http`). Workroom's own server (`messages`) and the services it reaches are given
+/// to every agent: over HTTP to one that takes that, else as a program ([`WORKROOM_BRIDGE`]).
+pub fn acp_servers(servers: &[McpUse], http: bool, messages: bool) -> Vec<Value> {
+    let at_workroom = |name: &str, url: String, words: &[&str]| {
+        if http {
+            json!({"type": "http", "name": name, "url": url, "headers": []})
         } else {
-            json!({"name": WORKROOM, "command": WORKROOM_BRIDGE, "args": [], "env": []})
-        });
+            json!({"name": name, "command": WORKROOM_BRIDGE, "args": words, "env": []})
+        }
+    };
+    let mut out = Vec::new();
+    if messages {
+        out.push(at_workroom(WORKROOM, WORKROOM_URL.into(), &[]));
     }
     for one in servers {
-        match &one.server.transport {
-            Transport::Stdio { args, env, .. } => out.push(json!({
-                "name": one.server.id, "command": one.command, "args": args,
+        let id = one.server.id.as_str();
+        out.push(match &one.server.transport {
+            Transport::Stdio { args, env, .. } => json!({
+                "name": id, "command": one.command, "args": args,
                 "env": env.iter().map(|(n, v)| json!({"name": n, "value": v})).collect::<Vec<_>>(),
-            })),
-            Transport::Http { url, .. } if http => out.push(json!({
-                "type": "http", "name": one.server.id, "url": url, "headers": [],
-            })),
-            Transport::Http { .. } => left_out.push(one.server.id.clone()),
-        }
+            }),
+            Transport::Http { .. } => at_workroom(id, service_url(id), &[id]),
+        });
     }
-    (out, left_out)
+    out
 }
 
 #[cfg(test)]
@@ -715,7 +726,7 @@ mod tests {
                 "docs": {"type": "stdio", "command": "/opt/workroom/wall/workroom",
                     "args": ["tool-start", "--", "/opt/workroom/mcp-programs/docs/docs", "--root", "/srv/docs"],
                     "env": {"DOCS_LANG": "en"}},
-                "search": {"type": "http", "url": "https://mcp.example.com:8443/mcp"},
+                "search": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp/search", "timeout": 330_000},
             }})
         );
         assert_eq!(claude_config(&[], false), json!({"mcpServers": {}}));
@@ -724,28 +735,29 @@ mod tests {
             claude_config(&[], true),
             json!({"mcpServers": {"workroom": {"type": "http", "url": "http://127.0.0.1:8081/.workroom/mcp", "timeout": 330_000}}})
         );
-        let (with_messages, _) = acp_servers(&used, true, true);
+        let with_messages = acp_servers(&used, true, true);
         assert_eq!(with_messages[0]["name"], "workroom");
         assert_eq!(with_messages.len(), 3);
         // An agent that takes no remote tools is given Workroom's all the same, as a program.
-        let (given, left_without_http) = acp_servers(&[], false, true);
+        let given = acp_servers(&[], false, true);
         assert_eq!(
             given,
             vec![json!({"name": "workroom", "command": WORKROOM_BRIDGE, "args": [], "env": []})]
         );
-        assert!(left_without_http.is_empty());
-        let (all, none_left) = acp_servers(&used, true, false);
+        // A service is reached through Workroom, by whichever way the agent takes: never at its own address.
+        let all = acp_servers(&used, true, false);
         assert_eq!(
             all,
             vec![
                 json!({"name": "docs", "command": "/opt/workroom/mcp-programs/docs/docs", "args": ["--root", "/srv/docs"],
                     "env": [{"name": "DOCS_LANG", "value": "en"}]}),
-                json!({"type": "http", "name": "search", "url": "https://mcp.example.com:8443/mcp", "headers": []}),
+                json!({"type": "http", "name": "search", "url": "http://127.0.0.1:8081/.workroom/mcp/search", "headers": []}),
             ]
         );
-        assert!(none_left.is_empty());
-        let (programs, left) = acp_servers(&used, false, false);
-        assert_eq!(programs.len(), 1);
-        assert_eq!(left, vec!["search".to_string()]);
+        let programs = acp_servers(&used, false, false);
+        assert_eq!(
+            programs[1],
+            json!({"name": "search", "command": WORKROOM_BRIDGE, "args": ["search"], "env": []})
+        );
     }
 }

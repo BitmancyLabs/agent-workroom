@@ -32,18 +32,14 @@ pub(super) struct Started {
     tools: Vec<String>,
     /// The folders shown under another path in the sandbox: where they are on this machine, and there.
     shown: Vec<(String, String)>,
-    /// The places only the agent program itself reaches, each `host:port`, its remote tools' among them.
+    /// The places only the agent program itself reaches, each `host:port`.
     pub(super) alone: Vec<String>,
 }
 
 impl Started {
     pub(super) fn of(agent: &AgentEntry) -> Started {
-        let (mut alone, open) = (agent.told_network().alone, agent.open_places());
-        let held = agent.held_places();
-        let held = held.iter().filter(|p| !open.contains(p));
-        alone.extend(held.map(|(h, p)| format!("{h}:{p}")));
         Started {
-            alone,
+            alone: agent.told_network().alone,
             kind: agent.kind,
             id: agent.id.clone(),
             named: agent.program_named.to_string_lossy().into_owned(),

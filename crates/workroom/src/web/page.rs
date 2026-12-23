@@ -15,10 +15,11 @@ pub fn read_page(web: &Web, address: &WebAddress) -> Result<(String, String), St
             "Accept",
             "text/html,application/xhtml+xml,text/plain,application/json;q=0.9,*/*;q=0.5",
         )],
-        own: false,
+        reach: proxy::Reach::Public,
         redirects: MAX_REDIRECTS,
         time: WEB_TIME,
         enough: &|_| false,
+        wanted: &|| true,
     })?;
     if let Some(to) = &answer.leads_to {
         let away = if address.same_site(to) {

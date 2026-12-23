@@ -370,31 +370,10 @@ fn a_tasks_tools_are_resolved_as_the_fence_shows_them_and_a_remote_one_widens_th
         "only a program the fence does not show already is bound, and as its one file"
     );
     assert_eq!(
-        with.egress,
-        vec![
-            ("api.anthropic.com".to_string(), 443),
-            ("mcp.example.com".to_string(), 443)
-        ],
-        "the remote server's place is added once"
+        with.egress, agent.egress,
+        "a service's place joins no network list: Workroom reaches it"
     );
-    assert_eq!(agent.egress.len(), 1, "and to no other entry");
-    assert!(
-        with.held_places().is_empty(),
-        "Claude Code's are on its list"
-    );
-    // An ACP agent may not take remote servers: the place is held back until it says it does, and is not on
-    // its list before.
-    let acp = AgentEntry {
-        kind: AgentKind::Acp,
-        ..agent.clone()
-    }
-    .with_mcp(&[remote.clone(), remote.clone()], &data)
-    .unwrap();
-    assert_eq!(acp.egress, agent.egress);
-    assert_eq!(
-        acp.held_places(),
-        vec![("mcp.example.com".to_string(), 443)]
-    );
+    assert!(with.uses_services() && !agent.uses_services());
     let none = agent.clone().with_mcp(&[], &data).unwrap();
     assert_eq!(
         format!("{none:?}"),

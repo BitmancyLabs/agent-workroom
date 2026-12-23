@@ -1,25 +1,29 @@
 // The parts every form of the page is drawn with: a dialog that holds one form, a labelled field, a text input sized for
 // it, a short choice drawn as pills, and the server's refusal said inside the form. Built from shadcn/ui; the page's own,
 // not the design source's kit (components/workbench), which is a copy.
-import { useId, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, type FormEvent, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
-/** A refusal of the server, in its own words, inside the form that was refused. */
+/** A refusal of the server, in its own words, inside the form that was refused. It comes into view by itself: the button
+ *  that was pressed is in view wherever a long form is scrolled to. */
 export function Refusal({ text, id }: { text: string | null | undefined; id?: string }) {
+  const at = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (text) at.current?.scrollIntoView({ block: "nearest" }); }, [text]);
   if (!text) return null;
   return (
-    <p id={id} role="alert" className="flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+    <p ref={at} id={id} role="alert" className="flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
       <AlertTriangle className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{text}</span>
     </p>
   );
 }
 
-/** A dialog that holds one form: its title, a line of what it does, the fields, then Cancel and the one action. `extra`
- *  is a second, quieter action, at the start of the row. */
+/** A dialog that holds one form: its title, a line of what it does, the fields, then Cancel and the one action, which stay
+ *  in view while a form longer than the window scrolls behind them. `extra` is a second, quieter action, at the start of
+ *  the row. Pressed with something missing, the first field that says so comes into view. */
 export function FormDialog({ open, onOpenChange, title, description, children, submit, busy, busyText = "Saving…", onSubmit, id, submitId, wide, extra, className, cancel = "Cancel" }: {
   open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode;
   submit: string; busy?: boolean; busyText?: string; onSubmit: () => void; id: string; submitId?: string; wide?: boolean; extra?: ReactNode; className?: string;
@@ -27,17 +31,29 @@ export function FormDialog({ open, onOpenChange, title, description, children, s
    *  ("Close", "Later") once the thing is saved and there is nothing left to cancel, or null for none. */
   cancel?: string | null;
 }) {
-  const go = (e: FormEvent) => { e.preventDefault(); if (!busy) onSubmit(); };
+  const form = useRef<HTMLFormElement>(null);
+  const go = (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    onSubmit();
+    // Once what is missing is drawn.
+    requestAnimationFrame(() => {
+      const missing = form.current?.querySelector<HTMLElement>("[aria-invalid=true]");
+      missing?.focus({ preventScroll: true });
+      missing?.scrollIntoView({ block: "center" });
+    });
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn("kit max-h-[calc(100dvh-2rem)] gap-5 [&_h2]:m-0 [&_p]:m-0 overflow-y-auto rounded-2xl p-5", wide ? "sm:max-w-xl" : "sm:max-w-lg", className)}>
-        <form id={id} noValidate onSubmit={go} className="grid gap-5">
+      <DialogContent className={cn("kit max-h-[calc(100dvh-2rem)] scroll-pb-24 gap-5 [&_h2]:m-0 [&_p]:m-0 overflow-y-auto rounded-2xl p-5", wide ? "sm:max-w-xl" : "sm:max-w-lg", className)}>
+        <form ref={form} id={id} noValidate onSubmit={go} className="grid gap-5">
           <DialogHeader>
             <DialogTitle className="text-balance font-display text-xl font-bold tracking-tight">{title}</DialogTitle>
             {description && <DialogDescription>{description}</DialogDescription>}
           </DialogHeader>
           {children}
-          <DialogFooter className="-mx-5 -mb-5 rounded-b-2xl px-5">
+          {/* In a window too low for both (a phone on its side, the keyboard open), the fields get the room. */}
+          <DialogFooter className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex-row flex-wrap justify-end rounded-b-2xl bg-[color-mix(in_oklab,var(--muted)_50%,var(--popover))] px-5 [@media(max-height:26rem)]:static">
             {extra}
             {cancel ? <Button type="button" variant="ghost" className="h-10 rounded-full px-4" onClick={() => onOpenChange(false)}>{cancel}</Button> : null}
             <Button type="submit" id={submitId ?? `${id}-save`} className="wb-glow wb-press h-10 rounded-full px-5">{busy ? busyText : submit}</Button>

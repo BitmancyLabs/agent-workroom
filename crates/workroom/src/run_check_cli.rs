@@ -161,7 +161,7 @@ fn outcome(answer: Result<Value, String>) -> (String, u8) {
 /// The answer to `body`, asked through the relay socket at `sock`.
 fn ask(sock: &std::path::Path, body: &str) -> Result<Value, String> {
     let conn = UnixStream::connect(sock).map_err(|e| format!("{}: {e}", sock.display()))?;
-    crate::tools_bridge::post(conn, body)
+    crate::tools_bridge::post(conn, "mcp", body)
 }
 
 #[cfg(test)]

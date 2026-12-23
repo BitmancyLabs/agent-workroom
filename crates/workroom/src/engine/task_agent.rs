@@ -307,7 +307,8 @@ impl Engine {
     /// The agent of a turn that runs: with the tools its sandbox was made with (`given`), whatever the settings give
     /// to whom by now. One of them that is gone from the settings refuses it.
     pub(super) fn agent_in_turn(&self, task_id: i64, live: &Live) -> R<AgentEntry> {
-        self.task_agent_with(task_id, &live.given)
+        let given: Vec<String> = live.given.iter().map(|m| m.id.clone()).collect();
+        self.task_agent_with(task_id, &given)
     }
 
     /// The tools (MCP servers) a task is given when a turn of it starts now, by their ids: its named agent's, as the
@@ -357,8 +358,7 @@ impl Engine {
     }
 
     /// An agent as a task with these tools (MCP servers, by their ids) runs it: each tool as the settings file
-    /// has it now, its program where the sandbox shows it, a remote one's place added to the network list of
-    /// this agent alone (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
+    /// has it now, its program where the sandbox shows it (`AgentEntry::with_mcp`). A tool that is gone from the settings, or whose program is not
     /// there, refuses the agent: a task is not run with fewer tools than its agent names, as it is not run with
     /// another login. With no tools the agent is as the settings give it, with no MCP server at all.
     pub(crate) fn with_tools(&self, agent: AgentEntry, tools: &[String]) -> R<AgentEntry> {
@@ -420,6 +420,12 @@ impl Engine {
                 "INSERT INTO mcp_changes (id, ts, who) VALUES (?1, ?2, ?3) ON CONFLICT (id) DO UPDATE SET \
                  ts = excluded.ts, who = CASE WHEN who = 'every' THEN who ELSE excluded.who END",
                 params![id, now(), if every { "every" } else { "" }],
+            )?;
+            // What the person let go ahead under Tools was for what the tool was, too.
+            db::exec(
+                c,
+                "UPDATE service_tools SET choice = 'ask' WHERE server = ?1 AND choice = 'allow'",
+                params![id],
             )?;
             let tasks = db::exec(
                 c,

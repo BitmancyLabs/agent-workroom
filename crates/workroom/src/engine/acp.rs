@@ -643,8 +643,8 @@ impl Engine {
                 let can_load = r["agentCapabilities"]["loadSession"]
                     .as_bool()
                     .unwrap_or(false);
-                // The task's tools (MCP servers). Every ACP agent takes a program; a remote server is given only to
-                // an agent that says it takes them, and is said to be left out otherwise.
+                // The task's tools (MCP servers). Every ACP agent takes a program; one that says it takes servers over
+                // HTTP is given Workroom's own address for those Workroom answers itself.
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
@@ -664,42 +664,7 @@ impl Engine {
                         )
                     }
                 };
-                let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
-                // The remote tools' places were held back from the sandbox's proxy until now: opened for an agent
-                // that takes them, and never for one that does not, which is not given the tools.
-                // Only the places the sandbox was made for: the settings read again now may point a tool elsewhere
-                // (a changed url), and the new place was in no sandbox that was checked and shown.
-                let held = live.held.clone();
-                if entry.held_places() != held {
-                    return fail(
-                        end,
-                        "the task's remote tools changed in the settings since its sandbox was made, so they are not \
-                         given to the agent in it; the next turn makes the sandbox anew"
-                            .into(),
-                    );
-                }
-                if takes_http && !held.is_empty() {
-                    let Some(proxy) = live.egress.as_ref() else {
-                        return fail(
-                            end,
-                            "the sandbox has no way to the network for the task's remote tools"
-                                .into(),
-                        );
-                    };
-                    proxy.allow_also(&held);
-                    let places: Vec<String> =
-                        held.iter().map(|(h, p)| format!("{h}:{p}")).collect();
-                    self.emit(
-                        task_id,
-                        sid,
-                        "note",
-                        json!({"text": format!(
-                        "{name} takes remote tools, so {} {} opened for them in this sandbox.",
-                        places.join(", "), if places.len() == 1 { "is" } else { "are" })}),
-                    );
-                    self.note(task_id, "workroom", "session.network_opened", json!({"session": sid, "places": places,
-                        "why": "the task's remote tools, which the agent program said it takes (mcpCapabilities.http)"}));
-                }
+                let servers = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
                 // Pi's adapter takes the list and passes nothing on: Pi was started with the tools instead
                 // (`agent::pi`, `Install::tools_files`).
                 let servers = if ctx.kind == AgentKind::Pi {
@@ -707,19 +672,6 @@ impl Engine {
                 } else {
                     servers
                 };
-                if !left_out.is_empty() {
-                    // A tool picked for this agent is missed in every turn. One for every agent is said once: the
-                    // person did not count on it here, and would read the same line in each turn of the task.
-                    let every = &self.agents().mcp_every;
-                    let picked = left_out.iter().any(|id| !every.contains(id));
-                    if picked || ctx.turn_no == 1 {
-                        self.emit(task_id, sid, "note", json!({"text": format!(
-                            "{name} does not take remote tools (MCP servers over HTTP), so {} {} not offered to it in this task.",
-                            left_out.join(", "), if left_out.len() == 1 { "is" } else { "are" }), "error": picked}));
-                    }
-                    self.note(task_id, "workroom", "agent.tools_not_offered", json!({"session": sid, "tools": left_out,
-                        "why": "the agent program did not say it takes MCP servers over HTTP (mcpCapabilities.http)"}));
-                }
                 end.acp.mcp = servers;
                 if let Some(why) = Self::own_list_refuses(live, ctx) {
                     return fail(end, why);

@@ -132,9 +132,15 @@ export type Tool = {
   in_sandbox?: string; ok: boolean; problem?: string; name: string | null;
   /** Who may use it: every agent, or the named agents whose files name it (kept beside `every`, for when it is taken back). */
   every: boolean; agents: { org: string; id: string; name: string }[];
+  /** Of a service: its tools as it said when Workroom last asked it, and how that went (null: never asked). */
+  offers?: { tools: ServiceTool[]; look: { ts: number; problem: string; details: string } | null } | null;
 };
-/** `programs_only`: the agent programs offered here that take no tool on the internet. */
-export type Tools = { tools: Tool[]; programs_only: string[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
+/** One tool of a service, in the service's own words. `was`: what it said when the person last had a say, when that differs. */
+export type ServiceTool = {
+  name: string; description: string; takes: string[]; reads_only: boolean; print: string; gone: boolean;
+  choice: "ask" | "allow" | "off"; was?: { description: string; takes: string[]; reads_only: boolean };
+};
+export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
 export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
 
 /** What every agent can already do with Workroom's own tools, as the settings are now: the words are the server's. */

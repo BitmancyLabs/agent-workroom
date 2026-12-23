@@ -225,7 +225,7 @@ impl Wanted {
 /// What makes the requests. A debug build can be given test servers in place of named places
 /// (`WORKROOM_TEST_WEB_HOSTS`, `proxy::StandIns`), so that the flow check meets every guard without the internet; a
 /// release build has no such way.
-fn web() -> proxy::Web {
+pub(super) fn web() -> proxy::Web {
     let tls = proxy::tls_config(crate::keys::extra_roots().as_deref());
     let web = proxy::Web::new(tls.map(|(tls, _)| tls));
     #[cfg(debug_assertions)]
@@ -297,7 +297,7 @@ impl Engine {
         let live = self.allowed(
             called,
             Wish {
-                tool: wanted.tool(),
+                tool: wanted.tool().into(),
                 what: wanted.what(),
                 names: Looked::Text(input.clone()),
                 input,
