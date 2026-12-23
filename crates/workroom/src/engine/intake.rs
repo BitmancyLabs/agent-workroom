@@ -253,6 +253,9 @@ impl Engine {
                     seen.stamp(now());
                     // "Always allow" answers for a project whose days are over.
                     engine.lapse_tick(clock());
+                    seen.stamp(now());
+                    // The build of a project whose base branch has moved, on a thread of its own.
+                    engine.ready_tick();
                 }));
                 seen.end(now(), ran.is_ok());
                 if ran.is_err() {

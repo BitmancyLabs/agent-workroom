@@ -157,6 +157,14 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("project.quick_check", "set the quick check to {command}"),
     a(
+        "project.ready_build",
+        "set the build made ready for new tasks to {command}",
+    ),
+    a(
+        "project.ready_made",
+        "built the project ahead of its tasks with {command}: {state}",
+    ),
+    a(
         "check.quick",
         "ran the project's quick check {command} on what the task changed: {state}",
     ),

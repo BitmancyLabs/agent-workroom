@@ -290,6 +290,20 @@ copy of your files. What it wrote comes back through one checked path, and you r
    discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
    of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
+   program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
+   more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
+   folder an agent's run wrote in, or one task could hand its build to the next. A task's first `run_check` gets a copy:
+   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. So the
+   check's sandbox is handed that one thing it was not before, and a write there reaches neither the kept build nor
+   another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
+   name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
+   nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
+   neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
+   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   file counts as the one the build saw only when its content is the same and the agent has not written it since its
+   first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
+   `engine/ready.rs`).
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits

@@ -307,3 +307,8 @@ fn with_placeholders(bytes: &mut Vec<u8>) {
         bytes.push(b'\n');
     }
 }
+
+/// Tell a view that its work copy is found at `at`: the place a sandbox shows it at, when that is not its own path.
+pub fn view_work_at(dir: &Path, at: &str) -> Result<(), String> {
+    in_view(dir, &["config", "core.worktree", at]).map(|_| ())
+}
