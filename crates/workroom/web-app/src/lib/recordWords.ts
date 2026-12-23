@@ -7,7 +7,7 @@ import { api } from "./api";
 import { clockTime } from "./time";
 import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
-import { agentName, capital, local, short } from "./words";
+import { agentName, allowedWords, capital, local, short } from "./words";
 import { getAppState } from "./appState";
 import { runsAsName } from "./runsAs";
 
@@ -31,7 +31,7 @@ const CHECK_ENDS: Record<string, string> = { passed: "passed", failed: "failed",
 const ACTION_WORDS: Record<string, (d: any) => string> = {
   "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
   "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : d.tool === "ExitPlanMode" ? `wants to start work on its ${d.what ?? "plan"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
-  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : d.tool === "ExitPlanMode" ? (d.decision === "deny" ? "kept the agent planning" : "let the agent start work on its plan") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
+  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : d.tool === "ExitPlanMode" ? (d.decision === "deny" ? "kept the agent planning" : "let the agent start work on its plan") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${allowedWords(d).length ? `commands that start with ${allowedWords(d).map((w) => `"${w}"`).join(" or ")}` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
   // Entries of earlier versions, which kept agents' decisions and ran a review of their own: a record that has them
   // is still read in words (`decision`, `project.decision_*`, `review.*`, `task.sendback`).
   decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o: string) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,

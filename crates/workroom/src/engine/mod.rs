@@ -451,14 +451,26 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
         .collect()
 }
 
-/// The words offered for "always allow" on a request to run a command, when there are any to offer: words a grant of
-/// which, with the task's grants, would let this command through under its agent's rules (`rules::suggest_prefix`).
-fn offered_prefix(
+/// Put on a request, as the page shows it, the words offered for "always allow" when it runs a command, under the
+/// task's grants and its agent's rules (`rules::suggest_prefixes`): `prefix`, the one that would let the command
+/// through alone; `prefixes`, every one offered, which would do it together; and `still_asks`, the commands of the line
+/// that keep asking whatever is allowed.
+fn say_offer(
+    request: &mut Value,
     tool: &str,
     input: &Value,
     (grants, rules): &(Vec<rules::Grant>, rules::Rules),
-) -> Option<String> {
-    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(tool, &c, grants, rules))
+) {
+    let offer = rules::command_of(tool, input)
+        .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+        .unwrap_or_default();
+    let alone = match (&offer.words[..], &offer.still_asks[..]) {
+        ([one], []) => Some(one),
+        _ => None,
+    };
+    request["prefix"] = json!(alone);
+    request["prefixes"] = json!(offer.words);
+    request["still_asks"] = offer.still_asks.iter().map(|c| clip(c, 120)).collect();
 }
 
 fn summarize(tool: &str, input: &Value) -> String {

@@ -169,9 +169,89 @@ pub fn suggest_prefix(
         None if is_simple(command) => command.split_whitespace().collect(),
         None => return None,
     };
+    let prefix = words_to_offer(&words, reads_only)?;
+    // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
+    // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
+    let asked = Rules {
+        commands: Answer::Ask,
+        ..rules.clone()
+    };
+    let by_grant = |grants: &[Grant]| matches!(decide(tool, Some(command), grants, &asked), Decision::Allow(why) if why != READS);
+    let mut with = grants.to_vec();
+    with.push(Grant {
+        tool: tool.into(),
+        prefix: prefix.clone(),
+        project: false,
+    });
+    (!by_grant(grants) && by_grant(&with)).then_some(prefix)
+}
+
+/// The most commands of one line that "always allow" offers words for at once.
+pub const MOST_OFFERED: usize = 5;
+
+/// What "always allow" offers on a request to run a line: the words of each command in it that a grant is still needed
+/// for, and the commands that keep asking whatever is granted.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Offer {
+    /// The words of one command each, in the order of the line, none twice: [`suggest_prefix`]'s when they alone let the
+    /// line through.
+    pub words: Vec<String>,
+    /// The commands no words could be offered for (`python3 -c ...`), or past [`MOST_OFFERED`]: the line asks again
+    /// because of them, also with all the words granted.
+    pub still_asks: Vec<String>,
+}
+
+/// The words to offer for "always allow" on a request to use `tool` to run `command`: for a line of several commands of
+/// which more than one is not covered yet, the words of each of them, so that one answer covers the line. For every
+/// other line, what [`suggest_prefix`] offers. Granted together, the words let this very line through (`decide`)
+/// unless `still_asks` names what does not; never more than that, since each is a grant of its own.
+pub fn suggest_prefixes(tool: &str, command: &str, grants: &[Grant], rules: &Rules) -> Offer {
+    if let Some(one) = suggest_prefix(tool, command, grants, rules) {
+        return Offer {
+            words: vec![one],
+            still_asks: Vec::new(),
+        };
+    }
+    let parts = crate::reading::parts(command).unwrap_or_default();
+    let open: Vec<_> = parts
+        .iter()
+        .filter(|p| {
+            !(rules.read_commands && p.reads()) && !grants.iter().any(|g| g.covers_part(tool, p))
+        })
+        .collect();
+    if open.len() < 2 {
+        return Offer::default();
+    }
+    let mut offer = Offer::default();
+    let mut given: Vec<Grant> = Vec::new();
+    for part in open {
+        if given.iter().any(|g| g.covers_part(tool, part)) {
+            continue;
+        }
+        let grant = part
+            .plain_words()
+            .and_then(|w| words_to_offer(&w, part.reads()))
+            .map(|prefix| Grant {
+                tool: tool.into(),
+                prefix,
+                project: false,
+            })
+            .filter(|g| given.len() < MOST_OFFERED && g.covers_part(tool, part));
+        match grant {
+            Some(grant) => given.push(grant),
+            None => offer.still_asks.push(part.text()),
+        }
+    }
+    offer.words = given.into_iter().map(|g| g.prefix).collect();
+    offer
+}
+
+/// The words that name the command `words` for a grant: its program and, when the next word is a plain one, that word
+/// too, with the program that only starts it in front. None when no words name it without letting other things through.
+fn words_to_offer(words: &[&str], reads_only: bool) -> Option<String> {
     // A program that only starts another (`sudo`, `nohup`, `env`, `timeout 10` ...) is looked through, with its
     // options, to the one it starts: that one is offered as it would be alone, after them (`timeout 10 cargo test`).
-    let start = past_starters(&words)?;
+    let start = past_starters(words)?;
     // A command that sets a variable (`A=1 make`, `env A=1 make`) is offered no prefix: the variable is the point of it.
     if words[..start].iter().any(|w| sets_variable(w)) {
         return None;
@@ -213,20 +293,7 @@ pub fn suggest_prefix(
     if runs_whatever(&prefix) {
         return None;
     }
-    // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
-    // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
-    let asked = Rules {
-        commands: Answer::Ask,
-        ..rules.clone()
-    };
-    let by_grant = |grants: &[Grant]| matches!(decide(tool, Some(command), grants, &asked), Decision::Allow(why) if why != READS);
-    let mut with = grants.to_vec();
-    with.push(Grant {
-        tool: tool.into(),
-        prefix: prefix.clone(),
-        project: false,
-    });
-    (!by_grant(grants) && by_grant(&with)).then_some(prefix)
+    Some(prefix)
 }
 
 /// Would a grant of the words `prefix` let through whatever code a command hands on? It would when, past the
