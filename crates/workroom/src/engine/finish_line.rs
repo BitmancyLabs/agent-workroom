@@ -130,7 +130,7 @@ fn some_files(files: &[String]) -> String {
 fn reason(words: &str) -> String {
     let said = [
         "Not finished, and nothing changed: ",
-        "Not finished yet, and nothing changed: ",
+        "Not finished yet, and nothing changed. ",
         "Not kept yet: ",
         "Not kept: ",
         "Not merged: ",

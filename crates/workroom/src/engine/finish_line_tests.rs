@@ -271,7 +271,9 @@ fn three_finished_at_once_go_in_in_order_and_the_one_that_clashes_is_passed() {
         assert_eq!(left["kind"], if p.kept { "choice" } else { "clash" });
         let words = text(&left, "words");
         assert!(
-            words.starts_with("Left the line: ") && words.contains("a.txt"),
+            words.starts_with("Left the line: ")
+                && words.contains("a.txt")
+                && !words.contains("nothing changed"),
             "{words}"
         );
         assert_eq!(p.e.standing_word(two), "sent_back");
