@@ -99,13 +99,21 @@ try {
     const held = b.next("Fetch.requestPaused");
     await b.click("#followup-send");
     const { requestId } = await held;
-    await page("usage"); if (again) await page(`task-${thanks}`);
+    await page("usage");
+    // Opened again, the person is already typing in another field as the refusal comes.
+    if (again) { await page(`task-${thanks}`); await b.evaluate(`document.querySelector("#jump").focus()`); await b.send("Input.insertText", { text: "fa" }); }
     await b.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: [{ name: "content-type", value: "application/json" }],
       body: Buffer.from(JSON.stringify({ error: again ? "refused once more" : "made-up refusal" })).toString("base64") });
     await b.send("Fetch.disable");
     await b.until(`/${again ? "refused once more" : "made-up refusal"}/.test(document.querySelector("#toast")?.innerText ?? "")`, "the refusal said", 5000);
     if (!again) await page(`task-${thanks}`);
     ok(await boxWith("cake") === "say A cake it is" && await chips() === "prices.txt", `a reply refused after its page was left${again ? " and opened again" : ""} waits in its task's box, its file too`, `${await inBox()} | ${await chips()}`);
+    if (again) {
+      await b.settle(); await b.send("Input.insertText", { text: "ir" });
+      const find = await b.evaluate(`document.querySelector("#jump").value`);
+      ok(find === "fair" && await inBox() === "say A cake it is", "and what the person types in another field meanwhile stays there", `${find} | ${await inBox()}`);
+      await b.type("#jump", ""); await b.evaluate("document.activeElement.blur()");
+    }
   }
 
   // Sign out (offered to a browser that signed in with the page's password) leaves no words behind.

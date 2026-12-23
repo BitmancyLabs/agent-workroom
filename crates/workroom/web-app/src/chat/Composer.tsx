@@ -145,21 +145,35 @@ function CursorLast() {
   useEffect(() => {
     let pressed = false;
     const press = () => { pressed = true; };
-    const focus = () => {
+    // A touch that turned into a scroll pressed nothing.
+    const scrolled = () => { pressed = false; };
+    // Once what gave it the focus is done: words it selected stay selected, and a focus handed back at once is none.
+    const focus = () => queueMicrotask(() => {
+      if (document.activeElement !== editor.getRootElement()) return;
       off();
-      // Once what gave it the focus is done: words it selected stay selected.
-      if (!pressed) queueMicrotask(() => { if (getSelection()?.isCollapsed) editor.update(() => { $getRoot().selectEnd(); }); });
-    };
+      if (!pressed && getSelection()?.isCollapsed) editor.update(() => { $getRoot().selectEnd(); });
+    });
     let off = () => {};
     const stop = editor.registerRootListener((root) => {
       off();
       if (!root) return;
-      root.addEventListener("pointerdown", press); root.addEventListener("focus", focus);
-      off = () => { root.removeEventListener("pointerdown", press); root.removeEventListener("focus", focus); };
+      root.addEventListener("pointerdown", press); root.addEventListener("pointercancel", scrolled); root.addEventListener("focus", focus);
+      off = () => { root.removeEventListener("pointerdown", press); root.removeEventListener("pointercancel", scrolled); root.removeEventListener("focus", focus); };
     });
     return () => { stop(); off(); };
   }, [editor]);
   return null;
+}
+
+// Words put into the box while the person is somewhere else on the page: the input takes the focus as it draws them, and
+// this hands it straight back, so what they type goes on where they were. A press in the box is their own.
+function keepFocus(box: HTMLElement | null) {
+  const at = document.activeElement as HTMLElement | null;
+  if (!box || box.contains(at)) return;
+  const handBack = (e: FocusEvent) => { if (at && at !== document.body) at.focus({ preventScroll: true }); else (e.target as HTMLElement).blur(); };
+  const off = () => { box.removeEventListener("focusin", handBack); box.removeEventListener("pointerdown", off, true); };
+  box.addEventListener("focusin", handBack); box.addEventListener("pointerdown", off, true);
+  setTimeout(off, 300);
 }
 
 // The bar's menus: one look with every other menu of the page (shadcn/ui's, on Base UI), opening above the box, on the
@@ -291,6 +305,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const held = useAuiState((s) => s.composer.attachments);
   const back = useRef({ words: false, files: false });
   const [used, setUsed] = useState(false);
+  const root = useRef<HTMLFormElement>(null);
   useEffect(() => { if (back.current.words) keepWords(task, text); }, [task, text]);
   useEffect(() => { if (back.current.files) keepFiles(task, held.flatMap((a) => (a.file ? [a.file] : []))); }, [task, held]);
   useEffect(() => {
@@ -300,7 +315,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
     };
     void fill(readDraft(task)).then(() => { back.current.files = true; });
     back.current.words = true;
-    return openBox(task, (d) => { if (aui.composer().getState().isEmpty) void fill(d); });
+    return openBox(task, (d) => { if (aui.composer().getState().isEmpty) { keepFocus(root.current); void fill(d); } });
   }, [task, aui]);
   const backed = useRef(0);
   useEffect(() => {
@@ -420,7 +435,7 @@ function Box({ v, bridge }: { v: View; bridge: Bridge }) {
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}>
+    <ComposerPrimitive.Root ref={root} className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
