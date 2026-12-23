@@ -363,3 +363,28 @@ fn words_that_look_like_a_coded_character_stay_as_they_are() {
         assert!(refused(one).contains("_x0041_ cannot stand here"));
     }
 }
+
+#[test]
+fn a_sheet_prints_as_wide_as_the_paper() {
+    let printed = |cells: usize| {
+        let row = vec![Cell::Words("ten letters".into()); cells];
+        let sheet = Sheet {
+            name: "S".into(),
+            rows: vec![row],
+            ..Sheet::default()
+        };
+        let made = workbook(&[sheet]).unwrap();
+        let xml = crate::read::zip::Package::open(&made.bytes).unwrap();
+        let xml = xml.part("xl/worksheets/sheet1.xml").unwrap();
+        assert!(xml.contains("<sheetPr><pageSetUpPr fitToPage=\"1\"/></sheetPr><sheetViews>"));
+        let at = xml.find("</sheetData><pageSetup ").unwrap();
+        xml[at + 12..].to_string()
+    };
+    let how = |turned| {
+        format!(
+            "<pageSetup orientation=\"{turned}\" fitToWidth=\"1\" fitToHeight=\"0\"/></worksheet>"
+        )
+    };
+    assert_eq!(printed(3), how("portrait"));
+    assert_eq!(printed(12), how("landscape"));
+}
