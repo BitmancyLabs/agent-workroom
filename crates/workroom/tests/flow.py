@@ -13,7 +13,7 @@ usage: flow.py WORKROOM [--keep] [--jobs N] [--shard K/N] [--only PART|walk]   e
        only in share 1, so N machines together run every check once. A share without the walk runs N parts at a time.
        `workroom-fence` must lie beside WORKROOM.
 """
-import importlib, os, pathlib, shutil, signal, subprocess, sys, tempfile, time
+import importlib, os, pathlib, shutil, signal, subprocess, sys, tempfile, time, traceback
 
 # Each part is a file of its own beside this one (flow_PART.py, the first walk in flow_walk.py); what they share,
 # the check count with it, is in flowlib.py. The folder of this file is where they are found, also under `python3 -P`.
@@ -23,7 +23,7 @@ sys.path.insert(1, str(HERE.parents[2] / "scripts"))
 import flowlib
 from flowparts import flow_parts
 from side_by_side import parse_shard, split
-from flowlib import failed, new_repo, processes_of, report, Workroom, WORKROOM
+from flowlib import at_most, check, failed, new_repo, processes_of, report, TookTooLong, Workroom, WORKROOM
 from flow_walk import flow
 from flow_adding import adding
 
@@ -53,7 +53,13 @@ def main():
     others = []
     try:
         if only and only != "walk":
-            run(only, base, others)
+            # A part that stands still says so itself, with the place it stood at, while the rest of the run goes on.
+            try:
+                with at_most(limit(only), f"the part {only}"):
+                    run(only, base, others)
+            except TookTooLong as late:
+                traceback.print_exc(file=sys.stdout)
+                check(False, f"{late}; the lines above say where it stood")
             return report(base)
         jobs = int(sys.argv[sys.argv.index("--jobs") + 1]) if "--jobs" in sys.argv else 1
         parts = [] if only else list(LATER)
@@ -77,7 +83,13 @@ def main():
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
-                one.kill(signal.SIGTERM)
+                # One that does not end is said and ended the hard way, so that the others and the folder are still
+                # cleared away.
+                try:
+                    one.kill(signal.SIGTERM)
+                except subprocess.TimeoutExpired:
+                    one.proc.kill()
+                    check(False, f"the Workroom of {pathlib.Path(one.home).name} did not end within 10 seconds of being told to stop")
         left = processes_of(base)
         for pid, _ in left:
             try: os.kill(pid, signal.SIGKILL)
@@ -94,6 +106,13 @@ def seconds(part):
     return LATER[part][1]
 
 
+def limit(part):
+    """How long a part may take before it is ended and says where it stood: many times what it takes in CI, since a
+    machine that runs other work beside it is slower, and far below the time a whole run is given. FLOW_PART_LIMIT
+    (seconds) sets another one, for a machine that is slower still."""
+    return float(os.environ.get("FLOW_PART_LIMIT") or max(480, 8 * seconds(part)))
+
+
 def in_parallel(parts, jobs):
     """Run `parts`, `jobs` at a time, each as its own `flow.py WORKROOM --only PART` beside the first walk, which goes on
     in this process. Each part's lines are printed whole when it ends, and its checks are counted here. Returns one
@@ -105,14 +124,25 @@ def in_parallel(parts, jobs):
 
     def one(part):
         began = time.time()
-        r = subprocess.run([sys.executable, __file__, WORKROOM, "--only", part, *extra], capture_output=True, text=True)
-        lines = r.stdout.splitlines()
+        # The part ends itself at its limit and says where it stood. Should even that not happen, it is ended from
+        # here a while later, and what it printed until then is shown.
+        try:
+            r = subprocess.run([sys.executable, __file__, WORKROOM, "--only", part, *extra], capture_output=True, text=True,
+                               timeout=limit(part) + 120)
+            out, err, code = r.stdout, r.stderr, r.returncode
+        except subprocess.TimeoutExpired as late:
+            text = lambda b: b.decode(errors="replace") if isinstance(b, bytes) else b or ""
+            out, err, code = text(late.stdout), text(late.stderr), None
+        lines = out.splitlines()
         with lock:
-            print(f"---- {part} ({time.time() - began:.0f} s)\n" + r.stdout + r.stderr, end="", flush=True)
+            print(f"---- {part} ({time.time() - began:.0f} s)\n" + out + err, end="", flush=True)
             flowlib.checks += sum(1 for line in lines if line.startswith(("ok     ", "FAILED ")))
             failed.extend(f"{part}: {line[7:]}" for line in lines if line.startswith("FAILED "))
-            if r.returncode != 0 and not any(line.startswith("FAILED ") for line in lines):
-                failed.append(f"{part}: ended with exit code {r.returncode} before any check failed")
+            if code is None:
+                print(f"FAILED {part} did not end, and was ended from outside", flush=True)
+                failed.append(f"{part}: did not end, and was ended from outside")
+            elif code != 0 and not any(line.startswith("FAILED ") for line in lines):
+                failed.append(f"{part}: ended with exit code {code} before any check failed")
 
     pool = concurrent.futures.ThreadPoolExecutor(jobs)
     futures = [pool.submit(one, p) for p in order]
