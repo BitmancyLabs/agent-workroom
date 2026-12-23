@@ -126,11 +126,13 @@ impl Engine {
         let Ok(entries) = std::fs::read_dir(self.home.join("worktrees")) else {
             return;
         };
+        let going = lock(&self.disk_room.going).clone();
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.')
                 && name.contains(ASIDE)
                 && e.file_type().is_ok_and(|t| t.is_dir())
+                && !going.contains(&e.path())
             {
                 delete_aside(e.path());
             }
