@@ -375,6 +375,7 @@ RULES = [
     ("scripts/cc-lld", "checks:cc_lld"),
     (".cargo/*", "checks:cc_lld unit:workroom"),
     ("scripts/ci_install_sandbox.sh", "none"),
+    ("scripts/ci_still_wanted.sh", "checks:ci_speed"),
     ("scripts/merge_main.sh", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
     # Run by crates/workroom/tests/sign_in_rules.rs.
