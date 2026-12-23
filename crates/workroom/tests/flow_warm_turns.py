@@ -146,8 +146,8 @@ def warm_turns(base, others):
         h.wait(t, idle)
         h.prompt(t, "sleep 1\npid\nsay the real answer")
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
-        check(says(v)[-1] == "the real answer" and ran_as(v)[-1][1] == 2 and v["turns"][-1]["cost_usd"] == 0.001,
-              "a late answer of a kept program does not end the next turn, which has its own cost", f"{says(v)[-4:]} {v['turns'][-1]}"[:700])
+        check(says(v)[-1] == "the real answer" and ran_as(v)[-1][1] == 2 and abs(v["turns"][-1]["cost_usd"] - 1.001) < 1e-6,
+              "a late answer of a kept program does not end the next turn, and what it cost is counted with that turn", f"{says(v)[-4:]} {v['turns'][-1]}"[:700])
 
     def ended_at_work():
         """a kept program that ended after it read the next prompt: the prompt is not sent again"""

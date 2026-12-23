@@ -141,6 +141,8 @@ pub struct Count {
     known: Total,
     /// Where the program itself said its total stands as the turn begins. None: it did not say.
     start: Option<Total>,
+    /// The program is the one the last turn ran in.
+    goes_on: bool,
     /// Where its count of tokens stands as the turn begins, for a program that counts them from its own start.
     from: Option<Tokens>,
     /// The newest total it said to the last digit.
@@ -164,11 +166,17 @@ impl Count {
         }
     }
 
-    /// The program said where its total stands as the turn begins. Where that is the total Workroom kept, the kept one
-    /// is used: it is not rounded.
+    /// The turn goes to the program the last one ran in: what it used since by itself is counted with this turn, where
+    /// it would be in no turn otherwise.
+    pub fn program_goes_on(&mut self) {
+        self.goes_on = true;
+    }
+
+    /// The program said where its total stands as the turn begins. Where that is the total Workroom kept, or the program
+    /// goes on from there, the kept one is used: it is not rounded.
     pub fn starts_at(&mut self, said: Total) {
         let kept = match (said.cost, self.known.cost) {
-            (Some(a), Some(b)) => same_cost(a, b),
+            (Some(a), Some(b)) => same_cost(a, b) || (self.goes_on && a > b),
             _ => false,
         };
         self.start = Some(match said.cost {
@@ -569,6 +577,36 @@ mod tests {
         c.answered(&json!({"total_cost_usd": 0.0}));
         assert!(near(c.used().0, 0.42), "{:?}", c.used());
         assert_eq!(c.used().1, Some(t(21, 4800, 748_700, 9200)));
+    }
+
+    #[test]
+    fn what_a_kept_program_used_by_itself_between_two_turns_is_counted_with_the_next() {
+        let known = Total {
+            cost: Some(50.066),
+            tokens: Some(t(10, 5000, 0, 0)),
+        };
+        let start = Total::of_words(
+            "Total cost: $51.07\n m:  10 input, 5.4k output, 0 cache read, 0 cache write ($51.07)",
+        );
+        let end = json!({"total_cost_usd": 51.067, "modelUsage": {"m": {"inputTokens": 11, "outputTokens": 5372}}});
+        let used = |goes_on: bool, said: Total| {
+            let mut c = Count::new(known);
+            if goes_on {
+                c.program_goes_on();
+            }
+            c.starts_at(said);
+            c.answered(&end);
+            c.used()
+        };
+        let (cost, tokens) = used(true, start.unwrap());
+        assert!(near(cost, 1.001), "{cost:?}");
+        assert_eq!(tokens, Some(t(1, 372, 0, 0)));
+        // A total below the kept one was begun anew: it is not gone on from.
+        let anew = Total {
+            cost: Some(0.0),
+            tokens: None,
+        };
+        assert!(near(used(true, anew).0, 51.067));
     }
 
     #[test]

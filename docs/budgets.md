@@ -76,6 +76,7 @@ because they say it only at a turn's end. The page and `workroom usage` say whic
 
 What is still not exact:
 
+- What a program kept ready between turns uses by itself after its answer is counted with the next turn.
 - A turn that is cut does not have the call that was under way, and may lack the last second before the cut.
 - While a turn runs, and in one that is cut, the cost is as exact as the words the program says it in: to a hundredth
   of a cent for a conversation of up to $0.50, to a cent above that. A turn that ends has the exact number.

@@ -67,6 +67,13 @@ fn question(turn_id: i64, start: bool) -> Value {
 }
 
 impl Engine {
+    /// What was read until now is of before the turn's prompt ([`Asking::early`]): nothing of it is the turn's.
+    pub(super) fn early_over(end: &mut TurnEnd) {
+        end.parts = Parts::default();
+        end.said.clear();
+        end.limit = None;
+    }
+
     /// The question that goes ahead of a turn's prompt.
     pub(super) fn total_first(ctx: &TurnCtx) -> Value {
         question(ctx.turn_id, true)
@@ -92,7 +99,10 @@ impl Engine {
             return true;
         }
         if start {
-            (end.asking.answered, end.asking.early) = (true, false);
+            end.asking.answered = true;
+            if std::mem::take(&mut end.asking.early) {
+                Self::early_over(end);
+            }
         }
         let said = Total::of_words(answer["response"]["text"].as_str().unwrap_or(""));
         match said {
@@ -110,7 +120,7 @@ impl Engine {
 
     /// A message of the model's, a helper agent's too.
     pub(super) fn call_went_by(&self, ctx: &TurnCtx, message: &Value, end: &mut TurnEnd) {
-        // The total at the turn's start has it.
+        // The program's total has it, which is counted from the last turn's end.
         if end.asking.early {
             return;
         }

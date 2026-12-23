@@ -1082,6 +1082,8 @@ while True:
                 "autoCompactThreshold": COMPACT_WINDOW - 33_000, "memoryFiles": [], "mcpTools": [], "agents": []}}})
             if context.pop("after", None):
                 say("said late")
+                count(1.0, 12, 300, 2188, 500)
+                save_state(state)
                 out({"type": "result", "subtype": "success", "is_error": False, "result": "said late", "session_id": sid,
                      "total_cost_usd": total["costUSD"], "usage": usage(), "num_turns": 1, "duration_ms": 1})
     if first is None:

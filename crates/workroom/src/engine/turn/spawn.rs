@@ -549,8 +549,11 @@ impl Engine {
                 let line = String::from_utf8_lossy(line);
                 self.on_line(live, ctx, line.trim_end_matches(['\n', '\r']), &mut end);
             }
+            Self::early_over(&mut end);
             end.asking.early = answers;
-            end.parts = Parts::default();
+            if again {
+                end.count.program_goes_on();
+            }
         }
         for message in &first {
             if let Err(e) = self.send(live, ctx, message) {
