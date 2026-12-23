@@ -131,7 +131,7 @@ fn unique(name: &str, taken: &[String]) -> String {
 
 /// A folder as the person typed or picked it, as a real absolute path: `~` is their home folder, and links are
 /// followed to where they lead, so a link changed later does not change what was allowed.
-fn real_folder(text: &str) -> Result<String, String> {
+pub(super) fn real_folder(text: &str) -> Result<String, String> {
     let text = text.trim();
     if text.is_empty() {
         return Err("choose the folder to share".into());

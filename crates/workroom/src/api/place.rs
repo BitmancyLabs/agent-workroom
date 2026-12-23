@@ -126,7 +126,13 @@ pub(super) fn about(
             Some(org) => with(Some(Thing::Org(org.into()))),
             None => Some(Computer),
         },
-        ("POST", ["budgets", id, ..]) => with(Some(Thing::Budget((*id).into()))),
+        // One that is there, and what it is to count from now on.
+        ("POST", ["budgets", id, ..]) => {
+            let counts = body["scope"].as_str().and_then(crate::engine::of_scope);
+            let mut things = vec![Thing::Budget((*id).into())];
+            things.extend(counts.map(|org| Thing::Org(org.into())));
+            Some(Things(things))
+        }
         (_, ["orgs", org, _, ..]) => with(Some(Thing::Org((*org).into()))),
 
         (

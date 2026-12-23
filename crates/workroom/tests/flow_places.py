@@ -84,9 +84,16 @@ def places(base, others):
     for folder, fits in ((theirs, False), (theirs / ".git", False), (base, False), (free, True)):
         judged(f"a folder to be read, {folder.name}, counts by the projects in it and around it", "POST", "/api/shares",
                {"task_id": mine, "folder": str(folder), "for": "nobody"}, "default", fits)
+    judged("the space typed before a folder changes nothing", "POST", "/api/shares", {"task_id": mine, "folder": f" {theirs}", "for": "nobody"}, "default", False)
     judged("a budget of an organization is that one's", "POST", "/api/budgets", {"scope": "org:press"}, "default", False)
     h.ok("POST", "/api/budgets", {"id": "p", "scope": "org:press", "measure": "turns", "limit": 3, "period": "month"})
     judged("also once it is there", "POST", "/api/budgets/p", {}, "default", False)
+    h.ok("POST", "/api/budgets", {"id": "ours", "scope": "org:default", "measure": "turns", "limit": 3, "period": "month"})
+    judged("a budget that is to count another organization is about that one too", "POST", "/api/budgets/ours", {"scope": "org:press", "limit": "x"}, "default", False)
+    h.ok("POST", "/api/orgs", {"id": "short", "name": "Short"})
+    h.ok("POST", "/api/budgets", {"id": "left", "scope": "org:short", "measure": "turns", "limit": 3, "period": "month"})
+    h.ok("POST", "/api/orgs/short/remove")
+    judged("a budget of an organization that was removed is the built-in one's, as its projects are", "POST", "/api/budgets/left", {}, "default", True)
     judged("a header and a query that name two organizations fit neither", "GET", "/api/record", None, "default", False, "?org=press&limit=5")
     judged("a list for an organization that is not there does not fit", "GET", "/api/state", None, "nowhere", False)
     judged("a project that is sent to another organization is asked for where it is", "POST", f"/api/projects/{pa}/settings", {"key": "org", "value": "press"}, "default", True)

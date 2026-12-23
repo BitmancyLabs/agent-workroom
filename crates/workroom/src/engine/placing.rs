@@ -275,20 +275,19 @@ impl Engine {
 
     /// Whether a folder is in, or has in it, a project of another organization than the open one.
     fn holds_anothers(&self, folder: &str, open: &str) -> bool {
-        let real = |f: &str| std::fs::canonicalize(f).unwrap_or_else(|_| PathBuf::from(f));
-        let asked = real(&match folder.strip_prefix("~/") {
-            Some(rest) => crate::paths::user_home()
-                .unwrap_or_default()
-                .join(rest)
-                .to_string_lossy()
-                .into_owned(),
-            None => folder.to_string(),
-        });
-        let projects = self.db(project_folder::all).unwrap_or_default();
+        // Read as a share reads it. One that cannot be opened is refused there, in the words for what is wrong with it.
+        let Ok(asked) = shares::real_folder(folder).map(PathBuf::from) else {
+            return false;
+        };
+        let Ok(projects) = self.db(project_folder::all) else {
+            return true;
+        };
         projects
             .iter()
             .filter(|p| p["kind"] != chats::CHATS && listed(&self.org_of_project(p)) != open)
-            .map(|p| real(p.folder()))
+            .map(|p| {
+                shares::real_folder(p.folder()).map_or_else(|_| p.folder().into(), PathBuf::from)
+            })
             .any(|project| asked.starts_with(&project) || project.starts_with(&asked))
     }
 
@@ -350,7 +349,7 @@ impl Engine {
             Thing::Budget(id) => {
                 let agents = self.agents();
                 let budget = agents.budgets.iter().find(|b| b.id == *id)?;
-                Some(of_scope(&budget.scope.text()).map_or(At::Computer, |o| At::Org(o.into())))
+                Some(of_scope(&budget.scope.text()).map_or(At::Computer, |o| At::Org(listed(o))))
             }
             // Asked for by [`Engine::is_open_in`]: a link has two ends, a folder may hold several projects.
             Thing::Link(_) | Thing::Folder(_) => None,
