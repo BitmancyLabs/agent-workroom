@@ -56,7 +56,11 @@ impl Step {
             "\"late\":{{\"happened\":{},\"id\":\"{}\"}}",
             self.at, self.id
         )];
-        marks.extend(self.maybe.iter().map(|hash| format!("\"hash\":\"{hash}\"")));
+        marks.extend(
+            self.maybe
+                .iter()
+                .map(|hash| format!("\"hash\":\"{hash}\",\"org\":")),
+        );
         marks
     }
 
@@ -308,7 +312,7 @@ mod tests {
         let (one, two, three) = (step(1), step(2), step(3));
         let entry = json::canonical(&Value::Object(one.entry_detail())).unwrap();
         // The second one's failed append stands after all: its entry has the hash that was kept.
-        let text = format!("{entry}\n{{\"hash\":\"abc\"}}\n");
+        let text = format!("{entry}\n{{\"hash\":\"abc\",\"org\":\"local\"}}\n");
         let found = Found {
             steps: vec![one, two, three.clone()],
             damaged: 1,

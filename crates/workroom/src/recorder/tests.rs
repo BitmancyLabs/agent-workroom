@@ -493,3 +493,38 @@ fn many_threads_during_a_stall_lose_nothing_and_write_nothing_twice() {
     }
     p.whole();
 }
+
+#[test]
+fn a_step_whose_torn_line_could_not_be_taken_back_goes_in_after_the_repair() {
+    let p = Place::new("torn-by-hash");
+    let r = p.open_still();
+    r.happened(e("one"));
+    let was = fs::read(p.file()).unwrap();
+    r.happened(e("two"));
+    let text = fs::read_to_string(p.file()).unwrap();
+    let line = text.lines().last().unwrap().to_string();
+    let Value::Object(m) = ledger::json::parse(&line).unwrap() else {
+        panic!()
+    };
+    // Only half of its line reached the file, and the cut failed too.
+    let c = Connection::open(p.db()).unwrap();
+    c.execute("DELETE FROM ledger_index WHERE seq = 2", [])
+        .unwrap();
+    c.execute(
+        "INSERT INTO ledger_intent (one, seq, hash, line) VALUES (1, 2, ?1, ?2)",
+        (words(&m, "hash"), &line),
+    )
+    .unwrap();
+    let mut there = was;
+    there.extend_from_slice(&line.as_bytes()[..line.len() / 2]);
+    fs::write(p.file(), there).unwrap();
+    r.keep(
+        lock(&r.late),
+        e("two").step(1, Some(words(&m, "hash"))),
+        true,
+        Some("x".into()),
+    );
+    r.ask(e("three")).unwrap();
+    assert_eq!(p.actions(), ["one", "record.repair", "two", "three"]);
+    p.whole();
+}
