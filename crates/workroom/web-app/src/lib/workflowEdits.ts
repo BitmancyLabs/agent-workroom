@@ -3,8 +3,9 @@
 // name; how lines are read is in workflowLines.ts.
 
 import {
-  entriesUnder, endUnder, FlowForm, indentOf, insertLines, isListItem, isQuiet, isText, keyColumn, openEmpty, readSteps, removeEntry, removeLines,
-  replaceValue, scalar, spaces, splitKey, stepLines, unquote, withDeeperNotes, withoutQuietEnd, type Entries, type Entry, type StepLines,
+  entriesUnder, endUnder, FlowForm, indentOf, insertLines, isEmptyForm, isListItem, isQuiet, isText, keyColumn, openEmpty, readSteps, refuseValueBelow,
+  removeEntry, removeLines, replaceValue, scalar, spaces, splitKey, stepLines, stepsOnOneLine, topLine, unquote, withDeeperNotes, withoutQuietEnd,
+  withoutQuotes, type Entries, type Entry, type StepLines,
 } from "./workflowLines";
 import type { OpOf } from "./workflowModel";
 
@@ -12,8 +13,6 @@ import type { OpOf } from "./workflowModel";
 // The keys at the top of the file.
 
 export const setTopKey = (lines: string[], o: OpOf<"top">) => setTop(lines, o.key, o.value);
-
-const topLine = (lines: string[], key: string) => lines.findIndex((l) => l.startsWith(`${key}:`));
 
 function setTop(lines: string[], key: string, value: string) {
   const line = topLine(lines, key);
@@ -33,7 +32,10 @@ function addTop(lines: string[], key: string, value: string) {
 
 function startOf(lines: string[]): string {
   const line = topLine(lines, "start");
-  return line < 0 ? "" : unquote(splitKey(lines[line], 0)?.value ?? "");
+  if (line < 0) return "";
+  const kv = splitKey(lines[line], 0)!;
+  refuseValueBelow(lines, { key: "start", line, end: endUnder(lines, line, 0, lines.length), kv });
+  return unquote(kv.value);
 }
 
 // ------------------------------------------------------------------------------------------------------------
@@ -71,11 +73,9 @@ function openSteps(lines: string[]) {
   const line = topLine(lines, "steps");
   const kv = line < 0 ? null : splitKey(lines[line], 0);
   if (!kv?.value) return;
-  if (kv.value !== "[]") throw stepsOnOneLine();
+  if (!isEmptyForm(kv.value)) throw stepsOnOneLine();
   openEmpty(lines, { key: kv.key, line, end: line + 1, kv });
 }
-
-const stepsOnOneLine = () => new FlowForm("steps written on one line are changed in the Text tab");
 
 // A step taken away, the arrows into it with it. A file that started there starts at its first step, if one is left.
 export function removeStep(lines: string[], o: OpOf<"remove">) {
@@ -117,10 +117,8 @@ function renameOutcomeTargets(lines: string[], step: StepLines, id: string, to: 
 }
 
 function renameMoves(lines: string[], step: StepLines, id: string, to: string) {
-  const onOneLine = new RegExp(`(\\{\\s*move_to:\\s*)${idPattern(id)}(\\s*\\})`, "g");
-  const asItem = new RegExp(`^(\\s*-\\s*move_to:\\s*)${idPattern(id)}(\\s*(#.*)?)$`);
-  for (let i = step.start; i < step.end; i++) {
-    if (!isText(lines[i])) lines[i] = lines[i].replace(onOneLine, `$1${to}$2`).replace(asItem, `$1${to}$2`);
+  for (const line of actionLines(lines, step)) {
+    for (const move of movesOn(lines[line]).filter((m) => m.to === id).reverse()) lines[line] = lines[line].slice(0, move.toAt) + to + lines[line].slice(move.toEnd);
   }
 }
 
@@ -132,8 +130,29 @@ const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
 // A word in a line, in quotes or not.
 const idPattern = (id: string) => `(?:${[id, JSON.stringify(id), `'${id.replace(/'/g, "''")}'`].map(escaped).join("|")})`;
 
+// The lines of a step's `on:`, but for comments and the lines of a text.
+function actionLines(lines: string[], step: StepLines): number[] {
+  const on = step.keys.get("on"), found: number[] = [];
+  for (let i = on?.line ?? 0; i < (on?.end ?? 0); i++) if (!isQuiet(lines[i]) && !isText(lines[i])) found.push(i);
+  return found;
+}
+
+// The moves a line of actions writes, `- move_to: b` or one or more `{move_to: b}`: where each stands (from `at` up to
+// `end`), and in it the step it leads to. What a text in quotes says (`run_command: "echo {move_to: b}"`) is none.
+type Move = { at: number; end: number; toAt: number; toEnd: number; to: string };
+
+function movesOn(line: string): Move[] {
+  const move = (at: number, end: number, toAt: number, toEnd: number) => ({ at, end, toAt, toEnd, to: unquote(line.slice(toAt, toEnd)) });
+  const kv = isListItem(line) ? splitKey(line, keyColumn(line)) : null;
+  if (kv?.key === "move_to" && kv.value) return [move(kv.keyAt, line.length, kv.valueAt, kv.valueAt + kv.value.length)];
+  return [...withoutQuotes(line, true).matchAll(/(\{\s*)([^{}[\],:\s]+)(\s*:\s*)([^{}[\],]*?)\s*\}/g)].flatMap((m) => {
+    const keyAt = m.index + m[1].length, keyEnd = keyAt + m[2].length, toAt = keyEnd + m[3].length;
+    return unquote(line.slice(keyAt, keyEnd)) === "move_to" ? [move(m.index, m.index + m[0].length, toAt, toAt + m[4].length)] : [];
+  });
+}
+
 // An arrow into the step that is written on one line (`outcomes: {ok: b}`, a whole step in `{...}`) is not one these
-// changes reach: the file would go on naming the step.
+// changes reach: the file would go on naming the step. So it is with a `move_to` over several lines, wherever it leads.
 function refuseArrowsOnOneLine(lines: string[], id: string) {
   const arrow = new RegExp(`:\\s*${idPattern(id)}\\s*[,}]`);
   const hasArrow = (from: number, end: number) => arrow.test(lines.slice(from, end).filter((l) => !isText(l)).join(" "));
@@ -141,6 +160,10 @@ function refuseArrowsOnOneLine(lines: string[], id: string) {
     const outcomes = step.keys.get("outcomes");
     if (outcomes?.kv.value && hasArrow(outcomes.line, outcomes.end)) throw outcomesOnOneLine();
     if (!step.keys.size && hasArrow(step.start, step.end)) throw stepsOnOneLine();
+    for (const line of actionLines(lines, step)) {
+      const named = withoutQuotes(lines[line], true).match(/\bmove_to\s*:/g)?.length ?? 0;
+      if (named > movesOn(lines[line]).length) throw new FlowForm("a move_to written over several lines is changed in the Text tab");
+    }
   }
 }
 
@@ -179,18 +202,19 @@ function dropOutcomeInto(lines: string[], step: StepLines, id: string): boolean 
   return true;
 }
 
+// A line left blank between the `[` and the `]` of a list written over several lines.
+const isAloneInList = (lines: string[], i: number) =>
+  !lines[i].trim() && /\[\s*$/.test(withoutQuotes(lines[i - 1], true)) && /^\s*\]/.test(lines[i + 1] ?? "");
+
 function dropMoveInto(lines: string[], step: StepLines, id: string): boolean {
-  const onOneLine = new RegExp(`\\{\\s*move_to:\\s*${idPattern(id)}\\s*\\}\\s*,?\\s*`);
-  const asItem = new RegExp(`^\\s*-\\s*move_to:\\s*${idPattern(id)}\\s*(#.*)?$`);
-  for (let i = step.start; i < step.end; i++) {
-    if (isText(lines[i])) continue;
-    if (onOneLine.test(lines[i])) {
-      lines[i] = lines[i].replace(onOneLine, "").replace(/,\s*\]/, "]");
-      // `- {move_to: x}`, or the only action of a trigger: the line has nothing left to say.
-      if (/^\s*-\s*(#.*)?$/.test(lines[i]) || splitKey(lines[i], keyColumn(lines[i]))?.value === "[]") removeAction(lines, i);
-      return true;
-    }
-    if (asItem.test(lines[i])) { removeAction(lines, i); return true; }
+  for (const i of actionLines(lines, step)) {
+    const move = movesOn(lines[i]).find((m) => m.to === id);
+    if (!move) continue;
+    lines[i] = (lines[i].slice(0, move.at) + lines[i].slice(move.end).replace(/^\s*,?\s*/, "")).replace(/,\s*\]/, "]");
+    // An item (`- move_to: x`), or the only action of a trigger: the line has nothing left to say.
+    if (/^\s*-\s*(#.*)?$/.test(lines[i]) || isEmptyForm(splitKey(lines[i], keyColumn(lines[i]))?.value ?? "")) removeAction(lines, i);
+    else if (/\[\s*\]/.test(withoutQuotes(lines[i], true)) || isAloneInList(lines, i)) throw triggersOnOneLine();
+    return true;
   }
   return false;
 }
@@ -201,7 +225,7 @@ function dropMoveInto(lines: string[], step: StepLines, id: string): boolean {
 const outcomesOnOneLine = () => new FlowForm("outcomes written on one line are changed in the Text tab");
 
 function outcomeEntries(lines: string[], outcomes: Entry): Entries {
-  if (outcomes.kv.value && outcomes.kv.value !== "{}") throw outcomesOnOneLine();
+  if (outcomes.kv.value && !isEmptyForm(outcomes.kv.value)) throw outcomesOnOneLine();
   return entriesUnder(lines, outcomes);
 }
 
@@ -216,8 +240,8 @@ export function setOutcome(lines: string[], o: OpOf<"outcome">) {
   const { indent, list } = outcomeEntries(lines, outcomes);
   const hit = list.find((e) => e.key === o.word);
   if (hit) { replaceValue(lines, hit, scalar(o.to)); return; }
-  if (outcomes.kv.value === "{}") openEmpty(lines, outcomes);
-  insertLines(lines, (list.at(-1) ?? outcomes).line + 1, written(indent >= 0 ? indent : step.keyIndent + 2));
+  if (outcomes.kv.value) openEmpty(lines, outcomes);
+  insertLines(lines, list.at(-1)?.end ?? outcomes.line + 1, written(indent >= 0 ? indent : step.keyIndent + 2));
 }
 
 export function dropOutcome(lines: string[], o: OpOf<"drop-outcome">) {
@@ -256,9 +280,11 @@ export function setAction(lines: string[], o: OpOf<"action">) {
 
 const actionsInTextTab = (trigger: string) => new FlowForm(`the actions of ${trigger} are changed in the Text tab`);
 
+const triggersOnOneLine = () => new FlowForm("triggers written on one line are changed in the Text tab");
+
 function triggerEntries(lines: string[], on: Entry): Entries {
-  if (on.kv.value === "{}") return { indent: -1, list: [] };
-  if (on.kv.value) throw new FlowForm("triggers written on one line are changed in the Text tab");
+  if (isEmptyForm(on.kv.value)) return { indent: -1, list: [] };
+  if (on.kv.value) throw triggersOnOneLine();
   return entriesUnder(lines, on);
 }
 
@@ -271,7 +297,7 @@ function addTrigger(lines: string[], step: StepLines, triggers: Entries | undefi
     insertLines(lines, at, `${spaces(step.keyIndent)}on:`, `${spaces(step.keyIndent + 2)}${written}`);
     return;
   }
-  if (on.kv.value === "{}") openEmpty(lines, on);
+  if (on.kv.value) openEmpty(lines, on);
   const { indent, list } = triggers;
   const last = list.at(-1);
   const at = !last ? on.line + 1 : first ? list[0].line : endUnder(lines, last.line, indent, on.end);

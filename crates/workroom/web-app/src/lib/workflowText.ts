@@ -10,7 +10,7 @@
 // workflowLines.ts how lines are read. The page's other files import from here.
 
 import * as inText from "./workflowEdits";
-import { indentOf, isQuiet, readFile, scalar, withoutQuietEnd, withoutQuotes, writeFile } from "./workflowLines";
+import { FlowForm, indentOf, isQuiet, readFile, scalar, withoutQuietEnd, withoutQuotes, writeFile } from "./workflowLines";
 import * as inModel from "./workflowModel";
 import { actionsOn, moveTarget, type Model, type Op, type OpOf, type Step } from "./workflowModel";
 
@@ -38,7 +38,8 @@ const changeOf = (o: Op) => CHANGES[o.op] as Change<Op["op"]>;
 
 // The text with one change made. Throws FlowForm when the lines it is about are written in a form it does not change.
 export function edit(text: string, o: Op): string {
-  const file = readFile(text);
+  const file = readFile(text), first = file.lines.find((l) => !isQuiet(l) && !/^(---|%)/.test(l)) ?? "";
+  if (/^[\s{]/.test(first)) throw new FlowForm("a file that is indented as a whole, or written in {}, is changed in the Text tab");
   changeOf(o).text(file.lines, o);
   return writeFile(file);
 }

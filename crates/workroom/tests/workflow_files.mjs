@@ -31,6 +31,8 @@ export function workflowFiles(seed) {
     `|2\n${at}    deep\n${at}  # y`,
     `"one\n${at}  # two"${note()}`,
     `plain${note()}`,
+    `plain\n${at}  over two lines${note()}`,
+    `"go on with {move_to: ${pick(IDS)}}"${note()}`,
   ]);
 
   function outcomes(at, step) {
@@ -42,10 +44,10 @@ export function workflowFiles(seed) {
   }
 
   function triggers(at, step) {
-    if (chance(0.1)) return `on: {}${note()}`;
+    if (chance(0.1)) return `on: ${pick(["{}", "{ }"])}${note()}`;
     if (chance(0.1)) return `on: {enter: [start_agent]}${note()}`;
-    const action = () => pick(["start_agent", "use_outcome", "\"start_agent\"", `{move_to: ${inFlow(step())}}`, `{ move_to: ${inFlow(step())} }`, "{run_command: \"a, b\"}"]);
-    const oneLine = () => `[${Array.from({ length: upTo(3) }, action).join(pick([", ", ","]))}]${note()}`;
+    const action = () => pick(["start_agent", "use_outcome", "\"start_agent\"", `{move_to: ${inFlow(step())}}`, `{ "move_to": ${inFlow(step())} }`, `{run_command: "a, {move_to: ${step()}}"}`]);
+    const oneLine = () => `[${Array.from({ length: upTo(3) }, action).join(pick([", ", ","]))}${pick(["", "", " "])}]${note()}`;
     const block = () => {
       const deep = at + spaces(pick([2, 4, 4, 5]));
       const item = () => pick([action(), `move_to: ${written(step())}`, `run_command: |\n${deep}    # hi\n${deep}    - start_agent`]);
@@ -73,7 +75,7 @@ export function workflowFiles(seed) {
     if (chance(0.6)) lines.push(`schema: 1${note()}`);
     if (chance(0.6)) lines.push(`id: w${note()}`);
     lines.push(pick([`name: ${inQuotes("My flow")}${note()}`, `name: It's mine${note()}`, "name: |\n  My\n  # flow", `name: "two\n  lines"${note()}`, "about: x"]));
-    if (ids.length && chance(0.75)) lines.push(`start: ${written(step())}${note()}`);
+    if (ids.length && chance(0.75)) lines.push(`${pick(["start:", "start:", "\"start\":", "start :"])} ${written(step())}${note()}`);
     if (chance(0.3)) lines.push(pick(["", comment()]));
     lines.push(ids.length ? `steps:${note()}` : `${pick(["steps: []", "steps:"])}${note()}`);
     const list = spaces(pick([0, 2, 2, 4])), dash = `-${spaces(pick([1, 1, 1, 2, 3]))}`, at = list + spaces(dash.length);

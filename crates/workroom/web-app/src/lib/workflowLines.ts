@@ -12,17 +12,19 @@
 const MARK = "\0";
 export const isText = (line: string) => line.trimStart().startsWith(MARK);
 
-export type FileLines = { lines: string[]; lineEnd: string };
+export type FileLines = { mark: string; lines: string[]; lineEnd: string };
 
-// A file whose lines all end as Windows ends them keeps that, for the lines written into it too.
+// A file whose lines all end as Windows ends them keeps that, for the lines written into it too; and so it keeps the
+// mark that some editors put before the first word (U+FEFF).
 export function readFile(text: string): FileLines {
+  const mark = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   const lineEnd = text.includes("\r\n") && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
-  const lines = text.split(lineEnd);
+  const lines = text.slice(mark.length).split(lineEnd);
   markTexts(lines);
-  return { lines, lineEnd };
+  return { mark, lines, lineEnd };
 }
 
-export const writeFile = ({ lines, lineEnd }: FileLines): string => lines.join(lineEnd).replaceAll(MARK, "");
+export const writeFile = ({ mark, lines, lineEnd }: FileLines): string => mark + lines.join(lineEnd).replaceAll(MARK, "");
 
 function markTexts(lines: string[]) {
   let end = 0;
@@ -83,7 +85,7 @@ export function splitKey(line: string, from: number): KeyValue | null {
 // What a line says outside quotes, up to its comment (a `#` first or after a space): each character in quotes is made a
 // `_`, so that places stay the same. A quote is one only where a value starts: `It's here` has none.
 export function withoutQuotes(text: string, inFlow = /^[[{]/.test(text)): string {
-  const valueStarts = inFlow ? /(^|[[{,:])\s*$/ : /^$/;
+  const valueStarts = inFlow ? /(^|[[{,:]|^\s*-)\s*$/ : /^$/;
   let bare = "";
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "#" && (i === 0 || /\s/.test(text[i - 1]))) break;
@@ -137,20 +139,29 @@ export function withoutQuietEnd(lines: string[], end: number, first: number): nu
 // key's list may also stand as deep as the key itself.
 export function endUnder(lines: string[], line: number, indent: number, limit: number): number {
   const isItem = isListItem(lines[line]) && indentOf(lines[line]) === indent;
-  const isPart = (l: string) => isQuiet(l) || indentOf(l) > indent || (!isItem && indentOf(l) === indent && isListItem(l));
+  const isPart = (l: string) => isQuiet(l) || isText(l) || indentOf(l) > indent || (!isItem && indentOf(l) === indent && isListItem(l));
   let end = line + 1;
   while (end < limit && isPart(lines[end])) end++;
   return withoutQuietEnd(lines, end, line);
 }
 
-// The file's `steps:` list; null when it has none, or has it on one line.
+// The line of a key at the top of the file, -1 when it has none.
+export const topLine = (lines: string[], key: string) => lines.findIndex((l) => splitKey(l, 0)?.key === key);
+
+export const stepsOnOneLine = () => new FlowForm("steps written on one line are changed in the Text tab");
+
+// A list or map written empty on one line, `[]` or `{}`.
+export const isEmptyForm = (value: string) => /^(\[\s*\]|\{\s*\})$/.test(value);
+
+// The file's `steps:` list; null when it has none, or has it empty on its own line.
 export function readSteps(lines: string[]): StepsBlock | null {
-  const line = lines.findIndex((l) => /^steps:\s*(#.*)?$/.test(l));
-  if (line < 0) return null;
+  const line = topLine(lines, "steps");
+  if (line < 0 || splitKey(lines[line], 0)!.value) return null;
   let end = line + 1;
-  while (end < lines.length && (isQuiet(lines[end]) || indentOf(lines[end]) > 0 || /^-/.test(lines[end]))) end++;
+  while (end < lines.length && (isQuiet(lines[end]) || isText(lines[end]) || indentOf(lines[end]) > 0 || /^-/.test(lines[end]))) end++;
   const first = lines.slice(line + 1, end).find((l) => !isQuiet(l));
-  const seqIndent = first && isListItem(first) ? indentOf(first) : 2;
+  if (first && !isListItem(first)) throw stepsOnOneLine();
+  const seqIndent = first ? indentOf(first) : 2;
   const starts: number[] = [];
   for (let i = line + 1; i < end; i++) if (isListItem(lines[i]) && indentOf(lines[i]) === seqIndent) starts.push(i);
   const items = starts.map((start, n) => readStep(lines, start, withoutQuietEnd(lines, starts[n + 1] ?? end, start), seqIndent));
@@ -163,11 +174,21 @@ function readStep(lines: string[], start: number, end: number, seqIndent: number
   const keys = new Map<string, Entry>();
   for (let i = start; i < end; i++) {
     // The first key is behind the dash; the others start where it does.
-    if (i > start && (isQuiet(lines[i]) || indentOf(lines[i]) !== keyIndent)) continue;
+    if (i > start && (isQuiet(lines[i]) || isText(lines[i]) || indentOf(lines[i]) !== keyIndent)) continue;
     const kv = splitKey(lines[i], keyIndent);
-    if (kv) keys.set(kv.key, { key: kv.key, line: i, end: endUnder(lines, i, keyIndent, end), kv });
+    if (!kv) continue;
+    const entry = { key: kv.key, line: i, end: endUnder(lines, i, keyIndent, end), kv };
+    if (["outcomes", "on", "on_cap", "on_stall"].includes(kv.key)) refuseValueBelow(lines, entry);
+    keys.set(kv.key, entry);
   }
   return { start, end, keyIndent, id: unquote(keys.get("id")?.kv.value ?? ""), keys };
+}
+
+// A value on the line under its key (`on_cap:` then `b`, `outcomes:` then `{ok: b}`) is not looked for: a change that
+// needs to know it would miss it.
+export function refuseValueBelow(lines: string[], e: Entry) {
+  const below = e.kv.value ? undefined : lines.slice(e.line + 1, e.end).find((l) => !isQuiet(l));
+  if (below !== undefined && !isListItem(below) && !splitKey(below, indentOf(below))) throw new FlowForm(`a value on the line under ${e.key} is changed in the Text tab`);
 }
 
 export function stepLines(lines: string[], id: string): StepLines {
@@ -176,7 +197,7 @@ export function stepLines(lines: string[], id: string): StepLines {
   return step;
 }
 
-// The entries of the block map under a key (`outcomes:` then `word: step`), each as its one line, and how deep they are
+// The entries of the block map under a key (`outcomes:` then `word: step`), and how deep they are
 // (-1 when nothing is under it).
 export type Entries = { indent: number; list: Entry[] };
 
@@ -184,11 +205,14 @@ export function entriesUnder(lines: string[], parent: Entry): Entries {
   const list: Entry[] = [];
   let indent = -1;
   for (let i = parent.line + 1; i < parent.end; i++) {
-    if (isQuiet(lines[i])) continue;
+    if (isQuiet(lines[i]) || isText(lines[i])) continue;
     if (indent < 0) indent = indentOf(lines[i]);
     if (indentOf(lines[i]) !== indent) continue;
     const kv = splitKey(lines[i], indent);
-    if (kv) list.push({ key: kv.key, line: i, end: i + 1, kv });
+    if (!kv) continue;
+    const entry = { key: kv.key, line: i, end: endUnder(lines, i, indent, parent.end), kv };
+    refuseValueBelow(lines, entry);
+    list.push(entry);
   }
   return { indent, list };
 }
@@ -226,11 +250,14 @@ export function replaceValue(lines: string[], e: Entry, value: string) {
   lines.splice(e.line, e.end - e.line, line.slice(0, e.kv.valueAt) + before + value + after + tail);
 }
 
-// What follows a value; one in quotes that goes over several lines has it on its last line.
+// What follows a value; one that goes over several lines has it on its last line.
 function tailOf(lines: string[], e: Entry): string {
-  if (!/^["']/.test(e.kv.value) || e.end === e.line + 1) return e.kv.tail;
+  const { value, tail } = e.kv;
+  if (!value || /^[|>]/.test(value) || e.end === e.line + 1) return tail;
   const last = lines[e.end - 1];
-  return last.slice(closingQuote(e.kv.value[0] + last, 0));
+  // The last line as the end of a value in quotes: the quote put before it, then its place is one further than here.
+  if (/^["']/.test(value)) return last.slice(closingQuote(value[0] + last, 0));
+  return last.slice(withoutQuotes(last, /^[[{]/.test(value)).trimEnd().length);
 }
 
 // `key: {}` or `key: []` made `key:`, its comment kept, so that entries can be written under it.
