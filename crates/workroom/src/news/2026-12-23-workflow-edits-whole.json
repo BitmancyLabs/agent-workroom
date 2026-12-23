@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "05:08",
+  "kind": "fixed",
+  "title": "Changing a workflow on its picture keeps your file whole",
+  "body": "A change made on the picture could damage a workflow you wrote by hand: a comment or some words of a prompt went, or Workroom could no longer read the file. Now everything else stays as you wrote it, or the page says to make the change in the Text tab.",
+  "open": "workflows",
+  "moved": []
+}
