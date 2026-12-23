@@ -1695,8 +1695,13 @@ mod tests {
     fn asking_to_hold_the_debugger_port_runs_the_command_under_the_holder() {
         let work = scratch("hold-port");
         // Without the ask, the command is the tail as it always was.
-        let plain = list(&spec(&work), &["/bin/agent", "--go"], &fds(), &Caps::default())
-            .expect("a list");
+        let plain = list(
+            &spec(&work),
+            &["/bin/agent", "--go"],
+            &fds(),
+            &Caps::default(),
+        )
+        .expect("a list");
         assert_eq!(
             &plain[plain.len() - 2..],
             ["/bin/agent", "--go"],

@@ -139,8 +139,7 @@ fn values_after(option: &OsStr) -> Option<usize> {
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
         | "--scope-prop" | "--etc-fds" | "--seccomp-fd" | "--work-fd" | "--login-fd"
-        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir"
-        | "--hold-inspector" => 1,
+        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir" | "--hold-inspector" => 1,
         _ => return None,
     })
 }
