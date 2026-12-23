@@ -89,7 +89,7 @@ def memory_watch(base, others):
           "memory short: the younger command is paused, and the older one and both agents are not", str([(a, stat(a)) for a in agents]))
     until(lambda: said(new) == [True], "the task to say so")
     n = notes(new)[0]
-    check(n["text"] == "Paused: this computer is short of memory (3.0 GB is free). A command the agent runs stands still where it is, and goes on by itself when there is room."
+    check(n["text"] == "Paused: this computer is short of memory (3.0 GB was free). A command the agent runs stands still where it is, and goes on by itself when there is room."
           and not n.get("error"), "the task says that it is paused, why, and that it goes on by itself", json.dumps(n))
     # Longer than agent.quiet_minutes: the pause is not the agent's silence. The older one ends meanwhile, and
     # with nothing older at work the younger goes on though memory is as short as before.

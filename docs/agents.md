@@ -420,12 +420,12 @@ another, until there is room again. Nothing is ended and nothing is lost: a paus
 - **When it goes on**: when half as much again as the floor is free, the one that waited longest first; or when nothing
   else works any more; and after 5 minutes in any case.
 
-The task says when a command of it is paused, and when it goes on. A pause uses none of the time a command of
-Workroom's own may take, and is no silence of the agent (`agent.quiet_minutes`). An agent program's own time limit for
-a command does go on during a pause: Claude Code lets a command that takes longer than 2 minutes go on in the
-background and hears of its end all the same, but a limit the model set itself may end one that was paused. Stop works
-on a paused command as on any other. The pauses need Linux 5.3 or newer; on an older one Workroom says at its start
-that it makes none.
+When a pause lasts longer than 5 seconds, the task says so, and says when the command goes on. A pause uses none of the
+time a command of Workroom's own may take, and is no silence of the agent (`agent.quiet_minutes`). An agent program's
+own time limit for a command does go on during a pause: Claude Code lets a command that takes longer than 2 minutes go
+on in the background and hears of its end all the same, but a limit the model set itself may end one that was paused.
+Stop works on a paused command as on any other. The pauses need Linux 5.3 or newer; on an older one Workroom says at
+its start that it makes none.
 
 ### API keys
 

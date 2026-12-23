@@ -200,15 +200,15 @@ impl Processes {
             Some(state) => stopped(state),
         }
     }
+}
 
-    /// Whether `pid` can no longer ask after the processes it started: it is stopped, or it is in the middle of a call
-    /// to the system that no signal cuts short and will take the stop that waits for it before anything else.
-    fn asks_nothing(&self, pid: u32) -> bool {
-        match self.0.get(&pid).map(|s| s.state) {
-            None => true,
-            Some('D') => stop_waits(pid),
-            Some(state) => stopped(state),
-        }
+/// Whether `pid` can no longer ask after the processes it started, looked at now: it is stopped, or it is in the middle
+/// of a call to the system that no signal cuts short and will take the stop that waits for it before anything else.
+fn asks_nothing(pid: u32) -> bool {
+    match stat_of(pid).map(|s| s.state) {
+        None => true,
+        Some('D') => stop_waits(pid),
+        Some(state) => stopped(state),
     }
 }
 
@@ -317,8 +317,9 @@ fn hold_tree(
             }
             running += 1;
             // Each after its parent: a shell that watches its commands, and still runs when one of them is stopped,
-            // takes it for stopped by the person, says so and goes on without it.
-            if *pid == top.pid || all.0.get(pid).is_some_and(|s| all.asks_nothing(s.parent)) {
+            // takes it for stopped by the person, says so and goes on without it. The parent's state is read again, so
+            // that a deep tree is not stopped one level a look.
+            if *pid == top.pid || all.0.get(pid).is_some_and(|s| asks_nothing(s.parent)) {
                 signal(*pid, root, &members, Signal::STOP);
             }
         }
@@ -592,6 +593,43 @@ mod tests {
         }
         assert_eq!(child.wait().unwrap().code(), Some(7));
         assert!(pauses > 5, "it was paused while the command ran: {pauses}");
+    }
+
+    /// A command is often many programs deep. Its levels are stopped one after another, but not one a look: on a busy
+    /// computer each look at all processes takes long.
+    #[test]
+    fn a_deep_tree_is_held_in_a_few_looks() {
+        const DEEP: u32 = 16;
+        let script = "if [ $1 -gt 1 ]; then sh -c \"$0\" \"$0\" $(($1 - 1)); else sleep 300; fi; :";
+        let mut child = Command::new("sh")
+            .args(["-c", script, script, &DEEP.to_string()])
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        let root = Id::of(child.id()).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while tree(root.pid).len() <= DEEP as usize {
+            assert!(Instant::now() < until, "all of them start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        // The best of some, as others may keep the processor from any one.
+        let best = (0..20)
+            .map(|_| {
+                let began = Instant::now();
+                let held = hold_part(root, root, Duration::from_secs(5)).unwrap();
+                let took = began.elapsed();
+                assert_eq!(held.len(), DEEP as usize + 1);
+                release_part(root, &held);
+                std::thread::sleep(Duration::from_millis(5));
+                took
+            })
+            .min()
+            .unwrap();
+        assert!(best < LOOK_EVERY * DEEP, "a look for each level: {best:?}");
+        for pid in tree(root.pid) {
+            let _ = rustix::process::kill_process(Pid::from_raw(pid as i32).unwrap(), Signal::KILL);
+        }
+        child.wait().unwrap();
     }
 
     /// Only a part of the tree is held, the rest goes on; and when the part's top is ended while it is held, what is

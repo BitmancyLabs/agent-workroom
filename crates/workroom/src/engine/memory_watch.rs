@@ -39,8 +39,11 @@ const IDLE: Duration = Duration::from_secs(10);
 const LONGEST: Duration = Duration::from_secs(5 * 60);
 /// After that a command is not paused again for so long.
 const SPARED: Duration = Duration::from_secs(60);
-/// How long a command's processes are given to stop.
-const HOLD_WAIT: Duration = Duration::from_secs(1);
+/// How long a command's processes are given to stop: a deep tree takes some looks at all of `/proc`, and the computer is
+/// busy just then.
+const HOLD_WAIT: Duration = Duration::from_secs(3);
+/// A pause that is over sooner is not worth a word: memory that swings about the floor would fill the task with them.
+const SAY_AFTER: Duration = Duration::from_secs(5);
 
 /// Whose command it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +67,9 @@ struct Sandbox {
     /// The pauses that are over, together, and since when the first of those that last does.
     before: Duration,
     since: Option<Instant>,
+    /// What was free when it began, and whether the task was told of it.
+    free: u64,
+    told: bool,
     /// Each command's processor time when it was last seen to have used some, and when that was.
     worked: HashMap<Id, (u64, Instant)>,
     /// Commands that are not to be paused before this.
@@ -232,6 +238,8 @@ impl Watch {
                 paused: Vec::new(),
                 before: Duration::ZERO,
                 since: None,
+                free: 0,
+                told: false,
                 worked: HashMap::new(),
                 spared: HashMap::new(),
             });
@@ -317,7 +325,7 @@ impl Watch {
             Some(Step::Pause(c)) => {
                 let (i, top) = at[c];
                 eye.moved = Instant::now();
-                sandboxes[i].pause(top, free, &mut news);
+                sandboxes[i].pause(top, free);
             }
             Some(Step::GoOn(c)) => {
                 let (i, top) = at[c];
@@ -327,29 +335,23 @@ impl Watch {
             }
             None => {}
         }
+        for s in sandboxes.iter_mut() {
+            s.tell(&mut news);
+        }
         eye.roomy = memory.room();
         (if free < floor { SHORT } else { NEAR }, news)
     }
 }
 
 impl Sandbox {
-    fn pause(&mut self, top: Id, free: u64, news: &mut Vec<News>) {
+    fn pause(&mut self, top: Id, free: u64) {
         match pause::hold_part(self.root, top, HOLD_WAIT) {
             Ok(held) => {
                 let since = Instant::now();
                 self.paused.push(Paused { top, held, since });
                 if self.since.is_none() {
                     self.since = Some(since);
-                    news.push(News {
-                        task: self.task,
-                        sid: self.sid,
-                        text: format!(
-                            "Paused: this computer is short of memory ({:.1} GB is free). {} stands still where it is, and goes on by itself when there is room.",
-                            free as f64 / turn_line::GB as f64,
-                            self.what
-                        ),
-                        paused: true,
-                    });
+                    self.free = free;
                 }
             }
             // It has ended, or could not be held in time and was let go: another is looked for meanwhile.
@@ -359,11 +361,33 @@ impl Sandbox {
         }
     }
 
+    /// Tell the task once that a command of it is paused, when that lasts. One that belongs to no task has nobody to
+    /// tell.
+    fn tell(&mut self, news: &mut Vec<News>) {
+        let lasts = self.since.is_some_and(|s| s.elapsed() >= SAY_AFTER);
+        if !lasts || self.told || self.task == 0 {
+            return;
+        }
+        self.told = true;
+        news.push(News {
+            task: self.task,
+            sid: self.sid,
+            text: format!(
+                "Paused: this computer is short of memory ({:.1} GB was free). {} stands still where it is, and goes on by itself when there is room.",
+                self.free as f64 / turn_line::GB as f64,
+                self.what
+            ),
+            paused: true,
+        });
+    }
+
     fn go_on(&mut self, top: Id, longest: bool, news: &mut Vec<News>) {
         if let Some(i) = self.paused.iter().position(|p| p.top == top) {
             let p = self.paused.remove(i);
             pause::release_part(self.root, &p.held);
         }
+        // What it did before its pause says nothing about now: counted from here, it works until it is seen idle.
+        self.worked.remove(&top);
         if longest {
             self.spared.insert(top, Instant::now() + SPARED);
         }
@@ -373,11 +397,12 @@ impl Sandbox {
     /// What is no longer paused is forgotten: a command that has ended, or that its agent program let go on to end it.
     /// What is left of it is let go.
     fn forget(&mut self, all: &Processes, news: &mut Vec<News>) {
-        let root = self.root;
+        let (root, worked) = (self.root, &mut self.worked);
         self.paused.retain(|p| {
             let there = all.has(p.top) && !pause::goes_again(all, &p.held);
             if !there {
                 pause::release_part(root, &p.held);
+                worked.remove(&p.top);
             }
             there
         });
@@ -394,6 +419,9 @@ impl Sandbox {
         };
         let took = since.elapsed();
         self.before += took;
+        if !std::mem::take(&mut self.told) {
+            return;
+        }
         news.push(News {
             task: self.task,
             sid: self.sid,
@@ -579,14 +607,29 @@ mod tests {
         assert_eq!(words_for(Duration::from_secs(150)), "2 minutes");
     }
 
-    /// A program that takes `mb` of memory and then counts for ever.
-    fn eater(mb: u64) -> Child {
+    /// A program that takes `mb` of memory and then counts until this is dropped.
+    struct Eater(Child);
+
+    impl Eater {
+        fn id(&self) -> u32 {
+            self.0.id()
+        }
+    }
+
+    impl Drop for Eater {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    fn eater(mb: u64) -> Eater {
         let script = format!("a = bytearray({mb} << 20)\nn = 0\nwhile True: n += 1");
         let child = Program::new("python3")
             .args(["-c", &script])
             .stdin(Stdio::null())
-            .spawn()
-            .unwrap();
+            .spawn();
+        let child = Eater(child.unwrap());
         let until = Instant::now() + Duration::from_secs(20);
         while Processes::now().own_memory(&[child.id()]) < mb * MB {
             assert!(Instant::now() < until, "it takes its memory");
@@ -595,11 +638,52 @@ mod tests {
         child
     }
 
-    fn runs(child: &Child) -> bool {
+    fn runs(child: &Eater) -> bool {
         let used = || Processes::now().used(&[child.id()]);
         let before = used();
         std::thread::sleep(Duration::from_millis(300));
         used() > before
+    }
+
+    /// Everything the watch remembers happened so much earlier.
+    fn earlier(watch: &Watch, by: Duration) {
+        for s in lock(&watch.sandboxes).iter_mut() {
+            s.since = s.since.map(|t| t - by);
+            s.paused.iter_mut().for_each(|p| p.since -= by);
+            s.worked.values_mut().for_each(|w| w.1 -= by);
+        }
+    }
+
+    /// When nothing works any more one goes on, and the next only when that one is seen idle too: what it did before
+    /// its pause, however long ago, says nothing about it. All would start together while memory is short.
+    #[test]
+    fn one_that_goes_on_has_its_time_to_work_before_the_next_does() {
+        let watch = Arc::new(Watch::default());
+        let mut eye = Eye {
+            moved: Instant::now(),
+            roomy: true,
+        };
+        let mut eaters = Vec::new();
+        for _ in 0..3 {
+            eaters.push(eater(300));
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let mut watched: Vec<Watched> = (1..)
+            .zip(&eaters)
+            .map(|(task, e)| watch.add(e.id(), Kind::Own, task, 0, "It"))
+            .collect();
+        let mut look = || watch.look(&mut eye, 4 * GB, || Some(GB));
+        look();
+        look();
+        let paused = |w: &[Watched]| w.iter().filter(|w| w.paused()).count();
+        assert_eq!(paused(&watched), 2);
+        earlier(&watch, IDLE);
+        // The oldest has ended.
+        drop(watched.remove(0));
+        look();
+        assert_eq!(paused(&watched), 1, "one goes on");
+        look();
+        assert_eq!(paused(&watched), 1, "and the other waits");
     }
 
     #[test]
@@ -609,9 +693,9 @@ mod tests {
             moved: Instant::now() - APART,
             roomy: true,
         };
-        let mut first = eater(300);
+        let first = eater(300);
         std::thread::sleep(Duration::from_millis(30));
-        let (mut small, mut second) = (eater(20), eater(300));
+        let (small, second) = (eater(20), eater(300));
         let one = watch.add(first.id(), Kind::Own, 1, 0, "The first");
         let two = watch.add(second.id(), Kind::Own, 2, 0, "The second");
         let three = watch.add(small.id(), Kind::Own, 3, 0, "The small one");
@@ -619,8 +703,12 @@ mod tests {
         let (wait, news) = look(20);
         assert!(wait == FAR && news.is_empty());
         let (wait, news) = look(3);
-        assert!(wait == SHORT && news.len() == 1 && news[0].task == 2 && news[0].paused);
-        assert_eq!(news[0].text, "Paused: this computer is short of memory (3.0 GB is free). The second stands still where it is, and goes on by itself when there is room.");
+        assert!(wait == SHORT && two.paused() && news.is_empty());
+        // Said once, and only when it lasts.
+        earlier(&watch, SAY_AFTER);
+        let (_, news) = look(3);
+        assert!(news.len() == 1 && news[0].task == 2 && news[0].paused);
+        assert_eq!(news[0].text, "Paused: this computer is short of memory (3.0 GB was free). The second stands still where it is, and goes on by itself when there is room.");
         assert!(two.paused() && !runs(&second) && runs(&first) && runs(&small));
         assert!(
             look(1).1.is_empty(),
@@ -638,7 +726,12 @@ mod tests {
         );
         assert!(!two.paused() && runs(&second));
         assert!(two.paused_for() >= APART && one.paused_for().is_zero());
-        // Paused again, and its place in the watch given up: it goes on, and is not paused any more.
+        // Paused again, for a moment: nothing is said, neither then nor when it is over.
+        look(1);
+        assert!(two.paused());
+        std::thread::sleep(APART);
+        assert!(look(9).1.is_empty() && look(9).1.is_empty() && !two.paused());
+        // And again, and its place in the watch given up: it goes on, and is not paused any more.
         look(1);
         assert!(two.paused());
         drop(two);
@@ -653,9 +746,5 @@ mod tests {
         std::thread::sleep(APART);
         watch.look(&mut eye, 0, || Some(GB));
         assert!(!two.paused() && runs(&second));
-        for child in [&mut first, &mut second, &mut small] {
-            child.kill().unwrap();
-            child.wait().unwrap();
-        }
     }
 }
