@@ -46,6 +46,7 @@ row_struct! {
     #[allow(dead_code)]
     Task {
         id: i64,
+        uid: String,
         project_id: i64,
         title: String,
         prompt: String,
@@ -103,6 +104,7 @@ row_struct! {
     #[allow(dead_code)]
     Project {
         id: i64,
+        uid: String,
         name: String,
         created_ts: i64,
         check_command: String,
@@ -184,6 +186,7 @@ row_struct! {
     #[allow(dead_code)]
     Turn {
         id: i64,
+        uid: String,
         session_id: i64,
         prompt: String,
         state: String,
@@ -353,7 +356,7 @@ mod tests {
         // A row that lacks a column the struct names (here, one renamed in the query) is refused, with its name.
         let said = db::typed_one(
             &conn,
-            "SELECT id, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
+            "SELECT id, uid, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
              head_start, head_end, no_cost, read_only AS read_onyl FROM turns",
             [],
             Turn::from_row,
@@ -363,7 +366,7 @@ mod tests {
         // And a column of another type is refused, not read as a default.
         let said = db::typed_one(
             &conn,
-            "SELECT 'x' AS id, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
+            "SELECT 'x' AS id, uid, session_id, prompt, state, unit, outcome, commit_sha, cost_usd, started_ts, ended_ts, \
              head_start, head_end, no_cost, read_only FROM turns",
             [],
             Turn::from_row,

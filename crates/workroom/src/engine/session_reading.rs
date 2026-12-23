@@ -441,10 +441,11 @@ impl Engine {
             Box::new(numbered.iter().rev())
         };
         for (n, e) in ordered {
-            // No agent is told which person it was.
+            // No agent is told which person it was, and an id for other computers says nothing to one.
             let mut detail = e["detail"].clone();
             if let Some(d) = detail.as_object_mut() {
                 d.remove(people::FIELD);
+                d.remove(crate::uid::FIELD);
             }
             let line = format!(
                 "#{n} {} {} {}: {}",
