@@ -464,7 +464,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         {restart ? <div id="t-restart" className="dim small">{restart}</div> : null}
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
-          <CheckPill c={check} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
+          <CheckPill c={check} finished={task.state === "merged"} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}

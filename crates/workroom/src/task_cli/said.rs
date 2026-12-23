@@ -242,7 +242,10 @@ pub fn show(status: &Value, page: &str) -> String {
     }
     let check = &status["check"];
     if !check.is_null() {
-        out.push_str(&format!("\n{}", check_words(check)));
+        out.push_str(&format!(
+            "\n{}",
+            check_words(check, text(status, "standing") == "finished")
+        ));
     }
     let after = &status["after_finish"];
     if !after.is_null() {
@@ -313,7 +316,9 @@ pub fn of_restart(view: &Value, id: i64) -> Value {
     own
 }
 
-fn check_words(check: &Value) -> String {
+/// The task's last check. Of a finished task, whose work was put together with newer work at Finish, that the check ran
+/// before that is as it should be; where the project checks what goes in, "After Finish" says how that went.
+fn check_words(check: &Value, finished: bool) -> String {
     let how = match text(check, "state") {
         "running" => "runs now",
         "passed" => "passed",
@@ -321,8 +326,10 @@ fn check_words(check: &Value) -> String {
         "unsure" => "is not known to have passed",
         _ => "could not run",
     };
-    let older = if check["current"] == true {
+    let older = if check["current"] == true || text(check, "state") == "running" {
         ""
+    } else if finished {
+        " on the work as it was before Finish"
     } else {
         ", on an earlier version of the work"
     };
@@ -339,6 +346,24 @@ fn check_words(check: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_finished_tasks_check_from_before_finish_does_not_read_like_a_fault() {
+        let check =
+            |current: bool| json!({"state": "passed", "current": current, "command": "make check"});
+        assert_eq!(
+            check_words(&check(false), true),
+            "Check passed on the work as it was before Finish: make check\n"
+        );
+        assert_eq!(
+            check_words(&check(true), true),
+            "Check passed: make check\n"
+        );
+        assert_eq!(
+            check_words(&check(false), false),
+            "Check passed, on an earlier version of the work: make check\n"
+        );
+    }
 
     #[test]
     fn a_wait_ends_well_only_when_the_work_is_there() {

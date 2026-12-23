@@ -21,9 +21,12 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
     : task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }
-export function CheckPill({ c, title, waits }: { c: any; title?: string; waits?: boolean }) {
+/** `finished`: the task is, and what it made was put together with newer work at Finish. That its check ran before
+ *  that is as it should be, and no news to act on. */
+export function CheckPill({ c, title, waits, finished }: { c: any; title?: string; waits?: boolean; finished?: boolean }) {
   if (!c) return null;
   if (waits && c.state === "running") return <span className="pill info" title={title}>check waits for room</span>;
   const [text, cls] = CHECK_WORDS[c.state] ?? [`check: ${c.state}`, ""];
+  if (finished && !c.current && c.state !== "running") return <span className={`pill ${cls}`} title={title ?? "on the work as it was before Finish"}>{`${text} (before Finish)`}</span>;
   return <span className={`pill ${c.current || c.state === "running" ? cls : ""}`} title={title ?? (c.current ? "on the commit the task is at" : "on an earlier commit")}>{c.current || c.state === "running" ? text : `${text} (earlier commit)`}</span>;
 }
