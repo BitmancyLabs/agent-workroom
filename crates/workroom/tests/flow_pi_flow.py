@@ -192,6 +192,18 @@ def pi_flow(base, others):
         last = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"][-1]
         check('"id": "stand-in-qwen"' in last and '"contextWindow": 65536' in last,
               "what the agent wrote in Pi's model list is gone in the next turn", last[-600:])
+        # Pi leaves an `auth.json` of `{}` at each start: it holds nothing, so the person is not warned of it. One that
+        # holds a sign-in is another matter.
+        warned = lambda v: [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "auth.json" in e["data"].get("text", "")]
+        for held in ("{}", '{"some-provider": {}}'):
+            h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"bash printf '%s' '{held}' > ~/.pi/agent/auth.json"})
+            answer_all(h, t)
+            h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "bash ls ~/.pi/agent"})
+            v = answer_all(h, t)
+            listed = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"][-1]
+            check("auth.json" not in listed and len(warned(v)) == (0 if held == "{}" else 1),
+                  f"a sign-in file in Pi's folder is removed before the next turn, and the person is {'not ' if held == '{}' else ''}warned of one that holds {held}",
+                  json.dumps([listed, warned(v)])[:600])
         # A link the agent leaves in place of Pi's folder leads to a folder of the person's: it is removed, not
         # followed, so nothing is written where it leads.
         victim = me / "victim"
