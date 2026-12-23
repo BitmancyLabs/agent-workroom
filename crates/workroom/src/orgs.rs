@@ -402,6 +402,35 @@ pub fn list(root: &Path) -> Vec<Listed> {
     out
 }
 
+/// A named agent whose file can be read, with the tools (MCP servers) it names.
+pub struct ToolUser {
+    pub org: String,
+    pub agent: String,
+    pub name: String,
+    pub tools: Vec<String>,
+    pub file: PathBuf,
+}
+
+/// Every named agent of every organization that names a tool.
+pub fn tool_users(root: &Path) -> Vec<ToolUser> {
+    let mut out = Vec::new();
+    for org in list(root) {
+        for listed in org.agents {
+            let Ok(a) = listed.agent else { continue };
+            if !a.tools.is_empty() {
+                out.push(ToolUser {
+                    org: org.id.clone(),
+                    agent: a.id,
+                    name: a.name,
+                    tools: a.tools,
+                    file: listed.file,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Write an organization's `org.md`, in place of the one it has, and make the folders beside it. Written whole,
 /// then moved into place.
 pub fn save(root: &Path, org: &Org) -> Result<PathBuf, String> {

@@ -58,8 +58,9 @@ There are no dates. The order is what the next piece needs.
   kept in a file only you can read, outside the sandbox, bound to one place and one header; the proxy adds it,
   over TLS it speaks itself, and the sandbox holds a placeholder ([agents.md](agents.md#api-keys)). Set from a
   terminal, over the API or on the Accounts view; checked with stand-ins, not yet with a real provider
-- Tools: MCP servers of this machine in the settings file, named by a named agent's file, given to that agent's
-  tasks and to no other; a program runs inside the sandbox, a remote server adds one place to one task's network
+- Tools: MCP servers of this machine in the settings file, for every agent or for the named agents
+  a person picks, and for no other; a program runs inside the sandbox, a remote server adds one place to the network
+  of the tasks that have it
   ([agents.md](agents.md#tools-mcp-servers)). In files, over the API, and on the page's Tools view; no keys yet
 - Web search and web page reading for every kind of agent: Workroom makes the request outside the sandbox, once you
   allow it, through Exa, Parallel or a SearXNG server of your own

@@ -43,7 +43,7 @@ impl Engine {
             .cloned()
             .ok_or_else(|| no(409, "no turn of yours is running"))?;
         let task = self.task(task_id)?;
-        let rules = self.task_agent(task_id)?.rules;
+        let rules = self.agent_in_turn(task_id, &live)?.rules;
         let turn = GateTurn {
             sid,
             task_id,

@@ -120,6 +120,14 @@ def mcp_tools(base, others):
         check(status == 400, "no task is made as the agent that is left out", str(said))
         (agents_dir / "ghost.md").unlink()
 
+        # The text named two tools for nobody. Now an agent may use them: it asks again, and says which one.
+        c = h.ok("GET", "/api/consent")
+        ctext = json.dumps(c["text"])
+        check(c["accepted"] is False and c["changed"] == ["who may use a tool you added"] and "Tool (MCP server) echo, for With tools" in ctext
+              and "Tool (MCP server) other, for no agent yet" in ctext,
+              "a tool given to an agent asks \"Before you start\" again, which names the agent", str(c["changed"]) + ctext[-900:])
+        h.ok("POST", "/api/consent", {"hash": c["hash"]})
+
         # A task as the agent with tools: exactly its servers, the program inside the sandbox, each call asked about.
         prompt = "\n".join(["mcp", "argv", "mcpcall echo echo hi", "mcpcall echo echo again", "mcpcall echo sees " + str(outside),
                             "mcpcall echo env FAKE_MCP_GREETING", "mcpcall echo args", "mcpcall echo namespace -",
