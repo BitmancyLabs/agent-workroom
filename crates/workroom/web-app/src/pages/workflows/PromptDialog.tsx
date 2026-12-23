@@ -152,7 +152,7 @@ function PromptDialog({ org, open, path: first, made, taken, onClose, onSaved }:
             </div>
           : unread
           ? <p className="text-sm text-muted-foreground" aria-busy="true">Reading the file…</p>
-          : <MarkdownArea id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
+          : <MarkdownArea file id="wf-prompt-text" value={text} rows={14} spellCheck autoFocus
               placeholder="Read the change on the item's branch. Say what is wrong with it, file and line, and what to do instead."
               className="min-h-[240px] resize-y font-mono text-xs leading-relaxed"
               onChange={(e) => { setText(e.target.value); setWhy(""); }} />}

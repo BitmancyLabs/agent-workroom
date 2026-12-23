@@ -36,6 +36,20 @@ Back up **first**, then run \`deploy\`.
 See [the pitfalls](./pitfalls.md#friday), [a note that is not there](gone.md) and [the site](https://example.com/x).
 `;
 
+// As agents write notes: lines kept to a width, in a list too, beside short lines that are meant as lines.
+const WRAPPED = `The shop closes at six on weekdays, and whoever is **last in
+the building** sets the alarm and tells the others.
+
+- An order that is late by more than two days is called in with
+  the supplier before anyone writes to the customer.
+- Questions about money go to office@example.com, and those about
+  the building go to the landlord, who answers within a day.
+
+Monday: closed
+Tuesday: ten to six
+Sunday: closed
+`;
+
 try {
   await post(`/api/projects/${pid}/memory`, { name: "MEMORY.md", text: "# Memory\n\n- **[Release steps](release-steps.md)**: how a release goes\n- [Pitfalls](pitfalls.md)\n" });
   await post(`/api/projects/${pid}/memory`, { name: "release-steps.md", text: NOTE });
@@ -85,6 +99,15 @@ try {
   await b.evaluate("document.querySelector('#pp-memory-edit').click(); setTimeout(() => document.querySelector('#pp-memory-dialog [type=submit]').click(), 80)");
   await b.wait("#pp-memory-text", 10000); await new Promise((go) => setTimeout(go, 200));
   ok(await b.evaluate("document.activeElement?.id === 'pp-memory-text' && document.querySelector('#pp-memory-text').value.startsWith('- **Never**')"), "Edit opens the text as written, with the cursor in it, and a double press does not save and close");
+  await b.type("#pp-memory-text", WRAPPED);
+  await b.click("[data-look=pp-memory-text]");
+  const flow = await b.evaluate("[...document.querySelectorAll('[data-shown=pp-memory-text] :is(p, li)')].map((x) => [x.querySelectorAll('br').length, x.textContent.replaceAll('\\n', '|')])");
+  ok(JSON.stringify(flow) === JSON.stringify([
+    [0, "The shop closes at six on weekdays, and whoever is last in the building sets the alarm and tells the others."],
+    [0, "An order that is late by more than two days is called in with the supplier before anyone writes to the customer."],
+    [0, "Questions about money go to office@example.com, and those about the building go to the landlord, who answers within a day."],
+    [2, "Monday: closed|Tuesday: ten to six|Sunday: closed"]]), "in a note, a sentence kept to a width runs on, and short lines stay lines of their own", JSON.stringify(flow));
+  await b.click("[data-look=pp-memory-text]");
   await b.type("#pp-memory-text", "## Fridays\n\n- **Never** deploy\n");
   await b.click("[data-look=pp-memory-text]");
   ok(await b.evaluate("document.querySelector('[data-shown=pp-memory-text] h2')?.textContent === 'Fridays' && document.querySelector('#pp-memory-text').hidden"), "See it formatted shows what was typed, formatted");

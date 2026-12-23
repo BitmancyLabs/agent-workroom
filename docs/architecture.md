@@ -306,13 +306,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
-   check use, for 9 minutes at most; its work copy is not changed, and the folders a run builds that the project ignores
-   (`target/`) are kept for its next run, at the same place (`check::built_out`), so a build with nothing new is quick.
+   check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
+   then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
+   folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
+   (`check::built_out`), so a build with nothing new is quick.
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
+   task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
@@ -532,7 +535,8 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
-| `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all |
+| `crates/basics` | Small helpers most of it uses: what a name may be, where the data folder and its files are, lists and long texts in a sentence, files written whole or not at all, random bytes |
+| `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
 | `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
@@ -541,7 +545,8 @@ The top of each source file says what it promises and what it does not.
 
 Inside `crates/workroom` the modules depend on one another one way, so that a change in one does not break another that
 it never names. At the bottom are crates of their own, which cannot name the program at all: `crates/basics` and, on it,
-`crates/settings`. The program reads them as `crate::paths` or `crate::settings`, like modules of its own. The files
+`crates/settings` and `crates/signin`. The program reads them as `crate::paths` or `crate::settings`, like modules of
+its own (the sign-in's password as `crate::password`). The files
 beside the settings file (`orgs.rs`, `workflows/`, `agent_files.rs`) stand on the settings; the engine on all of them;
 the page's server (`api/`) on the engine. A command such as `workroom config` is a file of its own (`config_cli.rs`),
 apart from the module whose data it shows.
@@ -698,7 +703,8 @@ in with the page password, or is refused when there is none. What holds the door
   of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
   in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. One
   difference is chosen, and the test gives the check Workroom's own number: Latchwise says a body is at most 2 MB, and
-  a signed-in person's may be 12 MB here, for attached files.
+  a signed-in person's may be 12 MB here, for attached files. Three more differences that its check does not ask about
+  are written at the top of `crates/signin/src/lib.rs`.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
@@ -714,8 +720,8 @@ in with the page password, or is refused when there is none. What holds the door
   the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
-  has no way to know which proxy to believe. Tests in `api/tests.rs` hold it.
-- **A sign-in ends after 7 days without use, and at the latest 90 days after it was made** (`api/gate.rs`), also when
+  has no way to know which proxy to believe. Tests in `api/tests.rs` and `crates/signin/src/tests.rs` hold it.
+- **A sign-in ends after 7 days without use, and at the latest 90 days after it was made** (`crates/signin`), also when
   the browser signs out or the password is set or cleared. Use is what a person does: opening or reloading the page,
   and a press, a key or a scroll in it, which the page tells the server (`POST /api/used`) at most once an hour. The
   requests an open page makes by itself, and its live stream, are not use, so a tab forgotten on a device is signed
