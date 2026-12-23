@@ -101,6 +101,9 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("wall-hook", None, wall_hook),
     // What Claude Code starts a tool program through, inside the sandbox (`agent::mcp::claude_config`).
     (agent::mcp::TOOL_START, None, tool_start),
+    // What an agent with egress is started through, inside the sandbox: holds the Node debugger's port, then becomes
+    // the agent (`fence::bwrap::Spec::hold_inspector`).
+    (fence::bwrap::HOLD_PORTS, None, hold_ports),
     // Model only: the agent that is nothing but the model, inside the sandbox (docs/agents.md).
     ("chat-agent", None, chat_agent::main),
     // Workroom's run_check tool as a command, inside a task's sandbox (`run_check_cli.rs`).
@@ -170,6 +173,31 @@ fn tool_start(args: &[String]) -> ExitCode {
     }
     let why = std::process::Command::new(program).args(words).exec();
     eprintln!("workroom: the tool {program} could not be started: {why}");
+    ExitCode::from(127)
+}
+
+/// `hold-ports -- PROGRAM WORDS...`: hold the Node debugger's port (`fence::bwrap::INSPECTOR_PORT`) on the fence's
+/// loopback, then become PROGRAM. A Node runtime's inspector, which a command can ask to open with `SIGUSR1`, is then
+/// refused the port. It stops the signal-only path; it rests on the agent not passing the inherited socket on to the
+/// programs it runs (see `fence::sys::hold_port` for what it does and does not guarantee). A port that cannot be held
+/// ends this with 70: the agent is not started with the port open (docs/architecture.md).
+fn hold_ports(args: &[String]) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let [dashes, program, words @ ..] = args else {
+        return cmdline::usage("usage: workroom hold-ports -- PROGRAM WORDS...");
+    };
+    if dashes != "--" {
+        return cmdline::usage("usage: workroom hold-ports -- PROGRAM WORDS...");
+    }
+    if let Err(why) = fence::sys::hold_port(fence::bwrap::INSPECTOR_PORT) {
+        eprintln!(
+            "workroom: the agent {program} was not started, because the debugger port {} could not be held: {why}",
+            fence::bwrap::INSPECTOR_PORT
+        );
+        return ExitCode::from(70);
+    }
+    let why = std::process::Command::new(program).args(words).exec();
+    eprintln!("workroom: the agent {program} could not be started: {why}");
     ExitCode::from(127)
 }
 

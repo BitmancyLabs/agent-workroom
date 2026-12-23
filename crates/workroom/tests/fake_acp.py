@@ -49,6 +49,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
+  bindport PORT            try to take 127.0.0.1:PORT and say `held` or `free`, as a Node debugger would on SIGUSR1
   selfmode MODE            change its own mode to MODE, as an agent may at any time (current_mode_update), and go on
   asked                    say what the turn asked, whole, with what Workroom put before the person's words
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
@@ -572,6 +573,18 @@ def run_prompt(msg):
                 last = "proxy said: " + s.recv(200).decode(errors="replace").split("\r\n")[0]
             except OSError as e:
                 last = f"no way out: {e}"
+            say(sid, last)
+        elif verb == "bindport":
+            # Try to take a loopback port, as a Node runtime's debugger would on SIGUSR1: `held` when something already
+            # holds it (the sandbox's port holder), `free` when nothing does.
+            import socket
+            try:
+                b = socket.socket()
+                b.bind(("127.0.0.1", int(rest)))
+                b.close()
+                last = f"port {rest}: free"
+            except OSError:
+                last = f"port {rest}: held"
             say(sid, last)
     # How full the conversation is, as an agent that reports it says so (usage_update).
     report = {"sessionUpdate": "usage_update", "used": 12_000 * conversation["turns"], "size": 128_000}
