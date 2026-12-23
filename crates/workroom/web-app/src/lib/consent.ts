@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./call";
+import { newest } from "./newest";
 import { byId, hide, show } from "./overlay";
 
 // "Before you start": what Workroom does, in plain words, read once before any agent starts. The server builds the
@@ -7,7 +8,10 @@ import { byId, hide, show } from "./overlay";
 export type Consent = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 let consent: Consent = null;
 const fns = new Set<() => void>();
-export function setConsent(c: Consent) { consent = c; for (const fn of fns) fn(); }
+const reads = newest();
+function put(c: Consent) { consent = c; for (const fn of fns) fn(); }
+/** What the server answered when it was accepted: newer than any read under way. */
+export function setConsent(c: Consent) { reads.passed(); put(c); }
 export const getConsent = () => consent;
 export function useConsent(): Consent {
   return useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => consent);
@@ -15,7 +19,7 @@ export function useConsent(): Consent {
 
 // Read it again. Not accepted, it is shown (unless the setup steps are open, which show it as one of their steps).
 export async function loadConsent(showIt = true) {
-  setConsent(await api("GET", "/api/consent"));
+  await reads.read(() => api("GET", "/api/consent"), put);
   if (!consent.accepted) { if (showIt && byId("setup")?.hidden !== false) showConsent(); }
   else hide("consent");
   return consent;

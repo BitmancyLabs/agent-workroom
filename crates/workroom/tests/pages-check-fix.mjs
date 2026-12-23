@@ -87,9 +87,10 @@ try {
   // Two at once: the second says that it waits for the one before it, then both are done, each on its own line.
   await post(`/api/tasks/${id2}/prompt`, { text: 'wrs [["run_check", {"command": "sleep 9"}], ["run_check", {"command": "echo two"}]]\nwr wait_for {"run": 3, "seconds": 15}' });
   const lines = () => b.evaluate("[...document.querySelectorAll('#stream .event.tried summary')].map((e) => e.textContent).slice(1)");
-  await b.until("[...document.querySelectorAll('#stream .event.tried summary')].some((e) => /waits/.test(e.textContent))", "the second check to wait", 40000);
+  // The first one's line comes when it begins, which on a slow computer is after the second has said that it waits.
+  await b.until("((all) => all.some((t) => /waits/.test(t)) && all.some((t) => /is checking/.test(t)))([...document.querySelectorAll('#stream .event.tried summary')].map((e) => e.textContent))", "the first check to run and the second to wait", 40000);
   const now = await lines();
-  ok(now.length === 2 && now[0] === "The agent is checking its work…" && now[1] === "The agent asked for another check: it waits until the one before it is done",
+  ok(now.length === 2 && now.includes("The agent is checking its work…") && now.includes("The agent asked for another check: it waits until the one before it is done"),
     "a second check says that it waits, and for what", JSON.stringify(now));
   await w.shot("check-waits.png");
   await b.until("[...document.querySelectorAll('#stream .event.tried summary')].filter((e) => /all good/.test(e.textContent)).length === 3", "both checks to end", 40000);

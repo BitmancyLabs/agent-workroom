@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api";
+import { newest } from "../../lib/newest";
 import { rel } from "../../lib/time";
 import { toast } from "../../lib/toast";
 
@@ -10,7 +11,9 @@ import { toast } from "../../lib/toast";
 export function ProjectPackages({ p, tools, onSettings }: { p: any; tools?: any; onSettings?: (v: any) => void }) {
   const [got, setGot] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => api("GET", `/api/projects/${p.id}/packages`).then(setGot).catch(() => setGot(null));
+  const [reads] = useState(newest);
+  // Another project may be shown before the one before it is answered.
+  const load = () => reads.read(() => api("GET", `/api/projects/${p.id}/packages`).catch(() => null), setGot);
   useEffect(() => { void load(); }, [p.id]);
   if (!got || !got.lists?.length) return null;
   const d = got.downloaded;

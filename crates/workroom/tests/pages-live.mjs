@@ -45,6 +45,36 @@ try {
   await post(`/api/tasks/${t}/stop`).catch(() => {});
   await waitFor(async () => (await get(`/api/tasks/${t}`)).task.state !== "working", "the turn to stop");
 
+  // Two reads of the lists overlap, and the older one is answered last: its answer is held back here until the newer
+  // one's is shown. The list keeps the newer one.
+  const lists = (title) => `!!document.querySelector('#side')?.textContent.includes(${JSON.stringify(title)})`;
+  await sleep(1000); // what the stop had read again is over
+  await b.evaluate(`(() => {
+    const f = window.fetch; let first = true;
+    window.__reads = 0; window.__held = ""; window.__given = false;
+    window.fetch = async (u, o) => {
+      if (String(u) !== "/api/state") return f(u, o);
+      window.__reads++;
+      if (!first) return f(u, o);
+      first = false;
+      const r = await f(u, o), text = await r.text();
+      window.__held = text;
+      await new Promise((go) => { window.__give = go; });
+      window.__given = true;
+      return new Response(text, { status: r.status, headers: r.headers });
+    };
+  })()`);
+  await post("/api/tasks", { project_id: pid, title: "Made first", prompt: "say hello" });
+  await b.until("!!window.__give", "the first answer to be held back", 10000);
+  await post("/api/tasks", { project_id: pid, title: "Made second", prompt: "say hello" });
+  await b.until(lists("Made second"), "the second answer to be shown", 10000);
+  const reads = await b.evaluate("window.__reads");
+  ok(await b.evaluate("window.__held.includes('Made first') && !window.__held.includes('Made second')"), "an older answer is held back while a newer one is shown");
+  await b.evaluate("window.__give()");
+  await b.until("window.__given", "the older answer to be given", 5000);
+  await sleep(500);
+  ok(await b.evaluate(lists("Made second")) && await b.evaluate("window.__reads") === reads, "answered last, the older one does not take the new task out of the list again");
+
   // A turn cut by a Stop after it wrote a file: the item is not "ready for you". Its head, its note and the Overview's
   // Needs you card say it was stopped and that a follow-up goes on, not the last thing it did; Finish is still there,
   // but not as the main button, and says the last turn did not finish.

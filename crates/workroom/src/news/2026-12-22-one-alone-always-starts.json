@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "21:45",
+  "kind": "fixed",
+  "title": "Agents no longer wait for ever for memory",
+  "body": "When other programs hold the memory you set to stay free, the first agent in line now starts as soon as no other runs. One that waits longer than ten minutes says what holds it, with the way to the setting.",
+  "open": "settings",
+  "moved": []
+}

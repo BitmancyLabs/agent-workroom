@@ -6,8 +6,11 @@
 import fs from "node:fs";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
-const w = await startWorkroom("pages-turn-line");
+const w = await startWorkroom("pages-turn-line", { env: (base) => ({ WORKROOM_TEST_MEMINFO_FILE: `${base}/meminfo` }) });
 const { b, ok, get, post } = w;
+const GB = 1024 * 1024; // in the kB of /proc/meminfo
+const free = (gb) => fs.writeFileSync(`${w.base}/meminfo`, `MemTotal: ${64 * GB} kB\nMemAvailable: ${gb * GB} kB\n`);
+free(32);
 const pid = w.project.id;
 const LINE = "[data-place-in-line]";
 const line = async (id) => (await get(`/api/tasks/${id}`)).task.line;
@@ -70,6 +73,27 @@ try {
   await waitFor(async () => { const v = await get(`/api/tasks/${one}`); return v.task.state === "idle" && v.turns.length === 1; }, "it to have run", 30000);
   ok((await get(`/api/tasks/${busy}`)).task.state === "working", "one is started now anyway, while the place is taken");
   await b.gone(LINE, 10000);
+
+  // Too little memory beside one that runs: the task says what the computer reports, and opens the setting.
+  fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\nfree_memory = "8"\n');
+  free(5);
+  const [holds, waits] = [await make("Holds the memory", "sleep 100"), await make("Needs more memory", "say three")];
+  await post(`/api/tasks/${holds}/start`);
+  if (await line(holds)) await post(`/api/tasks/${holds}/line/now`);
+  await waitFor(async () => (await get(`/api/tasks/${holds}`)).task.state === "working", "one to run", 30000);
+  await openTask(waits);
+  await b.click("#act-start");
+  await b.wait(LINE, 20000);
+  await lineSays("8 GB of memory must be free for one more: this computer reports 5.0 GB as free");
+  await w.shot("turn-line-memory.png");
+  await b.click(`${LINE} [data-line=setting]`);
+  await b.until(`(() => { const r = document.querySelector('#settings-body .setting[data-key="machine.free_memory"]'); return !!r?.offsetParent && r.contains(document.activeElement); })()`,
+    "the setting to be shown, with the focus in it", 15000);
+  ok(/Memory that must stay free/.test(await b.text('#settings-body .setting[data-key="machine.free_memory"]')), "a task that waits for memory opens the setting it waits for");
+  await b.click("#settings-close");
+  await post(`/api/tasks/${waits}/line/out`);
+  for (const t of [holds, busy]) if ((await get(`/api/tasks/${t}`)).task.state === "working") await post(`/api/tasks/${t}/stop`);
+  free(32);
 
   // Heavy commands wait for each other in the same words: one place, taken by one task's check, and another's waits.
   fs.writeFileSync(`${w.base}/settings.toml`, '[machine]\ncommands = "1"\n');
