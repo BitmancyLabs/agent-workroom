@@ -532,10 +532,11 @@ impl Engine {
         }
         let head = seen.to_string();
         let base = project.base_branch();
-        // `versions::finished_task` reads the task's number back from it.
+        // `versions::finished_task` reads the task's number back from its first line, so a title of several is one here.
+        let title = task["title"].as_str().unwrap_or("").split_whitespace();
         let message = format!(
             "Merge task T{task_id}: {} (Workroom)",
-            task["title"].as_str().unwrap_or("")
+            title.collect::<Vec<_>>().join(" ")
         );
         // A plain folder: what the person changed since the last save is saved first, so the merge keeps it.
         self.save_kept(&project, &format!("task {task_id}'s work was kept"))?;
