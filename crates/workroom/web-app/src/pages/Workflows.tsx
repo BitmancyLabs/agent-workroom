@@ -56,7 +56,7 @@ export default function WorkflowsPage() {
   const o = orgs.find((x) => x.id === org);
   const open = rest[0] ?? null;
   const [making, setMaking] = useState<{ from: string } | null>(null);
-  useWorkflowsLive(["workflows", "workflow", "project-workflows", "prompts", "prompt"]);
+  useWorkflowsLive(["workflows", "workflow", "workflow-items", "project-workflows", "prompts", "prompt"]);
   // Also called when an answer comes back (a workflow made, one removed): not once the person is elsewhere.
   const openOne = (id: string | null) => placeHere(org, id ? workflowPlace(org, id) : "workflows");
   return (
@@ -588,7 +588,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
             {model ? (
               <ErrorBoundary name="graph" resetKeys={[id]}>
                 <Suspense fallback={<LoadingRows rows={3} label="Loading the graph" />}>
-                  <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
+                  <Graph org={org} id={id} steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
                     onSelect={(s) => { setSel(s); if (!s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
                 </Suspense>
               </ErrorBoundary>
