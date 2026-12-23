@@ -84,7 +84,8 @@ Where searches go is **Settings, Network, Web searches go to** (`web.search`):
 | `off` | Nowhere: agents get `read_web_page` only |
 
 "Before you start" names the service and asks again when it changes. When a service refuses, the agent and you are told
-why, and no other is asked.
+why, and no other is asked. When Exa or Parallel does not answer in time, Workroom tries the same search there once more
+by itself.
 
 Claude Code with an Anthropic sign-in or API key keeps its own search, which works, and is not given `web_search`; on a
 model server of your own it is. Its own page reading (`WebFetch`) reaches only the places on its network list, so it is
