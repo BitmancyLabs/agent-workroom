@@ -1,5 +1,9 @@
-//! What agents say they offer (models, thinking levels, modes, commands, context usage) and the person's choices for
-//! the next turn.
+//! What agents say they offer: models, thinking levels, modes, slash commands, how full the context is.
+//!
+//! The reply box's menus are filled from what the agent program reported, not from a list of Workroom's: Claude Code
+//! answers its `initialize` control request with its models and commands, an ACP agent sends its config options, modes
+//! and commands. The last report is kept with the task, so the menus are there between turns. What the person then
+//! chooses is `composer/choices.rs`.
 
 use super::*;
 
@@ -32,7 +36,7 @@ fn option_values(option: &Value) -> Vec<Value> {
 }
 
 /// What an ACP agent's config options, modes and models say it offers, in the report's words.
-pub(in crate::engine) fn acp_offer(result: &Value) -> Value {
+pub(super) fn acp_offer(result: &Value) -> Value {
     let mut r = json!({});
     let options = result["configOptions"]
         .as_array()
@@ -85,7 +89,7 @@ pub(in crate::engine) fn acp_offer(result: &Value) -> Value {
 
 /// How many tokens the conversation holds after an answer of Claude Code's: all it read (new, from the cache and
 /// written to the cache) and what it wrote. None when the answer says nothing of it.
-pub(in crate::engine) fn context_used(usage: &Value) -> Option<i64> {
+pub(super) fn context_used(usage: &Value) -> Option<i64> {
     let input = usage["input_tokens"].as_i64()?;
     Some(
         input
@@ -97,7 +101,7 @@ pub(in crate::engine) fn context_used(usage: &Value) -> Option<i64> {
 
 /// The most the model's conversation holds, from a result's `modelUsage`: the model's own entry, or else the
 /// largest window of those it used.
-pub(in crate::engine) fn context_size(model_usage: &Value, model: &str) -> Value {
+pub(super) fn context_size(model_usage: &Value, model: &str) -> Value {
     let own = model_usage[model]["contextWindow"].as_i64();
     let largest = model_usage
         .as_object()
@@ -110,7 +114,7 @@ pub(in crate::engine) fn context_size(model_usage: &Value, model: &str) -> Value
 
 /// How full Claude Code says the conversation is, from its answer to `get_context_usage`: what it holds of the
 /// window it is measured against, which is the point where the program compacts it when it does so by itself.
-pub(in crate::engine) fn claude_context(r: &Value) -> Option<Value> {
+pub(super) fn claude_context(r: &Value) -> Option<Value> {
     let used = r["totalTokens"].as_i64()?;
     let size = r["rawMaxTokens"].as_i64().filter(|n| *n > 0)?;
     let compacts = r["isAutoCompactEnabled"].as_bool().unwrap_or(false);
@@ -120,7 +124,7 @@ pub(in crate::engine) fn claude_context(r: &Value) -> Option<Value> {
 
 /// What Claude Code's answer to the `initialize` control request offers: its models with their effort levels, and
 /// its commands. Its account is not kept. A model it lists twice is offered once, as it first listed it.
-pub(in crate::engine) fn claude_offer(r: &Value) -> Value {
+pub(super) fn claude_offer(r: &Value) -> Value {
     let mut models: Vec<Value> = Vec::new();
     for m in r["models"].as_array().into_iter().flatten().take(100) {
         if models.iter().any(|had| had["value"] == m["value"]) {
@@ -155,7 +159,7 @@ fn vision_key(server: &agent::server::ModelServer) -> String {
 }
 
 /// What the server said last of its model and pictures, when it was asked within [`VISION_KEPT`]; nothing is asked.
-pub(in crate::engine) fn known_vision(server: &agent::server::ModelServer) -> Option<bool> {
+pub(super) fn known_vision(server: &agent::server::ModelServer) -> Option<bool> {
     lock(&VISION)
         .get(&vision_key(server))
         .filter(|(at, _)| at.elapsed() < VISION_KEPT)
@@ -164,7 +168,7 @@ pub(in crate::engine) fn known_vision(server: &agent::server::ModelServer) -> Op
 
 /// Whether the server's model reads pictures, asked of it unless it was asked within [`VISION_KEPT`]. The question
 /// takes at most a few seconds, outside every lock.
-pub(in crate::engine) fn server_vision(server: &agent::server::ModelServer) -> Option<bool> {
+pub(super) fn server_vision(server: &agent::server::ModelServer) -> Option<bool> {
     if let Some((at, seen)) = lock(&VISION).get(&vision_key(server)) {
         if vision_fresh(*at, *seen) {
             return *seen;
@@ -190,7 +194,7 @@ pub(crate) fn fixed_model(agent: &AgentEntry) -> Option<String> {
 /// default, said with where it runs and who pays, and with no price. The program's own list would offer choices that
 /// change nothing (Claude Code lists its own models and their prices, and the server's model again under each of its
 /// words). An offer that says nothing of models is left as it is.
-pub(in crate::engine) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
+pub(super) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
     // A model server that said its model reads no pictures: the page attaches a picture as a file for it.
     if let Some(server) = agent.server.as_ref() {
         if offer.get("images").is_some() && known_vision(server) == Some(false) {
@@ -218,7 +222,7 @@ pub(in crate::engine) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
 }
 
 /// The commands an agent lists, in the report's words.
-pub(in crate::engine) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Value) -> Value {
+pub(super) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Value) -> Value {
     json!(list
         .as_array()
         .into_iter()
@@ -235,7 +239,7 @@ pub(in crate::engine) fn commands_of(list: &Value, hint: impl Fn(&Value) -> Valu
 /// The ACP requests that make the agent's conversation use the task's choices, each once, before the prompt. Only a
 /// model or thinking level the agent itself offered is asked for, and of its modes only plan and `default`: another
 /// mode could let the agent act without asking, which is how Workroom's rules see what it does.
-pub(in crate::engine) fn acp_choices(
+pub(super) fn acp_choices(
     offer: &Value,
     model: &str,
     effort: &str,
@@ -280,7 +284,7 @@ pub(in crate::engine) fn acp_choices(
 
 impl Engine {
     /// Keep what the task's agent says it offers. The page is told when it changed.
-    pub(in crate::engine) fn report(&self, task_id: i64, mut patch: Value) {
+    pub(super) fn report(&self, task_id: i64, mut patch: Value) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -320,7 +324,7 @@ impl Engine {
 
     /// What each agent of the settings offers, for a task that has no report of its own yet: what its program, as it
     /// is started now, last said (at Workroom's start or in a turn), by the agent's id. Read from memory: no task row.
-    pub(in crate::engine) fn reports_by_agent(&self) -> Value {
+    pub(super) fn reports_by_agent(&self) -> Value {
         let now = self.agents();
         let mut out = serde_json::Map::new();
         for a in std::iter::once(&now.every)
@@ -335,97 +339,6 @@ impl Engine {
             }
         }
         Value::Object(out)
-    }
-
-    /// The model, thinking level or mode of a task, for its next turn. Each change is written to the record and shown
-    /// in the conversation.
-    pub fn set_config(&self, task_id: i64, body: &Value) -> R<Value> {
-        let task = self.row("tasks", task_id)?;
-        let report: Value = task["agent_report"]
-            .as_str()
-            .and_then(|s| serde_json::from_str(s).ok())
-            .or_else(|| {
-                self.agent_of_task(task_id)
-                    .ok()
-                    .and_then(|a| self.offer_of(&a))
-            })
-            .unwrap_or(Value::Null);
-        // A choice is said by the name the agent gave it.
-        let named = |list: &str, value: &str| {
-            report[list]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|m| m["value"] == value)
-                .and_then(|m| m["name"].as_str())
-                .unwrap_or(value)
-                .to_string()
-        };
-        let mut said = Vec::new();
-        let mut changed = serde_json::Map::new();
-        for key in ["model", "effort", "mode"] {
-            let Some(value) = body.get(key).filter(|v| !v.is_null()) else {
-                continue;
-            };
-            let value = value
-                .as_str()
-                .ok_or_else(|| no(400, format!("{key} is text")))?
-                .trim()
-                .to_string();
-            if key == "mode" {
-                if !MODES.contains(&value.as_str()) {
-                    return Err(no(400, "mode is ask, accept-edits or plan"));
-                }
-                let rule = self.agent_of_task(task_id)?.rules.edits;
-                if value == "accept-edits" && rule == agent::rules::Answer::Deny {
-                    return Err(no(
-                        409,
-                        "your rules do not let an agent change files (rules.edits is deny)",
-                    ));
-                }
-            } else if !valid_choice(&value) {
-                return Err(no(400, format!("{key} is a name the agent offered")));
-            }
-            let before = task[key].as_str().unwrap_or("").to_string();
-            if before == value {
-                continue;
-            }
-            changed.insert(key.into(), json!({"from": before, "to": value}));
-            said.push(match key {
-                "model" if value.is_empty() => "the model to the agent's default".to_string(),
-                "model" => format!("the model to {}", named("models", &value)),
-                "effort" if value.is_empty() => "thinking to the agent's default".to_string(),
-                "effort" => format!("thinking to {value}"),
-                _ => format!(
-                    "the mode to {}",
-                    match value.as_str() {
-                        "accept-edits" => "edits go ahead",
-                        "plan" => "plan first",
-                        _ => "asks before edits",
-                    }
-                ),
-            });
-            self.put_choice(task_id, key, &value)?;
-        }
-        if changed.is_empty() {
-            return self.task_view(task_id);
-        }
-        self.happened(
-            "person",
-            "task.config",
-            &subject(task_id),
-            Value::Object(changed),
-        );
-        let running = self.running_session(task_id)?.is_some();
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": format!("You set {}. {}", said.join(" and "),
-                if running { "It applies from the next turn, after this one." } else { "It applies from the next turn." }),
-                "config": true}),
-        );
-        self.task_view(task_id)
     }
 }
 

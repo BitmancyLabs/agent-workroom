@@ -4,13 +4,15 @@ import json
 from flowlib import answer_all, check, idle, new_repo, says, until, Workroom
 
 
-# seconds: 53
+# seconds: 28
 def leads(base, others):
     """A project's coordinator, turned on in the project's settings: a conversation of its own that reads where the
     project stands in short, starts tasks there within its limits (or only proposes them), and messages their agents,
     who can message it. News of the project starts it, never a timer: not when nothing changed since it last looked,
     and not past its day's limit. Turned off, it has none of its tools. Every step is in the record."""
-    h = Workroom(base / "h-leads", {"WORKROOM_TEST_LEAD_SETTLE_MS": "3000"}).start(); others.append(h)
+    settle = base / "leads-settle"
+    settle.write_text("200")
+    h = Workroom(base / "h-leads", {"WORKROOM_TEST_LEAD_SETTLE_MS": str(settle)}).start(); others.append(h)
     pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-leads-a"))})["id"]
     pb = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-leads-b"))})["id"]
 
@@ -26,15 +28,14 @@ def leads(base, others):
         return [m for m in h.ok("GET", f"/api/tasks/{lead}/messages")["messages"] if m["from_actor"] in ("lead:news", "lead:note")]
 
     def calm():
-        """Wait until the coordinator has been at rest for longer than news waits for more."""
-        quiet = [0.0]
+        """Wait until the coordinator has been at rest, with no news under way, for longer than news waits for more."""
+        quiet = [0]
         def still():
-            if idle(h.task(lead)) and not h.task(lead)["permissions"]:
-                quiet[0] += 0.5
-            else:
-                quiet[0] = 0
-            return quiet[0] >= 4.5
-        until(still, "the coordinator to be at rest", secs=90, every=0.5)
+            v = h.task(lead)
+            rests = idle(v) and not v["permissions"] and not any(m["state"] == "waiting" for m in news())
+            quiet[0] = quiet[0] + 1 if rests else 0
+            return quiet[0] > 15
+        until(still, "the coordinator to be at rest", secs=90, every=0.1)
 
     def project():
         return next(p for p in h.ok("GET", "/api/state")["projects"] if p["id"] == pa)
@@ -53,7 +54,7 @@ def leads(base, others):
     first = [e for e in v["events"] if e["kind"] == "prompt"][0]["data"]["text"]
     st = h.ok("GET", "/api/state")
     lt = next(t for t in st["tasks"] if t["id"] == lead)
-    rec = h.entries("lead.set")
+    rec = until(lambda: h.entries("lead.set"), "the record to say that it was turned on")  # late while the disk is busy
     check(on["started"] is True and lt["chat"] and lt["lead_of"] == pa and project()["lead_task"] == lead
           and "project_status" in first and rec[-1]["actor"] == "person" and rec[-1]["detail"]["on"] is True,
           "turned on, its conversation is made as a quick chat of the project and asked where the project stands",
@@ -120,20 +121,25 @@ def leads(base, others):
 
     # No change since it last looked: the news is dropped, and no model runs. A task it started asks the person;
     # the coordinator has looked; the person answers before the news is told, so the project is as it saw it.
-    asks = wr(lead, "start_task", {"title": "Ask first", "prompt": "sleep 8\nbash echo asked\nsleep 15"})
+    asks = wr(lead, "start_task", {"title": "Ask first", "prompt": "waitfor ask\nbash echo asked\nwaitfor end"})
     at = until(lambda: next((t for t in h.ok("GET", "/api/state")["tasks"] if t["title"] == "Ask first"), None), "the asking task")["id"]
     h.wait(lead, idle)
     wr(lead, "project_status")
     skips = len(h.entries("lead.skip"))
     wakes = len(h.entries("lead.wake"))
+    settle.write_text("600000")  # the news of the ask is held back until the ask is answered
+    h.go(at, "ask")
     pending = h.wait(at, lambda v: v["permissions"])["permissions"][0]
     h.ok("POST", f"/api/permissions/{pending['id']}/answer", {"decision": "allow"})
+    h.wait(at, lambda v: not v["permissions"] and v["task"]["state"] == "working")
+    settle.write_text("200")
     until(lambda: len(h.entries("lead.skip")) > skips, "the news of an answered ask to be dropped", secs=20)
     check(len(h.entries("lead.wake")) == wakes and news()[-1]["state"] == "dropped" and "Ask first" in news()[-1]["text"],
           "news of what is as the coordinator last saw it starts nothing", json.dumps(news()[-1])[:600])
 
     # The day's limit: past it, news waits for its next turn.
     h.ok("POST", f"/api/projects/{pa}/coordinator", {"wakes": 1})
+    h.go(at, "end")
     h.wait(at, idle, secs=40)
     until(lambda: h.entries("lead.capped"), "the news to wait past the day's limit", secs=30)
     check(h.entries("lead.capped")[-1]["detail"]["wakes"] == 1 and len(h.entries("lead.wake")) == wakes,

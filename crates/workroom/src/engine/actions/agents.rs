@@ -116,7 +116,7 @@ impl Engine {
             self.agent_of_kind(dir, kind)
         };
         entry
-            .and_then(|e| composer::fixed_model(&e))
+            .and_then(|e| offers::fixed_model(&e))
             .unwrap_or_default()
     }
 
@@ -227,13 +227,32 @@ impl Engine {
         let Some(step) = step_of(&parsed, task["step"].as_str().unwrap_or("")) else {
             return Ok(None);
         };
-        let task_id = task["id"].as_i64().unwrap_or(0);
         let put = self
             .put_step_agent(task, step)
             .map_err(|why| no(409, format!("the message was not sent: {why}")))?;
         if !put.switched {
             return Ok(None);
         }
+        let of = if step["agent"].as_str().is_some_and(|a| !a.is_empty()) {
+            "step"
+        } else {
+            "item"
+        };
+        self.switch_on(task, sid, message, &put, of).map(Some)
+    }
+
+    /// `put` is another agent than ran last on the item: it starts a conversation of its own. Gives what it is told
+    /// before `message`, and what is said once its turn has begun. `of` is whose agent it is: the `step`'s, the
+    /// `item`'s own, or the `writer` of its work (`writer.rs`).
+    pub(in crate::engine) fn switch_on(
+        &self,
+        task: &Value,
+        sid: i64,
+        message: &str,
+        put: &AgentPut,
+        of: &str,
+    ) -> R<AgentSwitch> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
         self.fresh_conversation(task_id, sid)
             .map_err(|e| no(500, e))?;
         let name = put.now_is.get("agent_name").cloned().unwrap_or_default();
@@ -254,8 +273,8 @@ impl Engine {
             message,
             earlier,
         );
-        let recorded = json!({"session": sid, "step": step["id"], "agent": put.now_is.get("named_agent"), "name": name,
-            "runs": self.agent_id(task_id), "of": if step["agent"].as_str().is_some_and(|a| !a.is_empty()) { "step" } else { "item" },
+        let recorded = json!({"session": sid, "step": task["step"], "agent": put.now_is.get("named_agent"), "name": name,
+            "runs": self.agent_id(task_id), "of": of,
             // What it is told before the message, in full: its conversation is new.
             "new_conversation": true, "told": clip(&told, 6000)});
         let who = if name.is_empty() {
@@ -263,17 +282,20 @@ impl Engine {
         } else {
             name
         };
-        let shown = if earlier {
+        let shown = if of == "writer" {
+            format!("{who} takes this turn, in a conversation of its own: it wrote this work.")
+        } else if earlier {
             format!("{who} takes this turn, in a conversation of its own: the agent that worked last was another step's.")
         } else {
             format!("{who} takes this turn, as the agent of the step the item is in.")
         };
-        Ok(Some(AgentSwitch {
+        Ok(AgentSwitch {
             told,
             recorded,
             shown,
             earlier,
-        }))
+            goes_on: false,
+        })
     }
 
     /// Say, once its turn has begun, that another agent took the item over: in the record and on the item.
@@ -455,7 +477,8 @@ impl Engine {
         // What the step asks to have added (`show`), in the order it names them. Each is said to be what it is:
         // the work, another agent's words, a command's output. None of it is the person's instruction.
         let mut shown: Vec<Value> = Vec::new();
-        let told_command = chain.command.is_some();
+        let told_check = std::mem::take(&mut chain.told_check);
+        let told_command = chain.command.is_some() && !told_check;
         if let Some(command) = chain.command.take() {
             parts.push(command);
         }
@@ -484,6 +507,14 @@ impl Engine {
                         )
                     });
                     shown.push(json!({"what": "diff", "base": base, "head": head, "files": d.files.len(), "cut": d.cut}));
+                }
+                "check" => {
+                    let (told, kept) = self.check_shown(&now_task);
+                    // The check that led here in this same run of actions was told above already.
+                    if !told_check {
+                        parts.push(told);
+                    }
+                    shown.push(kept);
                 }
                 "last_message" => {
                     let note = self.flow_kept(task_id, "note");
@@ -631,6 +662,9 @@ impl Engine {
         if !own {
             return;
         }
+        // What Workroom asked for itself was no turn of the step the item is in (`writer.rs`): nothing of the step
+        // follows it, and what its agent said and that it ran there stay as they were.
+        let steps_own = self.asked_in(task_id, turn_id)["stays"] != json!(true);
         let Some(claim) = self.flow_claim_wait(task_id) else {
             self.flow_stuck(
                 task_id,
@@ -644,14 +678,16 @@ impl Engine {
             .row("tasks", task_id)
             .is_ok_and(|t| Flow::of(&t).0["running"]["action"] == "start_agent");
         self.flow_put(task_id, |f| {
-            if f["running"]["action"] == "start_agent" {
+            // One of the step's that waits to start again is under way still, whatever ran in between.
+            if steps_own && f["running"]["action"] == "start_agent" {
                 f["running"] = Value::Null;
             }
         });
         // A finished item stays finished: a turn that changed nothing after a reopening ends it merged, back in its
         // final step, and nothing that follows a turn runs on it.
         let listens = self.task(task_id).ok().is_some_and(|t| {
-            t.state != "merged"
+            steps_own
+                && t.state != "merged"
                 && self
                     .version(&t.workflow_sha)
                     .ok()
@@ -664,7 +700,7 @@ impl Engine {
         });
         let turn = self.turn(turn_id).ok();
         let state = turn.as_ref().map_or("", |t| t.state.as_str());
-        if let Some(turn) = turn.as_ref().filter(|t| t.state == "done") {
+        if let Some(turn) = turn.as_ref().filter(|t| t.state == "done" && steps_own) {
             self.flow_keep_note(task_id, turn, said);
             self.flow_keep_ran(task_id);
         }

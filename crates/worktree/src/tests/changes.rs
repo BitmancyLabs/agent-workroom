@@ -34,6 +34,50 @@ fn a_files_bytes_are_read_from_a_commit_and_only_a_plain_file_s() {
 }
 
 #[test]
+fn a_folder_is_a_tree_only_when_every_byte_and_every_name_is() {
+    let (_temp, dir, _wt) = repo("folderis");
+    let at = dir.join("look");
+    std::fs::create_dir_all(at.join("deep")).unwrap();
+    std::fs::write(at.join("a.py"), "a\n").unwrap();
+    std::fs::write(at.join("deep/b.py"), "b\n").unwrap();
+    let head = commit_all(&dir, "look", "test").unwrap().unwrap();
+    let tree = version_at(&dir, &head, "look").unwrap().object;
+    let against = || folder_against(&dir, &tree, &at).unwrap();
+    let is = || against() == Against::Same;
+    assert!(is());
+    // What Python leaves behind is no change.
+    std::fs::create_dir(at.join("__pycache__")).unwrap();
+    std::fs::write(at.join("__pycache__/a.pyc"), "x").unwrap();
+    assert!(is());
+    std::fs::write(at.join("deep/b.py"), "B\n").unwrap();
+    assert!(!is(), "a changed file");
+    // The line ends git writes where .gitattributes asks for them are no change; any other CR is one.
+    std::fs::write(at.join("deep/b.py"), "b\r\n").unwrap();
+    assert!(is(), "other line ends");
+    for other in ["b\r\r\n", "b\n\r", "\rb\n", "b\r", "B\r\n", "b\r\n\r\n"] {
+        std::fs::write(at.join("deep/b.py"), other).unwrap();
+        assert_eq!(against(), Against::Other, "{other:?}");
+    }
+    std::fs::write(at.join("deep/b.py"), "b\n").unwrap();
+    std::fs::write(at.join("csv.py"), "").unwrap();
+    // One more file, which another would import, is no longer the same; it is named.
+    assert_eq!(against(), Against::More("csv.py".into()));
+    std::fs::write(at.join("a.py"), "A\n").unwrap();
+    assert_eq!(against(), Against::Other, "one more and one changed");
+    std::fs::write(at.join("a.py"), "a\n").unwrap();
+    std::fs::remove_file(at.join("csv.py")).unwrap();
+    std::fs::rename(at.join("a.py"), dir.join("a.py")).unwrap();
+    assert!(!is(), "a missing file");
+    std::os::unix::fs::symlink(dir.join("a.py"), at.join("a.py")).unwrap();
+    assert!(!is(), "a link to the same words");
+    for no_tree in ["", "main", &"0".repeat(39)] {
+        assert_eq!(folder_against(&dir, no_tree, &at).unwrap(), Against::Other);
+    }
+    let gone = folder_against(&dir, &tree, &dir.join("gone")).unwrap();
+    assert_eq!(gone, Against::Other);
+}
+
+#[test]
 fn a_long_diff_is_cut_on_a_line_and_an_error_names_the_git_word() {
     let (_temp, dir, wt) = repo("capped");
     let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();

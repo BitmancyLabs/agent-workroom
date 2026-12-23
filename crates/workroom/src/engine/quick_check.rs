@@ -48,7 +48,12 @@ pub(super) struct Given<'a> {
     pub(super) stop: Arc<AtomicBool>,
     /// How many files are listed as changed and as removed, once they are.
     counts: Mutex<(usize, usize)>,
+    /// Asked with the sandbox's own copy of the work, before anything runs in it: why the command is not run on it.
+    may_run: MayRun<'a>,
 }
+
+/// Whether the command may run on a copy of the work; the error is why not, in words.
+type MayRun<'a> = Box<dyn Fn(&Path) -> Result<(), String> + 'a>;
 
 impl Given<'_> {
     /// Show the folders and name them, in a sandbox about to be started.
@@ -69,8 +74,15 @@ impl Given<'_> {
         }
     }
 
-    /// Write the lists, from the work copy the sandbox was handed and the view of its repository.
-    pub(super) fn write_lists(&self, view: &Path, work: &Path) -> Result<(), String> {
+    /// See that the command may run on the work copy the sandbox was handed, and write the lists from it and the view of
+    /// its repository. An error is why nothing is run.
+    pub(super) fn before_run(&self, view: &Path, work: &Path) -> Result<(), String> {
+        (self.may_run)(work)?;
+        self.write_lists(view, work)
+            .map_err(|e| format!("what the task changed could not be read: {e}"))
+    }
+
+    fn write_lists(&self, view: &Path, work: &Path) -> Result<(), String> {
         let mut found = worktree::changed_in_view(view, work, self.base)?;
         // Such a file is never handed to a sandbox, so that it is not there says nothing about the task.
         found.gone.retain(|name| {
@@ -107,7 +119,11 @@ pub(super) fn command_of(project: &Value) -> Option<&str> {
 
 /// How a quick check ended, from how its command did: by the exit codes of its parts (`parts/`), never by what it
 /// printed. One that ended with 0 while a part of it failed did not find nothing.
-pub(super) fn end_of(followed: &parts::Followed, ran: check::Fenced, limit: Duration) -> CheckEnd {
+pub(super) fn end_of(
+    followed: &parts::Followed,
+    ran: check::Fenced,
+    limit: check::Limits<'_>,
+) -> CheckEnd {
     use check::FencedEnd;
     let output = ran.output;
     let (state, exit_code, why) = match ran.end {
@@ -161,12 +177,12 @@ pub(super) fn end_of(followed: &parts::Followed, ran: check::Fenced, limit: Dura
         FencedEnd::Unread => ("error", None, "its end could not be read".into()),
         FencedEnd::Stopped => ("error", None, "it was ended with the agent's turn".into()),
         FencedEnd::DiskFull(why) => ("error", None, format!("Workroom stopped it: {why}")),
-        FencedEnd::TimedOut => (
+        FencedEnd::TimedOut | FencedEnd::Silent => (
             "error",
             None,
             format!(
-                "it ran longer than {} minutes and was ended, so it did not look at everything",
-                limit.as_secs() / 60
+                "{}, so it did not look at everything",
+                limit.ran_out(&ran.end)
             ),
         ),
     };
@@ -279,7 +295,7 @@ impl Engine {
         let id = project["id"].as_i64().unwrap_or(0);
         self.save_project_setting(
             id,
-            "UPDATE projects SET quick_check = ?1 WHERE id = ?2",
+            &project_folder::set("quick_check = ?1", 2),
             params![command, id],
             "project.quick_check",
             json!({"project": id, "command": command}),
@@ -290,6 +306,25 @@ impl Engine {
     /// Where a task's quick checks keep what is theirs: `kept`, the command's own folder, and `lists`.
     fn quick_check_dir(&self, task_id: i64) -> PathBuf {
         self.home.join("quick-checks").join(format!("t{task_id}"))
+    }
+
+    /// What a trial of a check made from the person's sentences is given (`own_words.rs`): the lists as any quick check
+    /// has them, in folders beside those of the task's own quick checks, one of which may run meanwhile.
+    pub(super) fn given_for_trial<'a>(&self, task_id: i64, base: &'a str) -> R<Given<'a>> {
+        let dir = self.quick_check_dir(task_id);
+        let (kept, lists) = (dir.join("trial-kept"), dir.join("trial-lists"));
+        for d in [&kept, &lists] {
+            crate::fsutil::private_dir(d).map_err(|e| no(500, e))?;
+        }
+        Ok(Given {
+            base,
+            kept,
+            lists,
+            hear: Arc::new(|_: &str| {}),
+            stop: Arc::new(AtomicBool::new(false)),
+            counts: Mutex::new((0, 0)),
+            may_run: Box::new(|_| Ok(())),
+        })
     }
 
     /// Remove it, with the task's other copies ([`Engine::drop_task_copies`]). It may hold a whole build, and the
@@ -342,13 +377,13 @@ impl Engine {
     /// The project's quick check for the agent of `task` in its turn `turn_id`, on the work copy `work` as it is now:
     /// what the agent is told, and how it ended (`nothing`, `found` or `error`). It is run `n` of the task's line, and
     /// its turn there has come, and it has its place on the machine (`check_line.rs`), so its time begins here.
-    pub(super) fn quick_check_call(
+    pub(super) fn quick_check_call<'a>(
         &self,
         (task, project): (&Value, &Value),
         (turn_id, n): (i64, i64),
         command: &str,
         (work, repo, head): (&Path, &Path, &str),
-        limit: Duration,
+        limit: impl Into<check::Limits<'a>>,
     ) -> R<check_line::End> {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let dir = self.quick_check_dir(task_id);
@@ -376,6 +411,7 @@ impl Engine {
             hear: passed_on.hear(),
             stop: self.check_line.stop_of(task_id, n),
             counts: Mutex::new((0, 0)),
+            may_run: Box::new(|work| self.own_words_may_run(task_id, repo, work)),
         };
         let clock = std::time::Instant::now();
         let mut builds = self.kept_for_runs(task_id, project);
@@ -463,7 +499,11 @@ mod tests {
             said: Vec::new(),
         };
         let one = parts::Followed::new("sh look.sh", true);
-        end_of(&one, ran, Duration::from_secs(540))
+        end_of(
+            &one,
+            ran,
+            check::Limits::of_an_agent(&AtomicBool::new(false)),
+        )
     }
 
     #[test]
@@ -475,7 +515,11 @@ mod tests {
                 output,
                 said,
             };
-            end_of(&followed, ran, Duration::from_secs(540))
+            end_of(
+                &followed,
+                ran,
+                check::Limits::of_an_agent(&AtomicBool::new(false)),
+            )
         };
         let hidden = end("sh -c 'echo a.txt:3; exit 1' | tail -5");
         assert_eq!((hidden.state, hidden.exit_code), ("found", Some(0)));
@@ -502,6 +546,7 @@ mod tests {
         for end in [
             ran(127),
             FencedEnd::TimedOut,
+            FencedEnd::Silent,
             FencedEnd::Unread,
             FencedEnd::DiskFull("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),

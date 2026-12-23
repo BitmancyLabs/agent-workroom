@@ -13,7 +13,7 @@
 //!
 //!   workroom start [--home DIR] [--host ADDRESS] [--port N]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use signin::address_key;
 
 use crate::checks;
 use crate::engine::{lock, no, now, Config, Engine, Refusal, R};
@@ -274,7 +275,7 @@ fn body_limit(
 ) -> usize {
     let trusted = own_head(peer, headers, port)
         || gate
-            .password()
+            .password_hash()
             .is_some_and(|hash| gate.signed_in_with(headers, &hash, at));
     if trusted {
         MAX_BODY
@@ -311,7 +312,11 @@ fn handle(
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in. Where there are hooks its request is read first: a sender on this
     // machine (a tunnel's program, under an account of its own) reaches a hook and nothing else.
-    if peer == Peer::Here && gate.password().is_none() && !gate.in_setup() && !engine.has_hooks() {
+    if peer == Peer::Here
+        && gate.password_hash().is_none()
+        && !gate.in_setup()
+        && !engine.has_hooks()
+    {
         return respond_json(
             &mut stream,
             403,
@@ -397,7 +402,7 @@ fn handle(
     // Let in by its sign-in, not as this user's own.
     let by_sign_in = !own(peer, &req, port);
     if by_sign_in {
-        let Some(hash) = gate.password() else {
+        let Some(hash) = gate.password_hash() else {
             if gate.in_setup() {
                 let from = stream_peer(&stream);
                 return setting_up(&engine, &gate, &req, &mut stream, &from);
@@ -451,7 +456,7 @@ fn handle(
         let _ = stream.set_read_timeout(None);
         // A stream outlives the request that opened it, so its sign-in is asked for again while it runs.
         let still = || {
-            gate.password()
+            gate.password_hash()
                 .is_some_and(|hash| gate.signed_in(&req, &hash, now()))
         };
         let still: Option<&dyn Fn() -> bool> = if by_sign_in { Some(&still) } else { None };
@@ -660,7 +665,7 @@ fn start(words: &[String]) -> Result<(), String> {
             "  open to other machines on {}: a browser there signs in with the page password",
             shown_at(host, port)
         );
-        if gate.password().is_none() {
+        if gate.password_hash().is_none() {
             let code = gate.open_setup()?;
             println!("  no page password yet: open this link once, in the browser you will use, to choose one");
             println!(
@@ -792,18 +797,6 @@ impl Drop for Slot {
                     held.by.remove(from);
                 }
             }
-        }
-    }
-}
-
-/// The address a connection is counted under: an IPv4 address as it is, an IPv6 one by its /64, the block one
-/// network is given, so that the many addresses of one network count as one.
-fn address_key(ip: IpAddr) -> String {
-    match ip.to_canonical() {
-        IpAddr::V4(v4) => v4.to_string(),
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
         }
     }
 }

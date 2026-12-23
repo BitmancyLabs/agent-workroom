@@ -1,0 +1,67 @@
+//! The clock: one thread that looks every few seconds at everything that is due by the time alone, for as long as the
+//! engine lives. What each look does is in the file of the part it belongs to; here is only their order.
+
+use super::*;
+use crate::clock::{clock, test_clock};
+
+impl Engine {
+    /// Start the thread that looks at the clock. It ends when the engine does.
+    pub(super) fn start_schedules(self: &Arc<Self>) {
+        // The time until its first look counts from here, not from when the engine began: what a start does before
+        // (recovering turns, workflows and rooms) is not the thread's lateness.
+        self.clock_seen.stamp(now());
+        let me = Arc::downgrade(self);
+        let _ = std::thread::Builder::new()
+            .name("schedules".into())
+            .spawn(move || loop {
+                std::thread::sleep(test_clock::tick());
+                let Some(engine) = me.upgrade() else {
+                    return;
+                };
+                let seen = &engine.clock_seen;
+                seen.begin(now());
+                // Each part says it got on when it ends: a look that is slow (the daily tidy of many worktrees) is
+                // not taken for a stuck one, while one part that hangs still is.
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // A turn that its account's usage limit cut starts again once the limit has reset.
+                    engine.resume_tick(clock());
+                    seen.stamp(now());
+                    // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
+                    engine.line_soon();
+                    // Tasks that start after others: what held one back may be over, or Workroom has just started.
+                    engine.after_soon();
+                    seen.stamp(now());
+                    // Merged tasks' worktrees and branches, once a day.
+                    engine.tidy_tick(now());
+                    seen.stamp(now());
+                    // Build folders moved out of a task's copy, once their day is over or their task has ended.
+                    engine.forget_set_aside(now());
+                    seen.stamp(now());
+                    // What Workroom can build again, where the disk is short of room, on a thread of its own.
+                    engine.disk_room_tick(now());
+                    seen.stamp(now());
+                    test_clock::fail_if_asked();
+                    engine.schedules_tick(clock());
+                    seen.stamp(now());
+                    // The daily backup, on the same clock (which the flow check can move).
+                    engine.backup_tick(clock());
+                    seen.stamp(now());
+                    // Once for an installation: lines agents had sent again go, and their space with them.
+                    engine.space_tick(now());
+                    seen.stamp(now());
+                    // Items that stayed in a step with a time limit longer than it allows.
+                    engine.stall_tick(clock());
+                    seen.stamp(now());
+                    // "Always allow" answers for a project whose days are over.
+                    engine.lapse_tick(clock());
+                    seen.stamp(now());
+                    // The build of a project whose base branch has moved, on a thread of its own.
+                    engine.ready_tick();
+                }));
+                seen.end(now(), ran.is_ok());
+                if ran.is_err() {
+                    eprintln!("workroom: a look at the schedules failed; the next one is tried");
+                }
+            });
+    }
+}

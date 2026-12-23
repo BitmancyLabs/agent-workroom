@@ -11,6 +11,7 @@ use crate::settings::{setting, MESSAGES_REACH, SESSIONS_REACH, WEB_SEARCH};
 use agent::rules::Answer;
 
 const OTHER_TOOLS: &str = "rules.other_tools";
+const EDITS: &str = "rules.edits";
 
 /// What the settings of this computer say that a row goes by.
 struct Set {
@@ -19,6 +20,8 @@ struct Set {
     /// Where Workroom's web searches go, in words; none when they go nowhere.
     searches: Option<String>,
     others: Answer,
+    /// The rule for changing files.
+    edits: Answer,
     /// An agent offered here has a web search of its own (Claude Code at Anthropic's service).
     own_search: bool,
     /// The programs offered here whose calls of Workroom's tools go by the rule for other tools, in words.
@@ -47,7 +50,8 @@ struct Ability {
     calls: &'static [(&'static str, &'static str)],
 }
 
-/// The web's calls, Claude Code's own search among them, go by the rule for other tools.
+/// The web's calls, Claude Code's own search among them, go by the rule for other tools; what makes a file by the one
+/// for changing files.
 fn by_rule(rule: Answer) -> Stands {
     match rule {
         Answer::Allow => ON,
@@ -163,6 +167,23 @@ fn abilities(set: &Set) -> Vec<Ability> {
                 ("project_files", "List the project's files"),
                 ("project_file_read", "Read one of them"),
                 ("project_file_save", "Save a file to the project"),
+            ],
+        },
+        Ability {
+            id: "office",
+            name: "Make Word and Excel files",
+            short: "Writes them itself, without code",
+            about: "Turn its text into a Word document, or its tables and sums into an Excel workbook, without writing code.",
+            stands: by_rule(set.edits),
+            differs: if set.edits == Answer::Deny {
+                "Your rule for changing files refuses it.".into()
+            } else {
+                String::new()
+            },
+            settings: &[EDITS],
+            calls: &[
+                ("make_word_file", "Make a Word document"),
+                ("make_excel_file", "Make an Excel workbook"),
             ],
         },
         Ability {
@@ -290,6 +311,7 @@ impl Engine {
             sessions: here.sessions_reach != "off",
             searches: here.searches.as_ref().map(|s| s.said()),
             others: here.every.rules.other_tools,
+            edits: here.every.rules.edits,
             own_search: offered.iter().any(|a| own_tools_of(a) != Own::Nothing),
             ruled,
         })
@@ -310,6 +332,7 @@ mod tests {
             sessions: true,
             searches: Some(Service::Exa.said()),
             others: Answer::Ask,
+            edits: Answer::Ask,
             own_search: true,
             ruled: Vec::new(),
         }

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "09:42",
+  "kind": "new",
+  "title": "Agents make Word and Excel files",
+  "body": "Ask for a Word document or an Excel workbook, and the agent makes it without writing code. You are asked as for any file it writes, and sums are worked out already. A file of your own is never replaced.",
+  "open": "tools",
+  "moved": []
+}

@@ -6,10 +6,15 @@
 //! update from the base, a reopen, and Finish (the merge then never walks over an edit of theirs). Each save that
 //! found a change goes into the record as `folder.save`.
 
+use super::project_files::{read_inside, Inside, MAX_FILE};
 use super::*;
+use base64ct::{Base64, Encoding};
 
 /// How the message of a save of the person's own changes starts ([`Engine::save_kept`]).
 pub(super) const YOUR_OWN: &str = "Your own changes, saved before ";
+
+/// How many of a folder's files the Files tab names.
+const FILES_SHOWN: usize = 200;
 
 /// How long the project's page looks for what is left out. A check can make it shorter, so that it need not fill a disk
 /// to run out of time: `WORKROOM_TEST_LOOK_MS` (`test_hooks.rs`).
@@ -78,6 +83,70 @@ impl Engine {
         Ok(json!({"groups": groups, "cut": now.cut}))
     }
 
+    /// The files in a plain folder as it is now, newest first, for the project's Files tab: whoever put files there with
+    /// their own programs sees that Workroom has them. What the copies leave out is not listed. At most
+    /// [`FILES_SHOWN`], with how many more there are; `cut` when it stopped looking after a few seconds. Nothing for a
+    /// git project of the person's own.
+    pub fn folder_files(&self, project_id: i64) -> R<Value> {
+        let project = self.project(project_id)?;
+        if !project.is_kept() {
+            return Ok(json!({"kept": false, "files": [], "more": 0, "cut": false}));
+        }
+        let dir = Path::new(project.folder());
+        let Some(taken) = worktree::taken_in(dir, look_time()) else {
+            return Ok(json!({"kept": true, "files": [], "more": 0, "cut": true}));
+        };
+        let mut files: Vec<(i64, u64, String)> = taken
+            .files
+            .into_iter()
+            .filter_map(|name| {
+                let m = std::fs::symlink_metadata(dir.join(&name)).ok()?;
+                let ts = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_secs() as i64);
+                m.is_file().then_some((ts, m.len(), name))
+            })
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.2.cmp(&b.2)));
+        let more = files.len().saturating_sub(FILES_SHOWN);
+        files.truncate(FILES_SHOWN);
+        let files: Vec<Value> = files
+            .into_iter()
+            .map(|(ts, bytes, name)| json!({"name": name, "bytes": bytes, "ts": ts}))
+            .collect();
+        Ok(json!({"kept": true, "files": files, "more": more, "cut": false}))
+    }
+
+    /// One file of a plain folder, its bytes as base64 (`data`), so that the person can open on any of their devices
+    /// what a task brought there. Only a plain file inside the folder that a task's copy would have too.
+    pub fn folder_file(&self, project_id: i64, name: &str) -> R<Value> {
+        let project = self.project(project_id)?;
+        let gone = || no(404, format!("the project's folder has no file {name:?}"));
+        if !project.is_kept() {
+            return Err(gone());
+        }
+        let dir = Path::new(project.folder());
+        let listed = worktree::taken_in(dir, look_time())
+            .ok_or_else(|| no(409, "this is a big folder, and Workroom stopped looking after a few seconds: open the file in the folder itself"))?;
+        if !listed.files.iter().any(|f| f == name) {
+            return Err(gone());
+        }
+        let root = std::fs::canonicalize(dir).map_err(|_| gone())?;
+        let bytes = read_inside(&root, &root.join(name)).map_err(|e| match e {
+            Inside::TooLarge => no(
+                413,
+                format!(
+                    "{name} is larger than {} MB: open it in the folder itself",
+                    MAX_FILE >> 20
+                ),
+            ),
+            _ => gone(),
+        })?;
+        Ok(json!({"name": name, "bytes": bytes.len(), "data": Base64::encode_string(&bytes)}))
+    }
+
     /// Save a kept project's folder as it is now, before `why` ("task 4 started"). Nothing for a git project of the
     /// person's own, and nothing when no file changed since the last save.
     pub(super) fn save_kept(&self, project: &Value, why: &str) -> R<()> {
@@ -101,93 +170,6 @@ impl Engine {
             );
         }
         Ok(())
-    }
-}
-
-impl Engine {
-    /// Undo the keep of a task's work in a plain folder: what it brought into the folder goes, what the person changed
-    /// since stays, and the task is back as it was before the keep, with its work, to keep again or to discard.
-    /// Refused, with nothing changed, where the person changed since a file the agent's work brought.
-    pub fn unkeep(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.not_for_a_chat(task_id, "undo the keep of")?;
-        let _one_at_a_time = self.starting.of(task_id);
-        let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let keep = task["merge_sha"].as_str().unwrap_or("").to_string();
-        if !is_kept(&project) {
-            return Err(no(
-                409,
-                "only work kept in a plain folder can be taken back out here",
-            ));
-        }
-        if task["state"] != TaskState::Merged || keep.is_empty() {
-            return Err(no(
-                409,
-                "this task's work is not kept in your folder, so there is nothing to undo",
-            ));
-        }
-        let folder = PathBuf::from(project.folder());
-        self.save_kept(
-            &project,
-            &format!("the keep of task {task_id}'s work was undone"),
-        )?;
-        let undone = worktree::undo_keep(
-            &folder,
-            &keep,
-            &format!("Undo keeping task {task_id}'s work (Workroom)"),
-        )
-        .map_err(|e| {
-            no(
-                409,
-                format!("Not undone: {e}. Nothing in your folder changed."),
-            )
-        })?;
-        // The task gets its own copy back, with its work, as it was before the keep.
-        let (branch, base) = (task["branch"].as_str().unwrap_or(""), project.base_branch());
-        let head = task["head_sha"].as_str().unwrap_or("");
-        let wt = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
-        let copy = if branch.is_empty() || head.is_empty() || wt.as_os_str().is_empty() {
-            Err("the task had no copy of its own".to_string())
-        } else if wt.is_dir() {
-            Ok(())
-        } else {
-            worktree::branch_back(&folder, branch, head)
-                .and_then(|()| worktree::worktree_readd(&folder, &wt, branch, base).map(|_| ()))
-        };
-        self.db(|c| {
-            db::exec(
-                c,
-                "UPDATE tasks SET merge_sha = '' WHERE id = ?1",
-                params![task_id],
-            )
-        })?;
-        self.happened(
-            "person",
-            "task.unkeep",
-            &subject(task_id),
-            json!({"path": folder.to_string_lossy(), "kept": keep, "undone_by": undone,
-                "copy_back": copy.is_ok()}),
-        );
-        let text = match &copy {
-            Ok(()) => "Your folder is back as it was before you kept this task's work; what you changed since stays. \
-                       The task has its work again: keep it again when you like, or discard the task."
-                .to_string(),
-            Err(e) => format!(
-                "Your folder is back as it was before you kept this task's work; what you changed since stays. \
-                 The task's own copy could not be made again ({e}), so make a new task to do the work again."
-            ),
-        };
-        self.emit(task_id, 0, "note", json!({"text": text, "unkept": true}));
-        let (state, note) = if copy.is_ok() {
-            (TaskState::Idle, "the keep was undone")
-        } else {
-            (
-                TaskState::Discarded,
-                "the keep was undone; its copy could not be made again",
-            )
-        };
-        self.set_task(task_id, state, note);
-        Ok(json!({"ok": true, "commit": undone, "copy_back": copy.is_ok()}))
     }
 }
 

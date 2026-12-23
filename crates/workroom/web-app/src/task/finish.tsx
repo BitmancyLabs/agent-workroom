@@ -9,9 +9,14 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
+import { combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
+
+// The project's own commands that run once the work is in, for the task and once for all that are finished together.
+const commandsAfter = (diff: any, folder: string) =>
+  (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in ${folder}, outside the sandbox: ${diff.after_finish}` : "")
+  + (diff?.after_group ? `${diff.after_finish ? ". And once" : " Then, once"} for all that is finished together, it runs there: ${diff.after_group}` : "");
 
 // What the confirm says a Finish does, from the task's diff: the branch at the commit read, into the base branch.
 export function finishAsk(diff: any, base: string): { title: string; body: string; yes: string } {
@@ -21,7 +26,7 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
     return {
       title: "Keep this task's work?",
       body: `The agent's work as you read it goes into your folder: ${plural(files, "file")} changed. Files you changed meanwhile stay as you left them.`
-        + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in your folder, outside the sandbox: ${diff.after_finish}` : ""),
+        + commandsAfter(diff, "your folder"),
       yes: "Keep the work",
     };
   }
@@ -34,29 +39,31 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
       + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
         + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "")
       // The project's own command after Finish runs once the work is in: named here, before anything happens.
-      + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in the project folder, outside the sandbox: ${diff.after_finish}` : ""),
+      + commandsAfter(diff, "the project folder"),
     yes: `Add to ${base}`,
   };
 }
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string };
-export function combineAsk({ base, files, under_way, why, who }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
+export function combineAsk({ base, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+  // `by`: the agent that wrote the work, where the task goes through several.
+  const agent = by || "The agent", it = combiner(by);
   // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
-  if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. The agent can see to it; you finish when it is done.`, yes: "Let the agent see to it" };
+  if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. ${agent} can see to it; you finish when it is done.`, yes: `Let ${it} see to it` };
   const some = files.slice(0, 4).map((f) => f.split("/").pop()).join(", ") + (files.length > 4 ? ` and ${files.length - 4} more` : "");
   const which = files.length ? ` (${some})` : "";
   return under_way ? {
     title: "The two versions are not combined yet",
-    body: `The agent has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
-    yes: "Let the agent go on",
+    body: `${agent} has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
+    yes: `Let ${it} go on`,
   } : {
     title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
     // `who`: the server's sentence that names the other task, or the person, where that is known.
     body: `${who || `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
-      + "The agent can combine the two so that both are kept; you finish when it is done.",
-    yes: "Let the agent combine them",
+      + `${agent} can combine the two so that both are kept; you finish when it is done.`,
+    yes: `Let ${it} combine them`,
   };
 }
 
@@ -84,17 +91,18 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       throw e;
     }), null);
     // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
-    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.` : ok);
+    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.`
+      : done.changed === false ? "Finished. There was nothing new to add." : ok);
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
     if (asked.combine) {
-      if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id);
+      if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id, asked.combine.by);
       return false;
     }
     if (merged || !asked.versions) return !!merged;
     const picks = await choose(asked.versions);
-    if (picks === "agent") await letAgentCombine(id);
-    if (!picks || picks === "agent") return false;
+    if (picks === "agent" || picks === "look") await letAgentCombine(id, null, picks === "look");
+    if (!picks || typeof picks === "string") return false;
     // Chosen for the task's own copy: the person looks at the result first, and finishes that.
     if (asked.versions.under_way) { await keepChoice(id, picks); return false; }
     const chosen = await act(() => merge(picks), null);

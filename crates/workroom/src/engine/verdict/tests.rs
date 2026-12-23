@@ -29,6 +29,16 @@ fn a_program_that_fails_before_tail_fails_the_command() {
 }
 
 #[test]
+fn a_32_bit_program_that_the_sandbox_ended_is_said_in_plain_words() {
+    // What a shell and bubblewrap hand on for a program ended by signal 31.
+    let ended = "sh -c 'exit 159'";
+    expect(ended, "failed", "it ended with 159");
+    expect(ended, "failed", "the sandbox runs no 32-bit programs");
+    let before = format!("{ended}; echo done");
+    expect(&before, "failed", "the sandbox runs no 32-bit programs");
+}
+
+#[test]
 fn a_failing_command_before_one_that_works_fails_the_command() {
     expect("sh -c 'exit 2'; echo done", "failed", "ended with 2");
     expect(

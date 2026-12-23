@@ -390,7 +390,8 @@ not in the project's CI), the command that writes its made files again, a check 
 - **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
   a big one.
 
-Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it.
+Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it,
+until it has waited for five minutes.
 
 One command alone always starts, whatever is free, so none waits for ever for memory that other programs hold. With
 nothing set and memory free nothing waits. The rest wait oldest first and start by themselves, within a second. A wait

@@ -29,9 +29,10 @@ pub fn standing(status: &Value) -> String {
         "working" => "working",
         "resting" => "resting until its account's usage limit resets",
         "in_line" => "waiting in line for room to start",
+        "waits_for_tasks" => "waiting for other tasks to be finished",
         "waits_for_items" => "waiting for the tasks it made",
         "line_to_finish" => "in line to finish",
-        "sent_back" => "left the line to finish; it waits for you",
+        "sent_back" => "finished, but not in; it waits for you",
         "asks" => "waiting for your answer",
         "held" => "from outside, waiting for you to let it in",
         "decide" => "waiting for you to decide in its workflow",
@@ -56,6 +57,7 @@ pub fn standing(status: &Value) -> String {
 fn why(status: &Value) -> &str {
     match text(status, "standing") {
         "in_line" if text(&status["line"], "for") != "held" => text(&status["line"], "why"),
+        "waits_for_tasks" => text(&status["line"], "why"),
         "starts_later" | "resting" => text(&status["waits"], "why"),
         _ => "",
     }
@@ -76,8 +78,8 @@ pub fn wait_code(status: &Value) -> u8 {
         "ready" | "ended" | "answered" | "finished" => 0,
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
         | "check_unsure" => NEEDS_AN_ANSWER,
-        "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_items"
-        | "line_to_finish" | "finishing" => TIME_IS_UP,
+        "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
+        | "waits_for_items" | "line_to_finish" | "finishing" => TIME_IS_UP,
         _ => 1,
     }
 }
@@ -334,6 +336,7 @@ mod tests {
             assert_eq!(code(word), 1, "{word}");
         }
         assert_eq!(code("working"), TIME_IS_UP);
+        assert_eq!(code("waits_for_tasks"), TIME_IS_UP);
         let after =
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));

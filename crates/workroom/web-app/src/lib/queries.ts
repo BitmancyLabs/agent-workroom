@@ -21,6 +21,14 @@ export function taskChanged(id?: number) {
   void queryClient.invalidateQueries({ queryKey: id ? ["task", id] : ["task"], refetchType: "none" });
 }
 
+/** Whether the view of a task names task `id` among those that changed the same files. */
+export const namesTask = (v: any, id: number): boolean => !!v?.task?.same_files?.some((s: any) => s.task === id);
+
+/** Task `id` began, came to rest or ended: what the page read of tasks that name it is out of date too. */
+export function tasksNamingChanged(id: number) {
+  void queryClient.invalidateQueries({ queryKey: ["task"], refetchType: "none", predicate: (q) => namesTask(q.state.data, id) });
+}
+
 /** The most events of a task the page keeps, as the server's whole view holds (MAX_VIEW_EVENTS). */
 const MAX_EVENTS = 3000;
 

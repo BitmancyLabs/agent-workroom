@@ -9,6 +9,7 @@
 //! Each agent of a team chat speaks in a quick chat of its own (`chats.rs`), so it runs as every quick chat does: in
 //! the same sandbox, behind the same proxy, under the same rules, with its asks for permission in Needs you. Those
 //! chats belong to the room (`tasks.room`) and are not listed with the quick chats; the room's page links to each.
+//! Their files are the team's: each agent starts from what the one before it left (`chat_files.rs`).
 
 use std::sync::Mutex;
 
@@ -103,7 +104,7 @@ pub(super) fn addressed(text: &str, ids: &[&str]) -> (Vec<String>, Vec<String>) 
 }
 
 impl Engine {
-    fn room_row(&self, id: i64) -> R<Value> {
+    pub(super) fn room_row(&self, id: i64) -> R<Value> {
         self.db(|c| db::one(c, "SELECT * FROM rooms WHERE id = ?1", params![id]))?
             .ok_or_else(|| no(404, format!("no team chat {id}")))
     }
@@ -130,7 +131,14 @@ impl Engine {
         self.emit(0, 0, "room", json!({"room": id}));
     }
 
-    fn room_line(&self, id: i64, who: &str, task_id: i64, text: &str, extra: Value) -> R<i64> {
+    pub(super) fn room_line(
+        &self,
+        id: i64,
+        who: &str,
+        task_id: i64,
+        text: &str,
+        extra: Value,
+    ) -> R<i64> {
         let line = self.db(|c| {
             db::insert(
                 c,
@@ -363,7 +371,9 @@ impl Engine {
                 l
             })
             .collect();
+        let (files, more_files) = self.team_files(&room);
         Ok(json!({
+            "files": files, "more_files": more_files, "files_at": room["head"],
             "room": {"id": id, "name": room["name"], "org": room["org"], "created_ts": room["created_ts"],
                 "turns_left": room["turns_left"], "max_round_turns": MAX_ROUND_TURNS},
             "agents": agents, "lines": lines, "next": queue,
@@ -606,6 +616,7 @@ impl Engine {
         let (told, extra) = self.room_catch_up(id, &room, me, &members);
         let by = format!("room:{id}");
         let started = self.worktree_and_session(next, "person").and_then(|sid| {
+            self.team_files_to(&room, me, &members);
             self.begin_turn_with(sid, &told, &by, extra)
                 .map(|turn| (sid, turn))
         });
@@ -807,11 +818,20 @@ impl Engine {
             let Ok(members) = self.room_members(id) else {
                 return;
             };
+            let turn = self.turn(turn_id).ok();
+            // Whether or not it answered, its files are the team's now: also after a Stop, when the room waits for no
+            // answer any more.
+            let rooms_own = room["current"].as_i64() == Some(task_id)
+                || turn.as_ref().is_some_and(|t| t.by == format!("room:{id}"));
+            let files = if rooms_own {
+                self.team_files_from(id, task_id, turn.as_ref())
+            } else {
+                Vec::new()
+            };
             // The agent's turn the room started, or the one Workroom started again in its place (a retry): either
             // way it is the room's answer. A message the person wrote to the agent's own chat meanwhile waits for
             // it and runs after this, when the room no longer counts the agent as answering.
             if room["current"].as_i64() == Some(task_id) {
-                let turn = self.turn(turn_id).ok();
                 let text = said.trim();
                 // Only a turn that finished is an answer: one stopped from the agent's own chat, cut or failed
                 // holds part of one at most, and asks no teammate.
@@ -837,7 +857,13 @@ impl Engine {
                         json!({"kind": "failed", "turn": turn_id}),
                     );
                 } else {
-                    let _ = self.room_line(id, "agent", task_id, text, json!({"turn": turn_id}));
+                    let _ = self.room_line(
+                        id,
+                        "agent",
+                        task_id,
+                        text,
+                        json!({"turn": turn_id, "files": files}),
+                    );
                     // Teammates it asks answer after the ones already in line, each once.
                     let mut queue = Self::room_queue(&room);
                     let ids: Vec<&str> =
@@ -891,34 +917,78 @@ impl Engine {
         self.room_next(id);
     }
 
+    /// The room whose turn was this task's last one and is waited for no more, with the task.
+    fn stopped_answer(&self, task_id: i64) -> Option<(i64, i64)> {
+        let id: i64 = self.task(task_id).ok()?.room.parse().ok()?;
+        let by = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT t.by FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 ORDER BY t.id DESC LIMIT 1",
+                    params![task_id],
+                )
+            })
+            .ok()??;
+        let waited_for = self.room_row(id).ok()?["current"].as_i64() == Some(task_id);
+        (by["by"] == format!("room:{id}") && !waited_for).then_some((id, task_id))
+    }
+
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
     /// With `only`, after that task's cut turn is brought back: only a room it was answering in lost its answer.
     pub(super) fn rooms_after_restart(self: &Arc<Self>, only: Option<i64>) {
+        // The answer of a turn that was stopped just before: the room waits for it no more, and its files are the team's.
+        if let Some((room, task_id)) = only.and_then(|t| self.stopped_answer(t)) {
+            let _one = lock(&TURNING);
+            self.team_files_from(room, task_id, None);
+        }
         let rooms = self
-            .db(|c| db::rows(c, "SELECT id, current FROM rooms WHERE current != 0", []))
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id, current, turn FROM rooms WHERE current != 0",
+                    [],
+                )
+            })
             .unwrap_or_default();
         for r in rooms {
             let id = r["id"].as_i64().unwrap_or(0);
             let current = r["current"].as_i64().unwrap_or(0);
-            if only.is_some_and(|t| t != current)
-                || matches!(self.running_session(current), Ok(Some(_)))
-            {
+            if only.is_some_and(|t| t != current) {
                 continue;
             }
-            let _ = self.room_line(
-                id,
-                "workroom",
-                current,
-                "Workroom started again while this agent was answering; its answer was lost.",
-                json!({"kind": "failed"}),
-            );
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
-                    params![id],
-                )
-            });
+            {
+                let _one = lock(&TURNING);
+                if matches!(self.running_session(current), Ok(Some(_))) {
+                    continue;
+                }
+                // The person may have stopped it, or asked somebody else, while this waited.
+                let moved_on = self.room_row(id).is_ok_and(|now| {
+                    now["current"].as_i64() != Some(current)
+                        || now["turn"].as_i64() != r["turn"].as_i64()
+                });
+                if moved_on {
+                    if let Some((room, task_id)) = only.and_then(|t| self.stopped_answer(t)) {
+                        self.team_files_from(room, task_id, None);
+                    }
+                    continue;
+                }
+                let _ = self.room_line(
+                    id,
+                    "workroom",
+                    current,
+                    "Workroom started again while this agent was answering; its answer was lost.",
+                    json!({"kind": "failed"}),
+                );
+                // What it had written is the team's.
+                self.team_files_from(id, current, None);
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
+                        params![id],
+                    )
+                });
+            }
             self.room_next(id);
         }
         // A room that waited for an agent busy in its own chat when Workroom stopped: that turn is gone now, and the

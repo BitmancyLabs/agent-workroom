@@ -33,9 +33,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
   plannone                 call ExitPlanMode with no plan file, as when the plan could not be written: the request's
                            input is empty
   sleep SECONDS
+  thinkmd TEXT             think TEXT with the words shown, as Markdown (each \\n a line break)
   thinkhidden SECONDS      think for SECONDS with the words hidden: `thinking_tokens` reports, then an empty thinking block
   sleepfirst SECONDS       sleep only in the conversation's first turn: a turn started again after a restart cut it
                            (the same conversation, resumed) does what was asked without sleeping again
+  waitfor NAME             as sleep, until the check that runs this puts a file NAME in the working folder (flowlib's
+                           Workroom.go); the file is taken away again
+  patience SECONDS         from here on in this turn, give up on a call of Workroom's own tools after SECONDS, not 20
   net HOST PORT            try to reach HOST:PORT through the proxy and say what came back
   plain TARGET             send the proxy a plain request, `GET TARGET HTTP/1.1`, and say the first line that came back
   model TEXT               send TEXT to the model server it was pointed at (ANTHROPIC_BASE_URL, with ANTHROPIC_AUTH_TOKEN
@@ -56,11 +60,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ticker PATH              start a process of its own, in a session of its own, that adds a line to PATH every tenth of a
                            second until it is ended, as a dev server an agent leaves running would
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
+  told                     say all of what Workroom put before the message, or the message itself where it put nothing
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
                            it was shown holds TEXT
-  limitalways SECONDS      the same, every time: an account whose limit never lets a turn through
+  limitalways SECONDS      the same, every time: an account whose limit never lets a turn through. Each time in a
+                           conversation the reset is SECONDS further off than the time before
   ratelimit STATUS [OVERAGE] send a `rate_limit_event` whose status is STATUS (rejected, allowed, ...), resetting in a
                            minute, on paid overage when OVERAGE is `overage`; nothing else
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
@@ -85,7 +91,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            it, do LINE, one of these; each such line adds one. So it can combine one file and forget
                            another, or remove a file the project removed too, as real agents do
   onversions LINE          later in this conversation, when Workroom asks to make one file of two versions that cannot be
-                           marked (a document, a picture), do LINE, one of these; each such line adds one. Without any,
+                           marked (a document, a picture), or to bring a change to a file that one side split, renamed or
+                           removed to where its text is now, do LINE, one of these; each such line adds one. Without any,
                            the agent leaves the files alone, as the real one does where no program here writes them
   digest PATH              read a file of any kind without asking, and say the first 12 letters of its sha256
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
@@ -113,7 +120,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            marks as only reading go side by side; any other goes alone, and holds back all after it
   answer TEXT              answer the last message of the prompt that asks for an answer with TEXT, as a note
   bounce                   answer the last message of the prompt that asks for an answer, with one that asks again
-                           (`bounce` and the number answered), so two stand-ins answer each other until stopped
+                           (`bounce` and the number answered, in bold), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
   attached                 say the files the message says were attached, and for each saved in the working folder
@@ -266,6 +273,9 @@ def mcp_call(server, name, text):
     finally:
         p.stdin.close(); p.wait(timeout=5)
 
+# How long a call of Workroom's own tools may take before the program gives up on it (`patience`).
+patience = {"secs": 20}
+
 def workroom_call(url, name, arguments):
     """One call of Workroom's own tools, as an MCP client over streamable HTTP: initialize, the initialized notice,
     then tools/call. Returns (is_error, text)."""
@@ -293,6 +303,9 @@ def workroom_call(url, name, arguments):
         if name == "list":
             status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             return False, "tools: " + ", ".join(t["name"] for t in said["result"]["tools"])
+        if conn.sock:
+            conn.sock.settimeout(patience["secs"])
+        conn.timeout = patience["secs"]
         status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
         result = (said or {}).get("result") or {}
         return bool(result.get("isError")), "".join(p.get("text", "") for p in result.get("content", [])) or f"{status} {said}"
@@ -564,7 +577,7 @@ while True:
         prompt += "\nwritenow " + state["onclash"]
     if "Workroom merged the branch " in prompt:
         prompt += "".join("\n" + line for line in state.get("oncombine", []))
-    if "which cannot be marked: " in prompt:
+    if any(w in prompt for w in ("which cannot be marked: ", "One side took these files apart", "One side removed these files, and")):
         prompt += "".join("\n" + line for line in state.get("onversions", []))
     for raw in prompt.split("\n"):
         line = raw.strip()
@@ -726,6 +739,8 @@ while True:
             else:
                 result_of(tid, got, True); last = f"still planning: {got}"
             say(last)
+        elif verb == "thinkmd":
+            out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": rest.replace("\\n", "\n"), "signature": "x"}]}, "parent_tool_use_id": None, "session_id": sid})
         elif verb == "thinkhidden":
             # The model thinks for SECONDS with its words hidden, as Claude Code 2.1.354 says it on Opus 5.6: how many
             # tokens, every second or so (`thinking_tokens`), then an empty thinking block.
@@ -735,12 +750,18 @@ while True:
             out({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "x"}]}, "parent_tool_use_id": None, "session_id": sid})
         elif verb == "sleepfirst" and state["turns"] > 1:
             pass
-        elif verb in ("sleep", "sleeplate", "sleepfirst"):
+        elif verb == "patience":
+            patience["secs"] = float(rest)
+        elif verb in ("sleep", "sleeplate", "sleepfirst", "waitfor"):
             # Asleep, it still takes in what the host sends, as the real program does while a tool runs.
             lateness["on"] = verb == "sleeplate"
-            until = time.time() + float(rest)
+            until = float("inf") if verb == "waitfor" else time.time() + float(rest)
             while (left := until - time.time()) > 0:
-                msg = read(left)
+                over = verb == "waitfor" and os.path.exists(rest)
+                msg = read(0 if over else 0.05 if verb == "waitfor" else left)
+                if over and msg == "wait":  # all that was sent before is read in
+                    os.remove(rest)
+                    break
                 if msg is None:
                     sys.exit(0)
                 if msg != "wait" and msg.get("type") == "user":
@@ -846,6 +867,8 @@ while True:
             last = f"ticking into {rest}"; say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
+        elif verb == "told":
+            last = "told: " + " | ".join(prompt.split("\n\n[What started this turn]\n\n")[0].split("\n")); say(last)
         elif verb == "leak":
             # Put together here, so the made-up token is in no prompt and no file of the test itself.
             token = "sk-ant-" + "oat01-" + "Zz9_" * 10
@@ -932,7 +955,7 @@ while True:
                 last = "nothing to answer"
             else:
                 to, answered = asked[-1]
-                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to {answered})"})
+                last = wr("send_message", {"to": int(to), "reply_to": int(answered), "needs_reply": True, "text": f"bounce\n(answer to **{answered}**)"})
             say(last)
         elif verb == "signinwait":
             secs, _, want = rest.partition(" ")
@@ -967,8 +990,9 @@ while True:
             except OSError:
                 signin = ""
             if (verb == "limitalways" or not os.path.exists(marker)) and only in signin:
-                open(marker, "w").write("x")
-                out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + int(secs or "10"),
+                open(marker, "a").write("x")
+                times = os.path.getsize(marker)
+                out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + times * int(secs or "10"),
                      "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
                 text = "You've hit your limit · resets 3pm"
                 say(text)

@@ -603,6 +603,13 @@ try {
     assert.equal(called.doing, "running the project's quick check");
     assert.ok(!/test/.test(called.doing + called.done));
   });
+  check("a new run of the step for all that was finished together leaves the task's own failed step its button, and the other way round", () => {
+    const step = (id, state, group) => ({ id, kind: "note", ts: id, data: { after_finish: state, ...(state === "started" ? { text: "Running" } : { summary: "It stopped" }), ...(group ? { group: [7, 8] } : {}) } });
+    const over = (...events) => convo.buildConversation(events, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "afterEnd").map((b) => [b.group, b.done]);
+    assert.deepEqual(over(step(1, "failed"), step(2, "started", true), step(3, "failed", true)), [[false, false], [true, false]]);
+    assert.deepEqual(over(step(1, "failed"), step(2, "failed", true), step(3, "started")), [[false, true], [true, false]]);
+    assert.deepEqual(over(step(1, "failed", true), step(2, "started", true)), [[true, true]]);
+  });
   check("a failed check in CI soon after a failed step after Finish is said in that step's block, with who has it", () => {
     const where = { task: 7, project: 1 };
     const ev = (id, kind, ts, data) => ({ id, kind, ts, data });
@@ -650,6 +657,22 @@ try {
     assert.equal(convo.nowDoing([prompt, compact], 114_000, 12).words, "summarising the conversation (all 114K of it)");
     assert.equal(convo.nowDoing([prompt, compact]).words, "summarising the conversation");
     assert.equal(convo.nowDoing([prompt, kept, { kind: "think", ts: 200, data: {} }], 113_400, 300).words, "thinking", "the model's first word ends the wait");
+  });
+  const { splitHead } = await load("frontMatter");
+  check("a Markdown file's head is taken off as names and values, and nothing that is not a head is", () => {
+    assert.deepEqual(splitHead('---\nname: Release steps\ndescription: "How a release: goes"\n---\n\n# Steps\n'),
+      { head: [["name", "Release steps"], ["description", "How a release: goes"]], body: "\n# Steps\n" });
+    assert.deepEqual(splitHead("---\r\ntags:\r\n  - one\r\n  - two\r\n---\r\nText"), { head: [["tags", "- one\n- two"]], body: "Text" });
+    const values = (h) => splitHead(`---\n${h}\n---\n`).head;
+    assert.deepEqual(values('globs: src/**/*.ts, test/**/*.ts\nfiles: "a" and "b"\nat: 10:30\nurl: https://example.com/x'),
+      [["globs", "src/**/*.ts, test/**/*.ts"], ["files", '"a" and "b"'], ["at", "10:30"], ["url", "https://example.com/x"]]);
+    assert.deepEqual(values("description: >-\n  How a release\n  goes: well\nsteps: |\n  one\n  two"), [["description", "How a release goes: well"], ["steps", "one\ntwo"]]);
+    assert.deepEqual(values("\n# who\n\"größe\": 3\nempty:"), [["", "# who"], ["größe", "3"], ["empty", ""]]);
+    const long = performance.now();
+    for (const odd of [`k:${" ".repeat(16000)}\u2028`, "a ".repeat(8000), "-\n".repeat(8000)]) splitHead(`---\n${odd}\n---\n`);
+    assert.ok(performance.now() - long < 200, "a head of 16 KB is read at once");
+    for (const plain of ["# Steps\n\n---\nname: x\n---\n", "---\nJust a line between rules\n---\n", "---\n\n---\nText", "---\nname: never closed\n", ""])
+      assert.deepEqual(splitHead(plain), { head: [], body: plain }, plain);
   });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
@@ -732,6 +755,13 @@ try {
     assert.deepEqual(kindsOf([["note", { get: [], ask_versions: [] }]]), ["askVersions"]);
     assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
     assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
+  });
+  check("the conversation: what came of the agent's files is said in plain words, with the whole note under it", () => {
+    const line = (text) => { const [b] = build([["note", { text, lines: ["wrote a.txt"] }]]).blocks; assert.equal(b.rows[0].text, text); return b.sum; };
+    assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
+    assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
+    assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
+    assert.equal(line("Anything else stays as it is."), "Anything else stays as it is.");
   });
   check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {
     const step = ["note", { after_finish: "failed", summary: "It stopped" }, 1000];

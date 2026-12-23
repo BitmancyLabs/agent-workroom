@@ -17,9 +17,9 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
+import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
-import { CATEGORY_DOT } from "../lib/workflows";
+import { CATEGORY_DOT, checkAwaited } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
@@ -158,7 +158,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>
               )}
               {lineOf(v?.task) && <RoomLine id={card.id} line={v.task.line} onDone={() => void q.refetch()} />}
-              {finishPlace(v?.task) && <FinishLine id={card.id} place={v.task.finish_line} onDone={() => void q.refetch()}
+              {finishPlace(v?.task) && <FinishLine id={card.id} place={v.task.finish_line} combines={combinesOf(v)} onDone={() => void q.refetch()}
                 onFinish={idle ? () => void finish(card.id, base).then(() => void q.refetch()) : undefined} />}
               {state === "finish" && (
                 <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-finish-why">
@@ -183,7 +183,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
                     below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
                     that, as the item's page offers it. */}
-                {v?.task?.state === "new" && !card.status.held && (builtin ? (
+                {v?.task?.state === "new" && !card.status.held && !lineOf(v.task) && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>
@@ -227,7 +227,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const events: Ev[] = v.events ?? [];
   const said = useMemo(() => lastSaid(events), [events]);
   const lines = useMemo(() => activity(events), [events]);
-  const running = card.status.busy || v.task?.state === "working";
+  const running = (card.status.busy && !checkAwaited(card.status)) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
   const ended = ["merged", "discarded"].includes(v.task?.state);
   const queued: { id: number; text: string }[] = v.queued ?? [];

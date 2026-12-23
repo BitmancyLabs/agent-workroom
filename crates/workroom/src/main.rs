@@ -99,6 +99,8 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ),
     // The check the agent program asks before every tool call, inside the sandbox.
     ("wall-hook", None, wall_hook),
+    // What Claude Code starts a tool program through, inside the sandbox (`agent::mcp::claude_config`).
+    (agent::mcp::TOOL_START, None, tool_start),
     // Model only: the agent that is nothing but the model, inside the sandbox (docs/agents.md).
     ("chat-agent", None, chat_agent::main),
     // Workroom's run_check tool as a command, inside a task's sandbox (`run_check_cli.rs`).
@@ -148,6 +150,27 @@ fn wall_hook(args: &[String]) -> ExitCode {
         eprintln!("{why}");
     }
     ExitCode::from(code)
+}
+
+/// `tool-start -- PROGRAM WORDS...`: become PROGRAM, held to the list of system calls that a sandbox with no opening has.
+/// A list that cannot be made or applied ends this with 70: the tool is not started without it.
+fn tool_start(args: &[String]) -> ExitCode {
+    use std::os::unix::process::CommandExt;
+    let [dashes, program, words @ ..] = args else {
+        return cmdline::usage("usage: workroom tool-start -- PROGRAM WORDS...");
+    };
+    if dashes != "--" {
+        return cmdline::usage("usage: workroom tool-start -- PROGRAM WORDS...");
+    }
+    let held = fence::seccomp::filter(fence::seccomp::Opening::None)
+        .and_then(|filter| fence::sys::hold_to(&filter));
+    if let Err(why) = held {
+        eprintln!("workroom: the tool {program} was not started, because it could not be held to the sandbox's list of system calls: {why}");
+        return ExitCode::from(70);
+    }
+    let why = std::process::Command::new(program).args(words).exec();
+    eprintln!("workroom: the tool {program} could not be started: {why}");
+    ExitCode::from(127)
 }
 
 /// Print the settings that every sandbox shows the agent program, for whoever wants to read them.

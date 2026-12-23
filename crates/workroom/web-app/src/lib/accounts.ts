@@ -144,18 +144,29 @@ export function programOption(kind: string, name: string, p: { found: boolean; v
     description: !p ? (kind === "acp" ? "Needs a program named in the settings" : undefined) : p.found ? (p.version ?? "Installed") : "Not installed on this machine" };
 }
 
+/** Where a model server of the person's own is, in words: whoever picks what an agent runs as is told which choice is the
+ *  model on this computer, and that its work counts against no plan. Short: a narrow menu cuts it. */
+export function serverPlace(base_url: string): string {
+  let host = "";
+  try { host = new URL(base_url).hostname.replace(/^\[|\]$/g, ""); } catch { /* said as it is written */ }
+  return /^(localhost|127(\.\d+){3}|::1)$/.test(host) ? "On this computer, uses no plan"
+    : `At ${host || base_url}, uses no plan`;
+}
+
 /** One menu of what an agent runs as: every login Accounts lists (each program's own sign-in, and every account of the
- *  settings file: a second login, an API key, a model server), under its program's name, with how it stands. A program
+ *  settings file: a second login, an API key, a model server), under its program's name, with how it stands; the model
+ *  servers of the person's own are together under a heading that says so. A program
  *  is never chosen apart from a login, so an account is found by the name the person gave it, whatever program it is
  *  of, and a program that runs only on a model server of the person's own is never chosen with no server. The value is
  *  the login's id: a program's own login has the program's word, an account its own id ([`loginOf`]). */
 export function loginOptions(accounts: Account[]): PickOption[] {
   return accounts.map((a) => ({
-    value: a.id, label: a.label, group: a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
-    // How it stands first, where a narrow menu still shows it.
+    value: a.id, label: a.label, group: wayOf(a) === "server" ? "Your own models" : a.kind_name, icon: a.default ? Terminal : KeyRound, keywords: [a.kind, a.kind_name],
+    // How it stands first, where a narrow menu still shows it; for a model server, where it is.
     description: [
+      wayOf(a) === "server" && a.base_url ? serverPlace(a.base_url) : null,
       readiness(a).words, a.offered || a.always_offered ? null : "not offered for tasks yet",
-      a.default ? "its own sign-in" : a.base_url ? `model server ${a.base_url.replace(/^https?:\/\//, "")}` : a.api ? `API key (${a.api})` : a.login_dir,
+      a.default ? "your own sign-in" : wayOf(a) === "server" ? `run by ${a.kind_name}` : a.api ? `API key (${a.api})` : a.login_dir,
     ].filter(Boolean).join(" · "),
   }));
 }

@@ -53,6 +53,7 @@ mod children;
 mod command;
 mod limits;
 mod outcomes;
+mod project_check;
 mod stall;
 pub(super) mod status;
 
@@ -151,8 +152,13 @@ pub(super) struct Chain {
     came: Option<String>,
     /// The limit that sent the task to the step it is in, and what went wrong before, for the person who is asked there.
     capped: Option<String>,
-    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them.
+    /// The ends of the commands this run of actions ran, in order, for the agent that is started after them; or what the
+    /// project's check said, where that led here.
     command: Option<String>,
+    /// `command` is what the project's check said: `show: [check]` does not tell it a second time.
+    told_check: bool,
+    /// The next move is no try of the step it leads to: the project's check could not run, which is not the work's doing.
+    no_try: bool,
 }
 
 impl Chain {
@@ -168,6 +174,8 @@ impl Chain {
             came: None,
             capped: None,
             command: None,
+            told_check: false,
+            no_try: false,
         }
     }
 }
@@ -207,6 +215,7 @@ impl Flow {
         self.0["why"] = json!("");
         self.0["running"] = Value::Null;
         self.0["limit"] = json!(false);
+        self.0["after"] = Value::Null;
         self
     }
 
@@ -230,6 +239,11 @@ impl Flow {
     /// The item waits for the items it made to end, and goes on by itself then.
     pub(super) fn waits_for_items(&self) -> bool {
         self.0["kids"] == "waiting"
+    }
+
+    /// Nothing of the item's workflow has run: it begins once the tasks it waits for are finished (`starts_after.rs`).
+    pub(super) fn starts_after(&self) -> bool {
+        self.0["after"] == json!(true)
     }
 
     fn moves(&self) -> i64 {
@@ -299,14 +313,34 @@ pub(super) struct AgentSwitch {
     shown: String,
     /// Another agent worked on the item before ([`switch_told`]).
     earlier: bool,
+    /// The agent goes on in the conversation it wrote the item's work in ([`AgentSwitch::goes_on`]).
+    goes_on: bool,
 }
 
 impl AgentSwitch {
     /// What the agent is told before `message` when that is what the turn sends after all: a waiting message is
     /// sent as it is when it leaves the line, which the person may have changed since it was picked to go.
     pub(super) fn told_before(&mut self, title: &str, prompt: &str, message: &str) {
-        self.told = switch_told(title, prompt, message, self.earlier);
+        self.told = if self.goes_on {
+            // With the item all the same: a program that cannot find that conversation starts a new one.
+            format!(
+                "You wrote this item's work, in an earlier step of its workflow. It may have changed since: read a file again before you change it. {}",
+                item_told(title, prompt, message)
+            )
+        } else {
+            switch_told(title, prompt, message, self.earlier)
+        };
         self.recorded["told"] = json!(clip(&self.told, 6000));
+    }
+
+    /// The agent has the conversation again in which it wrote the item's work.
+    pub(super) fn goes_on(&mut self) {
+        self.goes_on = true;
+        self.recorded["new_conversation"] = json!(false);
+        self.shown = self.shown.replace(
+            "in a conversation of its own",
+            "in the conversation it wrote it in",
+        );
     }
 }
 
@@ -406,6 +440,11 @@ const BUSY: &str = "the task's workflow is acting on it now; wait for it, or sto
 /// The same while the project's made files are written again (`made.rs`).
 const MAKING: &str =
     "Workroom is running the command that writes this project's made files again; wait for it, or stop it";
+
+/// Was this refused only because the task's workflow, or the command for its made files, had the task just then?
+pub(super) fn is_busy(refused: &Refusal) -> bool {
+    [BUSY, MAKING].contains(&refused.text.as_str())
+}
 
 impl Engine {
     fn me(&self) -> Option<Arc<Engine>> {
@@ -612,6 +651,12 @@ impl Engine {
 
     /// What waited while the task was held ([`Claim`]) goes on now.
     fn let_go(self: &Arc<Self>, task_id: i64) {
+        self.check_look_after_list(task_id);
+        self.let_go_rest(task_id);
+    }
+
+    /// The same without a look at the project's check, for that look itself.
+    fn let_go_rest(self: &Arc<Self>, task_id: i64) {
         self.children_check(task_id);
         self.unblocked_check(task_id);
         self.send_queued(task_id);
@@ -1152,6 +1197,13 @@ impl Engine {
                 },
                 Err(why) => Did::Flag(why),
             },
+            "run_check" => match self.act_run_check(at, chain) {
+                Ok(()) => Did::Rest,
+                Err(why) => {
+                    self.flow_log(at, chain, name, "not run", &why, json!({"why": why}));
+                    Did::Flag(why)
+                }
+            },
             "create_items" => match self.act_create_items(at, value, chain) {
                 Ok(()) => Did::Next,
                 Err(why) => Did::Flag(why),
@@ -1167,7 +1219,10 @@ impl Engine {
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
         let _one_at_a_time = self.starting.of(at.task_id);
         let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
-        let flow = Flow::of(&task);
+        let mut flow = Flow::of(&task);
+        if std::mem::take(&mut chain.no_try) {
+            flow = flow.no_try(to);
+        }
         if flow.moves() >= MAX_AUTO_MOVES {
             return Err(format!(
                 "the workflow has moved this item {MAX_AUTO_MOVES} times by itself, which is the most it may; from here it goes on only by your hand"
@@ -1314,6 +1369,7 @@ mod tests {
             recorded: serde_json::json!({"told": ""}),
             shown: String::new(),
             earlier: false,
+            goes_on: false,
         };
         assert_eq!(sw.told, "");
         sw.told_before("Fix it", "Make the test pass.", "Only the docs, after all.");

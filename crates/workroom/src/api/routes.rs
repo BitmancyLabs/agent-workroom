@@ -58,6 +58,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "own-words"]) => engine.ask_own_words(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "own-words", "yes"]) => {
+            engine.yes_to_own_words(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "instructions"]) => {
             engine.set_instructions(id_of(id)?, &body)
         }
@@ -72,7 +76,15 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_after_finish(id_of(id)?, &body)
         }
         ("POST", ["api", "projects", id, "setup"]) => engine.set_task_setup(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "after-combine"]) => {
+            engine.set_after_combine(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "made-files"]) => engine.set_made_files(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "same-files"]) => engine.set_same_files(id_of(id)?, &body),
+        ("GET", ["api", "projects", id, "clashes"]) => engine.clashes_view(id_of(id)?),
+        ("POST", ["api", "projects", id, "clashes", "quiet"]) => {
+            engine.quiet_clash(id_of(id)?, &body)
+        }
         ("GET", ["api", "projects", id, "packages"]) => engine.project_packages(id_of(id)?),
         ("POST", ["api", "projects", id, "packages"]) => engine.download_packages(id_of(id)?),
         // Move the project's base forward to the remote branch it follows (a fast-forward only), and the task named.
@@ -102,6 +114,18 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "shares", id, "remove"]) => engine.remove_share(id_of(id)?),
         ("GET", ["api", "tasks", id, "shares"]) => engine.task_shares(id_of(id)?),
         ("GET", ["api", "projects", id, "left-out"]) => engine.left_out(id_of(id)?),
+        ("GET", ["api", "projects", id, "folder-files"]) => engine.folder_files(id_of(id)?),
+        // The file's path in the folder is one part, its own `/` written %2F.
+        ("GET", ["api", "projects", id, "folder-files", name]) => {
+            engine.folder_file(id_of(id)?, &http::percent_decode(name))
+        }
+        // Files a chat's agents made go into a plain folder, and out again (`engine::chat_files`).
+        ("POST", ["api", "projects", id, "folder-files"]) => {
+            engine.put_in_folder(id_of(id)?, &body)
+        }
+        ("POST", ["api", "projects", id, "folder-files", "undo"]) => {
+            engine.take_out_of_folder(id_of(id)?, &body)
+        }
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
@@ -150,6 +174,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             req.query.get("path").map_or("", |q| q.as_str()),
             req.query.get("side").map_or("", |q| q.as_str()),
         ),
+        // The same file whole, for the person to save.
+        ("GET", ["api", "tasks", id, "file", "whole"]) => engine.task_file_whole(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("at").map_or("", |q| q.as_str()),
+        ),
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
@@ -179,6 +209,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // The line of finished work, which goes into its project one after the other: the person's acts on it.
         ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
+        // What the line waits for, a command after Finish: go on without it, or run one that did not end well again.
+        ("POST", ["api", "tasks", id, "finish-line", "go-on"]) => {
+            engine.finish_go_on(id_of(id)?, &body)
+        }
+        ("POST", ["api", "tasks", id, "finish-line", "run-again"]) => {
+            engine.finish_run_again(id_of(id)?, &body)
+        }
         ("POST", ["api", "tasks", id, "finish-line", "take-back"]) => {
             engine.finish_take_back(id_of(id)?)
         }
@@ -195,13 +232,24 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "rooms"]) => engine.rooms_view(),
         ("POST", ["api", "rooms"]) => engine.create_room(&body),
         ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
+        // A file of a team chat, shown, or whole for the person to save.
+        ("GET", ["api", "rooms", id, "file"]) => engine.room_file(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("at").map_or("", |q| q.as_str()),
+        ),
+        ("GET", ["api", "rooms", id, "file", "whole"]) => engine.room_file_whole(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("at").map_or("", |q| q.as_str()),
+        ),
         ("POST", ["api", "rooms", id, "say"]) => engine.room_say(id_of(id)?, &body),
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => {
             engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
-        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),
         // Files with two versions the person chooses from, their choice, and a version that was not kept
         // (`engine::versions`).
         ("GET", ["api", "tasks", id, "versions"]) => engine.versions_view(id_of(id)?),
@@ -220,7 +268,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Put a build folder that Workroom moved out of the copy back, while it is kept.
         ("POST", ["api", "tasks", id, "put-back"]) => engine.put_back(id_of(id)?, &body),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
-        ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),
+        ("POST", ["api", "tasks", id, "after-finish"]) => {
+            engine.after_finish_again(id_of(id)?, &body)
+        }
         // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.
         ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),

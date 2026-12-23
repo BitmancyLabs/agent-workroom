@@ -1,6 +1,6 @@
 import { useState } from "react";
 import {
-  BookOpen, ChevronDown, CircleAlert, CircleCheck, FileText, FolderOpen, History, ListPlus, ListTodo, MessageCircleQuestion, MessagesSquare,
+  BookOpen, ChevronDown, CircleAlert, CircleCheck, FileSpreadsheet, FileText, FolderOpen, History, ListPlus, ListTodo, MessageCircleQuestion, MessagesSquare,
   NotebookPen, Plus, RefreshCw, Search, Wrench, type LucideIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { Pill, type Tone } from "@/components/app/pill";
 
 const ICONS: Record<string, LucideIcon> = {
   search: Search, page: BookOpen, question: MessageCircleQuestion, messages: MessagesSquare, conversations: History, notes: NotebookPen,
-  files: FileText, check: CircleCheck, newest: RefreshCw, suggest: ListPlus, folder: FolderOpen, coordinate: ListTodo,
+  files: FileText, office: FileSpreadsheet, check: CircleCheck, newest: RefreshCw, suggest: ListPlus, folder: FolderOpen, coordinate: ListTodo,
 };
 const TONES: Record<Ability["state"], Tone> = { on: "green", ask: "amber", off: "muted", some: "muted" };
 

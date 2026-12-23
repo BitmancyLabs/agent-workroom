@@ -10,6 +10,9 @@
 
 use super::parts::Followed;
 use super::*;
+use std::cell::Cell;
+use std::sync::atomic::AtomicU64;
+use std::time::Instant;
 
 /// The longest a check may run before Workroom ends it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -18,6 +21,9 @@ pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
 pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+/// How long an agent's own run may write nothing before Workroom ends it as stuck. Nobody watches such a run, and it
+/// holds a place on the machine that another waits for; on a crowded machine a run that goes on is slow, but not silent.
+const SILENT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
@@ -191,6 +197,111 @@ pub(super) struct Fenced {
     pub said: Vec<String>,
 }
 
+/// How long a program behind a fence may go on. Time it was paused in, while memory was short, is a part of neither.
+#[derive(Clone, Copy)]
+pub(super) struct Limits<'a> {
+    /// Until it ends.
+    most: Duration,
+    /// With nothing written.
+    silent: Option<Duration>,
+    /// Set when it is to end now.
+    stop: Option<&'a AtomicBool>,
+}
+
+impl From<Duration> for Limits<'_> {
+    fn from(most: Duration) -> Self {
+        Limits {
+            most,
+            silent: None,
+            stop: None,
+        }
+    }
+}
+
+impl<'a> Limits<'a> {
+    /// A run that an agent asked for: as long as the project's own check, not when it is stuck, and not when its flag
+    /// in the task's line says that it is to end.
+    pub(super) fn of_an_agent(stop: &'a AtomicBool) -> Limits<'a> {
+        Limits {
+            most: HEAVY_CHECK_TIMEOUT,
+            silent: Some(silent_timeout()),
+            stop: Some(stop),
+        }
+    }
+
+    /// Both limits of an agent's run, for the description of the tool that starts it.
+    pub(super) fn told() -> String {
+        let minutes = |d: Duration| d.as_secs() / 60;
+        format!(
+            "It stops a command after {} minutes ({} when the person let the check use more), or once it has written \
+             nothing for {}.",
+            minutes(CHECK_TIMEOUT),
+            minutes(HEAVY_CHECK_TIMEOUT),
+            minutes(SILENT_TIMEOUT)
+        )
+    }
+
+    /// Why a program that was ended for one of the two was ended.
+    pub(super) fn ran_out(self, end: &FencedEnd) -> String {
+        match (end, self.silent) {
+            (FencedEnd::Silent, Some(silent)) => too_quiet(silent),
+            _ => format!(
+                "it ran longer than {} minutes and was ended",
+                self.most.as_secs() / 60
+            ),
+        }
+    }
+}
+
+/// [`SILENT_TIMEOUT`], or the milliseconds of `WORKROOM_TEST_SILENT_MS` (`test_hooks.rs`), for the flow check.
+fn silent_timeout() -> Duration {
+    crate::test_hooks::number(test_hook!("WORKROOM_TEST_SILENT_MS"))
+        .map_or(SILENT_TIMEOUT, Duration::from_millis)
+}
+
+/// Since when a program has written nothing.
+#[derive(Clone, Copy)]
+struct Quiet {
+    /// How often it had written by then.
+    writes: u64,
+    since: Instant,
+    /// How long it had been paused by then.
+    paused: Duration,
+}
+
+impl Quiet {
+    /// Looked at again: how often it has written by now, and how long it was paused in all.
+    fn look(self, writes: u64, now: Instant, paused: Duration) -> Quiet {
+        if writes == self.writes {
+            return self;
+        }
+        Quiet {
+            writes,
+            since: now,
+            paused,
+        }
+    }
+
+    fn lasts(self, now: Instant, paused: Duration) -> Duration {
+        now.saturating_duration_since(self.since)
+            .saturating_sub(paused.saturating_sub(self.paused))
+    }
+}
+
+/// Why a program that wrote nothing for so long was ended, and what to do when it was not stuck.
+fn too_quiet(silent: Duration) -> String {
+    let secs = silent.as_secs();
+    let long = if secs < 60 {
+        format!("{secs} seconds")
+    } else {
+        format!("{} minutes", secs / 60)
+    };
+    format!(
+        "it wrote nothing for {long} and was ended as stuck (a command that only takes long must write something \
+         meanwhile; `| tail`, `| grep` and Python without `-u` hold back what it writes)"
+    )
+}
+
 pub(super) enum FencedEnd {
     /// It never ran: the sandbox refused it or could not be started.
     NotStarted(String),
@@ -198,6 +309,8 @@ pub(super) enum FencedEnd {
     Unread,
     /// It ran longer than it may and was ended.
     TimedOut,
+    /// It wrote nothing for longer than it may, and was ended.
+    Silent,
     /// It was ended because a stop was asked for.
     Stopped,
     /// It was ended because the disk was almost full and its scratch files took the most of it (`scratch.rs`); the
@@ -290,7 +403,7 @@ impl Engine {
         if let Some(when) = when.filter(|w| check_when(&project) != w.as_str()) {
             self.save_project_setting(
                 project_id,
-                "UPDATE projects SET check_when = ?1 WHERE id = ?2",
+                &project_folder::set("check_when = ?1", 2),
                 params![when, project_id],
                 "project.check_when",
                 json!({"project": project_id, "when": when}),
@@ -300,7 +413,7 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE projects SET check_carry = ?1 WHERE id = ?2",
+                    &project_folder::set("check_carry = ?1", 2),
                     params![carry, project_id],
                 )
             })?;
@@ -329,7 +442,7 @@ impl Engine {
         {
             self.save_project_setting(
                 project_id,
-                "UPDATE projects SET check_prepare = ?1 WHERE id = ?2",
+                &project_folder::set("check_prepare = ?1", 2),
                 params![prepare, project_id],
                 "project.check_prepare",
                 json!({"project": project_id, "prepare": prepare}),
@@ -347,7 +460,7 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            "UPDATE projects SET check_command = ?1 WHERE id = ?2",
+            &project_folder::set("check_command = ?1", 2),
             params![command, project_id],
             "project.check_command",
             json!({"project": project_id, "command": command}),
@@ -428,21 +541,48 @@ impl Engine {
         let mut by = by.to_string();
         let started = std::thread::Builder::new()
             .name(format!("check-{task_id}"))
-            .spawn(move || loop {
-                me.check_once(task_id, &by);
-                let mut checking = lock(&me.checking);
-                if let Some(Some(next)) = checking.insert(task_id, None) {
-                    by = next;
-                    continue;
+            .spawn(move || {
+                loop {
+                    me.check_once(task_id, &by);
+                    let mut checking = lock(&me.checking);
+                    match checking.insert(task_id, None) {
+                        // The person's own ask always runs. Another one asked for while this one ran has its answer when
+                        // this one was of the same commit.
+                        Some(Some(next)) => {
+                            drop(checking);
+                            if next != "person" && me.head_is_checked(task_id) {
+                                let mut checking = lock(&me.checking);
+                                // Asked for once more while that was looked up.
+                                if let Some(Some(next)) = checking.insert(task_id, None) {
+                                    by = next;
+                                    continue;
+                                }
+                                checking.remove(&task_id);
+                                break;
+                            }
+                            by = next;
+                        }
+                        _ => {
+                            checking.remove(&task_id);
+                            break;
+                        }
+                    }
                 }
-                checking.remove(&task_id);
-                break;
+                // The item may wait for this in a step of its workflow.
+                me.flow_check_look(task_id);
             });
         if let Err(e) = started {
             lock(&self.checking).remove(&task_id);
             return Err(no(500, format!("the check could not be started: {e}")));
         }
         Ok(())
+    }
+
+    /// Whether the last check was of the task's work as it is now, and came to an end that says something of it.
+    fn head_is_checked(&self, task_id: i64) -> bool {
+        let last = self.last_check(task_id);
+        last["current"] == json!(true)
+            && matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
     }
 
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
@@ -525,12 +665,14 @@ impl Engine {
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
+        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it.
+        let followed = self.waits_for_check(task_id);
         self.emit(
             task_id,
             0,
             "check",
             json!({"check": cid, "state": end.state, "command": command, "head": head, "exit_code": end.exit_code,
-                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by,
+                   "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
         self.after_failed_check(
@@ -591,7 +733,7 @@ impl Engine {
             }
         };
         let end = run(true);
-        if end.state != "error" || !super::big_copy::too_big(&end.why) {
+        if end.state != "error" || !crate::copy_size::too_big(&end.why) {
             return end;
         }
         // The build output kept from earlier checks (this task's, and the seed of the project it started from) grows
@@ -607,13 +749,13 @@ impl Engine {
     }
 
     /// `run` names the run's own folders (`c12` for check 12); `keeps`, where what it built is kept for the next one;
-    /// `most`, the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
-    /// is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step. `copied` is
-    /// called once `copy` was read: a change made to it after that does not reach the run. `own`: `command` is the
-    /// project's own check, whoever asked for it, and is judged as that (`verdict.rs`).
-    pub(super) fn check_in_sandbox(
+    /// `limits`, how long it may go on, below the check's own limit. `quick`: this is the project's quick check, with
+    /// what it is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step.
+    /// `copied` is called once `copy` was read: a change made to it after that does not reach the run. `own`: `command`
+    /// is the project's own check, whoever asked for it, and is judged as that (`verdict.rs`).
+    pub(super) fn check_in_sandbox<'a>(
         &self,
-        (run, mut keeps, most): (&str, Keeps, Duration),
+        (run, mut keeps, limits): (&str, Keeps, impl Into<Limits<'a>>),
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
@@ -743,20 +885,20 @@ impl Engine {
                         let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
                     }
                 };
-                let limit = if heavy {
+                let mut limit = limits.into();
+                limit.most = limit.most.min(if heavy {
                     HEAVY_CHECK_TIMEOUT
                 } else {
                     CHECK_TIMEOUT
-                }
-                .min(most);
+                });
                 match quick {
                     None => {
                         in_place();
                         self.prepare_and_run(&mut fence, (prepare, command), limit, own)
                     }
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
-                    Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
-                        Err(e) => failed(format!("what the task changed could not be read: {e}")),
+                    Some(given) => match given.before_run(&view_dir, fence.work_copy()) {
+                        Err(why) => failed(why),
                         Ok(()) => {
                             in_place();
                             let (followed, argv) = shell::followed(command);
@@ -821,7 +963,7 @@ impl Engine {
         &self,
         fence: &mut Session,
         (prepare, command): (&str, &str),
-        limit: Duration,
+        limit: Limits<'_>,
         own: bool,
     ) -> CheckEnd {
         if prepare.is_empty() {
@@ -857,7 +999,7 @@ impl Engine {
         &self,
         fence: &mut Session,
         command: &str,
-        limit: Duration,
+        limit: Limits<'_>,
         own: bool,
     ) -> CheckEnd {
         let (followed, argv) = shell::followed(command);
@@ -873,12 +1015,20 @@ impl Engine {
                     why,
                 }
             }
-            FencedEnd::Unread | FencedEnd::Stopped => {
+            FencedEnd::Unread => {
                 return CheckEnd {
                     state: "error",
                     exit_code: None,
                     output,
                     why: "the check's end could not be read".into(),
+                }
+            }
+            FencedEnd::Stopped => {
+                return CheckEnd {
+                    state: "error",
+                    exit_code: None,
+                    output,
+                    why: "it was ended, as the agent's work was stopped or its task is over".into(),
                 }
             }
             FencedEnd::DiskFull(why) => {
@@ -889,15 +1039,12 @@ impl Engine {
                     why: format!("Workroom stopped it: {why}"),
                 }
             }
-            FencedEnd::TimedOut => {
+            FencedEnd::TimedOut | FencedEnd::Silent => {
                 return CheckEnd {
                     state: "failed",
                     exit_code: None,
                     output,
-                    why: format!(
-                        "it ran longer than {} minutes and was ended",
-                        limit.as_secs() / 60
-                    ),
+                    why: limit.ran_out(&ran.end),
                 }
             }
             FencedEnd::Ended(outcome) => outcome,
@@ -950,6 +1097,12 @@ impl Engine {
                 output,
                 why: format!("the sandbox: {why}"),
             },
+            Outcome::Killed(31) => CheckEnd {
+                state: "error",
+                exit_code: None,
+                output,
+                why: format!("it was {}", super::parts::BAD_CALL),
+            },
             Outcome::Killed(signal) => CheckEnd {
                 state: "error",
                 exit_code: None,
@@ -960,19 +1113,20 @@ impl Engine {
     }
 
     /// Run one program behind a fence that is there already, and wait for it: its words as they are, both of its
-    /// outputs read together with the end of them kept (`keep` bytes), ended when it runs longer than `timeout` or
+    /// outputs read together with the end of them kept (`keep` bytes), ended when it runs longer than `limits` says or
     /// when `stop` is set. The program leads a process group of its own, so ending it ends what it started. A
     /// project's check and a workflow's command both run through here. `hear` is given the output as it comes; the
     /// lines that said a failure are then not looked for, since whoever hears it all reads it for themselves.
-    pub(super) fn run_in_fence(
+    pub(super) fn run_in_fence<'a>(
         &self,
         fence: &mut Session,
         (argv, followed): (&[OsString], Option<&Followed>),
-        timeout: Duration,
+        limits: impl Into<Limits<'a>>,
         keep: usize,
         stop: Option<&AtomicBool>,
         hear: Option<Hear>,
     ) -> Fenced {
+        let limits: Limits<'a> = limits.into();
         let not_started = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
             output: String::new(),
@@ -998,6 +1152,8 @@ impl Engine {
         let seen: Arc<Mutex<(Vec<String>, bool)>> = Arc::new(Mutex::new((Vec::new(), false)));
         // What bash says of the command's parts comes with its error output, and is taken out of it here.
         let parts: Arc<Mutex<Vec<String>>> = Arc::default();
+        // How often it has written.
+        let writes = Arc::new(AtomicU64::new(0));
         let mut sieves = [None, followed.map(Followed::sieve)].into_iter();
         let readers: Vec<_> = [
             child
@@ -1016,6 +1172,7 @@ impl Engine {
             let seen = seen.clone();
             let hear = hear.clone();
             let parts = parts.clone();
+            let writes = writes.clone();
             let mut sieve = sieves.next().flatten();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
@@ -1036,6 +1193,9 @@ impl Engine {
                     };
                     if n == 0 && own.is_empty() {
                         break;
+                    }
+                    if n > 0 && !own.is_empty() {
+                        writes.fetch_add(1, Ordering::Relaxed);
                     }
                     let text = String::from_utf8_lossy(&own);
                     if let Some(hear) = &hear {
@@ -1067,15 +1227,39 @@ impl Engine {
         })
         .collect();
         let disk = self.watch_scratch(&run, None);
-        let asked = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
+        let asked = || {
+            [stop, limits.stop]
+                .into_iter()
+                .flatten()
+                .any(|s| s.load(Ordering::SeqCst))
+        };
         let full = || disk.as_ref().and_then(|w| w.ended());
         // It may be paused while memory is short, which is not a part of its time.
         let memory = self.watch_command(child.id());
+        let quiet = Cell::new(Quiet {
+            writes: 0,
+            since: Instant::now(),
+            paused: Duration::ZERO,
+        });
+        let stuck = Cell::new(false);
+        let silent = || {
+            limits.silent.is_some_and(|most| {
+                let (now, paused) = (Instant::now(), memory.paused_for());
+                quiet.set(
+                    quiet
+                        .get()
+                        .look(writes.load(Ordering::Relaxed), now, paused),
+                );
+                // Kept: what it still writes while it is ended changes nothing of why.
+                stuck.set(stuck.get() || quiet.get().lasts(now, paused) >= most);
+                stuck.get()
+            })
+        };
         let waited = worktree::wait::wait_beside(
             &mut child,
-            timeout,
+            limits.most,
             || memory.paused_for(),
-            || asked() || full().is_some(),
+            || asked() || full().is_some() || silent(),
             |child| {
                 kill_group(child);
                 if let Some(unit) = run.unit() {
@@ -1107,6 +1291,7 @@ impl Engine {
             // A stop that a person asked for comes before the clock: it was their word that ended it.
             Ok(worktree::wait::Waited::Stopped) => match full().filter(|_| !asked()) {
                 Some(why) => FencedEnd::DiskFull(why.to_string()),
+                None if stuck.get() && !asked() => FencedEnd::Silent,
                 None => FencedEnd::Stopped,
             },
             Ok(worktree::wait::Waited::TimedOut) => FencedEnd::TimedOut,
@@ -1531,6 +1716,47 @@ fn why_no_check(task: &R<Value>) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_program_is_quiet_from_its_last_words_on_and_not_while_it_is_paused() {
+        let start = Instant::now();
+        let at = |s: u64| start + Duration::from_secs(s);
+        let secs = Duration::from_secs;
+        let quiet = Quiet {
+            writes: 0,
+            since: start,
+            paused: secs(0),
+        };
+        // Nothing written yet: quiet since it began.
+        assert_eq!(quiet.look(0, at(5), secs(0)).lasts(at(5), secs(0)), secs(5));
+        // It wrote at 5: quiet from there, whatever it was paused before.
+        let wrote = quiet.look(1, at(5), secs(3));
+        assert_eq!(wrote.lasts(at(5), secs(3)), secs(0));
+        assert_eq!(wrote.look(1, at(9), secs(3)).lasts(at(9), secs(3)), secs(4));
+        // Paused for 60 of the 70 seconds since: 10 of its own.
+        assert_eq!(wrote.lasts(at(75), secs(63)), secs(10));
+    }
+
+    #[test]
+    fn a_run_that_was_ended_says_which_limit_it_reached() {
+        let never = AtomicBool::new(false);
+        let agents = Limits::of_an_agent(&never);
+        let long = agents.ran_out(&FencedEnd::TimedOut);
+        assert!(long.contains("longer than 45 minutes"), "{long}");
+        let stuck = agents.ran_out(&FencedEnd::Silent);
+        assert!(
+            stuck.starts_with("it wrote nothing for 10 minutes") && stuck.contains("| tail"),
+            "{stuck}"
+        );
+        assert!(too_quiet(Duration::from_secs(5)).contains("5 seconds"));
+        let told = Limits::told();
+        assert!(
+            told.contains("15 minutes (45 ") && told.contains("nothing for 10"),
+            "{told}"
+        );
+        // The project's own check has the one limit alone.
+        assert!(Limits::from(CHECK_TIMEOUT).silent.is_none());
+    }
 
     #[test]
     fn a_check_that_gives_up_its_wait_says_the_true_reason() {

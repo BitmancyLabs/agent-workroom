@@ -39,7 +39,7 @@ pub(super) fn takes_images(init: &Value) -> bool {
 /// The commands an `available_commands_update` offers, as the reply box's menu takes them. Read here and at start
 /// (`probe.rs`) alike.
 pub(super) fn commands_offered(update: &Value) -> Value {
-    composer::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
+    offers::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
 }
 
 /// Where an ACP turn stands, kept between the lines the agent sends.
@@ -924,7 +924,7 @@ impl Engine {
                         "The agent did not take the task's choice ({method} {params}): {}. It goes on with its own.",
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
-                    let offer = composer::acp_offer(&v["result"]);
+                    let offer = offers::acp_offer(&v["result"]);
                     self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
                 }
@@ -936,7 +936,7 @@ impl Engine {
 
     /// What the agent offers, as its conversation opened: kept for the menus, and compared with the task's choices.
     fn acp_offered(&self, ctx: &TurnCtx, result: &Value, end: &mut TurnEnd) {
-        let offer = composer::acp_offer(result);
+        let offer = offers::acp_offer(result);
         let model = if offer["models"].is_array() {
             ctx.model.as_str()
         } else {
@@ -963,7 +963,7 @@ impl Engine {
             );
         }
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
-        end.acp.choices = composer::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
+        end.acp.choices = offers::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
         self.refresh_offer(ctx.task_id, &offer);
         self.report(ctx.task_id, offer);
@@ -1263,7 +1263,7 @@ impl Engine {
                 }
             }
             "config_option_update" => {
-                let offer = composer::acp_offer(u);
+                let offer = offers::acp_offer(u);
                 self.refresh_offer(task_id, &offer);
                 self.report(task_id, offer);
             }

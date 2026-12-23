@@ -369,8 +369,8 @@ impl Engine {
     /// whether it is a quick chat.
     fn add_to_tasks(&self, tasks: &mut [Value], facts: &TaskFacts, chats_id: Option<&Value>) {
         let mut versions = HashMap::new();
-        // The tasks that wait in line for room: what for, and how many are ahead.
-        let mut in_line = self.line_view();
+        // The tasks that wait in line for room (what for, and how many are ahead), or for other tasks to be finished.
+        let mut in_line = self.waits_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
         let all = waits::HoldsAll::default();
@@ -556,10 +556,12 @@ impl Engine {
         let all = waits::HoldsAll::default();
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
-        let line = self.line_view().remove(&task_id).unwrap_or(Value::Null);
+        let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
+        task["changes"] = json!(named_files::expected_of(&task));
+        task["same_files"] = self.same_files_view(task_id);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row
@@ -710,12 +712,13 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok();
-        let after_finish = project
-            .as_ref()
-            .and_then(|p| p["after_finish"].as_str().map(str::to_string))
-            .unwrap_or_default();
+        let command = |name: &str| {
+            let set = project.as_ref().and_then(|p| p[name].as_str());
+            set.unwrap_or("").to_string()
+        };
         Ok(json!({
-            "after_finish": after_finish,
+            "after_finish": command("after_finish"),
+            "after_group": command("after_group"),
             // A plain folder whose history Workroom keeps: the page speaks of keeping the work, not of git.
             "kept": project.as_ref().is_some_and(kept::is_kept),
             "base": base,
@@ -736,77 +739,17 @@ impl Engine {
     /// or WebP, by its name) up to 5 MB as base64. Read from the same commits as the diff, never from the files on
     /// disk; `kind` is `missing` where that side has no such file (a new one, a removed one).
     pub fn task_file(&self, task_id: i64, path: &str, side: &str) -> R<Value> {
-        const TEXT: usize = 1 << 20;
-        const PICTURE: usize = 5 << 20;
-        use base64ct::Encoding;
         let task = self.row("tasks", task_id)?;
-        let base = task["base_sha"].as_str().unwrap_or("").to_string();
-        let worktree = task["worktree"].as_str().unwrap_or("");
-        let wt = Path::new(worktree);
-        let (dir, head) = if !worktree.is_empty() && wt.is_dir() && worktree::is_worktree(wt) {
-            (wt.to_path_buf(), worktree::head(wt).unwrap_or_default())
-        } else {
-            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = PathBuf::from(project.folder());
-            let branch = task["branch"].as_str().unwrap_or("");
-            let head = if !branch.is_empty() && worktree::branch_exists(&repo, branch) {
-                worktree::head_of(&repo, branch).unwrap_or_default()
-            } else {
-                task["head_sha"].as_str().unwrap_or("").to_string()
-            };
-            (repo, head)
-        };
+        let (dir, head) = self.where_work_is(&task)?;
         let commit = match side {
-            "old" => base,
+            "old" => task["base_sha"].as_str().unwrap_or("").to_string(),
             "new" => head,
             _ => return Err(no(400, "`side` is old or new")),
         };
         if commit.is_empty() {
             return Err(no(409, "the task has no work to show yet"));
         }
-        let lower = path.to_ascii_lowercase();
-        let picture = [
-            ("png", "image/png"),
-            ("jpg", "image/jpeg"),
-            ("jpeg", "image/jpeg"),
-            ("gif", "image/gif"),
-            ("webp", "image/webp"),
-        ]
-        .iter()
-        .find(|(end, _)| lower.ends_with(&format!(".{end}")))
-        .map(|(_, t)| *t);
-        // A Word document or an Excel workbook is read for its text (`office`), from up to a picture's size.
-        let office = office::kind_of(path);
-        let max = if picture.is_some() || office.is_some() {
-            PICTURE
-        } else {
-            TEXT
-        };
-        let Some((bytes, cut)) = worktree::blob_at(&dir, &commit, path, max) else {
-            return Ok(json!({"path": path, "side": side, "kind": "missing"}));
-        };
-        Ok(match picture {
-            Some(t) if !cut => {
-                json!({"path": path, "side": side, "kind": "image", "type": t, "size": bytes.len(),
-                "data": base64ct::Base64::encode_string(&bytes)})
-            }
-            Some(_) => json!({"path": path, "side": side, "kind": "too_large", "max": max}),
-            None if office.is_some() && cut => {
-                json!({"path": path, "side": side, "kind": "too_large", "max": max})
-            }
-            None if office.is_some() => {
-                let mut v = office::read(path, &bytes);
-                v["path"] = json!(path);
-                v["side"] = json!(side);
-                v
-            }
-            None if bytes.contains(&0) => {
-                json!({"path": path, "side": side, "kind": "binary", "size": bytes.len()})
-            }
-            None => {
-                json!({"path": path, "side": side, "kind": "text", "text": String::from_utf8_lossy(&bytes), "cut": cut})
-            }
-        })
+        Ok(work_file::shown(&dir, &commit, path, side))
     }
 
     /// Every entry of the record, oldest first, as its lines read now.
@@ -910,7 +853,7 @@ impl Engine {
         }
     }
 
-    fn facts(&self) -> crate::consent::Facts {
+    pub(crate) fn facts(&self) -> crate::consent::Facts {
         crate::consent::Facts::of_agents(&self.agents(), &self.home)
     }
 

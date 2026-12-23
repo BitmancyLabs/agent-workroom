@@ -2,9 +2,11 @@
 //! the fence is. The interface is [`session::Session`]. Behind it: the bubblewrap backend (`bwrap`; a fenced program is
 //! started through the `workroom-fence run` command), no fence at all, which needs a dated allowance (`none`), files in
 //! and out (`copy`), emptying a folder an agent has written in (`remove`), a sandbox's scratch folder (`scratch`), the environment a child starts with (`env`),
+//! the system calls it may make (`seccomp`),
 //! and the system calls all of them need (`sys`).
 
-// One function, `sys::close_others_on_exec`, is allowed an `unsafe` block and says why; nothing else may have one.
+// Two functions, `sys::close_others_on_exec` and `sys::hold_to`, are allowed an `unsafe` block and say why; nothing else
+// may have one.
 #![deny(unsafe_code)]
 
 pub mod bwrap;
@@ -14,6 +16,7 @@ pub mod none;
 pub mod pause;
 pub mod remove;
 pub mod scratch;
+pub mod seccomp;
 pub mod session;
 pub mod sys;
 

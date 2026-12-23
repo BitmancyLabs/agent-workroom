@@ -4,8 +4,10 @@
 //! start looks at the turns since the one before ([`begin`]); there are none then, nearly always, and nothing is read.
 //! What is filled in ends where this start began: a turn that starts meanwhile is written down as it starts.
 //!
-//! - Whose turn it was: a task no step ever put another agent on ran as the agent its row names (or none); in one that
-//!   had several, the event of the step's start names the agent and the turn. Anything else stays null, "not known".
+//! - Whose turn it was: a task no step ever put another agent on ran as the agent its row names (or none). In one that
+//!   had several, the event of the step's start names the agent and the turn; a turn that no such event names (it went on
+//!   after a restart, or was asked for its outcome again) has who answers it with its prompt, by the name a person read:
+//!   that of one agent, or of the login it ran on. Anything else stays null, "not known".
 //! - Whether all of a turn's use was counted: since it is, Workroom asks Claude Code for its total before each turn's
 //!   prompt, and that question is among the lines kept of the turn (`frames`). A turn without it, of any program, is
 //!   from before, or nobody can say; its cost is never put beside newer ones.
@@ -14,6 +16,7 @@
 //!
 //! It is done beside a start, a few rows at a time, and again from its beginning when Workroom stopped in the middle.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, Read};
 use std::path::Path;
@@ -26,6 +29,8 @@ use crate::agent_files::NamedAgent;
 
 /// In `upkeep`: up to which turn older ones are filled in, `done` or still `filling`. Not there before the first time.
 const DONE: &str = "track_older";
+/// In `upkeep`: that the name on a turn's prompt was looked at too. The first Workroom that filled turns in did not.
+const NAMES: &str = "track_older_names";
 /// In `upkeep`: how long the record was, in bytes, at the first start that kept versions.
 const RECORD: &str = "track_record_then";
 /// How many turns are filled in at a time.
@@ -45,7 +50,7 @@ fn upkeep(c: &Connection, name: &str) -> Result<Option<(String, i64)>, String> {
 
 /// Whether nothing is left to fill in.
 pub fn done(c: &Connection) -> Result<bool, String> {
-    Ok(upkeep(c, DONE)?.is_some_and(|(stage, _)| stage == "done"))
+    Ok(upkeep(c, DONE)?.is_some_and(|(stage, _)| stage == "done") && upkeep(c, NAMES)?.is_some())
 }
 
 fn set(c: &Connection, name: &str, stage: &str, lines: i64, now: i64) -> Result<(), String> {
@@ -62,6 +67,8 @@ fn set(c: &Connection, name: &str, stage: &str, lines: i64, now: i64) -> Result<
 pub struct Begun {
     pub after: i64,
     pub to: i64,
+    /// The turns up to this one were looked at by an earlier start, though not for all that is looked at now.
+    pub seen: i64,
     /// How much of the record is from before versions were kept, in bytes; none when its history was read already.
     pub record: Option<u64>,
 }
@@ -75,7 +82,9 @@ pub fn begin(c: &Connection, record: u64, now: i64) -> Result<Option<Begun>, Str
         .map_err(err)?;
     let before = upkeep(&tx, DONE)?;
     let first = before.is_none();
-    let after = before.as_ref().map_or(0, |(_, lines)| *lines);
+    let seen = before.as_ref().map_or(0, |(_, lines)| *lines);
+    let names = upkeep(&tx, NAMES)?.is_some();
+    let after = if names { seen } else { 0 };
     // A first time that was cut goes on with the length of then: what was changed since is kept already.
     let record = match upkeep(&tx, RECORD)? {
         Some((_, then)) => then.unsigned_abs(),
@@ -96,23 +105,30 @@ pub fn begin(c: &Connection, record: u64, now: i64) -> Result<Option<Begun>, Str
             .map_err(err)?;
     if !first {
         let (stage, upto) = if some {
-            ("filling", after)
+            ("filling", seen)
         } else {
             ("done", to)
         };
         set(&tx, DONE, stage, upto, now)?;
+        if !some && !names {
+            set(&tx, NAMES, "done", to, now)?;
+        }
     }
     tx.commit().map_err(err)?;
     Ok(some.then_some(Begun {
         after,
         to,
+        seen,
         record: first.then_some(record),
     }))
 }
 
 /// It is all filled in. What is not known by now stays so.
 pub fn set_done(c: &Connection, begun: &Begun, now: i64) -> Result<(), String> {
-    set(c, DONE, "done", begun.to, now)
+    let tx = crate::db::write_tx(c)?;
+    set(&tx, NAMES, "done", begun.to, now)?;
+    set(&tx, DONE, "done", begun.to, now)?;
+    tx.commit().map_err(err)
 }
 
 /// One change of an agent's file, as the record has it.
@@ -263,17 +279,18 @@ pub struct Filled {
 }
 
 /// The next turns nobody is named for, after turn `after` and up to `to`: what is stored of them. An empty list: there
-/// are no more.
+/// are no more. `login` gives what a person reads for a login's id.
 pub fn next(
     c: &Connection,
     after: i64,
     to: i64,
     whole: &HashSet<i64>,
+    login: &dyn Fn(&str) -> String,
 ) -> Result<Vec<Filled>, String> {
     let mut st = c
         .prepare_cached(
             "SELECT m.turn_id, m.task_id, m.started_ts, CASE m.org WHEN '' THEN ?3 ELSE m.org END, \
-               COALESCE(t.named_agent, ''), COALESCE(t.agent_name, ''), COALESCE(t.own_agent, ''), t.created_ts \
+               COALESCE(t.named_agent, ''), COALESCE(t.agent_name, ''), COALESCE(t.own_agent, ''), t.created_ts, m.account \
              FROM meter m LEFT JOIN tasks t ON t.id = m.task_id WHERE m.agent IS NULL AND m.turn_id > ?1 \
              AND m.turn_id <= ?4 ORDER BY m.turn_id LIMIT ?2",
         )
@@ -282,6 +299,7 @@ pub fn next(
         .query(params![after, BATCH, crate::names::DEFAULT_ORG, to])
         .map_err(err)?;
     let mut started: HashMap<i64, HashMap<i64, String>> = HashMap::new();
+    let mut answered: HashMap<i64, HashMap<i64, String>> = HashMap::new();
     let mut out = Vec::new();
     while let Some(r) = found.next().map_err(err)? {
         let turn: i64 = r.get(0).map_err(err)?;
@@ -290,23 +308,29 @@ pub fn next(
         let named: String = r.get(4).map_err(err)?;
         let own: String = r.get(6).map_err(err)?;
         let made: Option<i64> = r.get(7).map_err(err)?;
+        let org: String = r.get(3).map_err(err)?;
+        let account: String = r.get(8).map_err(err)?;
         let agent = match made {
             // The task is not there: nothing says who it was.
             None => None,
             // No step ever put another agent on it.
             Some(made) if own.is_empty() => Some((named, r.get(5).map_err(err)?, made)),
             Some(_) => {
-                if let std::collections::hash_map::Entry::Vacant(e) = started.entry(task) {
+                if let Entry::Vacant(e) = started.entry(task) {
                     e.insert(started_by_steps(c, task)?);
+                    answered.insert(task, answered_by(c, task)?);
                 }
-                started[&task]
-                    .get(&turn)
-                    .map(|agent| (agent.clone(), String::new(), ts))
+                match (started[&task].get(&turn), answered[&task].get(&turn)) {
+                    (Some(agent), _) => Some(agent.clone()),
+                    (None, Some(name)) => of_that_name(c, &org, name, &login(&account))?,
+                    (None, None) => None,
+                }
+                .map(|agent| (agent, String::new(), ts))
             }
         };
         out.push(Filled {
             turn,
-            org: r.get(3).map_err(err)?,
+            org,
             agent,
             whole: whole.contains(&turn),
         });
@@ -333,6 +357,45 @@ fn started_by_steps(c: &Connection, task: i64) -> Result<HashMap<i64, String>, S
         }
     }
     Ok(out)
+}
+
+/// Who answers each of a task's turns, by the name that stands with its prompt.
+fn answered_by(c: &Connection, task: i64) -> Result<HashMap<i64, String>, String> {
+    let mut st = c
+        .prepare_cached(
+            "SELECT json_extract(data, '$.turn'), json_extract(data, '$.agent') FROM events \
+             WHERE kind = 'prompt' AND task_id = ?1 AND json_valid(data) \
+             AND json_type(data, '$.turn') = 'integer' AND json_type(data, '$.agent') = 'text'",
+        )
+        .map_err(err)?;
+    let found = st
+        .query_map(params![task], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?;
+    found.collect::<Result<_, _>>().map_err(err)
+}
+
+/// Whom a name a person read belongs to: one agent's id, or empty for `login`, the one the turn ran on. None where it
+/// is neither's (somebody has another name since) or where more than one has had it.
+fn of_that_name(
+    c: &Connection,
+    org: &str,
+    name: &str,
+    login: &str,
+) -> Result<Option<String>, String> {
+    let mut st = c
+        .prepare_cached(
+            "SELECT DISTINCT agent FROM agent_versions WHERE org = ?1 AND trim(name) = ?2",
+        )
+        .map_err(err)?;
+    let mut all: Vec<String> = st
+        .query_map(params![org, name], |r| r.get(0))
+        .map_err(err)?
+        .collect::<Result<_, _>>()
+        .map_err(err)?;
+    if name == login {
+        all.push(String::new());
+    }
+    Ok(all.pop().filter(|_| all.is_empty() && !name.is_empty()))
 }
 
 /// Write down what [`next`] found. The last turn of it.

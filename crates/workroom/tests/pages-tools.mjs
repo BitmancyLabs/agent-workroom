@@ -30,7 +30,7 @@ async function walk(width, height, at) {
     `${at}: a closed row says what it is and how it stands, in one line each`, page);
   // On a phone the whole list was more than three screens long when each row showed everything.
   const tall = await b.evaluate(`document.querySelector("#abilities").getBoundingClientRect().height`);
-  ok(tall < (width < 600 ? 1250 : 700), `${at}: all of them take little room`, `${tall}px`);
+  ok(tall < (width < 600 ? 1400 : 800), `${at}: all of them take little room`, `${tall}px`);
   ok(!(await b.evaluate(`!!document.querySelector(${JSON.stringify(`${row("notes")} [data-setting]`)})`)) && !/setting/i.test(await b.text(row("notes"))),
     `${at}: a row nothing decides says nothing of settings`, await b.text(row("notes")));
   ok(/You have added none/.test(await b.text("#tool-list")) && (await b.evaluate("document.querySelectorAll('#view-tools #tool-add').length")) === 1 && !/file lists|tools: \[/.test(page),

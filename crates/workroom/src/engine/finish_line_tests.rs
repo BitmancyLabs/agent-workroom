@@ -9,14 +9,14 @@ mod faults;
 
 const SOON: Duration = Duration::from_secs(30);
 
-struct Place {
-    dir: testdir::TestDir,
-    e: Arc<Engine>,
-    project: i64,
+pub(in crate::engine) struct Place {
+    pub(in crate::engine) dir: testdir::TestDir,
+    pub(in crate::engine) e: Arc<Engine>,
+    pub(in crate::engine) project: i64,
     kept: bool,
 }
 
-fn open(dir: &Path) -> Arc<Engine> {
+pub(in crate::engine) fn open(dir: &Path) -> Arc<Engine> {
     crate::engine::tests::engine_in(dir, "")
 }
 
@@ -38,7 +38,7 @@ fn git(p: &Place, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-fn place(name: &str, kept: bool) -> Place {
+pub(in crate::engine) fn place(name: &str, kept: bool) -> Place {
     let dir = testdir::TestDir::new("wr", name);
     let folder = dir.join("project");
     std::fs::create_dir(&folder).unwrap();
@@ -58,14 +58,15 @@ fn place(name: &str, kept: bool) -> Place {
     let e = open(&dir);
     let project = e
         .db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts, history) VALUES ('p', ?1, 'main', 1, ?2)",
-                params![
-                    folder.to_string_lossy(),
-                    if kept { history.to_string_lossy().into_owned() } else { String::new() }
-                ],
-            )
+            let kept_in = history.to_string_lossy();
+            let new = project_folder::New {
+                name: "p",
+                folder: &folder.to_string_lossy(),
+                base_branch: "main",
+                history: if kept { &kept_in } else { "" },
+                kind: "",
+            };
+            project_folder::add(c, &new)
         })
         .unwrap();
     Place {
@@ -77,16 +78,20 @@ fn place(name: &str, kept: bool) -> Place {
 }
 
 impl Place {
+    pub(in crate::engine) fn is_kept(&self) -> bool {
+        self.kept
+    }
+
     fn folder(&self) -> PathBuf {
         self.dir.join("project")
     }
 
-    fn read(&self, f: &str) -> String {
+    pub(in crate::engine) fn read(&self, f: &str) -> String {
         std::fs::read_to_string(self.folder().join(f)).unwrap_or_default()
     }
 
     /// A task at rest whose work writes `text` to `file`.
-    fn task(&self, file: &str, text: &str) -> i64 {
+    pub(in crate::engine) fn task(&self, file: &str, text: &str) -> i64 {
         let id = self
             .e
             .db(|c| {
@@ -132,7 +137,7 @@ impl Place {
         worktree::commit_all(&wt, "work", "agent").unwrap();
     }
 
-    fn finish(&self, id: i64) -> R<Value> {
+    pub(in crate::engine) fn finish(&self, id: i64) -> R<Value> {
         let wt = self.dir.join(format!("home/worktrees/t{id}"));
         let head = worktree::head(&wt).unwrap_or_else(|_| "0".repeat(40));
         self.e.merge(id, Some(&head), None)
@@ -155,11 +160,11 @@ impl Place {
         assert!(done["merge_commit"].is_string(), "{done} {}", self.now());
     }
 
-    fn state(&self, id: i64) -> String {
+    pub(in crate::engine) fn state(&self, id: i64) -> String {
         text(&self.e.row("tasks", id).unwrap(), "state").to_string()
     }
 
-    fn view(&self, id: i64) -> Value {
+    pub(in crate::engine) fn view(&self, id: i64) -> Value {
         self.e.finish_view().remove(&id).unwrap_or(Value::Null)
     }
 
@@ -177,7 +182,7 @@ impl Place {
         all.lines().filter(|l| l.starts_with(&mark)).count()
     }
 
-    fn wait(&self, what: &str, done: impl Fn() -> bool) {
+    pub(in crate::engine) fn wait(&self, what: &str, done: impl Fn() -> bool) {
         let since = std::time::Instant::now();
         while !done() {
             assert!(
@@ -192,7 +197,7 @@ impl Place {
     }
 
     /// One look at the line, whole, with nobody else at it, as `finish_soon` has it.
-    fn walk(&self) {
+    pub(in crate::engine) fn walk(&self) {
         let since = std::time::Instant::now();
         let _moving = loop {
             self.until_free();
@@ -204,11 +209,11 @@ impl Place {
         self.e.finish_walk(self.project);
     }
 
-    fn set(&self, sql: &str, id: i64) {
+    pub(in crate::engine) fn set(&self, sql: &str, id: i64) {
         self.e.db(|c| db::exec(c, sql, params![id])).unwrap();
     }
 
-    fn check(&self, id: i64, state: &str) {
+    pub(in crate::engine) fn check(&self, id: i64, state: &str) {
         let head =
             worktree::head(&self.dir.join(format!("home/worktrees/t{id}"))).unwrap_or_default();
         self.e
@@ -223,14 +228,14 @@ impl Place {
             .unwrap();
     }
 
-    fn notices(&self, key: &str) -> usize {
+    pub(in crate::engine) fn notices(&self, key: &str) -> usize {
         let sql = "SELECT id FROM notices WHERE key LIKE ?1 || '%'";
         self.e.db(|c| db::rows(c, sql, params![key])).unwrap().len()
     }
 }
 
 /// The same in a repository and in a plain folder.
-fn in_both(name: &str, test: impl Fn(Place)) {
+pub(in crate::engine) fn in_both(name: &str, test: impl Fn(Place)) {
     test(place(name, false));
     test(place(&format!("{name}-kept"), true));
 }
@@ -289,12 +294,15 @@ fn three_finished_at_once_go_in_in_order_and_the_one_that_clashes_is_passed() {
             (p.read("a.txt"), p.read("c.txt")),
             ("one's\n".into(), "three's\n".into())
         );
+        // Its agent is to combine it, which cannot start here (`finish_combine.rs`).
+        p.wait("it left", || p.view(two)["state"] == "left");
         let left = p.view(two);
-        assert_eq!(left["state"], "left");
         assert_eq!(left["kind"], if p.kept { "choice" } else { "clash" });
         let words = text(&left, "words");
         assert!(
-            words.starts_with("Left the line: ") && words.contains("a.txt"),
+            words.starts_with("Left the line: ")
+                && words.contains("a.txt")
+                && !words.contains("nothing changed"),
             "{words}"
         );
         assert_eq!(p.e.standing_word(two), "sent_back");
@@ -314,16 +322,9 @@ fn projects_do_not_wait_for_each_other() {
     let p = place("fl-projects", false);
     let other = p.dir.join("other");
     std::fs::create_dir(&other).unwrap();
-    let id = p
-        .e
-        .db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('q', ?1, 'main', 1)",
-                params![other.to_string_lossy()],
-            )
-        })
-        .unwrap();
+    let id =
+        p.e.db(|c| project_folder::for_a_test(c, "q", &other.to_string_lossy()))
+            .unwrap();
     let _here = p.e.finish_begin(p.project).unwrap();
     assert!(p.e.finish_begin(p.project).is_none());
     assert!(p.e.finish_begin(id).is_some());
@@ -581,6 +582,8 @@ fn stop_at(p: &mut Place, t: i64, at: &'static str) {
         "{at}"
     );
     assert_eq!(p.e.finish_row(t).unwrap()["state"], "going", "{at}");
+    // What still runs of it, such as who watches the command after Finish, moves nothing any more.
+    lock(&p.e.finish_line.going).insert(p.project, false);
 }
 
 #[test]
@@ -602,7 +605,7 @@ fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_o
             p.e.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+                    &project_folder::set("after_finish = ?1", 2),
                     params![format!("echo x >> '{}'", ran.display()), p.project],
                 )
             })
@@ -743,11 +746,14 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let acts = [
         "finish_first(",
+        "finish_go_on(",
+        "finish_run_again(",
         "finish_out(",
         "finish_take_back(",
         "finish_or_wait(",
         "engine.merge(",
         "self.merge(",
+        "engine.set_after_combine(",
     ];
     let mut callers = BTreeSet::new();
     let mut look = vec![src.clone()];
@@ -771,12 +777,20 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
             }
         }
     }
-    let tests = ["finish_line_tests.rs", "finish_line_fault_tests.rs"];
+    let tests = [
+        "finish_line_tests.rs",
+        "finish_line_fault_tests.rs",
+        "finish_command_tests.rs",
+        "finish_combine_tests.rs",
+    ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [
         "api/routes.rs engine.merge(",
+        "api/routes.rs engine.set_after_combine(",
         "api/routes.rs finish_first(",
+        "api/routes.rs finish_go_on(",
         "api/routes.rs finish_out(",
+        "api/routes.rs finish_run_again(",
         "api/routes.rs finish_take_back(",
         "engine/tasks.rs finish_or_wait(",
     ];

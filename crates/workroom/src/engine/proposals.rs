@@ -214,12 +214,18 @@ impl Engine {
         let chosen = chosen_of(&p);
         let proposed_in = p["project_id"].as_i64().unwrap_or(0);
         // A coordinator hands a summary on within its project alone, whatever project the person picks on the card.
-        if project != proposed_in && !chosen["summaries"].is_null() {
+        // The tasks it starts after are of that project too.
+        if project != proposed_in && !(chosen["summaries"].is_null() && chosen["after"].is_null()) {
             let was = self.row("projects", proposed_in)?;
+            let what = if chosen["summaries"].is_null() {
+                "the tasks it starts after are"
+            } else {
+                "the summaries that go with it are of tasks"
+            };
             return Err(no(
                 409,
                 format!(
-                    "the summaries that go with it are of tasks of {}, and stay in that project: start it there",
+                    "{what} of {}, and stay in that project: start it there",
                     was["name"].as_str().unwrap_or("its project")
                 ),
             ));
@@ -265,7 +271,7 @@ impl Engine {
         };
         // A proposal that names a goal is a request to it: made by the person's Start, answered back to the item.
         let (task_id, request) = if asked.is_empty() {
-            let words = json!({"project_id": project, "title": p["title"], "prompt": p["prompt"]});
+            let words = json!({"project_id": project, "title": p["title"], "prompt": p["prompt"], "start": body["start"]});
             let (made, referred) = self
                 .with_chosen(words, &chosen)
                 .and_then(|(body, referred)| Ok((self.create_task(&body)?, referred)))
@@ -298,6 +304,9 @@ impl Engine {
         self.emit(0, 0, "state", json!({"proposal": id}));
         let started = if body["start"] == json!(false) {
             Value::Null
+        } else if chosen["after"].is_array() {
+            // It starts by itself after the tasks it names.
+            json!("after")
         } else {
             match self.start_task(task_id) {
                 Ok(_) => json!(true),

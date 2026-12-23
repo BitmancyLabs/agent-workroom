@@ -43,6 +43,11 @@ impl Engine {
             {
                 continue;
             }
+            // A wait for the project's check is nothing that ran: it goes on (`check_waits_again`).
+            if running["action"] == "run_check" {
+                self.check_wait_kept(task_id);
+                continue;
+            }
             let what = match running["action"].as_str().unwrap_or("") {
                 "start_agent" => "a turn the workflow had started".to_string(),
                 "run_command" => "a command of the workflow".to_string(),
@@ -210,6 +215,10 @@ impl Engine {
         v["children"] = json!(self.children_of(task_id));
         // Who a message written to the item now goes to: its step's agent, else the item's own.
         v["reply_to"] = self.reply_to(task);
+        // Who combines its work with newer work, or mends what its check found: whoever wrote it.
+        v["combines"] = self
+            .who_combines(task, None)
+            .map_or(Value::Null, |c| c.shown());
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
         // The last command a step of its workflow ran on it (the tests, say): what Review & finish shows under

@@ -15,6 +15,7 @@ mod merge;
 mod never_saved;
 mod online;
 mod remote;
+mod sharing;
 mod tracking;
 mod view;
 mod worktrees;

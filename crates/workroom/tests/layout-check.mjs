@@ -4,14 +4,18 @@
 // workflow, tasks, a budget, a tool), so a column that a long name or a second badge would push over is there to see.
 //   node layout-check.mjs WORKROOM [PICTURE-FOLDER]     every width; a picture of each place at each width goes to the folder
 //   LAYOUT_ONLY="accounts,task 700,1024" node layout-check.mjs WORKROOM    only those places (task: the task's page) and widths
-// The page checks run it as two files, side by side: pages-layout-narrow.mjs (widths up to 900 px) and
-// pages-layout-wide.mjs (wider), each setting LAYOUT_PART, so neither is the longest file of a CI share.
+// The page checks run it as six files, side by side: pages-layout-PART.mjs, each setting LAYOUT_PART to one of PARTS,
+// so none is the longest file of a CI share. Each has two or three widths: a width takes about 7 seconds.
 import fs from "node:fs";
 import path from "node:path";
 import { startWorkroom, FITS, sleep } from "./kitpage.mjs";
 import { OVERLAPS } from "./overlap.mjs";
 
+// The parts, each with the widest window it checks: a width is checked by the first part it fits in, so by one of them.
+const PARTS = [["phone", 600], ["narrow", 768], ["tablet", 900], ["small", 1100], ["laptop", 1280], ["wide", Infinity]];
 const PART = process.env.LAYOUT_PART ?? "";
+if (PART && !PARTS.some(([name]) => name === PART)) throw new Error(`layout-check.mjs has no part ${PART}`);
+const partOf = (width) => PARTS.find(([, widest]) => width <= widest)[0];
 const w = await startWorkroom(PART ? `pages-layout-${PART}` : "pages-layout");
 const { b, ok, get, post } = w;
 
@@ -63,7 +67,7 @@ try {
   const [onlyViews, onlyWidths] = (process.env.LAYOUT_ONLY ?? "").split(" ").map((x) => (x ? x.split(",") : null));
   const places = [...VIEWS, `task-${done.id}`].filter((v) => !onlyViews || onlyViews.includes(v.replace(/-\d+$/, "")));
   const sizes = SIZES.filter(([width]) => !onlyWidths || onlyWidths.includes(String(width)))
-    .filter(([width]) => PART === "" || (PART === "narrow") === (width <= 900));
+    .filter(([width]) => PART === "" || partOf(width) === PART);
   const found = new Map();
   for (const [width, height, what, side] of sizes) {
     await b.viewport(width, height, width < 641);

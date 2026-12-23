@@ -25,6 +25,7 @@ import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from 
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../lib/openSettings";
+import { OWN_COMMAND } from "../lib/ownWords";
 
 // What happens when the project's check fails, in a line (`check_fix`, 2 when not set): said where the check is shown,
 // since each try is a turn of the agent's that uses its usage.
@@ -35,7 +36,10 @@ const fixLine = (fix: unknown) => {
 };
 import { Page } from "./Page";
 import { Field, FormDialog, TextInput } from "@/components/app/form";
+import { ClashingFile } from "./ProjectClash";
 import { MemoryCard } from "./ProjectMemory";
+import { Markdown } from "../lib/Markdown";
+import { Fold, MD_IN_CARD } from "../task/WaitCard";
 import { heldOf, setProjectHeld } from "./ProjectControls";
 import { ProjectFiles } from "./ProjectFiles";
 import { ProjectSettingsTab } from "./ProjectSettingsTab";
@@ -48,8 +52,8 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
   { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
-  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running"], about: "Its agent is taking a turn" },
-  { id: "line", words: "Waiting in line", tone: "muted", icon: Clock, stages: ["line"], about: "Its next turn starts by itself when there is room for it" },
+  { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running", "checking"], about: "Its agent is taking a turn, or its workflow waits for the project's check" },
+  { id: "line", words: "Waiting to start", tone: "muted", icon: Clock, stages: ["line"], about: "It starts by itself: when there is room for it, or once the tasks it waits for are finished" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
   { id: "quiet", words: "Idle", tone: "muted", icon: Clock, stages: ["resting", "ended", "chat", "other"], about: "Not at work: its next turn starts by itself later, for the reason beside it, or it is done with nothing to finish" },
   { id: "finished", words: "Finished", tone: "muted", icon: CircleCheck, stages: ["finished"], about: "Its work was added to the base branch" },
@@ -316,7 +320,7 @@ export default function ProjectPage() {
             : <button type="button" id="pp-about-add" className="self-start text-sm text-muted-foreground hover:text-foreground hover:underline" onClick={() => setDescribing(true)}>Say what this project is for</button>}
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="font-mono text-xs" title="The project's folder">{p.path}</span>
-          <span className="font-mono text-xs" title="The branch tasks start from and finish into">{`base ${p.base_branch}`}</span>
+          {p.history ? null : <span className="font-mono text-xs" title="The branch tasks start from and finish into">{`base ${p.base_branch}`}</span>}
           {waiting ? <Pill tone="amber" icon={Hand} id="pp-waiting">{`${waiting} waiting on you`}</Pill> : null}
           </span>
         </span>}
@@ -336,7 +340,10 @@ export default function ProjectPage() {
                   onClick={() => go(place("project", k === "tasks" ? [String(p.id)] : [String(p.id), k]))}>{words}</button>
               ))}
             </div>
-            {tab === "files" ? <ProjectFiles projectId={p.id} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />}
+            {tab === "files" ? <ProjectFiles projectId={p.id} folder={p.history ? p.path : null} /> : tab === "settings" ? <ProjectSettingsTab p={p} /> : <>
+              {!held ? <ClashingFile key={p.id} projectId={p.id} finished={tasks.filter((t) => t.state === "merged").length} /> : null}
+              <Threads tasks={tasks.filter((t) => t.lead_of !== p.id)} />
+            </>}
           </div>
           <aside className="flex min-w-0 flex-col gap-4" aria-label="What every task of this project starts with">
             <Side id="pp-coordinator" icon={Bot} title="Coordinator" edit={() => void openProjectSettings(p.id, "coordinator")} editWords={leadOn ? "Change" : "Turn on"}>
@@ -346,15 +353,15 @@ export default function ProjectPage() {
                   {lead ? <Button id="pp-lead-open" variant="outline" size="sm" className="wb-press self-start rounded-full" onClick={() => go(`task-${lead.id}`)}>
                     <Sparkles />Open its conversation{lead.state === "working" ? <span className="wb-live size-1.5 rounded-full bg-wb-bright" aria-label="It is working" /> : null}</Button> : null}
                 </>
-              ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project, as a project's coordinator does in Claude.</p>}
+              ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project.</p>}
             </Side>
             <Side id="pp-instructions" icon={FileText} title="Instructions" edit={() => void openProjectSettings(p.id, "instructions")} editWords={p.instructions ? "Edit" : "Write"}>
-              {p.instructions ? <p id="pp-instructions-text" className="line-clamp-6 whitespace-pre-wrap text-pretty text-xs">{p.instructions}</p>
+              {p.instructions ? <Fold><Markdown id="pp-instructions-text" className={cn(MD_IN_CARD, "text-xs text-foreground")} text={p.instructions} /></Fold>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}
             </Side>
             <Side id="pp-new-tasks" icon={Cpu} title="New tasks" edit={() => void openProjectSettings(p.id, "new-tasks")} editWords={runs ? "Change" : "Choose"}>
               {runs ? <p id="pp-new-tasks-runs" className="truncate text-xs" title={runs}>{runs}</p>
-                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project, as a Claude project's Threads setting does.</p>}
+                : <p className="text-xs text-muted-foreground">Workroom's default agent and model. Choose them here for every new task of this project.</p>}
             </Side>
             <MemoryCard projectId={p.id} />
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
@@ -367,7 +374,8 @@ export default function ProjectPage() {
                 <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code>
                 <p id="pp-check-fix" className="text-xs text-muted-foreground">{fixLine(p.check_fix)}</p>
               </> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
-              {p.quick_check ? <p id="pp-quick-check" className="truncate text-xs text-muted-foreground" title={p.quick_check}>Quick check while it works: <code className="font-mono">{p.quick_check}</code></p> : null}
+              {p.quick_check === OWN_COMMAND ? <p id="pp-quick-check" className="text-xs text-muted-foreground">Quick check while it works: made from your own sentences</p>
+                : p.quick_check ? <p id="pp-quick-check" className="truncate text-xs text-muted-foreground" title={p.quick_check}>Quick check while it works: <code className="font-mono">{p.quick_check}</code></p> : null}
             </Side>
           </aside>
         </div>

@@ -31,6 +31,10 @@ This repository is public from the first push, and it is being filled piece by p
   `PART(base, others)` in `flow_PART.py`. When it takes more than a few seconds, a line `# seconds: N` right above that
   function (`// seconds: N` at the top of a page test) says so, and CI's shares are split by it. When no source file has
   the test's name, a line `# fits: FILE...` (`// fits:` in a page test) says which files it tests, for the quick check.
+- A test waits for the thing itself, never for a time that is long enough: the stand-in agent goes on from `waitfor go`
+  when the test calls `h.go(task)` (`w.go(id)` in a page test), a command from `GATE` at `open_gate(h)`, and a debug build
+  takes shorter limits from the test (`crates/workroom/src/test_hooks.rs`). A fixed sleep is only for what must *not*
+  happen. When a file gets past about 30 seconds, give its later checks a part or file of their own.
 - While you work, use the quick check instead of putting a command together: `run_check` with `quick` in a Workroom task,
   `python3 scripts/quick_check.py` in a clone. It builds once, runs the tests that fit what you changed, and says what it
   left out ([docs/quick-check.md](docs/quick-check.md)). It is not the check. A new source file
@@ -39,8 +43,9 @@ This repository is public from the first push, and it is being filled piece by p
 - The quickest way to one failing test, from quickest: `cargo test -p CRATE NAME` for a Rust test;
   `cargo build --workspace` then one page file (about 30 to 40 s each; a page test starts `workroom`, which needs
   `workroom-fence` beside it, so `-p workroom` alone is not enough); `LAYOUT_ONLY="VIEW WIDTH"` (see
-  `pages-layout.mjs`) for one place at one width instead of all of them (about 200 s). `page.mjs` is one walk in
-  which each step builds on the one before (about 110 s): it has no way to run one of its checks alone. In a
+  `layout-check.mjs`) for one place at one width instead of all of them (about 160 s). `page.mjs` is a walk in three
+  sections, each a file to run (`page.mjs`, `pages-reply-box.mjs`, `pages-more-tasks.mjs`: 25 to 45 s); in a section
+  each step builds on the one before, so it has no way to run one of its checks alone. In a
   Workroom task, `run_check` keeps what the last run built (`target/`), so a build where no Rust changed only
   checks what is there; build only the crate you need.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).

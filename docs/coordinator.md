@@ -56,9 +56,9 @@ Beside the tools every agent on Workroom's server has ([messages.md](messages.md
 
 | Tool | What it does |
 |---|---|
-| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), whether its check is running, passed, failed or could not run, who made it, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
+| `project_status` | Each open task of the project (number, title, state, step, what it waits for from you, its place in line when it waits for [room to start](agents.md#how-many-turns-run-at-once), whether its check is running, passed, failed or could not run, who made it, which files it is to change and has changed, its agent's last words cut to 300 bytes) and the tasks that ended in the last three days, with the proposals that wait for you. Then the named agents, workflows and goals a task can be given, a line each; one that cannot be used now says why. Never a whole conversation |
 | `task_summary` | One task's summary, as `@` hands it on (what was asked, the agent's last reply, the files it changed), 8 KB at a time: a longer one says from which byte (`from`) to read on. Only a task of its project |
-| `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`) and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries, only in the coordinator's own project) |
+| `start_task` | `title`, `prompt` and optionally `agent`, `workflow` and `goal` (by their ids in `project_status`) and `summaries` (up to 5 tasks of the project, whose summaries the new task's agent is given whole, as files with the prompt) and `after` (tasks of the project that must be finished first, [links.md](links.md#starting-after-other-tasks): the task is made now and starts by itself then, with their work in its copy) and `changes` (up to 10 files or folders it is to change: the answer names the open tasks that change the same, [links.md](links.md#tasks-that-change-the-same-file)): the task is made in the project and started, by the coordinator. At most 3 a turn and 10 it started open at once. One there is no room for waits in line and starts by itself, and the coordinator is told so. When it may only propose, this proposes the task to you instead: the card in Needs you says what it chose, and your Start makes the task so (with summaries or `after`, only in the coordinator's own project) |
 
 It reaches the agent of each of the project's tasks with `list_peers` and `send_message`, whatever
 `messages.reach` says but `off`, and each of those agents can message it ("your project's coordinator"). A message is
@@ -76,6 +76,8 @@ When you write to it, and when news of the project starts it; never on a timer. 
   request, a question, its workflow asking you);
 - the check of such a task that failed and that Workroom did not send back to its agent, or that could not run. A
   check that passed is not news, nor is one its agent was sent to fix, nor one you asked for;
+- such a task that will not start by itself any more, because one it was to start after was discarded;
+- such a task and another open one that have both changed the same file, once for each file;
 - any task of the project ending (finished, discarded, or in a final step of its workflow), and an item a schedule or
   a hook made.
 

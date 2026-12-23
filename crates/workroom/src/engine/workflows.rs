@@ -344,6 +344,63 @@ impl Engine {
             .collect())
     }
 
+    /// The steps of a workflow that wait for the project's check, for each project whose new tasks get it and that has
+    /// none: an item there waits for the person, who is told where they look at the workflow.
+    fn no_check_said(&self, org: &str, id: &str, w: &workflows::Workflow) -> Vec<Said> {
+        let steps: Vec<_> = w.steps.iter().filter(|s| s.runs_check()).collect();
+        if steps.is_empty() {
+            return Vec::new();
+        }
+        let without: Vec<String> = self
+            .db(project_folder::all)
+            .unwrap_or_default()
+            .iter()
+            .filter(|p| {
+                p["kind"] != chats::CHATS
+                    && p["check_command"].as_str().unwrap_or("").is_empty()
+                    && self.org_of_project(p) == org
+                    && self.default_workflow(p, org) == id
+            })
+            .filter_map(|p| p["name"].as_str().map(str::to_string))
+            .collect();
+        if without.is_empty() {
+            return Vec::new();
+        }
+        let (named, more) = (without.len().min(3), without.len().saturating_sub(3));
+        let who = format!(
+            "{}{}",
+            without[..named].join(", "),
+            if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            }
+        );
+        let one = without.len() == 1;
+        steps
+            .into_iter()
+            .map(|s| Said {
+                line: 0,
+                step: s.id.clone(),
+                text: format!(
+                    "this step waits for the project's check, and {who} {} none, so an item there waits for you here: set one in the project's settings",
+                    if one { "has" } else { "have" }
+                ),
+            })
+            .collect()
+    }
+
+    /// One workflow for a list, with what its projects lack for it.
+    fn listed_here(&self, org: &str, l: &Listed) -> Value {
+        let mut v = listed_json(l);
+        if let Ok(p) = &l.read {
+            let mut said = p.warnings.clone();
+            said.extend(self.no_check_said(org, &l.id, &p.workflow));
+            v["warnings"] = said_json(&said);
+        }
+        v
+    }
+
     /// Every workflow of an organization as its files are now, the built-in one first.
     pub fn workflows_view(&self, org: &str) -> R<Value> {
         let root = root()?;
@@ -356,7 +413,7 @@ impl Engine {
         let listed: Vec<Value> = all
             .iter()
             .map(|l| {
-                let mut v = listed_json(l);
+                let mut v = self.listed_here(org, l);
                 // The built-in one is never the file of its name.
                 v["default"] = json!(l.id == default && (l.builtin() || l.id != BUILTIN));
                 v
@@ -379,7 +436,7 @@ impl Engine {
         let id = workflow_id(id)?;
         let l = workflows::load(&root, org, id).ok_or_else(|| not_found("workflow", id))?;
         self.file_seen(&root, org, &l);
-        let mut v = listed_json(&l);
+        let mut v = self.listed_here(org, &l);
         v["org"] = json!(org);
         v["text"] = json!(l.text);
         v["default"] = json!(workflows::default_of(&root, org) == id);
@@ -429,6 +486,8 @@ impl Engine {
                 let (wrong, warn) = workflows::check_in(&root, org, &p.workflow);
                 if wrong.is_empty() {
                     p.warnings.extend(warn);
+                    let lacks = self.no_check_said(org, &id, &p.workflow);
+                    p.warnings.extend(lacks);
                     Ok(p)
                 } else {
                     Err(wrong)
@@ -718,7 +777,12 @@ impl Engine {
         match &moved {
             // The task has come into a step: what that step says happens then, happens.
             Ok(v) if v["same"] != json!(true) => {
-                self.flow_arrived(claim, actions::Cause::person("move"))
+                let how = if body["again"] == json!(true) {
+                    "again"
+                } else {
+                    "move"
+                };
+                self.flow_arrived(claim, actions::Cause::person(how))
             }
             _ => drop(claim),
         }

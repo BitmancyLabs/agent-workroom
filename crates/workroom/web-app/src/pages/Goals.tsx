@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { AlertTriangle, CircleCheck, CirclePause, Flag, FolderGit2, Pencil, Plus, Target, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
+import { MarkdownArea } from "@/components/app/markdown-area";
 import { EmptyState } from "@/components/workbench/empty-state";
 import { ErrorState, LoadingRows } from "@/components/workbench/load-state";
 import { Picker } from "@/components/workbench/picker";
@@ -22,7 +22,7 @@ import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { go } from "../lib/route";
-import { restWords, stageOf } from "../lib/words";
+import { CHECK_WAIT, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { OtherOrgs } from "./OtherOrgs";
 import { Page } from "./Page";
@@ -35,7 +35,7 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 // Where an open task of a goal stands, in a word, as the Overview's board says it.
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
-  finish: ["finish it", "green"], running: ["running", "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
+  finish: ["finish it", "green"], running: ["running", "primary"], checking: [CHECK_WAIT, "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
 };
 
 function Figure({ n, words, tone, id }: { n: number; words: string; tone?: string; id: string }) {
@@ -150,7 +150,7 @@ function GoalDialog({ org, orgName, draft, onClose }: { org: string; orgName: st
         <Picker name="goal-status" label="Status" options={statuses} value={d.status} onChange={(v) => setD({ ...d, status: v })} />
       </div>
       <Field id="goal-notes" label="Notes for its agents">
-        {(p) => <Textarea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
+        {(p) => <MarkdownArea {...p} rows={5} value={d.notes} onChange={(e) => setD({ ...d, notes: e.target.value })}
           placeholder="Told to every agent of a task made in it, after the organization's notes. Your rules still decide what any agent may do." />}
       </Field>
     </FormDialog>

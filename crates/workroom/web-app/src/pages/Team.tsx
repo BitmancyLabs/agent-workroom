@@ -9,7 +9,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { AtSign, Camera, ChevronLeft, ExternalLink, Hand, MessagesSquare, Paperclip, Plus, Send, Square, Users } from "lucide-react";
+import { AtSign, Camera, ChevronLeft, ExternalLink, Files, FileText, Hand, MessagesSquare, Paperclip, Plus, Send, Square, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -29,6 +29,7 @@ import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { AskCard } from "../task/Asks";
+import { ChatFiles, type ChatFile } from "../task/ChatFiles";
 import { attachWords, chipLetters } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
 import { pasteKeys, shortcutWords } from "../chat/screenshot";
@@ -38,7 +39,7 @@ import { Page } from "./Page";
 
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
 type Line = { id: number; who: "person" | "agent" | "workroom"; task_id: number; text: string; ts: number; name?: string; agent?: string; extra: any };
-type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null };
+type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null; files: ChatFile[]; more_files: number; files_at: string };
 type RoomRow = { id: number; name: string; org: string; busy: boolean; last_ts: number; agents: { id: string; name: string }[] };
 
 const MAX_SAY = 16000;
@@ -149,6 +150,8 @@ function RoomView({ id }: { id: number }) {
     for (const t of mine) roomTasks.add(t);
     return () => { for (const t of mine) roomTasks.delete(t); };
   }, [v?.agents]);
+  // The window with the team's files: closed, open on the list (null), or on one of them.
+  const [files, setFiles] = useState<{ file: string | null } | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const count = v?.lines.length ?? 0;
   const asking = v?.agents.filter((a) => a.waits_for_person).map((a) => a.id).join() ?? "";
@@ -156,6 +159,9 @@ function RoomView({ id }: { id: number }) {
   if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
   if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
   const busy = v.answering !== null || v.next.length > 0;
+  const listed = new Set(v.files.map((f) => f.path));
+  // Whether the team has a file still. Beyond what is listed it may: opening it says so where it has not.
+  const there = (path: string) => v.more_files > 0 || listed.has(path);
   // The agent whose turn it is can be waiting on the person, not answering: a request to use a tool, or a question.
   const asker = v.agents.find((a) => a.answering && a.waits_for_person);
   const waiting = v.agents.filter((a) => a.waits_for_person);
@@ -171,7 +177,14 @@ function RoomView({ id }: { id: number }) {
           )}
           <span className="inline-flex items-center gap-2"><Users className="size-3.5" aria-hidden />{v.agents.length} agents · made {ago(v.room.created_ts)}</span>
         </div>
-        <h2 id="room-title" className={cn("m-0 text-balance break-words font-display font-bold tracking-tight", phone ? "text-lg" : "text-xl")}>{v.room.name}</h2>
+        <div className="flex items-center gap-2">
+          <h2 id="room-title" className={cn("m-0 min-w-0 flex-1 text-balance break-words font-display font-bold tracking-tight", phone ? "text-lg" : "text-xl")}>{v.room.name}</h2>
+          {v.files.length > 0 && (
+            <Button id="room-files" type="button" variant="outline" size="sm" className="wb-press h-9 flex-none rounded-full font-sans" onClick={() => { logAction("team.files", { room: id }); setFiles({ file: null }); }}>
+              <Files className="size-3.5" />Files <span className="font-mono text-muted-foreground">{v.files.length + v.more_files}</span>
+            </Button>
+          )}
+        </div>
         <ul id="room-agents" className="m-0 flex list-none flex-wrap gap-2 p-0">
           {v.agents.map((a) => (
             <li key={a.id} data-agent={a.id}>
@@ -194,7 +207,7 @@ function RoomView({ id }: { id: number }) {
         className={cn("m-0 flex list-none flex-col gap-4 overflow-y-auto text-sm", phone ? "min-h-0 flex-1 px-3 py-3" : "min-h-32 flex-1 px-5 py-4")}>
         {v.lines.length === 0 ? (
           <li><EmptyState title="Nothing said yet" body="Write to everyone below, or start with @ and an agent’s handle to ask one of them." /></li>
-        ) : v.lines.map((l) => <LineView key={l.id} l={l} />)}
+        ) : v.lines.map((l) => <LineView key={l.id} l={l} there={there} onFile={(file) => setFiles({ file })} />)}
         {waiting.length > 0 && <RoomAsks agents={waiting} phone={phone} />}
         <div ref={end} />
       </ol>
@@ -224,6 +237,7 @@ function RoomView({ id }: { id: number }) {
         </p>
         <Say id={id} agents={v.agents} phone={phone} />
       </div>
+      {files && <ChatFiles of={{ room: id }} org={v.room.org} files={v.files} more={v.more_files} at={v.files_at} file={files.file} setFile={(file) => setFiles({ file })} onClose={() => setFiles(null)} />}
     </section>
   );
 }
@@ -267,7 +281,7 @@ function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
   );
 }
 
-function LineView({ l }: { l: Line }) {
+function LineView({ l, there, onFile }: { l: Line; there: (path: string) => boolean; onFile: (path: string) => void }) {
   if (l.who === "workroom") {
     const bad = l.extra?.kind === "failed";
     return (
@@ -277,6 +291,8 @@ function LineView({ l }: { l: Line }) {
     );
   }
   const mine = l.who === "person";
+  // The files this answer wrote or changed that the team still has.
+  const made = ((l.extra?.files ?? []) as string[]).filter(there);
   return (
     <li data-line={l.who} data-agent={l.agent ?? undefined} className={cn("flex gap-2.5", mine && "flex-row-reverse")}>
       {!mine && <AgentAvatar name={l.name ?? "Agent"} />}
@@ -289,6 +305,14 @@ function LineView({ l }: { l: Line }) {
           mine ? "rounded-tr-sm bg-primary text-primary-foreground whitespace-pre-wrap" : "rounded-tl-sm bg-muted")}>
           {mine ? l.text : <Markdown text={l.text} />}
         </div>
+        {made.length > 0 && (
+          <div data-made="" className="flex min-w-0 flex-wrap gap-1.5">{made.map((f) => (
+            <button key={f} type="button" data-open-file={f} title={`Open ${f}`} onClick={() => onFile(f)}
+              className="wb-press inline-flex min-h-9 min-w-0 max-w-full items-center gap-2 rounded-xl border bg-card px-3 text-left text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <FileText className="size-3.5 flex-none text-muted-foreground" aria-hidden /><span className="truncate">{f}</span>
+            </button>
+          ))}</div>
+        )}
         {Array.isArray(l.extra?.attachments) && l.extra.attachments.length > 0 && (
           <div className="cm-chips sent-with m-0" data-attached="">
             {(l.extra.attachments as { name: string; type?: string }[]).map((a, i) => (

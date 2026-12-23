@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "08:30",
+  "kind": "fixed",
+  "title": "A change follows its text when a file is split",
+  "body": "One task splits a report into chapters while another corrects a figure in it. Before, you had to pick one of the two. Now the agent puts the correction into the right chapter, and the conversation says where it went.",
+  "open": "",
+  "moved": []
+}

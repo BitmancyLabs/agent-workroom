@@ -46,6 +46,48 @@ impl Engine {
         .collect()
     }
 
+    /// A new item on a workflow of its own is to start after other tasks (`starts_after.rs`): nothing of its first step
+    /// runs until then. One on the built-in workflow runs nothing by itself, so there is nothing to keep back.
+    pub(in crate::engine) fn flow_waits_after(&self, task_id: i64) {
+        let own = self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Self::on_own_workflow(&t));
+        if own {
+            self.flow_put(task_id, |f| f["after"] = json!(true));
+        }
+    }
+
+    /// Its wait is over, and its first step begins as it would have when the item was made. False when that starts
+    /// nothing by itself (or there is no workflow to begin): the item is then started as by hand.
+    pub(in crate::engine) fn flow_begins_after(&self, task_id: i64, cause: Cause) -> R<bool> {
+        if !Flow::of(&self.row("tasks", task_id)?).starts_after() {
+            return Ok(false);
+        }
+        let claim = self.flow_claim(task_id)?;
+        let task = self.row("tasks", task_id)?;
+        if TaskState::is_closed(&task) {
+            return Err(no(409, "this task has ended"));
+        }
+        self.flow_put(task_id, |f| f["after"] = Value::Null);
+        if !self.step_listens(&task, "enter") && !self.step_listens(&task, "unblocked") {
+            return Ok(false);
+        }
+        self.flow_arrived(claim, cause);
+        Ok(true)
+    }
+
+    /// What it was to start after never comes: an item whose workflow has not begun waits for the person, who runs its
+    /// step or moves it. False when its workflow has begun, or it has none of its own.
+    pub(in crate::engine) fn flow_after_gone(&self, task_id: i64, why: &str) -> bool {
+        let waits = self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Flow::of(&t).starts_after());
+        if waits {
+            self.flow_stuck(task_id, why);
+        }
+        waits
+    }
+
     /// The set of a task's blockers, as the flow keeps it once their end has been answered.
     fn blocker_set(blockers: &[Value]) -> String {
         blockers
@@ -96,6 +138,7 @@ impl Engine {
             );
             self.unblocked_soon(b);
         }
+        self.after_soon();
     }
 
     /// When a task's `unblocked` list is due, carry it out in a thread of its own.
@@ -120,7 +163,8 @@ impl Engine {
         if !Self::on_own_workflow(&task) || TaskState::is_closed(&task) {
             return false;
         }
-        if !Flow::of(&task).waiting_for_person().is_empty() {
+        let flow = Flow::of(&task);
+        if !flow.waiting_for_person().is_empty() || flow.starts_after() {
             return false;
         }
         if !matches!(self.running_session(task_id), Ok(None)) {

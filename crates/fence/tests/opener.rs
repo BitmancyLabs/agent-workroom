@@ -22,7 +22,7 @@ use cases::{Place, FENCE, NOW};
 /// The stand-in agent program (`agent`), and what it starts (`command WAY NAME`). Each try sends a key of its own name
 /// and prints `out` when the service answered it, `refused` when it did not.
 const PROGRAM: &str = r#"
-import ctypes, os, shutil, socket, subprocess, sys, threading, time
+import ctypes, os, shutil, signal, socket, subprocess, sys, threading, time
 
 SOURCE = open("/proc/self/cmdline").read().split("\0")[3]
 PLACE, MODE, REST = sys.argv[1], sys.argv[2], sys.argv[3:]
@@ -120,6 +120,39 @@ def sleeper(*around, **more):
     time.sleep(0.05)
     return started
 
+def words(pid):
+    return open(f"/proc/{pid}/cmdline").read()
+
+def of_a_bridge(pid):
+    """Is this the process a bridge made for one connection? It has the words of the bridge, which made it."""
+    parent = open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1]
+    return words(pid).startswith("socat\0") and words(pid) == words(parent)
+
+def taken(s):
+    """The connection, once the bridge has a process for it. Until then a program that is handed the connection counts
+    as older than it, and passes: only the agent program can hand it over, so that is left open (proxy::opener)."""
+    port, until = ":%04X" % s.getsockname()[1], time.time() + 10
+    while True:
+        rows = [line.split() for line in open("/proc/net/tcp")]
+        ends = [f"socket:[{row[9]}]" for row in rows if row[2].endswith(port)]
+        for pid in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if any(os.readlink(f"/proc/{pid}/fd/{n}") in ends for n in os.listdir(f"/proc/{pid}/fd")) and of_a_bridge(pid):
+                    # What starts now is not of the same hundredth of a second.
+                    time.sleep(0.02)
+                    return s
+            except OSError: pass
+        assert time.time() < until, "the bridge did not take the connection"
+        time.sleep(0.002)
+
+def bridges(what):
+    """Send a signal to the two bridges themselves."""
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if words(pid).startswith("socat\0") and not of_a_bridge(pid): os.kill(int(pid), what)
+        except OSError: pass
+    time.sleep(0.05)
+
 def ended(started):
     started.kill(); started.wait()
 
@@ -136,6 +169,9 @@ if MODE == "command":
     if way == "bridge": told_as = whole(bridge(), name)
     elif way == "apart-own":
         s = bridge(); apart(); told_as = whole(s, name)
+    elif way == "slowed":
+        # The bridge takes the connection long after this command began.
+        bridges(signal.SIGSTOP); s = bridge(); time.sleep(0.1); apart(); bridges(signal.SIGCONT); told_as = whole(s, name)
     elif way == "apart-new":
         apart()
         try: told_as = whole(bridge(), name)
@@ -211,19 +247,30 @@ elif MODE == "closed-elsewhere":
     told("own", hidden("apart-own", "own"))
     told("new", hidden("apart-new", "new"))
     told("straight", hidden("apart-straight", "straight"))
-    told("kept", hidden("apart-kept", "kept", bridge()))
-    told("kept-alone", hidden("apart-kept", "kept-alone", bridge(), mine=False))
+    told("kept", hidden("apart-kept", "kept", taken(bridge())))
+    told("kept-alone", hidden("apart-kept", "kept-alone", taken(bridge()), mine=False))
     s = bridge(); assert ask(s)
     told("kept-later", hidden("apart-kept-later", "kept-later", s))
     s = bridge(); assert ask(s)
     told("kept-later-alone", hidden("apart-kept-later", "kept-later-alone", s, mine=False))
     # It has the connection and only waits, while the agent program uses it.
-    s = bridge()
+    s = taken(bridge())
     waits = sleeper(*NESTED, pass_fds=[s.fileno()])
     told("shared", whole(s, "shared"))
     ended(waits)
     told("agent-again", whole(bridge(), "agent-again"))
     ended(one); ended(two)
+
+elif MODE == "closed-slowed":
+    told("started", "yes")
+    sys.stdin.read()
+    told("slowed", hidden("slowed", "slowed"))
+    # The agent program's own connection waits meanwhile, and a command begins that does not have it.
+    bridges(signal.SIGSTOP)
+    s = bridge(); waits = sleeper(*NESTED)
+    bridges(signal.SIGCONT)
+    told("agent", whole(s, "agent"))
+    ended(waits)
 
 elif MODE == "closed-beside":
     beside = sleeper()
@@ -436,6 +483,18 @@ fn a_closed_program_in_another_network_neither_stands_in_the_way_nor_gets_out() 
         ran.keys,
         ["key-agent", "key-agent-again", "key-agent-second"]
     );
+}
+
+/// How old a program is counts against the moment the bridge takes a connection. A command that holds the bridge up, so
+/// that it seems older than its own connection, gets nothing out by that.
+#[test]
+fn a_closed_program_that_holds_up_the_bridge_does_not_get_out() {
+    not_as_root();
+    let ran = run("opener-slowed", "closed-slowed", false);
+    assert_eq!(ran.said, ["started: yes", "slowed: refused", "agent: out"]);
+    assert_eq!(ran.keys, ["key-agent"]);
+    let ran = run("opener-slowed-open", "closed-slowed", true);
+    assert_eq!(ran.said, ["started: yes", "slowed: out", "agent: out"]);
 }
 
 /// The same where the place is open to commands: each gets out but the one that looks for the bridge in its own empty

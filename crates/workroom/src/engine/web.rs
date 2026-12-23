@@ -10,7 +10,7 @@
 //!   Anthropic's own place it reads no page of the web, and is off. With other places listed it does what
 //!   `read_web_page` does not (a place on the person's own network, the rest of a long page), so it stays, and the
 //!   agent is told which is for what.
-//! - Each call is a request like any other: it goes through the one gate ([`Engine::gate_permission`]) by the names of
+//! - Each call is a request like any other: it goes through the one gate ([`Engine::allowed`]) by the names of
 //!   Claude Code's own tools, `WebSearch` and `WebFetch`, so one rule, one card, one "always allow" and one kind of
 //!   entry in the record hold for both.
 //! - What may be reached is held by `proxy::Web`: the public internet, never this machine or its network. An address
@@ -18,7 +18,8 @@
 //! - A service that refuses is not replaced by another: the agent is told why, and so is the person. One that does not
 //!   answer in time is asked once more by itself, unless the turn was stopped (`web/search.rs`).
 
-use super::gate::{Asked, GateTurn, Looked};
+use super::allowed::{Called, Wish};
+use super::gate::Looked;
 use super::*;
 use crate::web::Service;
 use proxy::WebAddress;
@@ -286,79 +287,27 @@ impl Engine {
     }
 
     /// `web_search` or `read_web_page`: decided by the gate, asked of the person where it says so, and then done.
-    pub(super) fn web_call(
-        &self,
-        sid: i64,
-        task_id: i64,
-        turn_id: i64,
-        call: &proxy::Caller,
-        name: &str,
-        args: &Value,
-    ) -> R<String> {
+    pub(super) fn web_call(&self, called: &Called, name: &str, args: &Value) -> R<String> {
+        let (sid, task_id, turn_id) = (called.sid, called.task_id, called.turn_id);
         let tools = self
             .web_for(task_id)
             .ok_or_else(|| no(404, format!("there is no tool {name:?} here")))?;
         let wanted = Wanted::of(&tools, name, args)?;
-        let live = lock(&self.live)
-            .get(&sid)
-            .cloned()
-            .ok_or_else(|| no(409, "no turn of yours is running"))?;
-        let task = self.task(task_id)?;
-        let rules = self.agent_in_turn(task_id, &live)?.rules;
-        let turn = GateTurn {
-            sid,
-            task_id,
-            turn_id,
-            rules: &rules,
-            mode: &task.mode,
-            read_only: self.turn(turn_id)?.read_only != 0,
-        };
-        let (to, answer) = sync_channel::<Value>(1);
         let input = wanted.input();
-        let asked = Asked {
-            tool: wanted.tool().to_string(),
-            what: wanted.what(),
-            names: Looked::Text(input.clone()),
-            call: Value::Null,
-            description: Value::Null,
-            question: false,
-            request_id: String::new(),
-            shown_max: 6000,
-            edits_accepted_here: false,
-            pending: Pending::Workroom { to },
-            input,
-        };
-        // None until the gate decides it by itself: then whether it allowed it, and why.
-        let decided = std::cell::RefCell::new(None);
-        let asks = self.gate_permission(&live, &turn, asked, &|allowed, why| {
-            *decided.borrow_mut() = Some((allowed, why.to_string()));
-        });
-        match (asks, decided.into_inner()) {
-            (Some(perm_id), _) => {
-                let handed = self
-                    .wait_for_person(&live, call, (task_id, sid), perm_id, wanted.tool(), &answer)
-                    .map_err(|why| {
-                        no(
-                            409,
-                            format!(
-                                "Nothing was sent: the person did not allow it in time ({why})."
-                            ),
-                        )
-                    })?;
-                if handed["allowed"] != true {
-                    let why = handed["declined"].as_str().unwrap_or("");
-                    return Err(no(403, format!("Nothing was sent. {why}")));
-                }
-            }
-            (None, Some((true, _))) => {}
-            (None, refused) => {
-                let why = refused.map(|(_, why)| why).unwrap_or_default();
-                return Err(no(403, format!("Nothing was sent. {why}")));
-            }
-        }
-        // The person may have changed where searches go, or withdrawn "Before you start", while this waited: what
-        // they allowed is a search with the service the card named, and no other.
-        self.require_consent()?;
+        let live = self.allowed(
+            called,
+            Wish {
+                tool: wanted.tool(),
+                what: wanted.what(),
+                names: Looked::Text(input.clone()),
+                input,
+                description: String::new(),
+                edit: false,
+                undone: "Nothing was sent",
+            },
+        )?;
+        // The person may have changed where searches go while this waited: what they allowed is a search with the
+        // service the card named, and no other.
         if let Wanted::Search { service, .. } = &wanted {
             if self.agents().searches.as_ref() != Some(service) {
                 return Err(no(
@@ -367,9 +316,6 @@ impl Engine {
                      need it.",
                 ));
             }
-        }
-        if live.stop_asked.load(Ordering::SeqCst) {
-            return Err(no(409, "Nothing was sent: your turn was stopped."));
         }
         let mark = crate::password::random_hex::<8>().map_err(|e| no(500, e))?;
         // A new turn of this session takes the stop's mark away again, so the turn itself is looked at too.

@@ -28,7 +28,7 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
+  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, runsCheck, STARTS, workflowId,
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
@@ -506,6 +506,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
+      warnings={runsCheck(step) ? warnings.filter((p) => p.step === step.id) : []}
       onName={(n) => n && named(step, n)}
       onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
       onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}

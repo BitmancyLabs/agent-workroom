@@ -20,6 +20,8 @@ ENGINE = "crates/workroom/src/engine/"
 SRC = "crates/workroom/src/"
 APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
+# Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
+LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide"
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -28,6 +30,8 @@ RULES = [
     (ENGINE + "turn/after.rs", "flow:account_limits flow:check_fix flow:messages flow:workflow_actions"),
     (ENGINE + "turn/count.rs", "flow:cut_use flow:budgets"),
     (ENGINE + "mod.rs", "flow:walk flow:live_stream flow:harder"),
+    (ENGINE + "opening.rs", "flow:walk flow:cut_work flow:restart_waits flow:restart_sweeps flow:health"),
+    (ENGINE + "clock.rs", "flow:health flow:intake flow:backups flow:stall flow:account_limits page:triggers"),
     (ENGINE + "session.rs", "flow:walk flow:harder flow:check_fix flow:quick_check flow:guidance"),
     (ENGINE + "tasks.rs", "flow:walk flow:archive flow:tidy flow:task_command flow:attachments"),
     (ENGINE + "starting.rs", "flow:starts flow:walk flow:cut_work"),
@@ -49,14 +53,21 @@ RULES = [
     (ENGINE + "referred.rs", "flow:past_task page:past-task"),
     (ENGINE + "glance.rs", "page:needs"),
     (ENGINE + "office.rs", "none"),
+    (ENGINE + "office_files.rs", "flow:office_files flow:same_tools"),
+    (ENGINE + "allowed.rs", "flow:office_files flow:same_tools flow:search_stalls"),
     (ENGINE + "git_view.rs", "flow:walk"),
     (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
     (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
     (ENGINE + "tests.rs", "unit:workroom"),
+    (ENGINE + "ready_cargo_tests.rs", "unit:workroom"),
     # Checks, setup and what follows a finish.
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
-    (ENGINE + "quick_check.rs", "flow:check_fix"),
+    (ENGINE + "quick_check.rs", "flow:check_fix flow:own_words"),
+    # A quick check made from the person's own sentences: Workroom's part, and the reader it puts in the project.
+    (ENGINE + "own_words.rs", "flow:own_words page:own-words"),
+    (ENGINE + "own_words/ask.rs", "flow:own_words page:own-words"),
+    (ENGINE + "own_words/look.py", "checks:own_words flow:own_words"),
     # How every part of a command counts, wherever one is run.
     (ENGINE + "parts/*", "flow:every_part page:every-part flow:check_fix"),
     (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
@@ -65,13 +76,14 @@ RULES = [
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),
-    (ENGINE + "versions.rs", "flow:documents flow:combine"),
+    (ENGINE + "versions.rs", "flow:documents flow:combine flow:combined_once"),
     (ENGINE + "shell.rs", "flow:check_fix flow:after_finish"),
     (ENGINE + "setup.rs", "flow:task_setup page:task-setup flow:check_fix"),
     (ENGINE + "publish.rs", "flow:check_ci flow:harder page:plain-words"),
     (ENGINE + "push_refused.rs", "page:plain-words"),
     (ENGINE + "tidy.rs", "flow:harder flow:disk_room"),
     (ENGINE + "kept.rs", "page:folders"),
+    (ENGINE + "unkeep.rs", "flow:kept flow:own_words page:folders"),
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.
     (ENGINE + "acp.rs", "flow:acp_flow flow:hermes_flow flow:pi_flow flow:same_tools"),
@@ -80,6 +92,7 @@ RULES = [
     (ENGINE + "copilot_login.rs", "flow:accounts"),
     (ENGINE + "program_runs.rs", "page:accounts page:setup"),
     (ENGINE + "probe.rs", "flow:local_models flow:accounts page:local-models page:switch-agent"),
+    (ENGINE + "offers.rs", "flow:local_models flow:accounts flow:acp_flow page:local-models page:switch-agent"),
     (ENGINE + "agents_page.rs", "flow:first_install page:first-install page:orgs"),
     (ENGINE + "model_server.rs", "flow:local_models flow:model_chat page:local-models"),
     (ENGINE + "serving.rs", "flow:local_models flow:model_chat"),
@@ -97,10 +110,19 @@ RULES = [
     (ENGINE + "actions/*", "flow:workflow_actions flow:workflow_edges flow:blank_endings"),
     (ENGINE + "actions/stall.rs", "flow:stall"),
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
+    (ENGINE + "actions/project_check.rs", "flow:check_step"),
+    (ENGINE + "actions/project_check.rs", "page:check-step"),
     (ENGINE + "actions/command.rs", "flow:packages"),
     (ENGINE + "intake.rs", "page:triggers"),
-    (ENGINE + "rooms.rs", "flow:team_chat page:team"),
+    (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files"),
+    (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
+    (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
+    (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
+    (ENGINE + "named_files.rs", "flow:made_files flow:same_files"),
+    (ENGINE + "writer.rs", "flow:writer flow:writer_cut page:writer"),
+    (ENGINE + "same_files.rs", "flow:same_files page:same-files"),
+    (ENGINE + "clashing_files.rs", "flow:clashing_files page:clashing-files"),
     (ENGINE + "reach.rs", "flow:messages flow:session_reading flow:goals flow:leads"),
     (ENGINE + "reading.rs", "flow:session_reading"),
     (ENGINE + "proposals.rs", "flow:leads flow:requests page:requests"),
@@ -119,6 +141,7 @@ RULES = [
     (SRC + "https*", "flow:https page:https"),
     (SRC + "main.rs", "flow:walk flow:task_command"),
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
+    (SRC + "db/folders.rs", "flow:walk flow:project_controls flow:database_copy flow:check_fix checks:project_folder"),
     (SRC + "rows.rs", "flow:walk"),
     (SRC + "project_folder.rs", "flow:walk flow:project_controls flow:tidy flow:agent_switch"),
     (SRC + "record*.rs", "flow:walk page:words"),
@@ -176,6 +199,7 @@ RULES = [
     ("crates/basics/src/*", "flow:walk"),
     ("crates/basics/src/names.rs", "flow:orgs"),
     ("crates/chat-agent/src/*", "flow:model_chat"),
+    ("crates/office/src/*", "unit:office flow:office_files"),
     ("crates/fence/src/*", "flow:walk flow:harder flow:check_fix flow:starts"),
     ("crates/fence/tests/*", "unit:fence"),
     ("crates/proxy/src/*", "flow:walk flow:local_models flow:api_keys flow:same_tools flow:harder"),
@@ -184,6 +208,7 @@ RULES = [
     ("crates/settings/src/*", "flow:project_controls page:settings-search page:network"),
     ("crates/settings/src/budget_table.rs", "flow:budgets"),
     ("crates/settings/src/web_search.rs", "flow:search_stalls page:web"),
+    ("crates/signin/src/*", "flow:walk page:sign-in"),
     ("crates/testdir/*", "unit:testdir"),
     ("crates/worktree/src/*", "flow:walk flow:harder"),
     ("crates/worktree/src/history.rs", "flow:kept"),
@@ -202,7 +227,7 @@ RULES = [
     # The page. Every file of its source also gets `types` (WIDE), and its build before anything else runs.
     (APP + "main.tsx", "page:frame page:panels"),
     (APP + "live.ts", "page:live page:restart"),
-    (APP + "*.css", "page:frame page:layout-narrow page:layout-wide"),
+    (APP + "*.css", "page:frame " + LAYOUT),
     (APP + "chat/*", "page:send page:attach"),
     (APP + "chat/attach*", "page:attach"),
     (APP + "chat/screenshot.ts", "page:attach"),
@@ -231,6 +256,7 @@ RULES = [
     (APP + "lib/notices.ts", "page:bell"),
     (APP + "lib/org.ts", "page:orgs"),
     (APP + "lib/ownTools.ts", "page:check-fix page:quick-check page:messages"),
+    (APP + "lib/ownWords.ts", "page:own-words page:quick-check"),
     (APP + "lib/plain.ts", "page:plain-words"),
     (APP + "lib/runsAs.ts", "page:switch-agent"),
     (APP + "lib/workflow*", "page:workflows page:workflow-edits page:flow"),
@@ -259,6 +285,7 @@ RULES = [
     (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),
     (APP + "task/Asks.tsx", "page:plan page:allowed page:shares"),
     (APP + "task/Details.tsx", "page:allowed page:links page:check-fix"),
+    (APP + "task/OwnWords.tsx", "page:own-words"),
     (APP + "task/WhyThis.tsx", "page:allowed"),
     (APP + "task/FlowBar.tsx", "page:flow"),
     (APP + "task/AgentOff.tsx", "page:switch-agent"),
@@ -275,11 +302,13 @@ RULES = [
     (APP + "views/settings/CommandCards.tsx", "page:task-setup page:after-finish page:settings-search"),
     (APP + "views/settings/cards.tsx", "page:check-fix page:quick-check page:task-setup page:after-finish page:made-files page:leads page:settings-search"),
     (APP + "views/settings/ProjectCheck.tsx", "page:check-fix page:quick-check"),
+    (APP + "views/settings/ProjectOwnWords.tsx", "page:own-words page:settings-search"),
     (APP + "views/settings/ProjectPackages.tsx", "page:task-setup"),
     (APP + "views/settings/ProjectInstructions.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectCoordinator.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectIntake.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectAllowed.tsx", "page:settings-search"),
+    (APP + "views/settings/ProjectSameFiles.tsx", "page:same-files page:settings-search"),
     (APP + "views/SettingsChanges.tsx", "page:words"),
     (APP + "views/Setup*", "page:setup page:first-install page:commands page:trial"),
     (APP + "views/GettingStarted.tsx", "page:setup"),
@@ -302,6 +331,7 @@ RULES = [
     (TESTS + "flow_adding.py", "flow:walk"),
     (TESTS + "flowlib.py","flow:walk flow:kept flow:quick_check"),
     (TESTS + "fake_claude.py", "flow:walk flow:check_fix flow:quick_check flow:links page:live"),
+    (TESTS + "own_words_samples.py", "checks:own_words flow:own_words"),
     (TESTS + "few_namespaces.py", "flow:first_install page:commands page:trial"),
     (TESTS + "hanging_sandbox.py", "flow:first_install page:trial"),
     (TESTS + "fake_acp.py", "flow:acp_flow flow:hermes_flow flow:pi_flow"),
@@ -312,8 +342,8 @@ RULES = [
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
     (TESTS + "workflow_files.mjs", "web-lib.mjs"),
-    (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
-    (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
+    (TESTS + "overlap.mjs", "page:frame " + LAYOUT),
+    (TESTS + "layout-check.mjs", LAYOUT),
     # Everything else in the repository.
     ("Cargo.*", "unit:workroom flow:walk checks:check_licences"),
     ("crates/*/Cargo.toml", "unit:workroom flow:walk checks:check_licences checks:module_loops"),
@@ -344,14 +374,14 @@ RULES = [
     ("NOTICE", "none"),
     (".gitignore", "none"),
     (".gitattributes", "none"),
-    (".leakgate-line-allow", "none"),
+    (".leakgate-line-allow", "checks:leak_gate_list"),
 ]
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops checks:project_folder"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder checks:leak_gate_list"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
-    ("scripts/*.py", "checks:vendored"),
+    ("scripts/*.py", "checks:vendored checks:leak_gate_list"),
     (APP + "*", "types web-lib.mjs"),
     (APP + "*.ts*", "checks:page_loops"),
 ]
@@ -370,7 +400,7 @@ NEEDS = {
 
 # Never picked, each with why: said with what was left out. A test file here that the change touches counts as not run.
 NEVER = {
-    TESTS + "page.mjs": "one walk of about two minutes",
+    TESTS + "page.mjs": "the first section of the walk through the page: about 45 s",
     TESTS + "phone.mjs": "every place of the page at phone sizes: minutes",
     "clippy": "it builds everything a second time; the check runs it",
     "crates/fence/tests/live.py": "make test-fence",

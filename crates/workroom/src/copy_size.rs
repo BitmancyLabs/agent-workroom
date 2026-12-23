@@ -20,6 +20,19 @@ pub fn limits() -> Limits {
     }
 }
 
+/// What the sandbox says of a copy over its limits (`fence::copy::Limits`), in or out.
+pub fn too_big(why: &str) -> bool {
+    [
+        "more bytes than this copy may carry",
+        "entries in the host folder",
+        "entries in the work copy",
+        "more entries than the copy may still take",
+        "bytes of path text in the",
+    ]
+    .iter()
+    .any(|words| why.contains(words))
+}
+
 pub fn bytes_words(bytes: u64) -> String {
     const MB: f64 = (1 << 20) as f64;
     let mb = bytes as f64 / MB;

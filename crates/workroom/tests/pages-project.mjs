@@ -105,7 +105,9 @@ try {
     "the notes written on the page are in the project's memory, the index first", JSON.stringify(mem.files));
   await w.shot("project-memory.png");
   await b.click('#pp-memory [data-memory="pitfalls.md"]');
-  await b.until("/Never run the deploy twice/.test(document.querySelector('#pp-memory-text')?.value ?? '')", "the note to open whole", 10000);
+  await b.until("/Never run the deploy twice/.test(document.querySelector('#pp-memory-read')?.innerText ?? '')", "the note to open whole", 10000);
+  await b.click("#pp-memory-edit");
+  await b.until("/Never run the deploy twice/.test(document.querySelector('#pp-memory-text')?.value ?? '')", "Edit to open its text", 10000);
   await b.type("#pp-memory-text", "# Pitfalls\n\nNever run the deploy twice. Back up first.\n");
   await b.click("#pp-memory-dialog-save");
   await waitFor(async () => /Back up first/.test((await get(`/api/projects/${pid}/memory/pitfalls.md`)).text), "the change to be saved", 10000);

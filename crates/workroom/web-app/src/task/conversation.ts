@@ -58,11 +58,11 @@ export type Block =
   | { t: "diskShort"; key: string; text: string; items: { task: number; title: string; size: string }[] }
   // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
   // after it started).
-  | { t: "afterAgain"; key: string; text: string; task: number; done: boolean }
+  | { t: "afterAgain"; key: string; text: string; task: number; group: boolean; done: boolean }
   // How the project's own step after Finish ended, in plain words: what it did (a pull request it opened), why it
   // stopped, what to do, and where it is set. What it printed folds below. One that did not end well offers to run it
   // again (until a run after it started).
-  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; ok: boolean; unsure: boolean; done: boolean;
+  | { t: "afterEnd"; key: string; ts?: number; summary: string; output: string; hint: string; pulls: string[]; project: number; task: number; group: boolean; ok: boolean; unsure: boolean; done: boolean;
       // A failed check in CI of the same work that ended soon after: shown in this block, not as one of its own.
       check?: Block & { t: "check" }; asked?: boolean };
 
@@ -254,8 +254,8 @@ class Building {
     return b?.t === "afterEnd" ? b.check : b;
   }
   /** What these blocks offer or ask is over: their buttons go. */
-  over(...kinds: ("behind" | "askVersions" | "tooBig" | "afterAgain" | "afterEnd")[]) {
-    for (const b of this.blocks) if ("done" in b && kinds.includes(b.t)) b.done = true;
+  over(...kinds: ("behind" | "askVersions" | "tooBig")[]) {
+    for (const b of this.blocks) if ("done" in b && (kinds as string[]).includes(b.t)) b.done = true;
   }
 
   // ---- the agent's steps
@@ -448,9 +448,10 @@ function checkBlock(e: Ev, d: any, where?: Where): BlockOf<"check"> {
   return { t: "check", key: `e${e.id}`, ts: e.ts, passed, failed, unsure, ci: /^in the project's CI/.test(String(d.why ?? "")),
     words: `${ended}${reason.head ? `: ${reason.head}` : ""} · ${seconds(d.duration_ms)}`, why: reason.more ? String(d.why).trim() : "",
     // A check the person asked for is theirs to send; Workroom sends only its own.
-    who: failed && d.by && d.by !== "workroom" ? "Not sent to the agent: you ran this check." : "",
+    who: !failed ? "" : d.workflow ? "The item's workflow waited for this check and decides what follows."
+      : !d.by || d.by === "workroom" ? "" : "Not sent to the agent: you ran this check.",
     command: `$ ${d.command ?? ""} on ${short(d.head).slice(0, 7)}`, output: !d.output ? "" : failed ? String(d.output).split("\n").slice(-12).join("\n") : String(d.output),
-    failing: failed || unsure ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed };
+    failing: failed || unsure ? wordsIn(d.failing) : [], task: where?.task ?? 0, project: Number(d.project ?? where?.project ?? 0), sent: !failed || !!d.workflow };
 }
 
 // A failed check in CI soon after the project's step after Finish failed is the same failure, seen twice: it is said in
@@ -528,12 +529,14 @@ function showTriedCheck(c: Building, e: Ev, d: any) {
 // The project's command after Finish: its start and how it ended are each a line of their own, never folded. One that
 // failed offers to run it again; a later start offers it no more.
 function showAfterFinish(c: Building, e: Ev, d: any) {
-  const state = d.after_finish, task = c.where?.task;
-  if (state === "started") c.over("afterAgain", "afterEnd");
+  // `group`: the project's command for all that was finished together, beside the one for this task alone. A new run of
+  // the one says nothing of the other.
+  const state = d.after_finish, task = c.where?.task, group = Array.isArray(d.group);
+  if (state === "started") for (const b of c.blocks) if ((b.t === "afterAgain" || b.t === "afterEnd") && b.group === group) b.done = true;
   if (task && state !== "started" && typeof d.summary === "string") {
     c.alone({ t: "afterEnd", key: `e${e.id}`, ts: e.ts, summary: d.summary, output: String(d.output ?? ""), hint: String(d.hint ?? ""),
-      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, ok: state === "done", unsure: state === "unsure", done: false });
-  } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, done: false });
+      pulls: wordsIn(d.pulls), project: Number(d.project ?? c.where!.project ?? 0), task, group, ok: state === "done", unsure: state === "unsure", done: false });
+  } else if (task && (state === "failed" || state === "unknown")) c.alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task, group, done: false });
   else c.line(e, d.text ?? "", d.warn ? { cls: "warn" } : {});
 }
 
@@ -588,6 +591,17 @@ function showWarning(c: Building, e: Ev, d: any) {
   c.line(e, d.text ?? "", { cls: "warn", more: outputOf(d) });
 }
 
+// What came of the agent's files at the end of a turn, for the group's line. The note's own words, with their numbers
+// and each file, are in its row.
+function plainNote(text: string): string {
+  if (/^Sandbox ready/.test(text)) return "Workroom set up the sandbox";
+  const out = /^Out of the sandbox: (\d+) files written, (\d+) removed, (\d+) left out\./.exec(text);
+  if (!out) return text;
+  const [saved, removed, left] = out.slice(1).map(Number);
+  const did = [saved && `${plural(saved, "file")} saved`, removed && `${plural(removed, "file")} removed`, left && `${plural(left, "file")} not taken over`].filter(Boolean);
+  return `The agent's work: ${did.join(", ")}`;
+}
+
 function showSetupNote(c: Building, e: Ev, d: any) {
   const ready = /^Sandbox ready/.test(d.text ?? "");
   // A sandbox was made: the copy fits, however it came to.
@@ -599,7 +613,7 @@ function showSetupNote(c: Building, e: Ev, d: any) {
   if (d.error && (d.workflow?.waiting === "flagged" || /^The workflow stopped/.test(d.text ?? ""))) b.stop = d.text;
   else if (d.moved || d.workflow?.waiting === "") b.stop = undefined;
   // Otherwise the line says the latest note, marked as that note is: an earlier error stays marked on its own row.
-  b.sum = d.error ? d.text : b.stop ?? (ready ? "Workroom set up the sandbox" : d.text);
+  b.sum = d.error ? d.text : b.stop ?? plainNote(d.text ?? "");
   b.bad = !!d.error || b.stop !== undefined;
 }
 

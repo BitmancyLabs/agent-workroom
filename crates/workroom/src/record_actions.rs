@@ -112,6 +112,8 @@ pub const ACTIONS: &[Action] = &[
     a("project.keep", "began keeping a plain folder's history, in Workroom's own data folder: {path}"),
     a("project.track", "started tracking a folder with git"),
     a("folder.save", "saved the person's own changes to {path} before {before}"),
+    a("folder.put", "put {count} files from {from} into {path}"),
+    a("folder.take_out", "took files that came from a chat out of {path} again"),
     a(
         "project.base_update",
         "moved the project's {base} forward to {upstream} ({commits} commits)",
@@ -133,12 +135,32 @@ pub const ACTIONS: &[Action] = &[
         "set the command for after Finish to {command}",
     ),
     a(
+        "project.after_group",
+        "set the command for all that was finished together to {command}",
+    ),
+    a(
+        "project.after_group_start",
+        "started the command for all that was finished together: {command}",
+    ),
+    a(
+        "project.after_group_end",
+        "the command for all that was finished together ended: {result}",
+    ),
+    a(
         "project.task_setup",
         "set the setup run before an agent starts to {command}",
     ),
     a(
         "project.made_files",
         "set the files a command writes to {files}, and the command to {command}",
+    ),
+    a(
+        "project.same_files",
+        "turned {on} the word that two tasks changed the same file",
+    ),
+    a(
+        "project.clash_quiet",
+        "asked not to be told again that finished tasks clash in {file}",
     ),
     a(
         "project.packages",
@@ -164,6 +186,18 @@ pub const ACTIONS: &[Action] = &[
         "ran {command} in the check's sandbox, on its work copy",
     ),
     a("project.quick_check", "set the quick check to {command}"),
+    a(
+        "project.own_words",
+        "asked for a quick check made from {count} sentences of their own",
+    ),
+    a(
+        "check.shown",
+        "tried the quick check made from the person's sentences, before they were asked: {state}",
+    ),
+    a(
+        "project.own_words_yes",
+        "said yes to the quick check made from their sentences",
+    ),
     a(
         "project.ready_build",
         "set the build made ready for new tasks to {command}",
@@ -260,10 +294,23 @@ pub const ACTIONS: &[Action] = &[
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
+    a("task.after_gone", "it does not start by itself any more: {why}"),
     a("task.merge", "finished into {into}"),
     a(
         "finish.line",
         "finished it, and it waits in line to go in, {ahead} ahead of it",
+    ),
+    a(
+        "finish.line.combines",
+        "had its agent combine the finished work with newer work: {why}",
+    ),
+    a(
+        "finish.line.combined",
+        "found the finished work combined with newer work",
+    ),
+    a(
+        "project.after_combine",
+        "set whether combined work goes in without being shown first to {goes_in}",
     ),
     a("finish.line.first", "let the finished work go in first"),
     a(
@@ -273,6 +320,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "finish.line.left",
         "sent the finished work back out of the line: {why}",
+    ),
+    a(
+        "finish.line.go_on",
+        "let the line of finished work go on without waiting for the command after Finish",
     ),
     a("finish.line.still", "the line of finished work stands still: {why}"),
     a(
@@ -533,7 +584,7 @@ pub const ACTIONS: &[Action] = &[
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
     ),
     a("workflow.prompt", "told the agent the prompt {path}"),
-    a("workflow.stop", "stopped the workflow's command"),
+    a("workflow.stop", "stopped what the workflow ran or waited for"),
     a("prompt.write", "wrote the prompt {path}"),
     a("prompt.remove", "removed the prompt {path}"),
     // Hooks and schedules (docs/intake.md).

@@ -12,8 +12,8 @@ out/%: %.txt
 """
 
 
-# fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
-# seconds: 45
+# fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/cargos.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
+# seconds: 42
 def ready_build(base, others):
     """A project's ready-made build: the person's command, run on the newest commit of the base branch; a new task's
     first run of its own starts from a copy of it and builds only what the task changed. What a task does to its copy
@@ -21,11 +21,14 @@ def ready_build(base, others):
     older than the build but not the one it was built from is built again; and the project's check uses none of it."""
     home, repo, clock = base / "h-ready", new_repo(base / "repo-ready"), base / "ready-clock"
     clock.write_text("0")  # a look at the projects each second
+    # Much memory free, whatever else runs on this computer: a run beside a build would wait for room otherwise.
+    memory = base / "ready-meminfo"
+    memory.write_text(f"MemTotal: {64 << 20} kB\nMemAvailable: {60 << 20} kB\n")
     for name, text in (("Makefile", MAKE), ("a.txt", "first a\n"), ("b.txt", "first b\n"), (".gitignore", "out/\n")):
         (repo / name).write_text(text)
     (repo / "current.txt").symlink_to("a.txt")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "texts")
-    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(h)
+    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     url, builds = f"/api/projects/{p}/check-command", pathlib.Path(h.home) / "check-builds"
     kept = builds / f"s{p}"
@@ -207,6 +210,16 @@ def ready_build(base, others):
     # What is kept is by the ignore rules of its commit. A task with others has it nowhere among its own files.
     told = run(rules, "ls out || echo none; make", "writenow .gitignore nothing/\n")
     check("none" in told and "built a" in told and "built b" in told, "a task whose ignore rules do not leave the build out gets none of it", told)
+
+    # What Cargo built is used all the same, and nothing beside it. Here is a folder laid out as Cargo's: that the real one
+    # builds what it has to is checked in engine/ready_cargo_tests.rs.
+    cargos = "out/cargo/debug/deps/one-0123456789abcdef"
+    h.ok("POST", url, {"command": "", "ready": f"make; cd out; mkdir -p cargo/debug/build cargo/debug/deps cargo/debug/.fingerprint; echo '{{}}' > cargo/.rustc_info.json; echo by cargo > ../{cargos}; echo 'x: /elsewhere/one.rs' > ../{cargos}.d"})
+    until(lambda: (kept / "build" / cargos).exists(), "the build with a folder of Cargo's", secs=60)
+    six = task("Six")
+    told, notes = run(six, f"cat {cargos}; make", "helper rm note.md\n"), of_ready(six)
+    check("by cargo" in told and "built a" in told and "built b" in told and len(notes) == 1 and "Only what Cargo built in it is used: note.md was there and is not in this task." in notes[0],
+          "where a file is gone what Cargo built is used, nothing else is, and the conversation says so", json.dumps([told, notes]))
 
     # What goes, and when.
     own = [builds / f"a{one}", builds / f"a{one}.files"]

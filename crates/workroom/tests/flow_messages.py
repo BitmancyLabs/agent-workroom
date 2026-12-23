@@ -1,22 +1,16 @@
-"""The flow check's `messages` part, in a Workroom of its own: `flow.py WORKROOM --only messages` runs it alone.
-What the parts share is in flowlib.py."""
+"""The flow check's parts about messages between agents, each in a Workroom of its own: `flow.py WORKROOM --only messages`
+runs the first alone. What the parts share is in flowlib.py."""
 import json, sqlite3, subprocess, time
 from flowlib import (answer_all, check, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml,
     Workroom, WORKROOM)
 
 
-# seconds: 52
-def messages(base, others):
-    """Messages between agents: Workroom serves its own tools (list_peers, send_message, read_messages) to the agent
-    of every item, through the sandbox's proxy, so the sender is the session's item and not what an agent says it is.
-    A note waits for the recipient's next turn; a question starts an idle recipient. A chain of agents starting each
-    other is held for the person after four messages; the person lets it go or drops it. Every message is in the
-    record, and none is asked about as a permission."""
-    home, repo, other_repo = base / "h-msg", new_repo(base / "repo-msg"), new_repo(base / "repo-msg-other")
-    h = Workroom(home)
+def bench(base, others, name):
+    """A Workroom with a project, and what the parts do there: make an item and let its first turn end, let an item do a
+    turn, and read what Workroom's own tool said last."""
+    h = Workroom(base / f"h-{name}")
     h.start(); others.append(h)
-    project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-    elsewhere = h.ok("POST", "/api/projects", {"path": str(other_repo)})["id"]
+    project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / f"repo-{name}"))})["id"]
 
     def started(project_id, title, prompt="say ready"):
         tid = h.new_task(project_id, prompt, title=title, start=True)
@@ -32,6 +26,18 @@ def messages(base, others):
         line = next((x for x in reversed(says(view)) if x.startswith(prefix)), None)
         return json.loads(line[len(prefix):]) if line else {"missing": says(view)[-3:]}
 
+    return h, project, started, turn, said_json
+
+
+# seconds: 17
+def messages(base, others):
+    """Messages between agents: Workroom serves its own tools (list_peers, send_message, read_messages) to the agent
+    of every item, through the sandbox's proxy, so the sender is the session's item and not what an agent says it is.
+    A note waits for the recipient's next turn; a question starts an idle recipient. A chain of agents starting each
+    other is held for the person after four messages; the person lets it go or drops it. Every message is in the
+    record, and none is asked about as a permission."""
+    h, project, started, turn, said_json = bench(base, others, "msg")
+    elsewhere = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-msg-other"))})["id"]
     sec = started(project, "Security pass")
     qa = started(project, "QA pass")
     away = started(elsewhere, "Another project's item")
@@ -93,11 +99,12 @@ def messages(base, others):
     # A recipient at work is given a message in the turn it is working on, between its steps.
     programs = lambda v: sum(1 for e in v["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started"))
     programs_before = programs(h.task(qa))
-    h.ok("POST", f"/api/tasks/{qa}/prompt", {"text": "sleep 4"})
+    h.ok("POST", f"/api/tasks/{qa}/prompt", {"text": "waitfor go"})
     # Its program has started and been given the turn's words: from then on a message goes into the turn.
     h.wait(qa, lambda v: v["task"]["state"] == "working" and programs(v) > programs_before)
     v = turn(sec, f'wr send_message {{"to": {qa}, "text": "while you work"}}')
     check("in the turn it is working on now" in said_json(v).get("said", ""), "the sender is told the working recipient was given it now", str(said_json(v)))
+    h.go(qa)
     v = h.wait(qa, lambda v: idle(v) and any("while you work" in x for x in says(v)))
     check(any(x.startswith("heard: [Message") and "while you work" in x for x in says(v)),
           "the working recipient reads the message as another agent's words, before its turn ends", str(says(v)[-2:])[:400])
@@ -153,8 +160,13 @@ def messages(base, others):
     check(not record_of(h, qa, "permission.ask") and not record_of(h, sec, "permission.ask"),
           "no message was asked about as a permission, in all the chain", "")
 
-    # Waiting for an answer inside the call: the answer comes back as the call's result, not as a turn. Two new
-    # items, so the limits the chain above reached do not hold these messages.
+
+# fits: crates/workroom/src/engine/messages/*
+# seconds: 13
+def message_answers(base, others):
+    """Waiting for an answer inside the call: the answer comes back as the call's result, not as a turn. The wait ends
+    when no answer can come, and an answer that comes after the program gave up on its call is not lost."""
+    h, project, started, turn, said_json = bench(base, others, "msg-answers")
     asker, answerer = started(project, "Asker"), started(project, "Answerer")
     before = len(h.task(asker)["turns"])
     v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "answer here is the answer", "needs_reply": true, "wait_seconds": 60}}')
@@ -185,21 +197,26 @@ def messages(base, others):
     v = turn(asker, "wr list_peers {}")
     peer = [p for p in said_json(v).get("peers", []) if p["item"] == answerer]
     check(peer and "permission request" in (peer[0]["waits_for_person"] or ""), "list_peers says the other agent waits for the person", str(peer))
-    t0 = time.time()
     v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "say later", "needs_reply": true, "wait_seconds": 60}}')
     got = said_json(v)
-    check("permission request" in got.get("waited", "") and time.time() - t0 < 30,
+    # The call names the request it came back for; one that sat out its minute says that no answer came.
+    check("permission request" in got.get("waited", "") and h.task(answerer)["permissions"],
           "a wait comes back at once when the other agent waits for the person", str(got)[:400])
     answer_all(h, answerer)
     h.wait(answerer, idle)
 
-    # A call its program gives up on (the stand-in's own limit is 20 seconds, as Claude Code's is 60 when it is not
+    # A call its program gives up on (the stand-in's own limit is 3 seconds here, as Claude Code's is 60 when it is not
     # told more), while its turn goes on, is not given the answer that comes after: that answer would go into a call
     # nobody reads. It goes into the turn, as any message does.
-    v = turn(asker, f'wr send_message {{"to": {answerer}, "text": "sleep 28\\nanswer the late answer came", "needs_reply": true, "wait_seconds": 60}}\nsleep 12')
-    check(any("not reached" in x for x in says(v)), "the stand-in gives up on its waiting call at its own limit", str(says(v)[-3:]))
-    v = h.wait(asker, lambda v: idle(v) and any("the late answer came" in x for x in says(v)), secs=90)
-    late = [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["dir"] == "in" and "the late answer came" in m["text"]]
+    h.ok("POST", f"/api/tasks/{asker}/prompt", {"text": f'patience 3\nwr send_message {{"to": {answerer}, "text": "waitfor go\\nanswer the late answer came", "needs_reply": true, "wait_seconds": 60}}\nwaitfor go'})
+    v = h.wait(asker, lambda v: any("not reached" in x for x in says(v)))
+    check(not idle(v) and h.task(answerer)["task"]["state"] == "working", "the stand-in gives up on its waiting call at its own limit", str(says(v)[-3:]))
+    h.go(answerer)
+    came = lambda: [m for m in h.ok("GET", f"/api/tasks/{asker}/messages")["messages"] if m["dir"] == "in" and "the late answer came" in m["text"]]
+    until(lambda: came() and came()[0]["state"] == "delivered", "the late answer to be given")
+    h.go(asker)
+    v = h.wait(asker, lambda v: idle(v) and any("the late answer came" in x for x in says(v)))
+    late = came()
     hows = [e["detail"].get("how") for e in h.entries()
             if late and e["action"] == "message.deliver" and e["detail"].get("message") == late[0]["id"]]
     check(any("the late answer came" in x for x in says(v)) and late and late[0]["state"] == "delivered" and hows and "reply_wait" not in hows,
@@ -207,7 +224,14 @@ def messages(base, others):
           str(hows) + str(late)[:300])
     h.wait(answerer, idle)
 
-    # The agent file says what each agent may do: send, be messaged, both (the default) or neither.
+
+# fits: crates/workroom/src/engine/messages/*
+# seconds: 12
+def message_rights(base, others):
+    """The agent file says what each agent may do: send, be messaged, both (the default) or neither. A message to an item
+    whose agent may not be messaged now is kept for the next one, and one to an item that ends is closed."""
+    h, project, started, turn, said_json = bench(base, others, "msg-rights")
+    sec, qa = started(project, "Security pass"), started(project, "QA pass")
     for name, word in (("Teller", "send"), ("Listener", "receive"), ("Quiet", "off")):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "messages": word})
     agents_files = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
@@ -291,11 +315,20 @@ def messages(base, others):
           and closed and closed[0]["actor"] == "workroom",
           "a message that waits for an item that is discarded is closed as dropped, with why, in the record as Workroom's", str(m)[:300] + str(closed)[:300])
 
+
+# fits: crates/workroom/src/engine/reach.rs crates/workroom/src/engine/messages/*
+# seconds: 7
+def message_reach(base, others):
+    """Whom an agent reaches (`messages.reach`): its project's items, its family, or nobody; and a token in a message
+    goes no further."""
+    h, project, started, turn, said_json = bench(base, others, "msg-reach")
+    sec, qa = started(project, "Security pass"), started(project, "QA pass")
+
     # Family: the item that made the caller's, the ones it made and the ones made beside it; at any depth, and no
     # grandparent, aunt, niece or cousin. Made by: root -> b -> c -> x1 -> x2 -> x3 -> x4, and root -> d -> e.
     fam = {n: h.new_task(project, "say ready", title=f"Family {n}")
            for n in ("root", "b", "c", "x1", "x2", "x3", "x4", "d", "e")}
-    con = sqlite3.connect(home / "workroom.db")
+    con = sqlite3.connect(h.home / "workroom.db")
     for child, parent in (("b", "root"), ("c", "b"), ("x1", "c"), ("x2", "x1"), ("x3", "x2"), ("x4", "x3"), ("d", "root"), ("e", "d")):
         con.execute("UPDATE tasks SET parent_id = ? WHERE id = ?", (fam[parent], fam[child]))
     con.commit(); con.close()
