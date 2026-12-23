@@ -646,6 +646,7 @@ mod tests {
             program_named: program.clone(),
             login_file: None,
             egress: vec![],
+            commands_egress: vec![],
             extra_ro: vec![],
             tools: vec![],
             user_home: Some(home.clone()),

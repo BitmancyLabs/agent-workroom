@@ -109,10 +109,10 @@ fn another_agent_is_named_with_its_account_and_what_its_commands_can_reach() {
     );
     assert!(text.contains("your GitHub Copilot plan"), "{text}");
     assert!(
-        text.contains("Reach the same places from a command they run"),
+        text.contains("- Reach the network from a command they run -"),
         "{text}"
     );
-    assert!(!text.contains("Reach the network from a command"), "{text}");
+    assert!(!text.contains("Reach the same places"), "{text}");
     assert!(
         text.contains("takes the file out of the sandbox before the agent gets your prompt"),
         "{text}"
@@ -135,6 +135,7 @@ fn the_program_is_named_as_found_and_the_sign_in_only_when_it_is_there() {
         program_named: "/usr/local/bin/claude".into(),
         login_file: Some(login.clone()),
         egress: vec![],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,
@@ -238,6 +239,7 @@ fn a_project_with_settings_of_its_own_is_named_with_them_and_none_reads_as_befor
             ("api.anthropic.com".into(), 443),
             ("apis.roblox.com".into(), 443),
         ],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec!["/opt/rokit".into()],
         user_home: None,
@@ -312,6 +314,7 @@ fn words_given_to_start_an_acp_agent_are_accepted_with_it() {
         program_named: "/usr/local/bin/agy".into(),
         login_file: None,
         egress: vec![("aicode.googleapis.com".into(), 443)],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,
@@ -381,6 +384,7 @@ fn another_agent_offered_for_a_task_is_named_with_its_reach_and_asks_again() {
         program_named: "/usr/local/bin/copilot".into(),
         login_file: None,
         egress: vec![("api.githubcopilot.com".into(), 443)],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,
@@ -488,6 +492,7 @@ fn a_hermes_install_shown_from_other_folders_asks_again() {
         program_named: "/srv/me/.local/bin/hermes".into(),
         login_file: None,
         egress: vec![],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,
@@ -536,6 +541,7 @@ fn the_text_follows_the_accounts_offered_and_names_no_sign_in_that_is_not_there(
             program_named: "/usr/local/bin/claude".into(),
             login_file: login,
             egress: vec![("api.anthropic.com".into(), 443)],
+            commands_egress: vec![],
             extra_ro: vec![],
             tools: vec![],
             user_home: None,
@@ -763,7 +769,7 @@ fn on_commands(f: &Facts) -> (Vec<String>, Vec<String>) {
             .unwrap()
             .iter()
             .filter_map(|l| l.as_str())
-            .filter(|l| l.contains("from a command they run"))
+            .filter(|l| l.contains("from a command") || l.contains("from a tool program"))
             .map(str::to_string)
             .collect()
     };
@@ -772,8 +778,8 @@ fn on_commands(f: &Facts) -> (Vec<String>, Vec<String>) {
 
 const OWN_SERVER: &str =
     "no sign-in file; connects only to your own model server http://127.0.0.1:1 (model m)";
-const CLAUDE_CANNOT: &str =
-    "Reach the network from a command they run, when Claude Code runs the task";
+const CANNOT: &str = "Reach the network from a command they run";
+const SAME: &str = "Reach the same places from a command they run";
 
 #[test]
 fn where_every_agent_is_claude_code_no_command_reaches_the_network() {
@@ -792,20 +798,14 @@ fn where_every_agent_is_claude_code_no_command_reaches_the_network() {
 
 #[test]
 fn what_a_command_reaches_is_said_of_each_program_beside_claude_code() {
-    let both = |names: &str| {
-        (
-            vec![format!(
-                "Reach the same places from a command they run, when {names} runs the task"
-            )],
-            vec![CLAUDE_CANNOT.to_string()],
-        )
-    };
+    // A program with a sign-in: only the program itself gets out, so its commands reach no more than Claude Code's.
+    let none = (vec![], vec![CANNOT.to_string()]);
     let copilot = "GitHub Copilot CLI: /c; no sign-in file; connects only to a.example:443";
     let mut f = facts();
     f.choices = vec![copilot.into()];
-    assert_eq!(on_commands(&f), both("GitHub Copilot CLI"));
+    assert_eq!(on_commands(&f), none);
     f.new_work = Some(copilot.into());
-    assert_eq!(on_commands(&f), both("GitHub Copilot CLI"), "as new work");
+    assert_eq!(on_commands(&f), none, "as new work");
     // Each program once, however many accounts and projects it is offered in.
     f.new_work = None;
     f.choices = vec![
@@ -816,13 +816,100 @@ fn what_a_command_reaches_is_said_of_each_program_beside_claude_code() {
         format!("Model only, account m: /m; {OWN_SERVER}"),
         format!("Claude Code, account local: /c; {OWN_SERVER}"),
     ];
+    // On a model server of the person's own the commands reach that server, as before.
     assert_eq!(
         on_commands(&f),
-        both("GitHub Copilot CLI, Hermes Agent or Model only")
+        (
+            vec![format!(
+                "{SAME}, when Hermes Agent or Model only runs the task"
+            )],
+            vec![format!(
+                "{CANNOT}, when Claude Code or GitHub Copilot CLI runs the task"
+            )],
+        )
     );
     // A program with no place on the network has none for its commands either.
     f.choices = vec!["Antigravity CLI: /a; no sign-in file; no network at all".into()];
-    assert_eq!(on_commands(&f), (vec![], vec![CLAUDE_CANNOT.to_string()]));
+    assert_eq!(on_commands(&f), none);
+}
+
+/// Places the person opened to commands (`agent.commands_egress`): said as what they reach, and what they can't
+/// reach says no more than that.
+#[test]
+fn a_place_opened_to_commands_is_said_with_who_reaches_it() {
+    let mut f = facts();
+    f.commands_egress = vec!["pypi.example:443".into(), "files.example:8443".into()];
+    let places = "pypi.example and files.example:8443";
+    // Claude Code's commands stay without network: only its tool programs get there.
+    assert_eq!(
+        on_commands(&f),
+        (
+            vec![format!("Reach {places} from a tool program they run")],
+            vec![CANNOT.to_string()]
+        )
+    );
+    let t = text(&f);
+    assert!(
+        t["can"].to_string().contains(
+            "Connect to api.anthropic.com, pypi.example and files.example:8443, and nowhere else"
+        ),
+        "{t}"
+    );
+    assert!(
+        t["details"]
+            .to_string()
+            .contains("open to commands and tool programs too"),
+        "{t}"
+    );
+    let mut copilot = f.clone();
+    copilot.kind = AgentKind::Copilot;
+    copilot.program = "/c".into();
+    assert_eq!(
+        on_commands(&copilot),
+        (
+            vec![format!(
+                "Reach {places} from a command or a tool program they run"
+            )],
+            vec!["Reach any other place from a command they run".to_string()]
+        )
+    );
+    // Beside each other, and beside an account on a model server of the person's own, which the setting leaves alone.
+    copilot.choices = vec![
+        "Claude Code: /c; sign-in /s; connects only to api.anthropic.com:443".into(),
+        format!("Hermes Agent, account h: /h; {OWN_SERVER}"),
+    ];
+    assert_eq!(
+        on_commands(&copilot),
+        (
+            vec![
+                format!("{SAME}, when Hermes Agent runs the task"),
+                format!(
+                    "Reach {places} from a command or a tool program they run, when GitHub Copilot CLI runs the task"
+                ),
+                format!("Reach {places} from a tool program they run, when Claude Code runs the task"),
+            ],
+            vec![
+                format!("{CANNOT}, when Claude Code runs the task"),
+                "Reach any other place from a command they run, when GitHub Copilot CLI runs the task".to_string(),
+            ],
+        )
+    );
+}
+
+/// What the check of who connects does not hold is said on every computer, whatever runs there.
+#[test]
+fn a_command_may_still_use_the_agent_program_is_always_said() {
+    let said = "A command an agent runs may still be able to use the agent program itself to reach the places that \
+                program reaches";
+    let mut copilot = facts();
+    copilot.kind = AgentKind::Copilot;
+    let mut none = facts();
+    none.network.clear();
+    none.program.clear();
+    for f in [facts(), copilot, none] {
+        let good = text(&f)["good_to_know"].to_string();
+        assert!(good.contains(said), "{good}");
+    }
 }
 
 #[test]
@@ -830,21 +917,14 @@ fn what_a_command_reaches_is_said_the_other_way_round_too() {
     let mut f = facts();
     f.kind = AgentKind::Copilot;
     f.program = "/usr/local/bin/copilot".into();
-    let same = "Reach the same places from a command they run";
-    assert_eq!(on_commands(&f), (vec![same.to_string()], vec![]));
+    assert_eq!(on_commands(&f), (vec![], vec![CANNOT.to_string()]));
     // Claude Code beside it, by its own login or on a model server of the person's own.
     for line in [
         "Claude Code: /c; sign-in /s; connects only to api.anthropic.com:443".to_string(),
         format!("Claude Code, account local: /c; {OWN_SERVER}"),
     ] {
         f.choices = vec![line];
-        assert_eq!(
-            on_commands(&f),
-            (
-                vec![format!("{same}, when GitHub Copilot CLI runs the task")],
-                vec![CLAUDE_CANNOT.to_string()]
-            )
-        );
+        assert_eq!(on_commands(&f), (vec![], vec![CANNOT.to_string()]));
     }
     // No agent program on the computer: only the account that runs counts, and it is not Claude Code.
     let mut f = facts();
@@ -853,7 +933,7 @@ fn what_a_command_reaches_is_said_the_other_way_round_too() {
     f.network.clear();
     f.choices = vec![format!("Model only, account m: /m; {OWN_SERVER}")];
     f.new_work = f.choices.first().cloned();
-    assert_eq!(on_commands(&f), (vec![same.to_string()], vec![]));
+    assert_eq!(on_commands(&f), (vec![SAME.to_string()], vec![]));
 }
 
 /// A project can run another program than every other one (`agent.kind` of its own), with none offered for a task.
@@ -870,24 +950,26 @@ fn what_a_command_reaches_counts_the_program_a_project_sets_for_itself() {
         ("/srv/game".to_string(), project("copilot", "/c")),
         ("/srv/shop".to_string(), project("acp", "/opt/goose")),
     ]);
-    let (can, cannot) = on_commands(&f);
+    assert_eq!(on_commands(&f), (vec![], vec![CANNOT.to_string()]));
+    // Beside an account whose commands do reach its server, each program is named, the project's too.
+    f.choices = vec![format!("Hermes Agent, account h: /h; {OWN_SERVER}")];
     assert_eq!(
-        can,
-        ["Reach the same places from a command they run, when GitHub Copilot CLI or the agent program of the \
-          project shop runs the task"]
+        on_commands(&f).1,
+        [format!(
+            "{CANNOT}, when Claude Code, GitHub Copilot CLI or the agent program of the project shop runs the task"
+        )]
     );
-    assert_eq!(cannot, [CLAUDE_CANNOT]);
 }
 
 #[test]
-fn a_remote_tools_address_is_out_of_reach_of_claude_codes_commands_only() {
+fn a_remote_tools_address_is_the_agent_programs_alone() {
     let mut f = facts();
     f.mcp = vec!["docs: the remote server https://docs.example/mcp".into()];
     let good = text(&f)["good_to_know"].to_string();
     assert!(
         good.contains(
-            "the agent's other tools can reach that address too, and so can its commands, except Claude Code's. \
-             Workroom adds no key or header for it."
+            "only the agent program itself can reach that address, not its commands or the tools that are programs, \
+             unless you list it for them. Workroom adds no key or header for it."
         ),
         "{good}"
     );
@@ -934,7 +1016,6 @@ fn a_program_the_person_added_is_never_named_an_acp_agent() {
         (0, "The agent program reads your sign-in file when it starts."),
         (0, "Agent program (over the Agent Client Protocol), unmodified, signed in as you"),
         (0, "Run Goose (a program you added), the agent program of account other or the agent program of account third instead"),
-        (0, "when the agent program, Goose (a program you added), the agent program of account other or the agent program of account third runs the task"),
         (0, "Also offered for a task: the agent program of account goose"),
         (0, "runs a program you added"),
         (0, "started as the agent program's own words"),
@@ -1009,7 +1090,7 @@ fn what_agents_can_and_cannot_do_is_said_in_one_order() {
             "Run Claude Code, account lost instead",
             "Run Pi, account mine instead",
             "Run Pi, account gate instead",
-            "Reach the same places from a command they run, when GitHub Copilot CLI or Pi runs the task",
+            "Reach the same places from a command they run, when Pi runs the task",
             "Read the tool and other folders",
             "Use the tools (MCP servers)",
             "Ask Workroom to search the web",
@@ -1046,6 +1127,7 @@ fn new_work_on_another_account_is_said_first_with_its_place_and_asks_nothing_aga
         program_named: "/usr/local/bin/claude".into(),
         login_file: None,
         egress: vec![],
+        commands_egress: vec![],
         extra_ro: vec![],
         tools: vec![],
         user_home: None,

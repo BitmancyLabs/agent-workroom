@@ -200,6 +200,12 @@ fn run(args: &[String]) -> Result<bool, String> {
         "  network         {}",
         shown(&settings, "agent.egress", &network)
     );
+    if settings.get("agent.commands_egress").is_some() {
+        println!(
+            "  for commands    {}",
+            shown(&settings, "agent.commands_egress", "")
+        );
+    }
     if let Some(line) = new_work_reach(&settings, &data) {
         println!("{line}");
     }
