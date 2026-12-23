@@ -175,8 +175,11 @@ impl Engine {
     /// The page takes connections from now on (`api::serve`). Without it nothing here ever begins.
     /// From now on, too, a stop is written down before it happens (`stopping.rs`): tests, which open an engine and no
     /// page, keep their signals.
+    /// The agents are asked what they offer only now: one that can't be asked is said on the terminal, and the first
+    /// thing a start says there is where its page is.
     pub fn page_opened(self: &Arc<Self>) {
         stopping::listen(self);
+        self.probe_agents();
         self.space.page_open.store(now(), Ordering::Relaxed);
     }
 
