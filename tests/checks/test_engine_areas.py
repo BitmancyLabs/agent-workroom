@@ -34,7 +34,7 @@ AREAS = [
         copilot_login launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
         office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
+    ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),

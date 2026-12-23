@@ -73,6 +73,7 @@ mod check_fix;
 mod check_line;
 mod clashing_files;
 mod clock;
+mod command_memory;
 mod composer;
 mod copilot_login;
 pub mod cuts;

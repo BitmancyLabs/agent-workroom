@@ -73,6 +73,7 @@ RULES = [
     (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
     *[(ENGINE + name, "flow:every_part") for name in (
         "check.rs", "check_fix.rs", "quick_check.rs", "shell.rs", "setup.rs", "after_finish.rs", "actions/command.rs")],
+    (ENGINE + "command_memory.rs", "flow:heavy_commands"),
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),
