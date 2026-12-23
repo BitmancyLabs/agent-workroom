@@ -170,13 +170,11 @@ impl Processes {
             .collect()
     }
 
-    /// The memory that is the processes' own (what they hold, without the files they read), in bytes.
+    /// The memory that is the processes' own (what they hold, without the files they read), in bytes. What the system
+    /// has moved out to disk (swap) counts too: it does so when memory is short, and the program still holds it and
+    /// takes it back as it works.
     pub fn own_memory(&self, pids: &[u32]) -> u64 {
-        let of = |pid: &u32| {
-            let kb = status_words(*pid, &["RssAnon:"]).pop()?;
-            kb.split_whitespace().next()?.parse::<u64>().ok()
-        };
-        pids.iter().filter_map(of).sum::<u64>() * 1024
+        pids.iter().map(|pid| own_kb(&status_of(*pid))).sum::<u64>() * 1024
     }
 
     /// The processor time the processes have used, with that of the ones below them that have ended, in ticks.
@@ -234,20 +232,33 @@ fn stopped(state: char) -> bool {
 
 /// Whether a `SIGSTOP` was sent to `pid` that it has not taken yet.
 fn stop_waits(pid: u32) -> bool {
-    status_words(pid, &["SigPnd:", "ShdPnd:"])
+    words_of(&status_of(pid), &["SigPnd:", "ShdPnd:"])
         .iter()
         .filter_map(|bits| u64::from_str_radix(bits, 16).ok())
         .any(|bits| bits & STOP_BIT != 0)
 }
 
-/// What `/proc/PID/status` says after each of `names`, in its order.
-fn status_words(pid: u32, names: &[&str]) -> Vec<String> {
+/// The text of `/proc/PID/status`, empty once the process is gone.
+fn status_of(pid: u32) -> String {
     let status = std::fs::read(format!("/proc/{pid}/status")).unwrap_or_default();
-    String::from_utf8_lossy(&status)
+    String::from_utf8_lossy(&status).into_owned()
+}
+
+/// What a `status` text says after each of `names`, in its order.
+fn words_of<'a>(status: &'a str, names: &[&str]) -> Vec<&'a str> {
+    status
         .lines()
         .filter_map(|l| names.iter().find_map(|n| l.strip_prefix(n)))
-        .map(|words| words.trim().to_string())
+        .map(str::trim)
         .collect()
+}
+
+/// The memory a process's `status` text says is its own, in memory and moved out to disk, in kB.
+fn own_kb(status: &str) -> u64 {
+    words_of(status, &["RssAnon:", "VmSwap:"])
+        .iter()
+        .filter_map(|words| words.split_whitespace().next()?.parse::<u64>().ok())
+        .sum()
 }
 
 /// Send `signal` to `pid`, which was found in the tree of `root`: through a handle to the process, and only when its
@@ -425,6 +436,13 @@ mod tests {
         ]));
         assert_eq!(all.tree(10), [10, 11, 12]);
         assert!(all.tree(99).is_empty());
+    }
+
+    #[test]
+    fn memory_moved_out_to_disk_is_still_the_programs_own() {
+        let status = "Name:\tcargo\nVmRSS:\t  120000 kB\nRssAnon:\t  100000 kB\nRssFile:\t   20000 kB\nVmSwap:\t  400000 kB\n";
+        assert_eq!(own_kb(status), 500_000);
+        assert_eq!(own_kb(""), 0);
     }
 
     /// What an agent program started is told from the program itself, whatever the two are called.
