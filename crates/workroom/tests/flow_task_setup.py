@@ -1,7 +1,7 @@
 """The flow check's `task_setup` part, in a Workroom of its own: `flow.py WORKROOM --only task_setup` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import check, git, idle, new_repo, record_of, says, Workroom
+from flowlib import check, git, idle, new_repo, record_of, says, until, Workroom
 
 
 def task_setup(base, others):
@@ -75,6 +75,23 @@ def task_setup(base, others):
           "a setup that fails is said with what it printed, and the agent starts without it", json.dumps([failed, err])[:800])
     h.prompt(t2, "say again"); h.wait(t2, lambda v: idle(v) and len(v["turns"]) >= 2)
     check(len(record_of(h, t2, "task.setup")) == 2, "a setup that failed runs again before the next turn")
+
+    # A stop while the setup runs: it ends at once, nothing half made is kept, and no agent starts.
+    h.ok("POST", f"/api/projects/{project}/setup", {"command": "mkdir -p deps && echo half > deps/half.txt && echo begun-it && sleep 100"})
+    t4 = h.new_task(project, "say not started", title="Setup stopped", start=True)
+    h.wait(t4, lambda v: any(e["kind"] == "note" and e["data"].get("setup") == "started" for e in v["events"]))
+    until(lambda: list(home.glob(f"setups/t{t4}/**/half.txt")), "the setup to write its first file")
+    h.ok("POST", f"/api/tasks/{t4}/stop", {})
+    v4 = h.wait(t4, idle)
+    said = [e["data"] for e in v4["events"] if e["kind"] == "note" and e["data"].get("setup") == "stopped"]
+    ran = record_of(h, t4, "task.setup")
+    check(len(said) == 1 and not said[0].get("error") and "runs again before the next turn" in said[0]["text"] and len(ran) == 1
+          and not ran[0]["ok"] and ran[0]["duration_ms"] < 60000 and "not started" not in says(v4)
+          and not (pathlib.Path(v4["task"]["worktree"]) / "deps").exists(),
+          "a stop ends the setup, nothing it had half made is kept, and no agent starts", json.dumps([said, ran])[:800])
+    h.ok("POST", f"/api/projects/{project}/setup", {"command": "test ! -e deps && echo clean"})
+    h.prompt(t4, "say here now"); v4 = h.wait(t4, lambda v: idle(v) and len(v["turns"]) >= 2)
+    check(record_of(h, t4, "task.setup")[-1]["ok"] and "here now" in says(v4), "the next turn runs the setup again, on a clean copy", str(record_of(h, t4, "task.setup")))
 
     # Cleared: nothing runs.
     h.ok("POST", f"/api/projects/{project}/setup", {"command": ""})

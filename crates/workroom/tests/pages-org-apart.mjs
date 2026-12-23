@@ -114,6 +114,8 @@ try {
   const clean = async (where) => { const found = await look("quokka"); ok(!found.length, `${where} names nothing of the other`, found.join(" | ")); };
   await b.type("#jump", "letter"); await b.wait("#jump-menu [data-task]", 5000);
   ok(/Garden letter/.test(await b.text("#jump-menu")), "the search finds the open organization's task", await b.text("#jump-menu")); await clean("the search");
+  await b.type("#jump", "said"); await b.wait("#jump-menu [data-said]", 10000);
+  ok(/garden said/.test(await b.text("#jump-menu")), "and what was said in it", await b.text("#jump-menu")); await clean("the search of what was said");
   await b.key("Escape"); await b.key("Escape");
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden]) #task-form", 5000); await b.settle(); await clean("New task");
   await b.click("#task-cancel");
@@ -136,7 +138,7 @@ try {
   // Asked for one organization, an answer holds nothing of the other, and says only how much there is.
   for (const org of ["default", LAB]) {
     const { word, other, name } = OF[org];
-    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account"]) {
+    for (const p of ["notices", "record?limit=2000", "budgets", "usage?by=item", "usage?by=org", "usage?by=account", "find?q=said"]) {
       const answer = await get(`/api/${p}${p.includes("?") ? "&" : "?"}org=${org}`);
       if (answer.entries) answer.entries = answer.entries.filter((e) => e.action !== "consent.accept");
       const said = JSON.stringify(answer), at = said.search(new RegExp(other, "i"));

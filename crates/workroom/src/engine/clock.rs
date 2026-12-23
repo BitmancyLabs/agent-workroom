@@ -11,6 +11,8 @@ impl Engine {
         // (recovering turns, workflows and rooms) is not the thread's lateness.
         self.clock_seen.stamp(now());
         let me = Arc::downgrade(self);
+        // Whether "Before you start" was not accepted at the last look; before the first, at this start.
+        let mut unaccepted = self.require_consent().is_err();
         let _ = std::thread::Builder::new()
             .name("schedules".into())
             .spawn(move || loop {
@@ -23,9 +25,19 @@ impl Engine {
                 // Each part says it got on when it ends: a look that is slow (the daily tidy of many worktrees) is
                 // not taken for a stuck one, while one part that hangs still is.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let accepted_now =
+                        std::mem::replace(&mut unaccepted, engine.require_consent().is_err())
+                            && !unaccepted;
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(clock());
                     seen.stamp(now());
+                    // What else waited for the acceptance and has no look of its own: the team chats' lines, and the
+                    // agents another agent's message wakes. After the cut turns, whose place they would take.
+                    if accepted_now {
+                        engine.rooms_in_line();
+                        engine.flow_recover_waiting(None);
+                        seen.stamp(now());
+                    }
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
                     // Tasks that start after others: what held one back may be over, or Workroom has just started.
