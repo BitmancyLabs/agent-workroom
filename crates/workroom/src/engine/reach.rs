@@ -1,6 +1,75 @@
+//! Which items an agent reaches from its own: the one rule behind the messages it may send (`messages/`,
+//! `messages.reach`) and the conversations it may read (`session_reading.rs`, `sessions.reach`). What only one of the
+//! two leaves out or adds stands there.
+
+use super::*;
+
+/// How item `other` (made by `its_parent`, 0 for none) is of the family of item `me` (made by `my_parent`): itself,
+/// the item that made `me`, the ones `me` made, or the ones made beside it. Nothing further: not the item that made
+/// the one that made it, not an item made by one made beside it. None when it is not of the family.
+pub(super) fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static str> {
+    if other == me {
+        Some("your own item")
+    } else if its_parent == me {
+        Some("made by your item")
+    } else if my_parent != 0 && my_parent == other {
+        Some("made your item")
+    } else if my_parent != 0 && my_parent == its_parent {
+        Some("made beside your item")
+    } else {
+        None
+    }
+}
+
+impl Engine {
+    /// The items within `reach` (`family`, `project` or `goal`) of `task`, oldest first, each with how it is reached; the
+    /// task itself is one of them. With `closed`, merged and discarded ones too. Never a quick chat.
+    pub(super) fn within_reach(
+        &self,
+        task: &Value,
+        reach: &str,
+        closed: bool,
+    ) -> R<Vec<(Value, &'static str)>> {
+        let number = |t: &Value, key: &str| t[key].as_i64().unwrap_or(0);
+        let (me, project) = (number(task, "id"), number(task, "project_id"));
+        // `goal` reaches past the project: the items of the same goal of the same organization, in any project.
+        let goal = match task["goal"].as_str() {
+            Some(g) if reach == "goal" => g,
+            _ => "",
+        };
+        let org = self.org_of_task(me);
+        let rows = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM tasks WHERE (project_id = ?1 OR (?2 != '' AND goal = ?2)) \
+                 AND (?3 OR state NOT IN ('merged', 'discarded')) ORDER BY id",
+                params![project, goal, closed],
+            )
+        })?;
+        let mut out = Vec::new();
+        for t in rows {
+            let id = number(&t, "id");
+            let elsewhere = number(&t, "project_id") != project;
+            // An item of another project is reached only through the goal (the look above), and only in the same
+            // organization: two organizations' goals of one name are two goals.
+            if self.is_chat(id) || (elsewhere && self.org_of_task(id) != org) {
+                continue;
+            }
+            let how = match kin(me, number(task, "parent_id"), id, number(&t, "parent_id")) {
+                Some(k) => k,
+                None if reach == "family" => continue,
+                None if elsewhere => "in your goal, in another project",
+                None => "in your project",
+            };
+            out.push((t, how));
+        }
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::*;
+    use super::*;
 
     /// An engine in `dir` whose settings give both reaches as `reach`.
     fn engine(dir: &Path, reach: &str) -> Arc<Engine> {
@@ -184,5 +253,26 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_family_is_parent_children_and_siblings_only() {
+        // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
+        assert_eq!(kin(5, 0, 5, 0), Some("your own item"));
+        assert_eq!(kin(2, 1, 1, 0), Some("made your item"));
+        assert_eq!(kin(1, 0, 2, 1), Some("made by your item"));
+        assert_eq!(kin(2, 1, 3, 1), Some("made beside your item"));
+        assert_eq!(kin(4, 2, 2, 1), Some("made your item"));
+        // A grandparent, a grandchild, an aunt, a niece and a cousin are not of the family.
+        assert_eq!(kin(4, 2, 1, 0), None);
+        assert_eq!(kin(1, 0, 4, 2), None);
+        assert_eq!(kin(4, 2, 3, 1), None);
+        assert_eq!(kin(2, 1, 5, 3), None);
+        assert_eq!(kin(4, 2, 5, 3), None);
+        // Two items that nothing made are not siblings.
+        assert_eq!(kin(6, 0, 7, 0), None);
+        // Deep down, a parent and its child still are.
+        assert_eq!(kin(10, 9, 9, 8), Some("made your item"));
+        assert_eq!(kin(9, 8, 10, 9), Some("made by your item"));
     }
 }
