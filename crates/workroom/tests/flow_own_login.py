@@ -157,7 +157,7 @@ def beside_a_command(h, project, where):
         return v if idle(v) else None
     said = says(until(over, "the turn beside a command to end", 60, 0.1))
     took = time.time() - began
-    end = record_of(h, t, "turn.end")[-1]
+    end = until(lambda: record_of(h, t, "turn.end"), "the turn's end in the record", 20)[-1]
     check(seen != [], "the command in the background has a helper that cannot be looked into")
     check(said.count("proxy said: HTTP/1.1 200 Connection established") == 2 and took < 30 and '"refused_or_failed": 0' in json.dumps(end),
           "the agent program connects again while a command of its own runs in the background", f"{took:.0f} s {said} {end}")

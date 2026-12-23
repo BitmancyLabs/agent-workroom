@@ -112,7 +112,7 @@ RULES = [
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
     (ENGINE + "actions/project_check.rs", "flow:check_step"),
     (ENGINE + "actions/project_check.rs", "page:check-step"),
-    (ENGINE + "actions/command.rs", "flow:packages"),
+    (ENGINE + "actions/command.rs", "flow:packages flow:big_copy"),
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files"),
     (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
