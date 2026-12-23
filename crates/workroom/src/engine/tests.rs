@@ -720,3 +720,99 @@ fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
     assert_eq!(tell("ready-1"), (1, 1), "the same again tells nobody");
     assert_eq!(tell("ready-2"), (2, 2));
 }
+
+#[test]
+fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
+    let dir = testdir::TestDir::new("workroom-acted-on", "moment");
+    let e = engine_in(&dir, "");
+    let task = |id: i64| json!({"id": id});
+    // Nothing begins or ends meanwhile: one read, with what was held then.
+    let held = e.flow_claim(7).ok().unwrap();
+    let mut reads = 0;
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert!(acted.has(&task(7)) && !acted.has(&task(8)));
+    // A run of actions ends while the rows are read, so they may be from its middle: they are read again, and
+    // the task is at rest in what is read then.
+    let (mut held, mut reads) = (Some(held), 0);
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            held.take();
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 2);
+    assert!(!acted.has(&task(7)));
+    // A run begins while the rows are read and goes on, so the rows may hold its first write: they are read again,
+    // and the task is acted on in what is read then. (Without this a task not held at the first look would be
+    // shown at rest with the row of its run's middle.)
+    let (mut kept, mut reads) = (None, 0);
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            if reads == 1 {
+                kept = Some(e.flow_claim(5).ok().unwrap());
+            }
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 2);
+    assert!(acted.has(&task(5)) && !acted.has(&task(9)));
+    drop(kept);
+    // One that begins and ends within the read is in `flowing` neither before nor after: read again all the same.
+    let mut reads = 0;
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            if reads == 1 {
+                drop(e.flow_claim(9).ok().unwrap());
+            }
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 2);
+    assert!(!acted.has(&task(9)));
+    // Runs begin and end at every read: after the tries every task counts as acted on, rather than one of them
+    // being shown at rest in the middle of its move.
+    let mut reads = 0;
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            drop(e.flow_claim(9).ok().unwrap());
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, STEADY_TRIES);
+    assert!(acted.has(&task(9)) && acted.has(&task(1)));
+    // A read that fails is the answer, and is not tried again.
+    let mut reads = 0;
+    let failed = e.with_acted_on(|| -> R<()> {
+        reads += 1;
+        Err(no(500, "the rows could not be read"))
+    });
+    assert!(failed.is_err() && reads == 1);
+    // A task that is held a second time is refused, and that changes nothing a reader waits for.
+    let _held = e.flow_claim(3).ok().unwrap();
+    let mut reads = 0;
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            assert!(e.flow_claim(3).is_err());
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 1);
+    assert!(acted.has(&task(3)));
+}
