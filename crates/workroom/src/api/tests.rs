@@ -650,6 +650,88 @@ fn a_browser_that_has_not_signed_in_may_send_only_a_small_body() {
     );
 }
 
+/// Read `sent` as one request that arrives whole and is then ended.
+fn read_sent(sent: &str) -> Result<Request, (u16, Option<String>)> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut c = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    c.write_all(sent.as_bytes()).unwrap();
+    c.shutdown(std::net::Shutdown::Write).unwrap();
+    let mut s = Conn::plain(listener.accept().unwrap().0);
+    read_request(&mut s, &|_, _| MAX_BODY).map_err(|(status, _, hook)| (status, hook))
+}
+
+/// A POST with no length, or one that names a transfer encoding, is refused before anything else is looked at: also
+/// beside a length, beside one that is no number, and beside one that is too large.
+#[test]
+fn a_post_that_does_not_say_its_length_is_refused() {
+    let chunks = "2\r\n{}\r\n0\r\n\r\n";
+    for head in [
+        "",
+        "Transfer-Encoding: chunked\r\n",
+        "transfer-encoding : gzip, chunked\r\n",
+        "Transfer-Encoding:\r\nContent-Length: 2\r\n",
+        "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n",
+        "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n",
+        "Transfer-Encoding: chunked\r\nContent-Length: many\r\n",
+        "Transfer-Encoding: chunked\r\nContent-Length: 99999999999\r\n",
+    ] {
+        for (path, hook) in [
+            ("/api/signin", None),
+            ("/hooks/inbox?x=1", Some("inbox".to_string())),
+        ] {
+            let got = read_sent(&format!(
+                "POST {path} HTTP/1.1\r\nHost: x\r\n{head}\r\n{chunks}"
+            ));
+            assert_eq!(got.err(), Some((411, hook)), "{path} {head:?}");
+        }
+    }
+    for (length, body) in [(0, ""), (2, "{}")] {
+        let got = read_sent(&format!(
+            "POST /api/restart HTTP/1.1\r\nHost: x\r\nContent-Length: {length}\r\n\r\n{body}"
+        ));
+        assert_eq!(got.ok().map(|r| r.body), Some(body.as_bytes().to_vec()));
+    }
+    assert!(
+        read_sent("GET /api/state HTTP/1.1\r\nHost: x\r\n\r\n").is_ok(),
+        "a GET needs no length"
+    );
+}
+
+/// A sender that is still sending when it is refused reads the whole answer, and one that never closes is let go.
+#[test]
+fn what_comes_after_a_refusal_is_dropped_and_not_waited_for_long() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    let sender = |more: usize, stays: bool| {
+        std::thread::spawn(move || {
+            let mut c = TcpStream::connect(at).unwrap();
+            for _ in 0..more {
+                c.write_all(&[b'x'; 64 * 1024]).unwrap();
+            }
+            let mut said = String::new();
+            c.read_to_string(&mut said).unwrap();
+            if stays {
+                std::thread::sleep(Duration::from_secs(BODY_SECS + 3));
+            }
+            said
+        })
+    };
+    for (more, stays) in [(64, false), (0, true)] {
+        let client = sender(more, stays);
+        let mut s = Conn::plain(listener.accept().unwrap().0);
+        let started = Instant::now();
+        respond_json(&mut s, 411, &json!({"error": NO_LENGTH}));
+        close_unread(&mut s);
+        assert!(started.elapsed() < Duration::from_secs(BODY_SECS + 2));
+        drop(s);
+        let said = client.join().unwrap();
+        assert!(
+            said.starts_with("HTTP/1.1 411 Length Required\r\n") && said.ends_with('}'),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn max_body_fits_all_allowed_attachments() {
     const {
