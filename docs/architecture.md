@@ -82,7 +82,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    from the page wait until its turn has started (`engine/starting.rs`, `flow_starts.py`).
    Before the copy, a turn takes its place on its account and on the machine, where the person set a limit; one there
    is no room for waits in line, in the database, and starts by itself later (`engine/turn_line.rs`,
-   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)).
+   `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). A task that is to start after others does
+   not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
+   `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
+   Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
+   what two of them share is said once to the person and to each agent (`engine/same_files.rs`, `flow_same_files.py`;
+   [links.md](links.md#tasks-that-change-the-same-file)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at
@@ -295,7 +300,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    errors), and starts a turn of its own (by `workroom` in the record) that sends the agent the command, those tests
    and the end of the output, so it fixes the work and the check runs again on its next commit. It does so up to the
    project's number of times in a row (2 when it says nothing, 0 never); a message of yours starts the count again,
-   and a failed check that was not sent has a button that sends it as your message. The agent is told that the check
+   and a failed check that was not sent has a button that sends it as your message. Where the task's workflow waits for
+   the check in its step (`run_check`), Workroom sends nothing: the workflow decides
+   ([workflows.md](workflows.md#the-projects-check-in-a-step)). The agent is told that the check
    is how the project's work is verified, and not to ask you to run tests or checks.
    The agent can run the check, or one command of its own (only the tests that failed, say), itself with Workroom's
    `run_check` tool: on its work copy as it is then, committed or not, in the check's sandbox with what you let the
@@ -1023,8 +1030,8 @@ above. What is promised of it:
 - **A schedule makes a new item, never runs an old one**, and a time that passed while Workroom was not running,
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
   has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
-  alone can be told to move it, so that the flow check sees whole minutes pass in seconds
-  (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
+  alone can be told to move it, so that the flow check sees whole minutes pass in seconds, here and where an account
+  rests until its limit resets (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
   `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api/mod.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:

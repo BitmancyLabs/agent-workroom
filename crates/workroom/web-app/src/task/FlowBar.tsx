@@ -14,12 +14,13 @@ import { cn } from "@/lib/utils";
 import { Said } from "@/components/app/said";
 import { act, api } from "../lib/api";
 import { commandWaits } from "../lib/words";
-import { CATEGORY_DOT, workflowPlace } from "../lib/workflows";
+import { CATEGORY_DOT, checkAwaited, workflowPlace } from "../lib/workflows";
 
 type FlowStep = { id: string; name: string; category: string; manual: boolean; final: boolean; agent?: string | null; starts?: boolean };
 
 const RUNNING_WORDS: Record<string, string> = {
   start_agent: "its agent is working", run_command: "it runs a command", actions: "it carries out the step's actions",
+  run_check: "it waits for the project's check, and goes on by what that says",
 };
 
 // The words a step offers the person, as buttons: choosing one asks for an optional reason (the next agent is told
@@ -81,9 +82,11 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   const name = (sid: string) => steps.find((s) => s.id === sid)?.name || sid;
   const open = !["merged", "discarded"].includes(task.state);
   const working = task.state === "working";
-  const idle = open && !flow.busy && !working;
+  // While it waits for the project's check nothing acts on the item: it can be moved, and the wait ended.
+  const checks = open && checkAwaited(flow);
+  const idle = open && (!flow.busy || checks) && !working;
   // An outcome is chosen while nothing runs on the item: the program refuses one while a turn runs, whoever began it.
-  const offered: { word: string; to: string }[] = idle ? flow.offered ?? [] : [];
+  const offered: { word: string; to: string }[] = idle && !checks ? flow.offered ?? [] : [];
   const moveTo = steps.filter((s) => s.manual && s.id !== flow.step?.id);
   const asked = flow.waiting && !flow.needs_person && !flow.held;
   // An item not started yet starts by moving to a step: the first one in the file that a person may move it to and
@@ -96,6 +99,7 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
   };
   const again = () => run(() => api("POST", `/api/tasks/${id}/move`, { step: flow.step.id, again: true }), `${flow.step.name || flow.step.id} runs again.`);
   const move = (to: string) => run(() => api("POST", `/api/tasks/${id}/move`, { step: to }), `Moved to ${name(to)}.`);
+  const stopWait = () => run(() => api("POST", `/api/tasks/${id}/stop`), "It waits for the check no longer.");
   const release = () => run(() => api("POST", `/api/tasks/${id}/release`), "Let in: its first step runs.");
 
   let status: { tone: "live" | "warn" | "bad" | "quiet"; text: string } | null = null;
@@ -149,6 +153,12 @@ export function FlowBar({ id, task, flow, finish }: { id: number; task: any; flo
             <Button id="t-flow-again" size="sm" variant={flow.needs_person ? "default" : "outline"} className="wb-press h-8 rounded-full" disabled={busyHere}
               title="Enter this step once more: its prompt, its agent and its actions, as when the item first came in" onClick={() => void again()}>
               <RotateCw />Run this step again
+            </Button>
+          )}
+          {checks && (
+            <Button id="t-flow-stop-wait" size="sm" variant="outline" className="wb-press h-8 rounded-full" disabled={busyHere}
+              title="The item stays in this step and waits for you; what the check says moves nothing then" onClick={() => void stopWait()}>
+              <Hand />Stop waiting
             </Button>
           )}
           {!flow.held && idle && moveTo.length > 0 && (

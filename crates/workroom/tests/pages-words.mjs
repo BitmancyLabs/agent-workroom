@@ -1,4 +1,4 @@
-// seconds: 41
+// seconds: 19
 // The page's words about who and what: a turn speaks as the account the person named (not "Claude", not an id), its
 // wait for a model server is said, an edit's request marks every line, a stopped turn is "stopped", saved settings
 // and "Before you start" name what changed, times are written as times, a new agent's file follows its name, a note
@@ -7,7 +7,7 @@
 //   node pages-words.mjs WORKROOM [PICTURE-FOLDER]
 import http from "node:http";
 import fs from "node:fs";
-import { git, startWorkroom, sleep } from "./kitpage.mjs";
+import { git, startWorkroom } from "./kitpage.mjs";
 
 // A stand-in for Antigravity CLI that says its usage with a reset time written as a date, as the real one does.
 const bin = fs.mkdtempSync("/var/tmp/workroom-words-bin-");
@@ -51,14 +51,15 @@ try {
   await b.key("Escape"); await b.click("#task-cancel");
 
   // ---------------------------------------------------------------------------------------------- a turn on it
-  // The turn sleeps after its program started: meanwhile it is said to wait for its model server. Then it asks to
+  // The turn waits (`w.go`) after its program started: meanwhile it is said to wait for its model server. Then it asks to
   // change two lines of a file.
-  const t = await post("/api/tasks", { project_id: w.project.id, title: "Two lines", prompt: "quiet\nsleep 10\nedit README.md first\\nsecond|one\\ntwo", kind: QWEN });
+  const t = await post("/api/tasks", { project_id: w.project.id, title: "Two lines", prompt: "quiet\nwaitfor go\nedit README.md first\\nsecond|one\\ntwo", kind: QWEN });
   await b.goto(`${w.url}#task-${t.id}`); await b.wait("#task:not([hidden])", 20000);
   await post(`/api/tasks/${t.id}/start`);
   await until("/waiting for its model server/.test(document.querySelector('#working .w-what')?.textContent ?? '')", "the turn to wait for its server", 20000);
   ok((await b.text("#working .w-what")) === "Qwen 4 on this machine is waiting for its model server to answer",
     "a turn whose program started says it waits for its model server, under the account's name", await b.text("#working"));
+  await w.go(t.id);
   await b.wait(".ask-card.perm", 30000);
   ok((await b.text(".ask-card.perm h4")) === "Qwen 4 on this machine wants to change a file", "the request names the account, not Claude", await b.text(".ask-card.perm h4"));
   const asked = await b.text(".ask-card.perm pre");
@@ -122,24 +123,37 @@ try {
   })()`);
   ok(clear[0], "a field that takes focus is not left under the bar of buttons", JSON.stringify(clear));
   await b.viewport();
+  // From here to the next time the page is loaded its long timers (3 seconds and more: how long a note stays) go by a
+  // clock that this check moves (`pass`), so that nobody sits them out.
+  await b.evaluate(`(() => {
+    const set = window.setTimeout, clear = window.clearTimeout, late = new Map(); let now = 0, last = 1e9;
+    window.setTimeout = (f, ms, ...a) => { if (!(ms >= 3000)) return set(f, ms, ...a); late.set(++last, { at: now + ms, run: () => f(...a) }); return last; };
+    window.clearTimeout = (id) => { if (!late.delete(id)) clear(id); };
+    window.__pass = (ms) => { now += ms; for (const [id, t] of [...late]) if (t.at <= now && late.delete(id)) t.run(); };
+  })()`);
+  const pass = async (seconds) => { await b.evaluate(`window.__pass(${seconds * 1000})`); await b.settle(); };
+  const noteHidden = () => b.evaluate("document.querySelector('#toast').hidden");
   await b.click("#ag-save");
   await until("/Added Text Writer/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note that it was added");
   ok(fs.existsSync(`${w.base}/settings.toml`) && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "text-writer-v2"), "the agent is made in the file the form named");
   // Held by the pointer, then the person goes to another page: the note stays behind.
-  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerenter'))");
-  // A pointer that rests on the note a while: the time is the point.
-  await sleep(2000);
+  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointermove', { clientX: 3, clientY: 3 }))");
+  await b.settle();
+  await pass(60);  // a pointer that rests on the note for longer than a note stays
+  const waits = !(await noteHidden());
   await b.evaluate("location.hash = 'workflows'"); await b.wait("#view-workflows:not([hidden])", 10000);
   await until("document.querySelector('#toast').hidden", "the note to stay behind", 3000);
-  ok(true, "a note does not follow the person to another page");
+  ok(waits, "a note does not follow the person to another page", "it had gone while the pointer was on it");
   // A refusal goes by itself too, later than a note.
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 5000);
   await b.click("#task-create");
   await until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal");
-  // About time itself: past a note's time, the refusal is still there.
-  await sleep(6000);
-  const stays = !(await b.evaluate("document.querySelector('#toast').hidden"));
-  await until("document.querySelector('#toast').hidden", "the refusal to go", 12000);
+  // Past a note's time (4 seconds) the refusal is still there; past its own (15) it is not.
+  await b.settle();
+  await pass(6);
+  const stays = !(await noteHidden());
+  await pass(12);
+  await until("document.querySelector('#toast').hidden", "the refusal to go", 5000);
   ok(stays, "a refusal stays longer than a note, and then goes by itself");
   await b.click("#task-cancel");
 

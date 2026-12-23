@@ -20,6 +20,8 @@ ENGINE = "crates/workroom/src/engine/"
 SRC = "crates/workroom/src/"
 APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
+# Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
+LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide"
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -100,12 +102,18 @@ RULES = [
     (ENGINE + "actions/*", "flow:workflow_actions flow:workflow_edges flow:blank_endings"),
     (ENGINE + "actions/stall.rs", "flow:stall"),
     (ENGINE + "actions/limits.rs", "flow:fresh_rounds"),
+    (ENGINE + "actions/project_check.rs", "flow:check_step"),
+    (ENGINE + "actions/project_check.rs", "page:check-step"),
     (ENGINE + "actions/command.rs", "flow:packages"),
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files"),
     (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
     (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
+    (ENGINE + "starts_after.rs", "flow:starts_after page:links"),
+    (ENGINE + "named_files.rs", "flow:made_files flow:same_files"),
+    (ENGINE + "writer.rs", "flow:writer flow:writer_cut page:writer"),
+    (ENGINE + "same_files.rs", "flow:same_files page:same-files"),
     (ENGINE + "reach.rs", "flow:messages flow:session_reading flow:goals flow:leads"),
     (ENGINE + "reading.rs", "flow:session_reading"),
     (ENGINE + "proposals.rs", "flow:leads flow:requests page:requests"),
@@ -208,7 +216,7 @@ RULES = [
     # The page. Every file of its source also gets `types` (WIDE), and its build before anything else runs.
     (APP + "main.tsx", "page:frame page:panels"),
     (APP + "live.ts", "page:live page:restart"),
-    (APP + "*.css", "page:frame page:layout-narrow page:layout-wide"),
+    (APP + "*.css", "page:frame " + LAYOUT),
     (APP + "chat/*", "page:send page:attach"),
     (APP + "chat/attach*", "page:attach"),
     (APP + "chat/screenshot.ts", "page:attach"),
@@ -286,6 +294,7 @@ RULES = [
     (APP + "views/settings/ProjectCoordinator.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectIntake.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectAllowed.tsx", "page:settings-search"),
+    (APP + "views/settings/ProjectSameFiles.tsx", "page:same-files page:settings-search"),
     (APP + "views/SettingsChanges.tsx", "page:words"),
     (APP + "views/Setup*", "page:setup page:first-install page:commands page:trial"),
     (APP + "views/GettingStarted.tsx", "page:setup"),
@@ -318,8 +327,8 @@ RULES = [
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
     (TESTS + "workflow_files.mjs", "web-lib.mjs"),
-    (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
-    (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
+    (TESTS + "overlap.mjs", "page:frame " + LAYOUT),
+    (TESTS + "layout-check.mjs", LAYOUT),
     # Everything else in the repository.
     ("Cargo.*", "unit:workroom flow:walk checks:check_licences"),
     ("crates/*/Cargo.toml", "unit:workroom flow:walk checks:check_licences checks:module_loops"),
@@ -376,7 +385,7 @@ NEEDS = {
 
 # Never picked, each with why: said with what was left out. A test file here that the change touches counts as not run.
 NEVER = {
-    TESTS + "page.mjs": "one walk of about two minutes",
+    TESTS + "page.mjs": "the first section of the walk through the page: about 45 s",
     TESTS + "phone.mjs": "every place of the page at phone sizes: minutes",
     "clippy": "it builds everything a second time; the check runs it",
     "crates/fence/tests/live.py": "make test-fence",

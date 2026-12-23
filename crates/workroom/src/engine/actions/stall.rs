@@ -47,14 +47,19 @@ impl Engine {
             return None;
         }
         let flow = Flow::of(&task);
-        // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in.
-        if flow.waiting_for_person() == "held" {
+        // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in. Nor
+        // has one that starts once other tasks are finished.
+        if flow.waiting_for_person() == "held" || flow.starts_after() {
             return None;
         }
         if (!claimed && lock(&self.flowing).contains(&task_id))
             || !matches!(self.running_session(task_id), Ok(None))
             || self.in_line(task_id)
         {
+            return None;
+        }
+        // Waiting for the project's check, which runs: something does run. It has a time limit of its own.
+        if flow.waits_for_check() && lock(&self.checking).contains_key(&task_id) {
             return None;
         }
         // A paused project runs nothing, its workflow's moves included.

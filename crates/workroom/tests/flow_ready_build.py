@@ -13,7 +13,7 @@ out/%: %.txt
 
 
 # fits: crates/workroom/src/engine/ready.rs crates/workroom/src/engine/check.rs crates/fence/src/bwrap.rs
-# seconds: 45
+# seconds: 42
 def ready_build(base, others):
     """A project's ready-made build: the person's command, run on the newest commit of the base branch; a new task's
     first run of its own starts from a copy of it and builds only what the task changed. What a task does to its copy
@@ -21,11 +21,14 @@ def ready_build(base, others):
     older than the build but not the one it was built from is built again; and the project's check uses none of it."""
     home, repo, clock = base / "h-ready", new_repo(base / "repo-ready"), base / "ready-clock"
     clock.write_text("0")  # a look at the projects each second
+    # Much memory free, whatever else runs on this computer: a run beside a build would wait for room otherwise.
+    memory = base / "ready-meminfo"
+    memory.write_text(f"MemTotal: {64 << 20} kB\nMemAvailable: {60 << 20} kB\n")
     for name, text in (("Makefile", MAKE), ("a.txt", "first a\n"), ("b.txt", "first b\n"), (".gitignore", "out/\n")):
         (repo / name).write_text(text)
     (repo / "current.txt").symlink_to("a.txt")
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "texts")
-    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(h)
+    h = Workroom(home, {"WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
     p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     url, builds = f"/api/projects/{p}/check-command", pathlib.Path(h.home) / "check-builds"
     kept = builds / f"s{p}"

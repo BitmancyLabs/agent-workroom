@@ -12,7 +12,7 @@ import { go, place } from "../lib/route";
 import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, local, notStarted, restWords, stageOf, turnCut, waitsOnYou } from "../lib/words";
+import { capital, checkWaits, choiceWaits, choiceWords, cutWords, failWords, finishBack, finishLabel, finishPlace, finishWaits, finishWords, flowOf, goesOn, local, notStarted, restWords, stageOf, turnCut, waitsOnYou } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { plainWhy } from "../lib/plain";
 import { actionWords, happenedAt, useRecordActions, whoWords } from "../lib/recordWords";
@@ -335,7 +335,7 @@ export function Overview({ el }: { el: HTMLElement }) {
   const [confirmDialog, confirm] = useConfirm();
   const waiting = needs.length + heldOf(st).length;
   const waitingElsewhere = (here?.others ?? []).reduce((n, o) => n + o.waiting, 0);
-  const running = tasks.filter((t) => stageOf(t) === "running");
+  const running = tasks.filter(goesOn);
   // Every project of it, with tasks or not: one just added counts.
   const projects = here?.projects.length ?? 0;
   const hasProjects = (st?.projects ?? []).length > 0;
@@ -446,7 +446,7 @@ export function NeedsView() {
   const asks = useAsks(st, needs);
   const [confirmDialog, confirm] = useConfirm();
   const all = needs.length + heldOf(st).length;
-  const running: Task[] = (st?.tasks ?? []).filter((t: Task) => stageOf(t) === "running");
+  const running: Task[] = (st?.tasks ?? []).filter(goesOn);
   const answers = needs.filter((t) => ["asks", "held"].includes(stageOf(t)));
   const turns = needs.filter((t) => !answers.includes(t));
   const cards = (list: Task[]) => list.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />);

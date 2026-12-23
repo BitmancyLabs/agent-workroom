@@ -80,6 +80,8 @@ export const has = (s: Step, a: { trigger: string; action: string }) => actionsO
 // The list is the one action or nothing, so a switch says all there is of it.
 export const plain = (s: Step, a: { trigger: string; action: string }) => actionsOn(s, a.trigger).every((x) => x === a.action);
 export const final = (s: Step) => s.category === "done" || s.category === "stopped";
+/** An item waits in this step for the project's own check, and goes on by what it says. */
+export const runsCheck = (s: Step): boolean => Object.values(s.on ?? {}).some((l) => Array.isArray(l) && l.includes("run_check"));
 // The steps that name an agent or a prompt that nothing starts: an item that comes in waits there (the program's
 // warning on the file says the same).
 export function idleSteps(steps: Step[]): Step[] {

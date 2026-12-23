@@ -12,6 +12,7 @@ export const PROJECT_PARTS: [id: string, name: string, what: string, more: strin
   ["packages", "Python packages", "Download what the project lists, once, for agents and checks", "pip requirements wheels"],
   ["check", "Check after each turn", "A command run on the work after each turn", "tests test ci fix"],
   ["made", "Files a command writes", "Written again by Workroom itself when two tasks both changed them", "made generated built build lock file conflict clash combine merge"],
+  ["same-files", "Tasks that change the same file", "Said early, to you and to their agents", "overlap both clash conflict together"],
   ["shares", "Shared folders", "Folders every task of this project may read", "share read-only"],
   ["after", "After Finish", "A command run once a task is finished", "deploy build"],
   ["pause", "Pause or archive", "Stop new work, or put the project away", "delete remove hide"],

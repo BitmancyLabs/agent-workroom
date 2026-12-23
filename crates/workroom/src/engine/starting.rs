@@ -166,8 +166,9 @@ impl Engine {
         Ok(true)
     }
 
-    /// `WORKROOM_TEST_SLOW_START` (milliseconds, `test_hooks.rs`) makes the copying of a turn's files take that long for a
-    /// task whose title holds "slow start", so the flow check sees what happens meanwhile.
+    /// `WORKROOM_TEST_SLOW_START` (milliseconds, or a file: `test_hooks.rs`) makes the copying of a turn's files take that
+    /// long, or as long as the file is there, for a task whose title holds "slow start", so the flow check sees what
+    /// happens meanwhile.
     pub(super) fn test_slow_start(task: &Value) {
         let slow = |_: &String| task["title"].as_str().unwrap_or("").contains("slow start");
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_START").filter(slow));

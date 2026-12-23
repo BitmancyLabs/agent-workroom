@@ -1,8 +1,8 @@
 //! The clock: one thread that looks every few seconds at everything that is due by the time alone, for as long as the
 //! engine lives. What each look does is in the file of the part it belongs to; here is only their order.
 
-use super::intake::{clock, test_clock};
 use super::*;
+use crate::clock::{clock, test_clock};
 
 impl Engine {
     /// Start the thread that looks at the clock. It ends when the engine does.
@@ -24,10 +24,12 @@ impl Engine {
                 // not taken for a stuck one, while one part that hangs still is.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
-                    engine.resume_tick(now());
+                    engine.resume_tick(clock());
                     seen.stamp(now());
                     // Turns that wait for room: a limit may have changed, or memory come free, with no turn ending.
                     engine.line_soon();
+                    // Tasks that start after others: what held one back may be over, or Workroom has just started.
+                    engine.after_soon();
                     seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());

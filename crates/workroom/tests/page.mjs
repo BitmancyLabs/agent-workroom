@@ -1,4 +1,4 @@
-// seconds: 106
+// seconds: 43
 // The page in a real browser, with the stand-in agent: no model, no sign-in. It holds what the page does by itself and
 // flow.py, which talks to the API, cannot see.
 //   node page.mjs WORKROOM [PICTURE-FOLDER]      exit 0 = every check held
@@ -13,8 +13,13 @@ if (!browser()) {
   process.exit(process.env.CI ? 1 : 0);
 }
 const [bin, pictures] = process.argv.slice(2);
-// "Before you start" is left to the page: these checks read it there and accept it.
-const w = await bootWorkroom("page", { files: { "app.py": "print(1)\n" }, accept: false });
+// The walk is in three sections that run side by side, each in a Workroom of its own: this file runs the first, from a
+// new install to the first turns; pages-reply-box.mjs and pages-more-tasks.mjs run the others by setting PAGE_PART. In a
+// section each step builds on the one before; a section needs nothing of another.
+const PART = process.env.PAGE_PART ?? "";
+if (!["", "reply-box", "more-tasks"].includes(PART)) throw new Error(`page.mjs has no part ${PART}`);
+// "Before you start" is left to the page in the first section: its checks read it there and accept it.
+const w = await bootWorkroom(PART ? `page-${PART}` : "page", { files: { "app.py": "print(1)\n" }, accept: PART !== "" });
 const { base, repo, ok } = w;
 let b, second;
 // The reply box's words: a field the browser edits itself, inside the box's #followup.
@@ -37,6 +42,9 @@ try {
   };
 
   await b.goto(url);
+
+  // =============================================================================== the first section: a new install
+  if (PART === "") {
   // Before you start: shown first, built from the settings, and kept until it is accepted.
   // A first run opens the setup steps; skipping them leaves "Before you start" to be read.
   await b.wait("#setup:not([hidden]) [data-step=welcome]:not([hidden])", 10000);
@@ -204,7 +212,7 @@ try {
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
   // The settings of the table a project may set, and beside them its check's boxes and switches (`check.*`).
   // The panel's parts come in as they are read: wait for all of them, not for its first setting alone.
-  const projectSettingsShown = "document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"]):not([data-key=\"after_finish\"]):not([data-key=\"task_setup\"]):not([data-key^=\"made_\"]):not(#ps-coordinator .setting):not(#ps-new-tasks .setting)').length === 11"
+  const projectSettingsShown = "document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"]):not([data-key=\"after_finish\"]):not([data-key=\"task_setup\"]):not([data-key=\"same_files\"]):not([data-key^=\"made_\"]):not(#ps-coordinator .setting):not(#ps-new-tasks .setting)').length === 11"
     + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 10"
     + " && /inherits every project's: Deny/.test(document.querySelector('#ps-body')?.textContent ?? '')";
   await b.until(projectSettingsShown, "the project's settings to be shown whole", 10000).catch(() => {});
@@ -501,6 +509,11 @@ try {
   await b.until(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage === "failed"`, "the board to show the retried turn's end", 10000);
   ok(await b.evaluate(`document.querySelector('#board .bcard[data-task="${failing}"]')?.dataset.stage`) === "failed" && /turn failed/.test(await b.text(`#board .bcard[data-task="${failing}"]`)), "on the board a failed turn is marked as failed, not as your turn", await b.text("#board"));
 
+  }
+
+  // ============================================================ the second: a running agent, the reply box, a phone
+  if (PART === "reply-box") {
+  const fresh = (await w.post("/api/tasks", { project_id: 1, title: "Fresh", prompt: "say hi" })).id;
   // A running agent looks alive: a last row in the conversation with what it does, for how long, and Stop; the tab's
   // title counts what runs.
   const slow = await b.evaluate(`fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ project_id: 1, title: "Slow", prompt: "say thinking it over\\nsleep 120" }) }).then((r) => r.json()).then((t) => t.id)`);
@@ -796,6 +809,11 @@ try {
   await b.until("/the answer was: half up/.test(document.querySelector('#stream').textContent)", "the one-click answer", 30000);
   ok(true, "clicking an option of a question sends it, with no Send to press");
 
+  }
+
+  // ============================== the third: more projects, requests, Discard and Archive, quick chats, the sign-in
+  if (PART === "more-tasks") {
+  await w.post("/api/tasks", { project_id: 1, title: "Two", prompt: "say two" });
   // Finding a project's folder without typing it: the repositories found on this machine, clicking through folders,
   // a clone, a new folder. A folder git does not track becomes a project by starting to track it, after the check
   // says what its first commit would take.
@@ -1079,6 +1097,7 @@ try {
   ok(fs.existsSync(`${base}/settings2/page-password`) && !(await b.evaluate("location.href")).includes("setup="),
     "the password is kept, the browser is signed in, and the link leaves the address bar", await b.evaluate("location.href"));
   ok(b.errors.slice(before2).every((e) => !/Content Security Policy|Refused/.test(e)), "choosing the password breaks none of the page's content rules", b.errors.slice(before2).join("; "));
+  }
 } catch (e) {
   ok(false, "the walk through the page ran to its end", e.message);
   if (process.env.PAGE_DUMP) console.log(await b?.evaluate("'HASH ' + location.hash + ' STATE ' + document.querySelector('#t-state')?.textContent + ' ASKS ' + document.querySelector('#asks')?.textContent + ' TASK ' + document.querySelector('#task')?.innerHTML.length").catch(() => ""), b?.errors.join("\n"));

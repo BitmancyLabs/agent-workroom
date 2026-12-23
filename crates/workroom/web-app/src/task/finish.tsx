@@ -9,7 +9,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
+import { combiner, doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
@@ -41,22 +41,24 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
 
 /** Finish refused for newer work in the base on the same files (the answer's `api.combine`): what the page asks then,
  *  so that one press goes on, where the person was before told to find another button. */
-export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string };
-export function combineAsk({ base, files, under_way, why, who }: Combine): { title: string; body: string; yes: string } {
+export type Combine = { base: string; files: string[]; under_way: boolean; why?: string; who?: string; by?: string | null };
+export function combineAsk({ base, files, under_way, why, who, by }: Combine): { title: string; body: string; yes: string } {
+  // `by`: the agent that wrote the work, where the task goes through several.
+  const agent = by || "The agent", it = combiner(by);
   // The project's command that writes some of these files did not work: that is why they are the agent's to combine.
-  if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. The agent can see to it; you finish when it is done.`, yes: "Let the agent see to it" };
+  if (why) return { title: "Files a command writes were not written again", body: `${why} Nothing was added to ${base}. ${agent} can see to it; you finish when it is done.`, yes: `Let ${it} see to it` };
   const some = files.slice(0, 4).map((f) => f.split("/").pop()).join(", ") + (files.length > 4 ? ` and ${files.length - 4} more` : "");
   const which = files.length ? ` (${some})` : "";
   return under_way ? {
     title: "The two versions are not combined yet",
-    body: `The agent has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
-    yes: "Let the agent go on",
+    body: `${agent} has not finished combining this task with the newer work in ${base}${which}. Nothing was added to ${base}. It can go on with it now; you finish when it is done.`,
+    yes: `Let ${it} go on`,
   } : {
     title: `Newer work changed the same ${files.length === 1 ? "file" : "files"}`,
     // `who`: the server's sentence that names the other task, or the person, where that is known.
     body: `${who || `Since this task started, ${base} got other work that changed ${files.length === 1 ? "a file" : files.length ? `${files.length} files` : "files"} this task changed too${which}`}. Nothing was added to ${base}. `
-      + "The agent can combine the two so that both are kept; you finish when it is done.",
-    yes: "Let the agent combine them",
+      + `${agent} can combine the two so that both are kept; you finish when it is done.`,
+    yes: `Let ${it} combine them`,
   };
 }
 
@@ -88,7 +90,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
     if (asked.combine) {
-      if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id);
+      if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id, asked.combine.by);
       return false;
     }
     if (merged || !asked.versions) return !!merged;

@@ -26,6 +26,7 @@ const GOES_ON: &[&str] = &[
     "restarting",
     "starts_later",
     "in_line",
+    "waits_for_tasks",
     "waits_for_items",
     "line_to_finish",
     "finishing",
@@ -180,8 +181,15 @@ impl Engine {
             (task["waits"], task["line"]) = (waits, line);
             return Ok(word);
         }
+        if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
+            task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
+            return Ok("waits_for_tasks");
+        }
         if !flow.waiting_for_person().is_empty() {
             return Ok("decide");
+        }
+        if flow.waits_for_check() {
+            return Ok("working");
         }
         if flow.waits_for_items() {
             return Ok("waits_for_items");

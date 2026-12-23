@@ -256,7 +256,7 @@ A step's keys:
 | `access` | | `read` or `write`: what an agent that starts while an item is in this step may do with the item's work. `write` when not said. See [A step that only reads](#a-step-that-only-reads) |
 | `stall_after` | | the longest an item may stay in this step with nothing running: a whole number of minutes, hours or days, `45m`, `2h`, `3d`, from 1m to 30d. Goes with `on_stall`. See [A step's time limit](#a-steps-time-limit) |
 | `on_stall` | | the step an item goes to when it has stayed here longer than `stall_after`. Not the step itself, and not on a final step |
-| `show` | | a list of `diff`, `last_message`, `command_output` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
+| `show` | | a list of `diff`, `last_message`, `command_output`, `check` and `notes`, each at most once: what is added to what the step's agent is told. Nothing when not said. See [What a step shows its agent](#what-a-step-shows-its-agent) |
 | `independent_of` | | a list of steps of this workflow whose agent may not take a turn here, not the step itself. See [A step someone else must do](#a-step-someone-else-must-do) |
 | `max_visits` | | how often one item may come into this step, counted from your last decision about it: 1 to 50, 3 when not said. See [Limits](#limits) |
 | `on_cap` | | the step an item goes to when it has been here that often since you last decided |
@@ -273,7 +273,7 @@ written in it, so it cannot disagree with what the step does. The page shows it 
 |---|---|
 | `nobody` | the step is final (`done` or `stopped`) |
 | `agent` | the first thing its `enter` list does is `start_agent`: the step's agent, or the item's own |
-| `workroom` | the first thing its `enter` list does is `run_command`, `move_to` or `create_items` |
+| `workroom` | the first thing its `enter` list does is `run_command`, `run_check`, `move_to` or `create_items` |
 | `person` | the first thing its `enter` list does is `wait_for_person`, or `enter` does none of these: the item stays until someone moves it, writes to it or chooses an outcome |
 
 What sets actions off (`on`): `enter` (an item comes into the step), `turn_end` (its agent's turn ended), `comment`
@@ -289,6 +289,7 @@ The actions, each list carried out in the order written:
 | `wait_for_person` | stop and wait for you; the step's outcome words are your choices |
 | `move_to: STEP` | go on to a step |
 | `run_command: {run: [...], timeout: N}` | run a program. `run` is a list of words, the program first; never one line for a shell. `timeout` is in seconds, at most 3600, 600 when not said |
+| `run_check` | wait for the project's own check of the item's work, and follow what it says: `ok`, `failed` or `not-run`. See [The project's check in a step](#the-projects-check-in-a-step) |
 | `create_items: [{title, prompt, workflow}]` | make new items under this one, each on a workflow of the same organization |
 
 Rules of the format:
@@ -374,6 +375,47 @@ not moved, merged or discarded by hand (the answer is 409); stopping the item st
   step that names an agent still gives that step to that agent. Where the maker's agent is gone or not offered now,
   the item works as any new task of the project.
 
+<a id="the-projects-check-in-a-step"></a>**The project's check in a step.** A project can have a check: one command, set in
+its settings, that says whether the work is good. `run_check` lets a workflow wait for it, wherever it runs (on this
+machine or in the project's CI), so the command stands in one place:
+
+```yaml
+  - id: check
+    name: Checking
+    category: active
+    max_visits: 3
+    on_cap: needs-me
+    on:
+      enter: [run_check]
+    outcomes:
+      ok: review                   # the check passed
+      failed: build                # it failed: the builder is told what it said
+      not-run: needs-me            # it could not run, or is not known to have passed; may be left out
+```
+
+- **It is about the work the last step left**: the item's last commit. A check that runs on that commit already is
+  waited for, and one that ran on it before with the same command is used and not run again. Otherwise it starts now,
+  also in a project whose check runs only when you ask. When the work changes meanwhile, the old result moves nothing
+  and the changed work is checked. Run this step again uses no result that was there before.
+- **What it said goes to the next step's agent**, as a command's output does: that it passed, or the tests that failed
+  and the end of what it wrote. `show: [check]` tells it to any other step's agent, a reviewer say.
+- **`not-run` is not about the work.** The sandbox could not be made, the program is not there, the CI gave no answer,
+  the project has no check any more. So it is when the check ended without an error and is not known to have passed (a
+  part of it ran in the background, say): that is never taken as `ok`. With no `not-run` among the step's `outcomes`
+  the item waits for you with why. With one, the visit to the step it leads to is no try there (`max_visits`), because
+  nobody did anything wrong; the checking step counts its own tries, so this cannot go round for ever.
+- **It has no limit of its own.** `max_visits` and `on_cap` hold as for any step, and when an item stops there because
+  the check kept failing, the reason you read says what failed in it. Your decision gives fresh tries.
+- **While it waits it holds no agent**, and nothing but the check takes room on the machine. The item can be moved,
+  written to or stopped (Stop waiting): the check then ends by itself and moves nothing. The wait survives a restart of
+  Workroom, which runs a cut check again, and in a paused project the item goes on when the project does.
+- **The workflow decides alone.** While an item waits here, Workroom does not also send a failed check back to its agent,
+  as it otherwise does by itself in a project set so.
+- **A project with no check** is never taken as passed: the item waits for you and says what to set. The workflow's page
+  says it too, for each project that uses the workflow and has none.
+
+`run_check` ends its list, as `start_agent` does.
+
 <a id="who-gets-your-message"></a>**Who gets your message.** An agent belongs to a step, not to the item it
 worked on last. A message you write to an item goes to **the agent of the step the item is in**: the step's
 `agent` when it names one, else the item's own agent, which is the one the item was made to run as (its
@@ -393,9 +435,29 @@ is one answer for a step, whoever starts the turn. What follows from it:
   takes the message, else `message`). The page names the agent in the reply box and in the item's details.
 - An item's `named_agent` and `agent_name` are its own agent, in every view and on the board, also after other
   agents worked on it. The agent a step put on it last, when that is another one, is beside them as `agent_on`.
+- What Workroom itself asks about the work goes to somebody else: the agent that wrote it ([next](#who-combines)).
 - To send an item back with your reason, choose the outcome with a message
   ([`POST /api/tasks/N/outcome`](#how-a-workflow-runs)): the word decides the step, and that step's agent is
   given your words.
+
+<a id="who-combines"></a>**Who combines the work with newer work.** Where an update or a Finish finds newer work of the
+project that changed the same lines, an agent has to bring the two together. In an item that went through several agents
+that is **the agent that wrote the work**: the one whose turn changed it last, with its own model and account, in the
+conversation it wrote it in where that is there still, so it doesn't read everything again. The same agent gets a failed
+check that you send back from the item's page.
+
+- Where it cannot run now (its file is gone, its account rests after its usage limit or is not signed in), the agent of
+  the step the item is in takes the turn, or the item's own agent where the step names none or its agent only reads. One
+  line in the conversation says so. That does not make it the one who wrote the work.
+- The agent of a step with `access: read` is never asked. One in plan mode shows you its plan first, as in any turn. The
+  turn may change the work whatever the step's `access` says, which is about the step's own agent.
+- The item stays in the step it was in. The turn is none of the step's: its `turn_end` list does not run, no outcome is
+  asked for, and it does not count for `independent_of`. A turn of the step that waits for its account's reset still
+  starts again after it. Only a failed check that goes to the step's own agent is a turn of the step like any other.
+- You see who it would be before you press anything: under **Changes** in the item's details, in the question Finish asks,
+  and in the line of finished work. `GET /api/tasks/N` has it as `combines` in `workflow`: `agent`, `name`, `of` (`writer`,
+  `step` or `item`), and `instead_of` and `why` where another one stands in. It is null for an item on `simple`, which has
+  one agent.
 
 <a id="a-step-someone-else-must-do"></a>**A step someone else must do.** With `independent_of: [build]` on a step, the
 agent that would take a turn in it is compared with the one whose turn last ended in `build` on this item. It is
@@ -421,7 +483,8 @@ Workroom looks at the clock, never at what an agent says of itself: the time cou
 the step, or from the end of its last turn there when that is later. Past it, the workflow moves the item to
 `on_stall` as a move of its own (in the record first as `workflow.stalled`, with what the last turn came to, then
 `task.move`; counted against `on_stall`'s `max_visits`), runs that step's `enter` list, and the item says why. A
-turn or an action that is running is never cut; an item from outside that waits to be let in, and the items of a
+turn or an action that is running is never cut, and a check the step waits for (`run_check`) counts as running while it
+runs; an item from outside that waits to be let in, and the items of a
 paused project, are not moved. When the move cannot be made, the item waits for you with why, and that stay is not
 tried again. It suits a wait nobody answered, an agent's turn that failed and left the item where it was, or a
 step that should not hold work for long. On the board every card that is not running and not done says how long it has been in its
@@ -436,6 +499,7 @@ conversation of its own when another agent worked before it, and knows only what
 | `diff` | the change on the item's branch against the commit the branch started from, as a patch, with the two commits; at most 60 KB, and it says when it was cut. What is not committed is not in it |
 | `last_message` | the last message of the agent whose turn ended last on this item, without its `OUTCOME:` line, with that agent's name and step; at most 16 KB. Nothing when no turn has ended yet |
 | `command_output` | the end (4 KB each) of what the last `run_command` on this item wrote, with its result and the commit it ran on, also when the command ran in an earlier step. When that step ran several commands one after another on the same commit (the tests, then a linter), each one's is told, in order. A command that led straight to this step is told once, with or without this |
+| `check` | how the project's check stands for the item's work as it is now: it passed, it failed (with the tests it named and the end of what it wrote), it could not run, it runs right now, or it has not run on this work. An agent never has to take another agent's word for it. A check that led straight to this step is told once, with or without this |
 | `notes` | the last note kept in each step the item has been in, oldest first, each with its step and agent: what the planner, the builder and the checker each said last, for a step that comes after all of them. The note `last_message` tells in the same start is not told twice. At most 48 KB in all: the oldest are left out first, and it says how many |
 
 A step with no `show` is told none of these, as before. Each is said to be what it is: the work, another agent's
@@ -584,7 +648,8 @@ the commit, the base branch, and how many commits and files it brings.
 
 **After a restart nothing runs again, but a cut turn goes on.** What a workflow is doing on an item is written to
 the item before it starts. A Workroom that starts and finds an item mid-command leaves it in its step, waiting for
-you, and says so. An agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
+you, and says so. An item that waits for the project's check goes on waiting, and a check the restart cut runs again. An
+agent's turn the restart cut goes on by itself in the same conversation, as every cut turn does,
 and what follows its end (`use_outcome`, say) follows as if it had not been cut; only the third cut in a row of one
 conversation is left to you. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
 before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`.
@@ -698,9 +763,10 @@ A workflow is used whole or not at all. A file that cannot be used is listed wit
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
 goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
-Four things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
+Six things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
 step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
-`wait_for_person` or `move_to` in the same list, which is never carried out, and a step that is not final, names an
+`wait_for_person`, `run_check` or `move_to` in the same list, which is never carried out, a step with `run_check` whose
+`outcomes` leave out `ok` or `failed`, a project that uses a workflow with `run_check` and has no check, and a step that is not final, names an
 `agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
 to it. The page's Save asks before it writes a workflow with such a step.
 

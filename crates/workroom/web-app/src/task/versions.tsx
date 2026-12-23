@@ -100,10 +100,11 @@ export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Reco
 }
 
 /** Has the task's agent make one of the two versions: it takes a turn, and the person finishes after it. */
-export async function letAgentCombine(task: number) {
+export async function letAgentCombine(task: number, name?: string | null) {
+  const who = name || "The agent";
   const v: any = await act(() => api("POST", `/api/tasks/${task}/update`, {}), null);
-  if (v) toast(v.task?.state === "working" ? "The agent is combining the two versions. Finish again when it is done."
-    : lineOf(v.task) || v.task?.starts_after_restart ? "The agent combines the two versions when its turn comes. Finish again when it is done."
+  if (v) toast(v.task?.state === "working" ? `${who} is combining the two versions. Finish again when it is done.`
+    : lineOf(v.task) || v.task?.starts_after_restart ? `${who} combines the two versions when its turn comes. Finish again when it is done.`
     : "The task has the newest version now. You can finish it.");
 }
 

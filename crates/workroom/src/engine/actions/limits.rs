@@ -22,6 +22,16 @@ impl Flow {
         self
     }
 
+    /// The same, with the item's next coming into `step` not counted as a try of it.
+    pub(super) fn no_try(mut self, step: &str) -> Flow {
+        if !self.0["round"].is_object() {
+            self.0["round"] = json!({});
+        }
+        let before = self.0["round"][step].as_i64().unwrap_or(0);
+        self.0["round"][step] = json!(before + 1);
+        self
+    }
+
     /// How often the item came into the step in this round.
     pub(super) fn tries(&self, visits: &Value, step: &str) -> i64 {
         let of = |v: &Value| v[step].as_i64().unwrap_or(0);
@@ -108,6 +118,21 @@ fn command_wrong(step: &str, command: &Value) -> String {
     format!("The last time, the command {run} in the step “{step}” did not pass{why}. {wrote}")
 }
 
+/// What the project's check said when it failed, from what is kept of it (`workflow_kept`, `check`): `why` names the tests
+/// that failed, where the check names them.
+fn check_wrong(step: &str, check: &Value) -> String {
+    let output = check["output"].as_str().unwrap_or("");
+    let wrote = if output.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" The end of what it wrote: {}", quoted_end(output))
+    };
+    format!(
+        "The last time, the project's check failed in the step “{step}”: {}.{wrote}",
+        check["why"].as_str().unwrap_or("it did not pass")
+    )
+}
+
 /// What the agent that sent the item back wrote, from the note kept of its step (`workflow_kept`, `note:STEP`).
 fn note_wrong(step: &str, note: &Value) -> String {
     let who = note["agent"]
@@ -177,6 +202,10 @@ impl Engine {
         let command = self.flow_kept(at.task_id, "command");
         if word == COMMAND_FAILED && command["step"] == from.as_str() && command["result"] == word {
             return Some(command_wrong(&step, &command));
+        }
+        let check = self.flow_kept(at.task_id, "check");
+        if word == COMMAND_FAILED && check["step"] == from.as_str() && check["result"] == word {
+            return Some(check_wrong(&step, &check));
         }
         let note = self.flow_kept(at.task_id, &format!("note:{from}"));
         Some(if note.is_object() && word != COMMAND_OK {

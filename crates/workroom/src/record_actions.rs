@@ -143,6 +143,10 @@ pub const ACTIONS: &[Action] = &[
         "set the files a command writes to {files}, and the command to {command}",
     ),
     a(
+        "project.same_files",
+        "turned {on} the word that two tasks changed the same file",
+    ),
+    a(
         "project.packages",
         "downloaded the project's Python packages ({count} files)",
     ),
@@ -258,6 +262,7 @@ pub const ACTIONS: &[Action] = &[
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
+    a("task.after_gone", "it does not start by itself any more: {why}"),
     a("task.merge", "finished into {into}"),
     a(
         "finish.line",
@@ -531,7 +536,7 @@ pub const ACTIONS: &[Action] = &[
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
     ),
     a("workflow.prompt", "told the agent the prompt {path}"),
-    a("workflow.stop", "stopped the workflow's command"),
+    a("workflow.stop", "stopped what the workflow ran or waited for"),
     a("prompt.write", "wrote the prompt {path}"),
     a("prompt.remove", "removed the prompt {path}"),
     // Hooks and schedules (docs/intake.md).

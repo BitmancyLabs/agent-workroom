@@ -5,15 +5,15 @@ from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_
     WORKROOM)
 
 
-# seconds: 66
-def harder(base, others):
-    """Faults found in review, each pinned by a check that failed before its fix."""
+def review(base, others, name, which):
+    """Faults found in review, each pinned by a check that failed before its fix: those of `which`, one after another,
+    in a Workroom of their own that `name` names. The parts at the end of this file share them out."""
     import threading, socket
     listener = socket.socket(); listener.bind(("127.0.0.1", 0)); listener.listen(8)
     port = listener.getsockname()[1]
     threading.Thread(target=lambda: [listener.accept() for _ in range(8)], daemon=True).start()
-    home, repo = base / "h2", new_repo(base / "repo2")
-    h = Workroom(home, {"WORKROOM_AGENT_EGRESS": f"127.0.0.1:{port}"}).start(); others.append(h)
+    home, repo = base / f"h-{name}", new_repo(base / f"repo-{name}")
+    h =Workroom(home, {"WORKROOM_AGENT_EGRESS": f"127.0.0.1:{port}"}).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
     shared = {}
     new = lambda title, prompt, mode="accept-edits", proj=None: h.new_task((proj or project)["id"], prompt, title=title, mode=mode)
@@ -149,7 +149,7 @@ def harder(base, others):
         before = git(repo, "rev-parse", "HEAD").strip()
         status, data = h.finish(t, anyway=True)
         check(status == 409 and "main has newer work on the same file: both.txt" in data["error"] and "Update from main" in data["error"]
-              and data["api"]["combine"] == {"base": "main", "files": ["both.txt"], "under_way": False}
+              and data["api"]["combine"] == {"base": "main", "files": ["both.txt"], "under_way": False, "by": None}
               and git(repo, "rev-parse", "HEAD").strip() == before and git(repo, "status", "--porcelain") == "",
               "a merge that conflicts changes nothing in the project folder and says how to go on", str(data))
         h.ok("POST", f"/api/tasks/{t}/update"); v = h.wait(t, idle)
@@ -1112,7 +1112,9 @@ true
         with the saved settings"""
         cfg = base / "settings28" / "config.toml"
         cfg.parent.mkdir()
-        w = Workroom(base / "h28", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        clock = base / "clock28"
+        clock.write_text("0")  # with a clock of its own, Workroom looks each second for what is to go on after a restart
+        w = Workroom(base / "h28", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock)}).start(); others.append(w)
         pid, url = w.proc.pid, w.url
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
@@ -1332,13 +1334,15 @@ true
         check(found and found[0]["path"] == "README.md", "files of the work copy are found by a part of their name", str(found))
         # A waiting message can be taken back, or sent now: Claude Code takes it into the running turn, unstopped.
         h.ok("POST", f"/api/tasks/{t}/config", {"mode": "ask"})
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "waitfor go"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
         turns = len(h.ok("GET", f"/api/tasks/{t}")["turns"])
         a = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say dropped"})["queued_now"]
         b = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say jumped the queue"})["queued_now"]
         back = h.ok("POST", f"/api/tasks/{t}/queued/{a}/drop")
         h.ok("POST", f"/api/tasks/{t}/queued/{b}/now")
+        h.wait(t, lambda v: not v["queued"])
+        h.go(t)
         v = h.wait(t, lambda v: idle(v) and "heard: say jumped the queue" in says(v), secs=40)
         check(back["text"] == "say dropped" and "dropped" not in says(v)
               and len(v["turns"]) == turns and v["turns"][-1]["state"] == "done" and not v["queued"],
@@ -1373,7 +1377,7 @@ true
               and whole["context"]["used"] == 160000 and whole["commands"] and whole["models"],
               "the agent's list of commands and models is in one event of the item, not in two more with every turn: later events hold what changed, and the item's row has the whole report",
               str([sorted(r) for r in reports]))
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 4"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "waitfor go"})
         h.wait(t, lambda v: v["task"]["state"] == "working")
         ids = [h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"say message {n}"})["queued_now"] for n in (1, 2, 3)]
         h.ok("POST", f"/api/tasks/{t}/queued/{ids[2]}/move", {"to": 0})
@@ -1386,6 +1390,7 @@ true
         # A waiting message leaves the line in the same step as its turn begins and the task works: no reading of the
         # task finds it idle with a turn running, or the message in neither place (before, both could be read
         # between the two, and the last message's turn was found still running here).
+        h.go(t)
         between = []
         def drained(v):
             if v["task"]["state"] == "idle" and any(x["state"] == "running" for x in v["turns"]):
@@ -1446,8 +1451,46 @@ true
         status4, _ = h.call("POST", "/api/tasks", {"project_id": project["id"], "title": "x", "prompt": "y", "from_chat": t["id"]})
         check(status4 == 400, "only a quick chat is carried into a task")
 
-    for part in (part36, part35, part34, part33, part32, part30, part29, part19, part20, part21, part23, part24, part25, part27, part28, part1, part22, part2, part3, part4, part5, part6, part8, part9, part14, part10, part11, part12, part17, part13, part15, part16, part18):
+    here = locals()
+    for part in (here[f"part{n}"] for n in which):
         try:
             part()
         except Exception as e:
             check(False, f"a part of the later checks could not run to its end: {(part.__doc__ or part.__name__)}", f"{type(e).__name__}: {str(e)[:300]}")
+
+
+# Each `partN` stands in one of these, in the order they ran in when all of them were one part. 12 and 17 go on from
+# what 10 and 12 left; the rest need nothing of each other.
+
+# seconds: 37
+def harder(base, others):
+    """A task's turns and its work: the network, the sign-in, stops, failed starts, and work that cannot come out."""
+    review(base, others, "harder", (1, 22, 2, 3, 4, 5, 6, 8, 9, 14, 10, 11, 12, 17))
+
+
+# fits: crates/workroom/src/engine/mod.rs crates/workroom/src/engine/composer/* crates/workroom/src/engine/chats.rs crates/agent/src/rules/*
+# seconds: 30
+def harder_replies(base, others):
+    """What is said to an agent and what it may do: quick chats, waiting messages, the reply box, "always allow"."""
+    review(base, others, "harder-replies", (36, 34, 33, 32, 30, 29))
+
+
+# fits: crates/settings/src/* crates/workroom/src/engine/settings_page.rs crates/workroom/src/password.rs crates/workroom/src/doctor.rs
+# seconds: 14
+def harder_settings(base, others):
+    """What a person sets: the settings file and panel, the page password, their rules, a project's settings."""
+    review(base, others, "harder-settings", (20, 21, 23, 25, 27))
+
+
+# fits: crates/workroom/src/engine/session.rs crates/workroom/src/engine/check.rs crates/workroom/src/engine/agents_page.rs crates/workroom/src/engine/restart.rs
+# seconds: 22
+def harder_checks(base, others):
+    """The project's check, the agents and what is accepted before the first start, and a restart from the page."""
+    review(base, others, "harder-checks", (35, 19, 24, 28))
+
+
+# fits: crates/fence/src/* crates/agent/src/wall.rs crates/workroom/src/sandbox_tools.rs
+# seconds: 20
+def harder_sandbox(base, others):
+    """The wall around an agent and the tools it is shown, a program that does not listen, and a kill in mid-turn."""
+    review(base, others, "harder-sandbox", (13, 15, 16, 18))
