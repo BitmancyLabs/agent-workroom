@@ -147,7 +147,7 @@ export function Jump({ st, here, projectName }: { st: any; here: Here | null; pr
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
         <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px] @max-xl/top:hidden">Ctrl K</kbd>
       </label>
-      <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[max(100%,460px)] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" hidden={!open}>
+      <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[min(max(100%,460px),calc(100cqw-4.5rem))] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" hidden={!open}>
         {!open ? null : <>
           <div id="jump-list" role="listbox" aria-label="Tasks, commands and what was said">
           {tasks.length ? <div className={head}>{text.trim() ? "Tasks" : "Open tasks"}</div> : null}

@@ -226,6 +226,11 @@ con.commit()`, `${home}/workroom.db`, String(site)]));
   ok(await get("/api/find?q=badger&org=nowhere").then(() => false, (e) => /404/.test(e.message)), "an organization that is not there is not found");
   await open("default");
 
+  // In a small window, beside the side column, the menu ends inside the window.
+  await b.viewport(710, 865, false); await search("badger sett");
+  ok(await b.evaluate("(() => { const r = document.querySelector('#jump-menu').getBoundingClientRect(); return r.width > 300 && r.left >= 0 && r.right <= innerWidth; })()"), "in a small window nothing of the menu is cut off");
+  await w.shot("found-in-a-small-window.png");
+
   // ------------------------------------------------------------------------------------------ a phone
   await b.viewport(390, 844);
   await w.open("overview");
