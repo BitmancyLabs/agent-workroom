@@ -63,7 +63,9 @@ is the brief all of them have; none has to ask for it. They are shown the folder
 everything in it, and can change nothing there. What they make is the team's, and you put it into the project with
 **Files**, which offers that project first. Pick another project, or none, and they stop reading
 the first one's from their next turn. The same goes for a project you archive or move to another organization: its team chats
-are about no project until it is back. In the agents' sandbox the folder is `/opt/ref/project`.
+are about no project until it is back. In the agents' sandbox the folder is `/opt/ref/project`,
+and each is told so when its turn comes. An agent's own chat lists it under Details, where it has no **Stop sharing** of its
+own; over the API it is the row with `"id": 0` and `"by": "room"`.
 
 An agent that needs another folder asks for it ([shares.md](shares.md)), and the request shows in the team chat. **Allow
 for the whole team** lets every agent of the team chat read it, **Only for this agent** the one that asked. That one then

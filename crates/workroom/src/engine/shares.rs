@@ -207,7 +207,7 @@ impl Engine {
         ))
     }
 
-    /// The asks that wait for the person, oldest first, each with its item's title and project, and a folder to
+    /// The asks that wait for the person, but those of a discarded task, oldest first, each with its item's title and project, and a folder to
     /// offer: the path the agent guessed when it is a folder, else a project of the person's whose name the ask
     /// names. Only the person sees what is offered.
     pub(super) fn open_shares(&self) -> Vec<Value> {
@@ -217,7 +217,8 @@ impl Engine {
                     c,
                     "SELECT s.id, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
                      p.name AS project_name FROM shares s LEFT JOIN tasks t ON t.id = s.task_id \
-                     LEFT JOIN projects p ON p.id = s.project_id WHERE s.state = 'asked' ORDER BY s.id",
+                     LEFT JOIN projects p ON p.id = s.project_id WHERE s.state = 'asked' \
+                     AND COALESCE(t.state, '') != 'discarded' ORDER BY s.id",
                     params![],
                 )
             })
@@ -668,13 +669,23 @@ impl Engine {
     }
 
     fn shared_note(&self, ctx: &TurnCtx) -> Option<String> {
-        let task = self.task(ctx.task_id).ok()?;
-        let rows = self.task_shares_rows(task.project_id, ctx.task_id).ok()?;
-        if rows.is_empty() {
+        let lines = self.shared_lines(ctx.task_id);
+        if lines.is_empty() {
             return None;
         }
-        let lines: Vec<String> = rows
-            .iter()
+        Some(format!(
+            "\n\nThe person shared these folders with you, read-only (you cannot change them):\n{}",
+            lines.join("\n")
+        ))
+    }
+
+    /// Each folder a task's agent is shown, on a line: where it is and what it is.
+    pub(super) fn shared_lines(&self, task_id: i64) -> Vec<String> {
+        let rows = self
+            .task(task_id)
+            .and_then(|task| self.task_shares_rows(task.project_id, task_id))
+            .unwrap_or_default();
+        rows.iter()
             .take(MAX_SHOWN)
             .map(|r| {
                 let what = r["what"].as_str().unwrap_or("").trim();
@@ -693,11 +704,7 @@ impl Engine {
                     }
                 )
             })
-            .collect();
-        Some(format!(
-            "\n\nThe person shared these folders with you, read-only (you cannot change them):\n{}",
-            lines.join("\n")
-        ))
+            .collect()
     }
 }
 

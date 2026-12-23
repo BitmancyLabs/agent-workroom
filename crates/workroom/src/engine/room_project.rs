@@ -122,8 +122,7 @@ impl Engine {
                 }
             };
             let text = format!(
-                "@{} I shared the folder you asked for with {whom}. Where it is stands in what you are told at the start \
-                 of your turn. Go on with what you asked it for.",
+                "@{} I shared the folder you asked for with {whom}. Go on with what you asked it for.",
                 asker["agent"].as_str().unwrap_or(""),
             );
             match self.room_say(id, &json!({"text": text})) {
@@ -137,6 +136,28 @@ impl Engine {
         did["left_out"] = json!(why);
         self.room_changed(id);
         Ok(did)
+    }
+
+    /// What an agent of a team chat is told, each time its turn comes, of the person's folders it can read: some agent
+    /// programs are told the rest only when their conversation begins, and this may have changed since.
+    pub(super) fn folders_told(&self, task_id: i64) -> String {
+        let lines = self.shared_lines(task_id);
+        if lines.is_empty() {
+            return "You can read no folder of the person's now.".into();
+        }
+        let project = match self.project_of_team(task_id) {
+            Some(_) => {
+                "Look in the project's folder first for what they gave the team to go by (a brief, prices, notes). To \
+                 change one of its files, write the whole new version into your working folder under the same path: the \
+                 person puts it into the project. "
+            }
+            None => "",
+        };
+        format!(
+            "Folders of the person's you can read now, read-only:\n{}\n{project}Another agent may find the same folder \
+             under another name.",
+            lines.join("\n")
+        )
     }
 
     /// Whether the team chat began this turn, and not a message in the agent's own chat.

@@ -44,10 +44,14 @@ def team_project(base, others):
     def shares(agent):
         return [(s["at"], s["by"]) for s in h.ok("GET", f"/api/tasks/{chats[agent]}/shares")["shares"]]
 
+    def told(agent):
+        """What the team chat told an agent last: every kind of agent gets that with each turn."""
+        return [e["data"]["text"] for e in h.task(chats[agent])["events"] if e["kind"] == "prompt"][-1]
+
     at, own = "/opt/ref/project", ("/opt/ref/project", "room")
-    said = ask(f"cat {at}/brief.md\nbash echo mine > {at}/brief.md\nargv")
+    said = ask(f"cat {at}/brief.md\nbash echo mine > {at}/brief.md")
     check(made["room"]["project"] == {"id": spring, "name": "Spring launch"} and shares("alpha") == shares("beta") == [own]
-          and all("the brief of Spring launch" in said[a] and "the project “Spring launch”, which this team chat is about" in said[a] for a in chats)
+          and all("the brief of Spring launch" in said[a] and f"{at}: the folder of the project “Spring launch”, which this team chat is about" in told(a) for a in chats)
           and (base / "Spring launch/brief.md").read_text() == "the brief of Spring launch\n",
           "every agent of a team chat about a project reads its folder at once, at one place, is told so, and cannot write there", json.dumps([made["room"], shares("beta"), said])[-1500:])
 
@@ -57,12 +61,13 @@ def team_project(base, others):
     said = ask(f"@alpha\ncat {at}/brief.md")
     none = h.ok("POST", f"/api/rooms/{rid}/project", {"project": None})
     left = [shares("alpha"), shares("beta")]
-    told = [e["detail"]["name"] for e in h.entries("room.project")]
+    recorded = [e["detail"]["name"] for e in h.entries("room.project")]
     check(now["room"]["project"]["id"] == autumn and "the brief of Spring" not in said["alpha"] and "the brief of Autumn launch" in said["alpha"]
-          and none["room"]["project"] is None and left == [[], [("/opt/ref/price-list", "person")]] and told == ["Autumn launch", "no project"],
-          "another project takes the place of the first, none leaves only what the person shared, and the record says each", json.dumps([now["room"], said, left, told])[:900])
-    said = ask("@alpha\nargv")
-    check("no project to read" in said["alpha"], "with no project the agents are told there is none", said["alpha"][-600:])
+          and none["room"]["project"] is None and left == [[], [("/opt/ref/price-list", "person")]] and recorded == ["Autumn launch", "no project"],
+          "another project takes the place of the first, none leaves only what the person shared, and the record says each", json.dumps([now["room"], said, left, recorded])[:900])
+    ask("say done")
+    check("You can read no folder of the person's now" in told("alpha") and "- /opt/ref/price-list" in told("beta") and f"- {at}:" not in told("alpha") + told("beta"),
+          "with no project an agent is told that it reads no folder, or which ones are left", told("alpha")[:600] + told("beta")[:600])
 
     # Archived, or moved to another organization, it is shown no more, and is again once it is back.
     h.ok("POST", "/api/orgs", {"name": "Studio"})
@@ -101,11 +106,11 @@ def team_project(base, others):
     lines = until(lambda: over(n), "the round after the answer", 60)[0]["lines"][n:]
     check([a["asks_folder"] for a in v["agents"]] == [True, False] and asks[0]["room"] == str(rid) and wrong[0] == 404 and did["told"] is True and did["left_out"] == []
           and lines[0]["who"] == "person" and "with everyone here, read-only" in lines[0]["text"] and "/opt/ref" not in lines[0]["text"] and [l["agent"] for l in lines if l["who"] == "agent"] == ["alpha"]
-          and shares("alpha") == [("/opt/ref/price-list", "agent")] and shares("beta") == [("/opt/ref/price-list", "person"), ("/opt/ref/price-list-2", "person")]
+          and "- /opt/ref/price-list" in told("alpha") and shares("alpha") == [("/opt/ref/price-list", "agent")] and shares("beta") == [("/opt/ref/price-list", "person"), ("/opt/ref/price-list-2", "person")]
           and not any(a["asks_folder"] for a in h.ok("GET", f"/api/rooms/{rid}")["agents"]),
           "one answer lets the whole team read a folder one of them asked for, and that one goes on in the team chat", json.dumps([asks, wrong, did, lines])[:1500])
     said = [ask("@alpha\ncat /opt/ref/price-list/prices.txt")["alpha"], ask("@beta\ncat /opt/ref/price-list-2/prices.txt")["beta"]]
-    check(all("a refill is 12" in x for x in said), "each of them reads it", str(said))
+    check(all("a refill is 12" in x for x in said) and "- /opt/ref/price-list-2: a folder Alpha asked to read" in told("beta"), "each of them reads it, and is told where it finds it", str(said))
 
     # Only the one that asked, in its own chat: it goes on in that, and the others see nothing.
     more = base / "photos"; more.mkdir(); (more / "list.txt").write_text("three photos\n")
@@ -114,8 +119,8 @@ def team_project(base, others):
     sid = next(s["id"] for s in h.ok("GET", "/api/state")["shares"] if s["what"] == "the photos")
     before = len(h.ok("GET", f"/api/rooms/{rid}")["lines"])
     did = h.ok("POST", f"/api/rooms/{rid}/shares/{sid}/allow", {"folder": str(more)})
-    told = until(lambda: any("I shared" in json.dumps(e["data"]) for e in h.task(chats["beta"])["events"]), "the message in its own chat", 20)
+    went_on = until(lambda: any("I shared" in json.dumps(e["data"]) for e in h.task(chats["beta"])["events"]), "the message in its own chat", 20)
     answer_all(h, chats["beta"])
-    check(told and did["told"] is True and ("/opt/ref/photos", "agent") in shares("beta") and len(shares("alpha")) == 1
+    check(went_on and did["told"] is True and ("/opt/ref/photos", "agent") in shares("beta") and len(shares("alpha")) == 1
           and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == before,
-          "asked in its own chat and allowed for it alone, the agent goes on there and the team chat is left as it was", json.dumps([did, told, before, h.ok("GET", f"/api/rooms/{rid}")["lines"][-3:]]))
+          "asked in its own chat and allowed for it alone, the agent goes on there and the team chat is left as it was", json.dumps([did, before, h.ok("GET", f"/api/rooms/{rid}")["lines"][-3:]]))
