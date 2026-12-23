@@ -32,8 +32,8 @@ AREAS = [
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
-    ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
-        org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
+    ("Project setup", """adding allowed examples goals guidance instructions kept lead_choices levels links memory
+        office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made moved
@@ -65,6 +65,9 @@ actions/project_check Engine::bringing_back
 actions/status Engine::bringing_back
 actions/status Engine::send_queued
 agents_page orgs::usable
+allowed Engine::gate_permission
+allowed Engine::require_consent
+allowed Engine::wait_for_person
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
@@ -222,10 +225,7 @@ track orgs::usable
 update_waits Engine::not_while_flowing
 versions Engine::commit_rest
 versions Engine::not_while_flowing
-web Engine::gate_permission
-web Engine::require_consent
 web Engine::running_turn
-web Engine::wait_for_person
 who_runs Engine::forget_writers_conversation
 who_runs Engine::line_moved
 writer Engine::begin_turn_with
