@@ -382,6 +382,9 @@ def run_prompt(msg):
         conversation["cutting"] = None
         save()
         say(sid, "went on after the cut")
+    # A quick check made of a person's sentences: as in fake_claude.py.
+    if "quick-check/rules.py" in prompt and os.path.exists(".stand-in-turns.json"):
+        prompt += "".join("\n" + line for line in dict(enumerate(json.load(open(".stand-in-turns.json")), 1)).get(conversation["turns"], []))
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")

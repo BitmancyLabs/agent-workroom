@@ -26,7 +26,7 @@ SENTENCES = [
 `;
 const project = async () => (await get("/api/state")).projects.find((p) => p.id === pid);
 const write = async (id, word) => {
-  await post(`/api/tasks/${id}/prompt`, { text: `helper mkdir -p quick-check && cp .workroom/attachments/look.py quick-check/look.py\nputnow quick-check/rules.py ${Buffer.from(RULES(word)).toString("base64")}` });
+  await post(`/api/tasks/${id}/prompt`, { text: `putnow quick-check/rules.py ${Buffer.from(RULES(word)).toString("base64")}` });
 };
 
 try {
@@ -62,14 +62,15 @@ try {
   await b.wait(`#t-key[data-id="${id}"]`, 20000);
 
   await write(id, "cheep");
-  await b.until("/did not work when Workroom tried it/.test(document.querySelector('#own-words')?.textContent ?? '')", "the trial of it", 40000);
+  await b.until("/could not be made to work/.test(document.querySelector('#own-words')?.textContent ?? '')", "the trial of it, and three rounds of mending", 60000);
+  ok(/mended its rules three times/.test(await b.text("#own-words")), "it says what was tried, in plain words", await b.text("#own-words"));
   ok(/does not catch its made-up mistake/.test(await b.text("#own-words")) && await b.evaluate("!document.querySelector('#own-words-yes')"),
     "a check that misses its mistake says so, with no yes to press", await b.text("#own-words"));
   await write(id, "cheap");
   await b.wait('#own-words[data-state="ready"]', 40000);
   const shown = await b.text("#own-words");
   ok(/It can check 1 of your 3 sentences/.test(shown) && /Lets through: offer\.md/.test(shown) && /If line 3 of offer\.md said “Three cheap tins\.”, it says:/.test(shown)
-    && /offer\.md, line 3: says “cheap”, a word you never want\./.test(shown), "the card shows an example it lets through and a mistake it catches", shown);
+    && /offer\.md, line 3: says “cheap”, a word you never want\./.test(shown) && /In your files as they are now it finds nothing/.test(shown), "the card shows an example it lets through and a mistake it catches", shown);
   ok(/It sounds friendly\s+Not checked: a program cannot judge it/.test(shown) && /A review step in a workflow can/.test(shown) && /Outside links still work\s+Not checked: it needs the internet/.test(shown),
     "what it cannot check is said for each sentence, with the way to a review step", shown);
   ok(!/python|look\.py|exit|\$ /i.test(shown), "no code and no command is in it", shown);
@@ -77,6 +78,14 @@ try {
   await b.evaluate("document.querySelector('#own-words').scrollIntoView({ block: 'end' })");
   await w.shot("own-words-card.png");
   ok((await project()).quick_check === "", "nothing is set before the yes");
+  // An agent that asks for a command all the same: the card's place says what is waited for, not nothing.
+  await post(`/api/tasks/${id}/prompt`, { text: "bash mkdir made" });
+  await b.wait('#own-words[data-state="asks"]', 20000);
+  const waits = await b.text("#own-words");
+  ok(/It waits for your answer/.test(waits) && /nothing goes on until you answer/.test(waits) && /you can press Deny/.test(waits), "while the agent asks for something, the card's place says so", waits);
+  await w.shot("own-words-asks.png");
+  await b.click(".perm-deny");
+  await b.wait('#own-words[data-state="ready"]', 20000);
   await b.click("#own-words-yes");
   await b.wait('#own-words[data-state="yes"]', 10000);
   ok(/used once you press Finish/.test(await b.text("#own-words")) && (await project()).quick_check === "", "the yes is kept until the work is finished", await b.text("#own-words"));

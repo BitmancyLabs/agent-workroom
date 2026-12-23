@@ -44,6 +44,21 @@ pub fn commits_after(
         .collect())
 }
 
+/// Whether the work that went into `branch` as `commit` is there still: in its history, or in one of `after` with the
+/// same files, as when only its message was written anew. Not when that cannot be read.
+pub fn still_holds(repo: &Path, branch: &str, commit: &str, after: &[(String, String)]) -> bool {
+    let tip = format!("refs/heads/{branch}");
+    if is_ancestor(repo, commit, &tip).unwrap_or(false) {
+        return true;
+    }
+    let files = |of: &str| git(repo, &["rev-parse", "--verify", &format!("{of}^{{tree}}")]).ok();
+    files(commit).is_some_and(|its| {
+        after
+            .iter()
+            .any(|(sha, _)| files(sha).as_ref() == Some(&its))
+    })
+}
+
 /// Every entry of the index: mode, content, stage and path.
 fn index_of(dir: &Path) -> Result<BTreeSet<String>, String> {
     Ok(split_names(&git(dir, &["ls-files", "--stage", "-z"])?)

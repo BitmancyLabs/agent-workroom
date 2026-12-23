@@ -1,7 +1,6 @@
 //! A person asks for a quick check in their own sentences: the task that makes it, and what its agent is told.
 
 use super::*;
-use base64ct::{Base64, Encoding};
 
 /// The most sentences, and the longest of one: what the trial says of them all fits in the output that is kept.
 const MAX_SENTENCES: usize = 12;
@@ -37,23 +36,23 @@ fn prompt_for(sentences: &[String]) -> String {
     format!(
         "Make a quick check for this project from my own sentences. I do not write code. This must always be true of \
 the work:\n\n{list}\n\
-1. Copy the attached look.py, unchanged, to {FOLDER}/look.py. It reads the files and says what was found. Its first \
-lines say how the rules are written: read them.\n\
-2. Look at the files of this project that my sentences are about: also at how their tables begin (a title line, an empty \
+Run no command, not even to look at a file: I would be asked to allow it, and I cannot judge one. None is needed. \
+Workroom has put {FOLDER}/look.py in place, which reads the files, and it tells you below how the rules are written and \
+what the files of this project hold. When your turn is over it tries the check itself, and gives you back what did not \
+work.\n\n\
+1. Look at what the files hold that my sentences are about: also at how their tables begin (a title line, an empty \
 line), what their columns are called, and by which names their totals go, in every file (\"Total\", \"Grand total\", \
 \"Summe\"): a rule must know all of them, and say which table it cannot check.\n\
-3. Write {FOLDER}/rules.py: one entry for each of my sentences, word for word, none left out. Keep each rule small. If \
-{FOLDER}/rules.py is there already, change it so that it fits these sentences.\n\
+2. Write {FOLDER}/rules.py with your file tools: one entry for each of my sentences, word for word, none left out. Keep \
+each rule small. If {FOLDER}/rules.py is there already, change it so that it fits these sentences.\n\
    - What a rule says is read by somebody who writes no code, as a note from a colleague: what is wrong, and what was \
 expected. No names of functions, no codes.\n\
    - A sentence that takes a reader's judgement, such as \"sounds friendly\", gets \"cannot\": \"judge\"; one that \
 needs the internet, such as whether an outside link still works, gets \"cannot\": \"internet\"; both with why. Never \
 stretch a rule to seem to check what it does not.\n\
-   - For each rule, name a file of mine that is right, and make up one mistake that somebody could make.\n\
-4. Run `{SHOW}` and mend what it calls a problem. Then run `{COMMAND} --all`: what it finds in my files must be really \
-wrong. Do not change my files because of it; tell me what it found.\n\n\
-Change nothing outside {FOLDER}/. When you are done, Workroom shows me each sentence with its example and its mistake, \
-and I decide. Tell me in a few plain sentences what the check looks for, and what it leaves out."
+   - For each rule, name a file of mine that is right, and make up one mistake that somebody could make.\n\n\
+Change nothing but {FOLDER}/rules.py. When you are done, Workroom shows me each sentence with its example, its mistake \
+and what the check finds in my files as they are, and I decide. Tell me in a few plain sentences what the check looks for, and what it leaves out."
     )
 }
 
@@ -80,20 +79,20 @@ impl Engine {
                 ),
             ));
         }
-        let agent = self.agent_for(project.folder());
-        // Edits are of the task's own copy, and the person reviews them before anything is finished. Asking somebody
-        // who writes no code about each would tell them nothing; a rule that refuses edits holds.
-        let mode = if agent.rules.edits == agent::rules::Answer::Deny {
-            "ask"
-        } else {
-            "accept-edits"
-        };
+        if self.agent_for(project.folder()).rules.edits == agent::rules::Answer::Deny {
+            return Err(no(
+                409,
+                "this project's rules do not let an agent change files, so none can write the check. In its \
+                 settings, under “What agents may do”, let them change files, or ask before they do",
+            ));
+        }
         let task = self.create_task(&json!({
             "project_id": project_id,
             "title": "Make a quick check from my sentences",
             "prompt": prompt_for(&sentences),
-            "mode": mode,
-            "attachments": [{"name": "look.py", "type": "text/x-python", "data": Base64::encode_string(LOOK.as_bytes())}],
+            // Edits are of the task's own copy, and the person reviews them before anything is finished. Asking
+            // somebody who writes no code about each would tell them nothing.
+            "mode": "accept-edits",
         }))?;
         let id = task["id"].as_i64().unwrap_or(0);
         {
@@ -120,6 +119,16 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_agent_is_asked_for_no_command() {
+        let said = prompt_for(&["No banned words".into()]);
+        assert!(said.contains("\n- No banned words\n") && said.contains("Run no command"));
+        assert!(
+            !said.contains("python3") && !said.contains("--show"),
+            "{said}"
+        );
+    }
 
     #[test]
     fn sentences_are_one_a_line_and_not_without_end() {

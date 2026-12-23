@@ -61,6 +61,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ticker PATH              start a process of its own, in a session of its own, that adds a line to PATH every tenth of a
                            second until it is ended, as a dev server an agent leaves running would
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
+  holds TEXT               say whether a line of the message it was sent holds TEXT
   told                     say all of what Workroom put before the message, or the message itself where it put nothing
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
@@ -583,6 +584,10 @@ while True:
         prompt += "".join("\n" + line for line in state.get("oncombine", []))
     if any(w in prompt for w in ("which cannot be marked: ", "One side took these files apart", "One side removed these files, and")):
         prompt += "".join("\n" + line for line in state.get("onversions", []))
+    # Asked for a quick check made of a person's sentences, or to mend one, in a prompt that is Workroom's own: what it does
+    # in each of its turns is in a file of the project (own_words_samples.py).
+    if "quick-check/rules.py" in prompt and os.path.exists(".stand-in-turns.json"):
+        prompt += "".join("\n" + line for line in dict(enumerate(json.load(open(".stand-in-turns.json")), 1)).get(state["turns"], []))
     for raw in prompt.split("\n"):
         line = raw.strip()
         verb, _, rest = line.partition(" ")
@@ -871,6 +876,8 @@ while True:
             subprocess.Popen(["/bin/sh", "-c", f"while :; do date +%s%N >> '{path}'; sleep 0.1; done"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             last = f"ticking into {rest}"; say(last)
+        elif verb == "holds":
+            last = f"the message holds {rest}: " + ("yes" if any(rest in one for one in prompt.split("\n") if not one.strip().startswith("holds ")) else "no"); say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
         elif verb == "tail":

@@ -1,6 +1,7 @@
 // What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CHAT_WORDS } from "../lib/chats";
+import { writtenBy } from "../lib/commandWrites";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
@@ -74,9 +75,9 @@ function reachWords(place: Place) {
   if (net && !sameList(net, cmd)) return `, and can reach only ${placesWords(cmd)} (the agent itself reaches ${placesWords(net)})`;
   return `, and can reach only ${placesWords(cmd)}`;
 }
-const workIn = (place: Place) => (place.room ? "in its own scratch folder in this team chat, not in a project"
+const workIn = (place: Place) => (place.room ? "in its own folder of this team chat, not in a project's folder"
   : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
-const changesWhere = (place: Place) => (place.room ? "Only the agent's own scratch folder changes: a team chat has no project of yours to change."
+const changesWhere = (place: Place) => (place.room ? "Only the agent's own folder of this team chat changes: your projects' files stay as they are."
   : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
   : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
 // The turn a request came from only reads the work (`access: read` on its step when it started).
@@ -84,13 +85,7 @@ export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any)
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
-const WRITES = /<<-?\s*['"]?\w+|\bsed\s+(-\w*\s+)*-i|\btee\b|(^|[^<>&\d=-])>>?(?!\s*\/dev\/)\s*[\w./~-]|\.write(_text|_bytes)?\(|\bwriteFile(Sync)?\(/;
 export const commandOf = (p: any) => { const c = p.input?.command; return Array.isArray(c) ? c.join(" ") : String(c ?? ""); };
-const writesFiles = (p: any) => COMMAND_TOOLS.includes(p.tool) && WRITES.test(commandOf(p));
-function namedFiles(cmd: string) {
-  const found = cmd.match(/(?:[\w.~-]+\/)*[\w-]+\.(?:rs|js|mjs|cjs|ts|tsx|jsx|py|rb|go|java|kt|swift|c|h|cc|cpp|hpp|cs|php|lua|luau|sh|toml|ya?ml|json|md|txt|html|css|scss|sql|csv|lock|cfg|ini|xml|svg)\b/g) ?? [];
-  return [...new Set(found)].slice(0, 4);
-}
 const USE_EDIT = "Not as a shell command: make this change with your file edit tool (Edit or Write), and change files that way from now on. File edits show as a diff and follow the person's rule for edits, while shell commands follow their rule for commands.";
 // The lines a card adds when the same turn keeps asking: that this is a new request (with its number), and what a
 // file-writing command changes, with an answer that tells the agent to edit with its file tool instead.
@@ -99,9 +94,10 @@ export function AskNew({ p }: { p: any }) {
   return n > 0 ? <div className="ask-new">New request, the {ordinal(n + 1)} in this turn. Your answer to the last one went through.</div> : null;
 }
 export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
-  if (!writesFiles(p)) return null;
-  const files = namedFiles(commandOf(p));
-  return <div className="ask-writes">{files.length ? `This command changes ${files.join(", ")}. ` : "This command writes files. "}
+  const wrote = COMMAND_TOOLS.includes(p.tool) ? writtenBy(commandOf(p)) : null;
+  if (!wrote) return null;
+  const named = wrote.files.slice(0, 4), others = wrote.more || wrote.files.length > named.length;
+  return <div className="ask-writes">{named.length ? `This command writes ${named.join(", ")}${others ? " and other files" : ""}. ` : "This command writes files. "}
     An edit made with the agent's file tool shows as a diff and follows your rule for edits.{" "}
     <button className="link ask-use-edit" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: USE_EDIT })}>Ask it to use its edit tool</button></div>;
 }

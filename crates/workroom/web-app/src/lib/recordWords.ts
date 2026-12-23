@@ -61,6 +61,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${CHECK_ENDS[d.state] ?? "could not run"}`,
   "project.quick_check": (d) => (d.command ? `set the quick check to ${d.command}` : "took the quick check away"),
   "project.own_words": (d) => `asked for a quick check made from ${d.count === 1 ? "one sentence" : `${d.count} sentences`} of their own`,
+  "check.described": () => "looked at the project's files for the agent that makes the quick check",
   "check.shown": (d) => `tried the quick check made from your sentences, before you were asked: ${d.state === "ready" ? "ready to show you" : d.state === "none" ? "no program can check them" : "not ready"}`,
   "project.own_words_yes": () => "said yes to the quick check made from their sentences",
   "project.ready_build": (d) => (d.command ? `set the build made ready for new tasks to ${d.command}` : "took the build made ready for new tasks away"),

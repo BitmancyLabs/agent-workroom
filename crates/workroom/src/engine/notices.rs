@@ -165,7 +165,7 @@ impl Engine {
     }
 
     /// The item is at rest and waits for the person, who is told once for each `key`.
-    fn notice_ready(&self, task: &Value, key: String, said: &str) {
+    pub(super) fn notice_ready(&self, task: &Value, key: String, said: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let title = task["title"].as_str().unwrap_or("An item");
         let chat = self.is_chat(task_id);
@@ -194,13 +194,14 @@ impl Engine {
         })
     }
 
-    /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, or its workflow waits for
-    /// the project's check: it does not wait for the person.
+    /// Its next turn runs, waits in line for room, or is kept until Workroom has restarted, its workflow waits for
+    /// the project's check, or Workroom tries the quick check it made: it does not wait for the person.
     fn goes_on_by_itself(&self, task_id: i64) -> bool {
         matches!(self.running_session(task_id), Ok(Some(_)))
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
+            || self.own_words_trying(task_id)
             // The line of finished work looks at what its agent combined, and says how that went.
             || self.finish_combining(task_id)
     }

@@ -382,6 +382,7 @@ impl Engine {
             task["line"] = self.say_line(tid, line, &all);
             task["waits"] = self.waits_for(task, facts.to_start.get(&tid), &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
+            task["own_words_tries"] = json!(self.own_words_tries(tid));
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
@@ -561,6 +562,7 @@ impl Engine {
         let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
         task["line"] = self.say_line(task_id, line, &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
+        task["own_words_tries"] = json!(self.own_words_tries(task_id));
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         task["changes"] = json!(named_files::expected_of(&task));
         task["same_files"] = self.same_files_view(task_id);

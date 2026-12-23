@@ -90,7 +90,7 @@ def check_step(base, others):
         check(seen.count("passed on the item's last commit") == 1 and "failed" not in seen, "the reviewer is told the check's real result, once", seen)
         notes = [e["data"] for e in v["events"] if e["kind"] == "note"]
         check(not any(x.startswith("Workroom ran the project's check") for x in prompts(v)) and not any("check_held" in d or "check_fix" in d for d in notes),
-              "only the workflow acts on a failed check: Workroom sends the agent none and says nothing beside it", json.dumps([d for d in notes if "check" in json.dumps(d)])[:900])
+              "only the workflow acts on a failed check: Workroom sends the agent none and says nothing beside it", json.dumps([d for d in notes if "check_held" in d or "check_fix" in d])[:900])
 
         # The same work was checked already: used again. The person who runs the step again gets a new check.
         h.move(a, "test")

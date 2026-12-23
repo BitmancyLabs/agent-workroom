@@ -191,6 +191,10 @@ pub const ACTIONS: &[Action] = &[
         "asked for a quick check made from {count} sentences of their own",
     ),
     a(
+        "check.described",
+        "looked at the project's files for the agent that makes the quick check",
+    ),
+    a(
         "check.shown",
         "tried the quick check made from the person's sentences, before they were asked: {state}",
     ),

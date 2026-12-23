@@ -927,7 +927,7 @@ struct TurnEnd {
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
 /// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, `own_words_trials`, and `following` are independent operation gates.
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
@@ -980,6 +980,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<check::AskedBy>>>,
+    /// The trials that are made of quick checks from a person's sentences: the task, and whether how it goes on hangs on
+    /// it (`own_words.rs`).
+    own_words_trials: Mutex<Vec<(i64, bool)>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
     /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).

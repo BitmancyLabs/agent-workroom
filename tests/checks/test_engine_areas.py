@@ -38,11 +38,11 @@ AREAS = [
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
-    ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
-        find_said services/ session_reading wait_for messages/"""),
+    ("Team", """chats leads mcp mcp_server new_task own_words/ask own_words/first proposals reach
+        referred requests same_files find_said services/ session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
-    ("Turns", """acp acp_used asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
-        turn/ composer/"""),
+    ("Turns", """acp acp_used asking cuts gate lapses own_lists own_words/mend recover restart session standing stopping
+        turn_line warm waits turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
 
@@ -71,7 +71,6 @@ budgets Engine::notice
 budgets Engine::save_settings
 check Engine::flow_check_look
 check Engine::task_view
-check Engine::waits_for_check
 check actions::command_copy
 check_ci publish::plain
 check_fix Engine::begin_turn
@@ -79,7 +78,6 @@ check_fix Engine::big_words
 check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
-check_fix Engine::waits_for_check
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
@@ -137,7 +135,6 @@ new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
-notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first

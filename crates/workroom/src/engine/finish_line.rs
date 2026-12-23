@@ -28,7 +28,8 @@
 //! among the commits since `tip`, where the project was just before; so nothing goes in before `tip` is kept. There:
 //! what follows a finish is done, once, and tried again with every look while something of it fails; its row stays
 //! `going` until then, and nobody else goes in. Not there: it did not go in. After a restart it waits at its place
-//! again, as every other task does.
+//! again, as every other task does. Where the project cannot be read, one already marked as finished stays `going` too,
+//! and one that is not waits (`unread`) and is looked for again before anything else is done.
 //!
 //! **What a cut finish left staged** in the project belongs to the project (`finish_half`), whatever becomes of the
 //! task: nobody goes in over it. It is taken back where it is exactly what that finish staged (`worktree::half_done`);
@@ -152,6 +153,29 @@ fn finish_commits(row: &Value, project: &Value) -> Result<Vec<(String, String)>,
     )
 }
 
+/// Why nothing can be done in the project's folder now, where it cannot be read: a disk that is not there, say.
+fn folder_away(project: &Value) -> Option<String> {
+    let base = project.base_branch();
+    worktree::head_of(Path::new(project.folder()), base).err()?;
+    Some(if kept::is_kept(project) {
+        "the project's folder cannot be read now".into()
+    } else {
+        format!("the project's folder, or {base} in it, cannot be read now")
+    })
+}
+
+/// Why it is not known whether the work of a task that waits is in the project already.
+fn not_known(project: &Value) -> String {
+    match folder_away(project) {
+        Some(what) => format!(
+            "{what}, so it is not known whether this task's work is in already. Workroom looks again by itself"
+        ),
+        None => "it cannot be read whether this task's work is in the project already. Look there, and take this task \
+                 out of the line. If its work is not there, finish it again"
+            .into(),
+    }
+}
+
 /// Where the check of a task in the line stands, for the work the person read.
 #[derive(Debug, PartialEq, Eq)]
 enum Check {
@@ -262,7 +286,7 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE finish_line SET state = 'in', went = ?1 WHERE task_id = ?2 AND state = ?3",
+                "UPDATE finish_line SET state = 'in', unread = 0, went = ?1 WHERE task_id = ?2 AND state = ?3",
                 params![now(), task_id, from],
             )
         });
@@ -277,10 +301,11 @@ impl Engine {
         seen: &str,
         choices: Option<&Value>,
     ) -> R<Value> {
-        if self
-            .finish_row(task_id)
-            .is_some_and(|r| text(&r, "state") == "going")
-        {
+        // Or it may be in already, which is looked for first.
+        if self.finish_row(task_id).is_some_and(|r| {
+            text(&r, "state") == "going" || (text(&r, "state") == "waits" && int(&r, "unread") != 0)
+        }) {
+            self.finish_soon();
             return self.finish_waits(task_id);
         }
         let project = {
@@ -422,10 +447,14 @@ impl Engine {
             self.tell(
                 task_id,
                 0,
-                &format!(
-                    "{}. It goes in by itself when its turn comes.",
-                    text(&place, "words")
-                ),
+                &if place["still"] == true {
+                    format!("{}. {}.", text(&place, "words"), text(&place, "why"))
+                } else {
+                    format!(
+                        "{}. It goes in by itself when its turn comes.",
+                        text(&place, "words")
+                    )
+                },
             );
         }
         self.line_changed();
@@ -640,11 +669,15 @@ impl Engine {
             };
             // Whether it is in already could not be read: that is asked again before anything else.
             if int(&row, "unread") != 0 {
-                if finish_commits(&row, &project).is_ok()
-                    && self.finish_move(int(&row, "task_id"), "waits", "going")
-                {
+                if finish_commits(&row, &project).is_err() {
+                    self.finish_stands_still(&row, &not_known(&project));
+                } else if self.finish_move(int(&row, "task_id"), "waits", "going") {
                     pressed_by(&row, || self.finish_recover(&row));
                 }
+                break;
+            }
+            if let Some(what) = folder_away(&project) {
+                self.finish_stands_still(&row, &what);
                 break;
             }
             // What is in the way still is: nothing is tried, and nothing said that was said.
@@ -682,6 +715,10 @@ impl Engine {
             if text(&row, "state") != "waits" {
                 continue;
             }
+            // Its work may be in, and its work copy gone: whether it is comes before all that is asked of one that waits.
+            if int(&row, "unread") != 0 {
+                return Some(row);
+            }
             let task_id = int(&row, "task_id");
             match self.finish_check(&row) {
                 Check::Failed(why) => {
@@ -717,6 +754,14 @@ impl Engine {
             }
             let wt = Path::new(text(&task, "worktree"));
             let head = worktree::head(wt).unwrap_or_default();
+            // With the project's folder away, the work copy of a repository cannot be read either: it did not change.
+            if head.is_empty() {
+                let project = self.row("projects", project_id).unwrap_or(Value::Null);
+                if let Some(what) = folder_away(&project) {
+                    self.finish_stands_still(&row, &what);
+                    return None;
+                }
+            }
             if head != text(&row, "seen") || worktree::merge_head(wt).is_some() {
                 self.finish_leaves(&row, "its work changed", "changed");
                 continue;
@@ -1238,48 +1283,143 @@ impl Engine {
                 project[command] = json!("");
             }
         }
-        let Ok(after) = finish_commits(&row, &project) else {
-            // It cannot be told whether it is in: never a second time.
-            self.finish_waits_again(task_id, true);
-            self.finish_stands_still(
-                &row,
-                "it cannot be read whether this task's work is in the project already. Look there: if it is, take \
-                 this task out of the line",
-            );
-            return Landed::Unread;
+        // It is marked as finished after its work is in (`went_in`), and one that is reopened is not any more: so it is
+        // known to be in, without a look at the project.
+        let marked = task["state"] == TaskState::Merged;
+        let set = |command: &str| !text(&project, command).trim().is_empty();
+        let own_to_come =
+            || set("after_finish") && !self.after_finish_began(task_id, int(&row, "since"));
+        let was = text(&task, "merge_sha");
+        // The person took it back out of the project, or changed it there: its own command does not run for that by
+        // itself. One for all that was finished together is for the others too.
+        let not_there = || {
+            if own_to_come() {
+                self.after_finish_not_run(
+                    task_id,
+                    &format!(
+                        "Its work went into {}, and is not there as it went in any more. So the project's command after \
+                         Finish did not run. Run it again if you want it all the same.",
+                        into_words(&project)
+                    ),
+                );
+            }
+            self.finish_over(&row, unseen);
+            Landed::In(json!({"ok": true, "merge_commit": was, "changed": false}))
         };
-        let its = after
-            .iter()
-            .find(|(_, message)| versions::finished_task(message) == Some(task_id));
-        let Some((sha, _)) = its else {
-            return Landed::No;
+        let (folder, base) = (Path::new(project.folder()), project.base_branch());
+        let sha = match finish_commits(&row, &project) {
+            Ok(after) => {
+                let its = after
+                    .iter()
+                    .find(|(_, message)| versions::finished_task(message) == Some(task_id));
+                match its {
+                    Some((sha, _)) => sha.clone(),
+                    // No commit of its own where nothing of it was new, or one written anew since.
+                    None if marked && worktree::still_holds(folder, base, was, &after) => {
+                        was.into()
+                    }
+                    None if marked => return not_there(),
+                    None => return Landed::No,
+                }
+            }
+            // What follows needs the project's folder all the same, and waits for it. Where nothing does, it is over.
+            Err(_) if marked => {
+                if let Some(what) = folder_away(&project) {
+                    let own = own_to_come();
+                    if own || set("after_group") {
+                        if self.finish_owes(&row, &what) {
+                            let command = if own {
+                                "command after Finish"
+                            } else {
+                                "command for all that was finished together"
+                            };
+                            self.finish_owes_said(&row, &project, &what, command);
+                        }
+                        return Landed::Owed(what);
+                    }
+                    self.own_words_went_in(task_id, was);
+                    self.finish_over(&row, unseen);
+                    return Landed::In(json!({"ok": true, "merge_commit": was, "changed": true}));
+                }
+                if !worktree::still_holds(folder, base, was, &[]) {
+                    return not_there();
+                }
+                was.into()
+            }
+            Err(_) => {
+                // It cannot be told whether it is in: never a second time.
+                self.finish_waits_again(task_id, true);
+                self.finish_stands_still(&row, &not_known(&project));
+                return Landed::Unread;
+            }
         };
         let (head, since) = (text(&row, "seen"), Some(int(&row, "since")));
-        match self.went_in(&task, &project, head, sha, &BTreeMap::new(), since) {
+        match self.went_in(&task, &project, head, &sha, &BTreeMap::new(), since) {
             Ok(done) => {
-                if unseen {
-                    self.finish_forget(task_id);
-                } else {
-                    self.finish_is_in(task_id, "going");
-                }
+                self.finish_over(&row, unseen);
                 Landed::In(done)
             }
             Err(e) => {
                 let what = e.text.trim_end_matches('.').to_string();
-                if text(&row, "still") != what {
+                if self.finish_owes(&row, &what) {
                     eprintln!("workroom: what follows the finish of task {task_id}: {what}");
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
-                            params![what, task_id],
-                        )
-                    });
-                    self.line_changed();
                 }
                 Landed::Owed(what)
             }
         }
+    }
+
+    /// All that follows the finish is done. `unseen`: it went in unread.
+    fn finish_over(&self, row: &Value, unseen: bool) {
+        let task_id = int(row, "task_id");
+        if unseen {
+            self.finish_forget(task_id);
+        } else {
+            self.finish_is_in(task_id, "going");
+        }
+        if !text(row, "still").is_empty() {
+            self.read_settled_notices(task_id);
+        }
+    }
+
+    /// Keep what of the finish is still to be done, and why it could not be. Whether that is news.
+    fn finish_owes(&self, row: &Value, what: &str) -> bool {
+        let task_id = int(row, "task_id");
+        if text(row, "still") == what {
+            return false;
+        }
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
+                params![what, task_id],
+            )
+        });
+        self.line_changed();
+        true
+    }
+
+    /// Only the person can put that right, so they are told, in the task too.
+    fn finish_owes_said(&self, row: &Value, project: &Value, what: &str, command: &str) {
+        let task_id = int(row, "task_id");
+        let words = format!(
+            "Its work is in {}, but {what}. The project's {command} waits until it can be, and starts by itself",
+            into_words(project)
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("{words}."), "warn": true}),
+        );
+        self.notice(notices::Notice {
+            key: format!("finish-owed-{task_id}-{}", int(row, "since")),
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: "Finished work waits for its project's folder".into(),
+            body: words,
+        });
     }
 
     /// A task whose work is in the project, with something of its finish still to be done, is no task to write to or to

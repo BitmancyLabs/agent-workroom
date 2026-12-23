@@ -881,6 +881,7 @@ mod tests {
                 let c = open(&path).unwrap();
                 let mut n = 0i64;
                 while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                    let began = std::time::Instant::now();
                     exec(
                         &c,
                         "INSERT OR REPLACE INTO news_told (id, ts) VALUES ('race', ?1)",
@@ -889,8 +890,9 @@ mod tests {
                     .unwrap();
                     n += 1;
                     // As a server writes: often, with a moment between (a loop with none would never let another
-                    // connection in, whatever the lock).
-                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    // connection in, whatever the lock). On a slow disk the write holds the lock for longer: a rest as
+                    // long as the write leaves the lock free half of the time there too.
+                    std::thread::sleep(began.elapsed().max(std::time::Duration::from_millis(1)));
                 }
                 n
             })

@@ -62,6 +62,9 @@ try {
     "once the request's task has ended, the Details say it was answered and show the answer", answer);
   await w.shot("requests-answered.png");
 
+  // The answer starts a turn of the asker's own. A message sent while that one runs goes into it, and no turn follows.
+  await waitFor(async () => { const v = await view(asker); return v.task.state === "idle" && v.turns.length === 2; }, "the turn the answer starts to end");
+
   // An agent proposes asking a goal: its card says which goal, and nothing is asked before Start.
   await turn(asker, 'wr propose_task {"title": "Spacing scale", "prompt": "say spacing", "goal": "Design system"}');
   await w.open("overview");
