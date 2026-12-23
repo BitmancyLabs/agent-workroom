@@ -10,7 +10,8 @@
 //
 // It also says where a message of the model's begins and ends. The adapter sends its own notes as parts of the answer,
 // unmarked, but marks what an extension tells the person: with these two lines Workroom knows what lies between two
-// messages (`acp.rs`), and shows neither line.
+// messages (`acp.rs`), and shows neither line. In the same way it says what each request to the model used: the adapter
+// says only how full the conversation is.
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -23,6 +24,7 @@ const START_MS = 20_000;
 const MOST_TOOLS = 128;
 const MESSAGE_BEGINS = "workroom: the model writes";
 const MESSAGE_ENDS = "workroom: the model has written";
+const MODEL_USED = "workroom: the model used";
 // Set where the adapter is new enough to mark them. Not for the programs Pi starts.
 const marks = process.env.WORKROOM_MARKS_MESSAGES === "1";
 delete process.env.WORKROOM_MARKS_MESSAGES;
@@ -165,6 +167,29 @@ export default async function workroomTools(pi) {
     const say = (line) => (event, ctx) => { if (event.message?.role === "assistant") ctx.ui.notify(line, "info"); };
     pi.on("message_start", say(MESSAGE_BEGINS));
     pi.on("message_end", say(MESSAGE_ENDS));
+    // Tokens of the model's messages, of a tool that asked a model itself, of a summary of the conversation, and of
+    // what another extension wrote down (`pi.appendUsage`). All 0 is a model server that said nothing.
+    const used = (usage, ctx) => {
+      const { input = 0, output = 0, cacheRead = 0, cacheWrite = 0 } = usage ?? {};
+      if (input + output + cacheRead + cacheWrite > 0) {
+        ctx.ui.notify(`${MODEL_USED} ${JSON.stringify({ input, output, cacheRead, cacheWrite })}`, "info");
+      }
+    };
+    const written = (ctx) => (ctx.sessionManager?.getEntries?.() ?? []).filter((entry) => entry.type === "usage");
+    const told = new Set();
+    pi.on("session_start", (_event, ctx) => { for (const entry of written(ctx)) told.add(entry.id); });
+    pi.on("message_end", (event, ctx) => {
+      if (["assistant", "toolResult"].includes(event.message?.role)) used(event.message.usage, ctx);
+    });
+    pi.on("session_compact", (event, ctx) => used(event.compactionEntry?.usage, ctx));
+    // What is written down once the agent has answered (keeping its service's cache warm, say) is there when it settles.
+    for (const end of ["agent_end", "agent_settled"]) pi.on(end, (_event, ctx) => {
+      for (const entry of written(ctx)) {
+        if (told.has(entry.id)) continue;
+        told.add(entry.id);
+        used(entry.usage, ctx);
+      }
+    });
   }
   pi.on("session_shutdown", () => { for (const server of servers) server.child.stdin.end(); });
 }

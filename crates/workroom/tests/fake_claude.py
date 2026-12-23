@@ -102,6 +102,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   call USD                 make a call to the model that costs so much, beside what the turn's answer costs: 100 tokens in,
                            500 out, 10000 read from the cache and 1000 written to it. Its message comes before the program
                            has added it up, with 1 token out, as the real program sends one
+  after                    once it has said how full the conversation is, give another answer nobody asked for, as when
+                           something it left running ends just then
   mcp                      say which MCP servers this run loads: those of the file given with `--mcp-config`, and,
                            unless `--strict-mcp-config` is given, those of a `.mcp.json` in the working folder, which
                            the real program's documentation says it loads without asking when it runs with `-p`
@@ -860,6 +862,8 @@ while True:
             last = f"{rest}={os.environ[rest]}" if rest in os.environ else f"{rest} is not set"; say(last)
         elif verb == "pid":
             last = f"process {RUN}, prompt {prompts} of this run"; say(last)
+        elif verb == "after":
+            context["after"] = True
         elif verb == "ticker":
             # A process of its own, in a session of its own, that writes a line to PATH (in the working folder) every
             # tenth of a second until it is ended: as a dev server or a watcher an agent leaves running would.
@@ -1079,5 +1083,11 @@ while True:
                 "categories": [], "totalTokens": fills, "maxTokens": COMPACT_WINDOW, "rawMaxTokens": COMPACT_WINDOW,
                 "percentage": round(100 * fills / COMPACT_WINDOW), "model": MODEL_ID, "isAutoCompactEnabled": True,
                 "autoCompactThreshold": COMPACT_WINDOW - 33_000, "memoryFiles": [], "mcpTools": [], "agents": []}}})
+            if context.pop("after", None):
+                say("said late")
+                count(1.0, 12, 300, 2188, 500)
+                save_state(state)
+                out({"type": "result", "subtype": "success", "is_error": False, "result": "said late", "session_id": sid,
+                     "total_cost_usd": total["costUSD"], "usage": usage(), "num_turns": 1, "duration_ms": 1})
     if first is None:
         bye()

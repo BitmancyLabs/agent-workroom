@@ -46,6 +46,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            working folder whether it is there and its size
   cost AMOUNT [UNIT]       this turn costs so much: the report after the prompt (usage_update) then names what the
                            conversation has cost so far, in UNIT (USD when left out). Without it no cost is reported
+  used WAY IN OUT READ     one request to its model read IN tokens anew and READ from a cache, and wrote OUT; said as the
+                           program WAY says it: `copilot` (a line in its own folder at once, and the answer names the
+                           total since the program was started, the cached ones part of the input), `hermes` (that
+                           answer alone), `antigravity` (the turn's total in a usage_update, and in the answer),
+                           `pi` (a marked line of Workroom's extension) or `turn` (the turn's own, in the answer)
+  after                    what `used antigravity` said last is said once more after the answer, with a new title
+  vanish FILE              write one more line to FILE, say nothing, and end at once, as one the system ended
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
@@ -97,7 +104,7 @@ if "--empty-mcp-config" in args:
     open(os.path.join(home, ".gemini", "config", "mcp_config.json"), "w").close()
 offered = {}
 # What this run has done, apart from its conversations: the prompts it answered.
-run = {"prompts": 0, "id": uuid.uuid4().hex[:8]}
+run = {"prompts": 0, "id": uuid.uuid4().hex[:8], "used": [0, 0, 0]}
 old_lists = "--old-lists" in args
 config = {"model": "fast", "think": "low", "mode": "default"}
 conversation = None
@@ -150,6 +157,33 @@ def pi_message(sid, *parts):
     for one in parts:
         pi_notice(sid, one[0]) if isinstance(one, list) else a_part(sid, one)
     pi_notice(sid, "workroom: the model has written")
+
+
+def used(sid, way, tokens):
+    """One request to the model, said as the program `way` says it at once. What its answer names is kept in `run`."""
+    if way in ("antigravity", "turn") and run.get("turn") != run["prompts"]:
+        run["used"] = [0, 0, 0]
+    run.update(way=way, turn=run["prompts"], used=[a + b for a, b in zip(run["used"], tokens)])
+    fresh, wrote, cached = tokens
+    if way == "copilot":
+        folder = os.path.join(home, ".copilot", "session-state", sid)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "events.jsonl"), "a") as f:
+            f.write(json.dumps({"type": "session.usage_record", "data": {"usage": {
+                "model": "stand-in-gpt", "inputTokens": fresh + cached, "outputTokens": wrote, "cacheReadTokens": cached, "cacheWriteTokens": 0}}}) + "\n")
+        update(sid, {"sessionUpdate": "usage_update", "used": fresh + cached + wrote, "size": 128_000})
+    elif way == "antigravity":
+        update(sid, {"sessionUpdate": "usage_update", "used": sum(tokens), "size": 128_000, "_meta": {"antigravity": {"turnUsage": usage()}}})
+    elif way == "pi":
+        pi_notice(sid, "workroom: the model used " + json.dumps({"input": fresh, "output": wrote, "cacheRead": cached, "cacheWrite": 0}))
+
+
+def usage():
+    """The `usage` of an answer, as the program says it."""
+    fresh, wrote, cached = run["used"]
+    beside = run["way"] in ("antigravity", "turn")
+    return {"inputTokens": fresh if beside else fresh + cached, "outputTokens": wrote, "cachedReadTokens": cached, "cachedWriteTokens": 0,
+            "thoughtTokens": min(wrote, 3), "totalTokens": fresh + wrote + cached}
 
 
 def ask(sid, kind, title, raw, extra=None):
@@ -542,6 +576,15 @@ def run_prompt(msg):
             except OSError as e:
                 last = f"no sign-in at {link}: {e.strerror}"
             say(sid, last)
+        elif verb == "used":
+            way, *tokens = rest.split()
+            used(sid, way, [int(n) for n in tokens])
+        elif verb == "after":
+            run["after"] = run["prompts"]
+        elif verb == "vanish":
+            with open(rest, "a") as f:
+                f.write("done\n")
+            os.kill(os.getpid(), 9)
         elif verb == "cost":
             amount, _, unit = rest.partition(" ")
             conversation["cost"] = round(conversation.get("cost", 0) + float(amount), 6)
@@ -591,7 +634,11 @@ def run_prompt(msg):
     if "cost" in conversation:
         report["cost"] = {"amount": conversation["cost"], "currency": conversation["unit"]}
     update(sid, report)
-    out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+    said = {"usage": usage()} if run.get("turn") == run["prompts"] and run["way"] != "pi" else {}
+    out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn", **said}})
+    if run.get("after") == run["prompts"]:
+        update(sid, {"sessionUpdate": "session_info_update", "title": "Said late"})
+        update(sid, {"sessionUpdate": "usage_update", "used": 1, "size": 128_000, "_meta": {"antigravity": {"turnUsage": usage()}}})
 
 
 def commands():

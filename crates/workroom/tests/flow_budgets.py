@@ -248,7 +248,7 @@ def budgets(base, others):
         v = say(o, "say again")
         r = meter(f"task_id = {o}")
         check(len(r) == 2 and all(x["cost_usd"] is None and x["input_tokens"] is None and x["output_tokens"] is None and x["account"] == "other" and x["kind"] == "acp"
-                                  and "reported no cost" in x["no_cost"] and "reports no tokens" in x["no_tokens"] for x in r)
+                                  and "reported no cost" in x["no_cost"] and "did not say how many tokens" in x["no_tokens"] for x in r)
               and [n["budget"].get("unmeasured") for n in notes(v)] == ["org-usd", "other-usd"] and len(h.entries("budget.unmeasured")) == 2,
               "its turns are in the meter with cost and tokens unknown and the reason, never 0; each budget that counts them says so once in its period", str(r))
         b = budget("other-usd")

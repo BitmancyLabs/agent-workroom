@@ -24,7 +24,9 @@ type Row = {
   input_tokens: number | null; output_tokens: number | null; cache_read_tokens: number | null; cache_write_tokens: number | null;
   turns_without_tokens: number;
 };
-type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; note: string };
+/** Why some turns of an account have no tokens, or no cost. */
+type NotKnown = { what: "tokens" | "cost"; account: string; why: string; turns: number };
+type UsageAnswer = { by: string; since: number; tz?: string | null; usage: Row[]; not_known?: NotKnown[]; note: string };
 
 type Period = "today" | "7" | "30";
 type By = "account" | "org" | "model" | "item" | "day";
@@ -75,6 +77,8 @@ export default function UsagePage() {
   const cost = sum((r) => r.cost_usd), tokens = sum(tokensOf), turns = sum((r) => r.turns) ?? 0;
   const noCost = rows.reduce((a, r) => a + r.turns_without_cost, 0), noTokens = rows.reduce((a, r) => a + r.turns_without_tokens, 0);
   const series = (f: (r: Row) => number | null) => days.map((d) => f(rows.find((r) => r.day === d) ?? ({} as Row)) ?? 0);
+  const parts = ([["in", "input_tokens"], ["out", "output_tokens"], ["cache read", "cache_read_tokens"], ["cache written", "cache_write_tokens"]] as const)
+    .map(([word, key]) => `${compact(sum((r) => r[key]) ?? 0)} ${word}`).join(" · ");
   const loading = daily.isPending, error = daily.isError ? (daily.error as Error).message : undefined;
   const periodWords = period === "today" ? "today" : `in the last ${period} days`;
 
@@ -89,7 +93,7 @@ export default function UsagePage() {
         { label: "Spend", loading, error, value: cost === null ? undefined : dollars(cost), trend: period === "today" ? undefined : series((r) => r.cost_usd),
           detail: turns === 0 ? `No turns ${periodWords}` : noCost ? missingWords(noCost, cost) : "As the programs reported it" },
         { label: "Tokens", loading, error, value: tokens === null ? undefined : compact(tokens), trend: period === "today" ? undefined : series(tokensOf),
-          detail: turns === 0 ? `No turns ${periodWords}` : noTokens ? missingWords(noTokens, tokens) : "In, out and cache, added up" },
+          detail: turns === 0 ? `No turns ${periodWords}` : [tokens === null ? "" : parts, noTokens ? missingWords(noTokens, tokens) : ""].filter(Boolean).join(". ") },
         { label: "Turns", loading, error, value: turns === 0 && !loading ? undefined : whole(turns), trend: period === "today" ? undefined : series((r) => r.turns),
           detail: turns === 0 ? "No agent has worked yet in this period" : `Of agents ${periodWords}` },
       ]} />
@@ -99,6 +103,7 @@ export default function UsagePage() {
       )}
 
       <Breakdown by={by} options={scope.many && !scope.all ? BY.filter((o) => o.value !== "org") : BY} setBy={setBy} q={grouped} periodWords={periodWords} />
+      <NotKnownList rows={daily.data?.not_known ?? []} />
       <BudgetList scope={scope} />
     </Page>
   );
@@ -153,6 +158,24 @@ function DayBars({ days, rows, loading, error, onRetry }: { days: string[]; rows
   );
 }
 
+/** What the sums leave out, and why: so that a gap in them is never a riddle. */
+function NotKnownList({ rows }: { rows: NotKnown[] }) {
+  if (!rows.length) return null;
+  return (
+    <ListCard id="usage-not-known" title="Not known, and why">
+      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">What these turns used is not in the sums above.</p>
+      <ul className="divide-y border-t">
+        {rows.map((r) => (
+          <li key={`${r.what} ${r.account} ${r.why}`} data-what={r.what} data-account={r.account} className="px-5 py-3 text-sm">
+            <span className="font-semibold">{`${r.what === "tokens" ? "Tokens" : "Cost"} of ${whole(r.turns)} ${r.turns === 1 ? "turn" : "turns"} of ${r.account}`}</span>
+            <span className="block text-muted-foreground [overflow-wrap:anywhere]">{r.why ? r.why[0].toUpperCase() + r.why.slice(1) : "Nothing was said of it."}</span>
+          </li>
+        ))}
+      </ul>
+    </ListCard>
+  );
+}
+
 type Shown = Row & { id: string; name: string; cost: number | null; tokens: number | null; missing: string };
 function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: PickOption[]; setBy: (b: By) => void; q: ReturnType<typeof useQuery<UsageAnswer>>; periodWords: string }) {
   const rows: Shown[] = (q.data?.usage ?? []).map((r) => {
@@ -167,8 +190,10 @@ function Breakdown({ by, options, setBy, q, periodWords }: { by: By; options: Pi
     { key: "turns", label: "Turns", sort: true, align: "right", render: (r) => whole(r.turns) },
     { key: "cost", label: "Spend", sort: true, align: "right", render: (r) => (r.cost === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : dollars(r.cost)) },
     { key: "tokens", label: "Tokens", sort: true, align: "right", render: (r) => (r.tokens === null ? <span className="text-muted-foreground">{NOT_KNOWN}</span> : whole(r.tokens)) },
+    { key: "input_tokens", label: "In", align: "right", wide: true, render: (r) => whole(r.input_tokens) },
     { key: "output_tokens", label: "Out", align: "right", wide: true, render: (r) => whole(r.output_tokens) },
     { key: "cache_read_tokens", label: "Cache read", align: "right", wide: true, render: (r) => whole(r.cache_read_tokens) },
+    { key: "cache_write_tokens", label: "Cache written", align: "right", wide: true, render: (r) => whole(r.cache_write_tokens) },
     { key: "missing", label: "Turns not known", wide: true, render: (r) => <span className="text-xs text-muted-foreground">{r.missing}</span> },
   ];
   return (

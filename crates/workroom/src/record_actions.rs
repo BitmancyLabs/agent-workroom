@@ -460,6 +460,10 @@ pub const ACTIONS: &[Action] = &[
         "went on in the agent program kept ready since the last turn",
     ),
     a(
+        "agent.kept_gone",
+        "found the agent program kept ready had ended meanwhile, and started it again",
+    ),
+    a(
         "agent.sign_in_out",
         "took the agent's sign-in out of the sandbox before the prompt",
     ),

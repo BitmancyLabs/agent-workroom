@@ -40,7 +40,9 @@ const EXTENSION: &str = include_str!("pi_tools.mjs");
 /// by, so what comes between two messages is known to be the program's only by these.
 pub const MESSAGE_BEGINS: &str = "workroom: the model writes";
 pub const MESSAGE_ENDS: &str = "workroom: the model has written";
-/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the two lines above can be told from
+/// How the extension's line begins that says what one request to the model used; the numbers follow, as JSON.
+pub const MODEL_USED: &str = "workroom: the model used";
+/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the lines above can be told from
 /// words. An older adapter would show them.
 const MARKS: &str = "WORKROOM_MARKS_MESSAGES";
 /// The first pi-acp that marks it (`_meta.piAcp.notify`).
@@ -763,7 +765,7 @@ mod tests {
         )));
         assert!(extension.contains("registerTool"));
         assert_eq!(servers, r#"[{"command":"/bin/echo","name":"echo"}]"#);
-        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MARKS]
+        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MODEL_USED, MARKS]
             .iter()
             .all(|word| extension.contains(&format!("\"{word}\""))
                 || extension.contains(&format!("env.{word}"))));

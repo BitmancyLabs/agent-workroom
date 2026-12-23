@@ -1463,7 +1463,9 @@ compaction...", "Retrying (attempt 1/3, waiting 2s)...") as parts of the model's
 The same extension says where each message of the model's begins and ends, so Workroom knows what lies between two
 messages: it is shown as a line of its own, `Pi wrote, not the model: ...`, and is no part of the agent's last message,
 its outcome at a workflow step or what the next step's agent is shown. What an extension tells you is shown the same
-way. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
+way. It also passes on what the model server says each answer used, which the adapter leaves out, so a turn's
+[tokens are counted](budgets.md#the-meter) as any agent's are, those of shortening the conversation
+too. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
 
 ## Model only
 
@@ -1582,7 +1584,9 @@ A kept program is ended, and the next turn starts one afresh, when:
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
   settings file for itself that Workroom removed;
 - it was not used for `agent.warm_minutes`, more than four programs are kept (the one kept longest goes), or
-  Workroom stops.
+  Workroom stops;
+- a process of it was ended meanwhile, by you or by a system short of memory: the page says so. This is looked at before
+  your message is sent, so a message an agent has read is never sent a second time.
 
 A turn that fails, is stopped, ends on a usage limit or leaves a request waiting never keeps its program.
 
