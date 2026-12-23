@@ -59,6 +59,7 @@ RULES = [
     (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
     (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
     (ENGINE + "tests.rs", "unit:workroom"),
+    (ENGINE + "ready_cargo_tests.rs", "unit:workroom"),
     # Checks, setup and what follows a finish.
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
