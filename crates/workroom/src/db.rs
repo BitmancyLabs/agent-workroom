@@ -8,6 +8,8 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+pub mod folders;
+
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
 /// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
 /// person let through past a limit) are described in `budgets/`. A database from before gets them empty: turns
@@ -49,6 +51,9 @@ use serde_json::{json, Map, Value};
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
 /// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
+///
+/// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
+/// into `folders` (`db/folders.rs`), which every database goes through, a new one too.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS database_log (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS upkeep (name TEXT PRIMARY KEY, stage TEXT NOT NULL, lines INTEGER NOT NULL DEFAULT 0,
@@ -217,6 +222,8 @@ pub(crate) type Step = fn(&Connection) -> Result<(), String>;
 const STEPS: &[Step] = &[
     // The first number: a database of any age is brought here by what is missing in it alone.
     |_| Ok(()),
+    // A project's folder is a row of its own.
+    folders::apart,
 ];
 
 /// The database version this program knows.
@@ -269,6 +276,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
     for step in steps.iter().skip(before.2 as usize) {
         step(conn)?;
     }
+    folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {
         conn.pragma_update(None, "user_version", steps.len() as i64)
             .map_err(err)?;
@@ -381,15 +389,18 @@ pub fn write_tx(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> 
         .map_err(err)
 }
 
-/// [`missing_columns`] in a transaction of its own, for a test that made its tables itself.
+/// All but [`SCHEMA`] in a transaction of its own, for a test that made its tables itself.
 #[cfg(test)]
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     let tx = write_tx(conn)?;
     missing_columns(&tx)?;
+    folders::apart(&tx)?;
+    folders::whole_rows(&tx)?;
     tx.commit().map_err(err)
 }
 
-/// Columns that came after the first build. A database made by an earlier build gets them added.
+/// Columns that came after the first build. A database made by an earlier build gets them added. One of `projects` that
+/// `folders::COLUMNS` names is added to the folder where that has a row of its own.
 fn missing_columns(tx: &Connection) -> Result<(), String> {
     // What `crate::track` keeps; made after the columns of `meter` are there. `agent_versions` is ordered by its id:
     // the live ones count up from 1, and what the record tells of the time before lies below 0. A mark's id is that of
@@ -592,6 +603,10 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("turns", "principal"),
         ("turns", "request"),
     ] {
+        let table = match table {
+            "projects" if folders::moved(tx, column)? => "folders",
+            _ => table,
+        };
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!(
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
@@ -834,17 +849,17 @@ mod tests {
         migrate(&conn).unwrap();
         let id = insert(
             &conn,
-            "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, ?3, ?4)",
-            params!["p", "/x", "main", 7],
+            "INSERT INTO rules (task_id, tool, created_ts) VALUES (?1, ?2, ?3)",
+            params![3, "p", 7],
         )
         .unwrap();
-        let row = one(&conn, "SELECT * FROM projects WHERE id = ?1", params![id])
+        let row = one(&conn, "SELECT * FROM rules WHERE id = ?1", params![id])
             .unwrap()
             .unwrap();
-        assert_eq!(row["name"], "p");
+        assert_eq!(row["tool"], "p");
         assert_eq!(row["created_ts"], 7);
         assert_eq!(
-            one(&conn, "SELECT * FROM projects WHERE id = 99", []).unwrap(),
+            one(&conn, "SELECT * FROM rules WHERE id = 99", []).unwrap(),
             None
         );
         exec(&conn, "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (1, 'reviewer', 'a', 'idle', 1)", []).unwrap();

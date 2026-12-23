@@ -1128,12 +1128,13 @@ impl Engine {
 
     /// One of the project's check columns of this module, written.
     fn save_project_word(&self, project_id: i64, column: &str, value: &str) -> R<()> {
-        let sql = match column {
-            "check_fix" => "UPDATE projects SET check_fix = ?1 WHERE id = ?2",
-            "check_ci" => "UPDATE projects SET check_ci = ?1 WHERE id = ?2",
-            _ => "UPDATE projects SET check_needs = ?1 WHERE id = ?2",
+        let word = match column {
+            "check_fix" => "check_fix = ?1",
+            "check_ci" => "check_ci = ?1",
+            _ => "check_needs = ?1",
         };
-        self.db(|c| db::exec(c, sql, params![value, project_id]))?;
+        let sql = project_folder::set(word, 2);
+        self.db(|c| db::exec(c, &sql, params![value, project_id]))?;
         self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(())
     }

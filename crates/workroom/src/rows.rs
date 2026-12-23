@@ -94,7 +94,7 @@ row_struct! {
 }
 
 row_struct! {
-    /// A row of `projects`: a folder of the person's that tasks work on, with what the person set for it. What each
+    /// A row of `project_rows`: a project, its main folder and what the person set for both (`db/folders.rs`). What each
     /// column holds is said where it is added (`db::missing_columns`); an empty text is "none set" in all of them. Its
     /// folder is not read as fields: it is asked for (`project_folder::WorksIn`).
     #[allow(dead_code)]
@@ -132,6 +132,7 @@ row_struct! {
         same_files: i64,
         paused_ts: i64,
         archived_ts: i64,
+        main_folder: i64,
     }
     asked for {
         path: String,
@@ -204,7 +205,7 @@ row_struct! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
+    use crate::{db, project_folder};
     use rusqlite::{params, Connection};
 
     fn fresh() -> Connection {
@@ -228,7 +229,7 @@ mod tests {
     fn each_struct_names_the_columns_of_its_table_and_no_other() {
         let conn = fresh();
         for (table, named) in [
-            ("projects", Project::COLUMNS),
+            ("project_rows", Project::COLUMNS),
             ("tasks", Task::COLUMNS),
             ("turns", Turn::COLUMNS),
         ] {
@@ -303,16 +304,17 @@ mod tests {
     fn a_project_says_whether_it_holds_the_chats_and_whether_its_folder_is_kept() {
         let conn = fresh();
         let project = |name: &str, kind: &str, history: &str| {
-            let id = db::insert(
-                &conn,
-                "INSERT INTO projects (name, path, base_branch, created_ts, kind, history) \
-                 VALUES (?1, '/tmp/' || ?1, 'main', 1, ?2, ?3)",
-                params![name, kind, history],
-            )
-            .unwrap();
+            let new = project_folder::New {
+                name,
+                folder: &format!("/tmp/{name}"),
+                base_branch: "main",
+                history,
+                kind,
+            };
+            let id = project_folder::add(&conn, &new).unwrap();
             db::typed_one(
                 &conn,
-                "SELECT * FROM projects WHERE id = ?1",
+                "SELECT * FROM project_rows WHERE id = ?1",
                 params![id],
                 Project::from_row,
             )

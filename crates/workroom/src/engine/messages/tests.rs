@@ -424,7 +424,8 @@ fn messages_read_are_told_even_when_one_of_them_cannot_be_taken() {
     let eng = crate::engine::tests::engine_in(dir.path(), "");
     eng.db(|c| {
         c.execute_batch(
-            "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/tmp/no-such-p', 'main', 1);
+            "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'p', '/tmp/no-such-p', 'main');
+             INSERT INTO projects (id, name, main_folder, created_ts) VALUES (1, 'p', 1, 1);
              INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES
                (1, 1, 'sends', '', 'idle', 1), (2, 1, 'reads', '', 'working', 1);
              CREATE TRIGGER held BEFORE UPDATE ON messages WHEN NEW.text = 'held' AND NEW.state = 'delivered'

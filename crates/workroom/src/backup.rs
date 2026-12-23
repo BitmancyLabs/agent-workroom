@@ -590,10 +590,15 @@ mod tests {
             crate::cron::utc(2026, 12, 17, 9, 5),
             &mut || {
                 // The record is copied: an append is not kept waiting for the database's copy.
+                // A program that another test starts at this moment holds it too, until it runs: so for a second.
                 let lock = fs::File::open(home.join("record/ledger.ndjson.lock")).unwrap();
-                free =
-                    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
-                        .is_ok();
+                free = (0..100).any(|_| {
+                    let now = rustix::fs::FlockOperation::NonBlockingLockExclusive;
+                    rustix::fs::flock(&lock, now).is_ok() || {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        false
+                    }
+                });
                 drop(lock);
                 if free {
                     r.append(entry("three"), &mut s).unwrap();

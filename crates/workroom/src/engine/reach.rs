@@ -83,9 +83,10 @@ mod tests {
     fn setup(eng: &Engine) {
         eng.db(|c| {
             c.execute_batch(
-                "INSERT INTO projects (id, name, path, base_branch, created_ts, kind, lead_on, lead_task) VALUES
-                   (1, 'one', '/tmp/no-such-one', 'main', 1, '', 1, 40), (2, 'two', '/tmp/no-such-two', 'main', 1, '', 0, 0),
-                   (3, 'Quick chats', '/tmp/no-such-chats', 'main', 1, 'chats', 0, 0);
+                "INSERT INTO folders (id, name, path, base_branch) VALUES (1, 'one', '/tmp/no-such-one', 'main'),
+                   (2, 'two', '/tmp/no-such-two', 'main'), (3, 'chats', '/tmp/no-such-chats', 'main');
+                 INSERT INTO projects (id, name, main_folder, created_ts, kind, lead_on, lead_task) VALUES
+                   (1, 'one', 1, 1, '', 1, 40), (2, 'two', 2, 1, '', 0, 0), (3, 'Quick chats', 3, 1, 'chats', 0, 0);
                  INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'mine', '',
                    '{\"steps\": [{\"id\": \"doing\"}, {\"id\": \"done\", \"final\": true}]}', 1);",
             )

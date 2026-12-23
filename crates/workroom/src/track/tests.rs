@@ -20,9 +20,8 @@ impl Made {
         c.execute_batch(db::SCHEMA).unwrap();
         db::migrate(&c).unwrap();
         c.execute_batch(
-            "INSERT INTO projects (id, name, path, base_branch, created_ts, check_command) VALUES (1, 'Shop', '/a', 'main', 1, 'make test');
-             INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (2, 'Plans', '/b', 'main', 1);
-             INSERT INTO projects (id, name, path, base_branch, created_ts, kind) VALUES (3, 'Chats', '/c', 'main', 1, 'chats');",
+            "INSERT INTO folders (id, name, path, base_branch, check_command) VALUES (1, 'a', '/a', 'main', 'make test'), (2, 'b', '/b', 'main', ''), (3, 'c', '/c', 'main', '');
+             INSERT INTO projects (id, name, main_folder, created_ts, kind) VALUES (1, 'Shop', 1, 1, ''), (2, 'Plans', 2, 1, ''), (3, 'Chats', 3, 1, 'chats');",
         )
         .unwrap();
         let step = |id: &str, category: &str, outcomes: Value| {
