@@ -91,7 +91,7 @@ class Cheapest {
 type Way = { from: Port; to: Port; turns: [number, number][] };
 type End = { id: string; from: string; to: string };
 /** A drawing as it stands, to begin the next one from while a box is dragged (`was`). */
-export type Drawing = { boxes: Record<string, Box>; ways: Map<string, Way>; ends: Map<string, End>; arrows: Record<string, ArrowOut> };
+export type Drawing = { boxes: Record<string, Box>; ways: Map<string, Way>; ends: Map<string, ArrowIn>; arrows: Record<string, ArrowOut> };
 
 // The most points the grid may have. Boxes far apart leave out the lanes nobody needs between them, so this is only
 // come near to by many boxes, each far from all others; there are then fewer lanes around each.
@@ -310,6 +310,9 @@ function settle(paths: Record<string, Pt[]>, boxes: Record<string, Box>, arrows:
     const b = boxes[box], c = centre(b), up = pts[i].x === pts[j].x, k = up ? "x" : "y";
     const off = c[k] - pts[i][k];
     const side = `${box} ${up ? (pts[i].y === b.t ? 0 : 2) : pts[i].x === b.l ? 3 : 1}`;
+    // The piece before it gets longer or shorter by that: never so short that it turns back into its own box.
+    const n = pts[2 * j - i], was = n ? pts[j][k] - n[k] : 0;
+    if (n && ((was + off) * was <= 0 || Math.abs(was + off) < Math.min(Math.abs(was), LANE / 2))) return;
     if (Math.abs(off) > LANE / 2 || middles.has(side) || !free(pts, up, c[k], pts[i], pts[j])) return;
     middles.add(side);
     pts[i][k] += off; pts[j][k] += off;

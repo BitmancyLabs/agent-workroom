@@ -106,9 +106,12 @@ function FollowSteps({ ids, box, drawing, selected }: { ids: string; box: RefObj
       const el = box.current, nodes = rf.getNodes();
       if (!el || !nodes.length) return;
       fitted.current = ids;
-      // The boxes, and the arrows that go around them.
+      // The boxes, and the arrows that go around them with their words.
       const r = rf.getNodesBounds(nodes.map((n) => n.id));
-      const pts = Object.values(drawing.current.arrows).flatMap((a) => a.points);
+      const pts = Object.entries(drawing.current.arrows).flatMap(([id, a]) => {
+        const word = wordBox(a.word, drawing.current.ends.get(id)?.text ?? "");
+        return [...a.points, { x: word.l, y: word.t }, { x: word.r, y: word.b }];
+      });
       const x = Math.min(r.x, ...pts.map((p) => p.x)), y = Math.min(r.y, ...pts.map((p) => p.y));
       const b = { x, y, width: Math.max(r.x + r.width, ...pts.map((p) => p.x)) - x, height: Math.max(r.y + r.height, ...pts.map((p) => p.y)) - y };
       const [w, h] = [el.clientWidth, el.clientHeight];
@@ -186,8 +189,10 @@ export function Graph({ steps, edges, start, positions, agents, selected, readOn
   const [pointed, setPointed] = useState<{ arrow?: string; step?: string } | null>(null);
   const byMouse = useRef(true);
   const setOver = useCallback((to: { arrow?: string; step?: string } | null) => setPointed(byMouse.current ? to : null), []);
-  // What was pointed at and has gone since (a step removed under the mouse) is pointed at no more.
+  // What was pointed at and has gone since (a step removed under the mouse) is pointed at no more, also when another
+  // of the same id comes later.
   const over = pointed && (pointed.arrow ? arrows.some((a) => a.id === pointed.arrow) : steps.some((s) => s.id === pointed.step)) ? pointed : null;
+  useEffect(() => { if (pointed && !over) setPointed(null); }, [pointed, over]);
   const look = useCallback((a: { id: string; from: string; to: string }) => {
     const lit = over?.arrow ? a.id === over.arrow : over?.step || selected ? [a.from, a.to].includes(over?.step ?? selected!) : null;
     return lit === null ? "" : lit ? "wf-lit" : "wf-dim";

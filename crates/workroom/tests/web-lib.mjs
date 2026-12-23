@@ -104,6 +104,12 @@ try {
     assert.deepEqual(faults(boxes, named([["inbox", "start", "build"], ["build", "done", "review"], ["build", "blocked", "needs"], ["review", "approve", "ready"], ["review", "changes", "build"],
       ["review", "too many visits", "needs"], ["needs", "build", "build"], ["needs", "drop", "dropped"], ["ready", "done", "done"], ["ready", "changes", "build"]])), []);
   });
+  check("the piece of an arrow that is moved to the middle of a box's side does not pull its other end into its own box", () => {
+    const boxes = { s0: { l: -85, t: 81, r: 115, b: 168 }, s1: { l: 306, t: 99, r: 506, b: 161 }, s2: { l: 631, t: 67, r: 831, b: 130 }, s3: { l: 948, t: -136, r: 1148, b: -44 },
+      s4: { l: -79, t: 304, r: 121, b: 391 }, s5: { l: 415, t: 289, r: 615, b: 374 }, s6: { l: 662, t: 259, r: 862, b: 334 } };
+    assert.deepEqual(faults(boxes, named([["s0", "too many visits", "s0"], ["s3", "done", "s5"], ["s1", "ok", "s5"], ["s1", "ok", "s1"], ["s2", "changes", "s5"], ["s6", "too many visits", "s5"], ["s0", "done", "s0"],
+      ["s3", "ok", "s5"], ["s1", "blocked", "s6"], ["s4", "changes", "s1"], ["s2", "done", "s0"], ["s5", "too many visits", "s1"], ["s0", "ok", "s4"]])).filter((f) => f.includes("through")), []);
+  });
   check("boxes very far apart are drawn at once, whatever lies between them", () => {
     const boxes = {}, list = [];
     for (let i = 0; i < 30; i++) { boxes[`s${i}`] = boxAt(i * 3000, i * 3000); list.push([`s${i}`, "go", `s${(i + 7) % 30}`]); }

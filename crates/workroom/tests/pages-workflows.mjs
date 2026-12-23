@@ -410,6 +410,20 @@ try {
   await b.gone("#wf-panel").catch(() => {});
   const faint = await b.evaluate("document.querySelectorAll('#wf-graph .wf-dim').length");
   ok((await pane()) === null && faint === 0, "after a step was tapped with a finger and left, no arrow stays faint", `${faint} faint, panel ${await pane()}`);
+  // A new step renamed while the mouse is on its box is a box of another id: when the next new step takes the first one's
+  // id, nothing is pointed at any more.
+  await b.click("#wf-add-step");
+  await b.wait(node("new-step"));
+  await sleep(700); // the view glides to the new box
+  await b.point(...await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("new-step"))}).getBoundingClientRect(); return [r.left + 30, r.top + 20]; })()`));
+  await fill("#wf-step-name", "Publishing");
+  await b.wait(node("publishing"));
+  await b.point(5, 5);
+  await b.click("#wf-add-step");
+  await b.wait(node("new-step"));
+  await b.click("#wf-panel [aria-label='Close the step']");
+  await b.gone("#wf-panel").catch(() => {});
+  ok((await b.evaluate("document.querySelectorAll('#wf-graph .wf-dim').length")) === 0, "a box renamed under the mouse leaves no arrow faint when a new one takes its id");
   // What is wrong with the text is one press away from the graph.
   await b.tap("#wf-tab-text");
   await b.wait("#wf-text");
@@ -428,6 +442,16 @@ try {
   ok((await get("/api/orgs/default/prompts?path=prompts/review.md")).text?.includes("approve"), "the example's prompt files are written");
   const again = await post("/api/orgs/default/workflow-examples/build-and-review", { id: "ship-a-fix", name: "Ship a fix" }).catch((e) => e);
   ok(String(again?.message ?? JSON.stringify(again)).includes("already"), "an example is not written over a workflow of the same id", String(again?.message ?? JSON.stringify(again)));
+
+  // In a narrow page the first view takes in the arrows' words too: none is cut off at its left edge.
+  await post("/api/orgs/default/workflow-examples/research-and-decide", { id: "narrow-look", name: "Narrow look" });
+  await b.viewport(700, 865);
+  await b.goto(`${w.url}#workflows/default/narrow-look`);
+  await b.until("document.querySelectorAll('#wf-graph .wf-word').length > 3", "the arrows' words", 20000);
+  await sleep(400);
+  const cut = await b.evaluate(`(() => { const g = document.querySelector("#wf-graph").getBoundingClientRect(); return [...document.querySelectorAll("#wf-graph .wf-word")].filter((e) => e.getBoundingClientRect().left < g.left).map((e) => e.textContent); })()`);
+  ok(cut.length === 0, "in a narrow page no arrow's word is cut off at the left of the first view", cut.join(", "));
+  await b.viewport();
 
   // Its agents run as the login chosen: an account offered for tasks, written into the agents' files. One that is not
   // offered is refused, and nothing is written.
