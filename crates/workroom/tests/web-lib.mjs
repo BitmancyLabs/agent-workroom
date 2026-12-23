@@ -544,7 +544,7 @@ try {
       "Workroom stopped 3 times while this work ran. It does not go on by itself. Send a follow-up to go on.");
     assert.equal(cut(null), "Workroom was stopped while this turn ran. Send a follow-up to go on.");
   });
-  const restart = await load("restart", { "./api": "export const api = async () => ({});" });
+  const restart = await load("restart", { "./api": "export const api = async () => ({});", "./call": "export const openNow = () => 'default';" });
   check("a restart that moves the page to another port says where it is then", () => {
     const here = (href) => { const u = new URL(href); return { href: u.href, port: u.port, protocol: u.protocol }; };
     assert.equal(restart.movedTo(7480, here("http://127.0.0.1:7480/#task-3")), null);

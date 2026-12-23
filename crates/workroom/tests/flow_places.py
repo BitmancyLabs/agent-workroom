@@ -3,6 +3,8 @@ What the parts share is in flowlib.py."""
 # fits: crates/workroom/src/api/place.rs crates/workroom/src/engine/placing.rs crates/workroom/web-app/src/lib/call.ts
 import json
 import re
+import threading
+import urllib.request
 from flowlib import check, idle, new_repo, Workroom
 
 
@@ -135,5 +137,93 @@ def places(base, others):
     check(not odd and all(len(v) >= 3 for v in lists.values()) and not lists["default"] & lists["press"],
           "each task, project and team chat is where the record's part for an organization has it", f"{odd} of {lists}")
 
+    lists_apart(h, pa, pb)
+
     names = json.dumps(h.ok("GET", "/api/places"))
     check("Asks" not in names and "press-hook" not in names and str(base) not in names, "what is counted names no thing", names[:300])
+
+
+def accept(h):
+    """Read "Before you start" again, which names every tool."""
+    h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
+
+def lists_apart(h, pa, pb):
+    """A list and the live stream hold the things of the organization they are asked for, and of another one only that
+    there is something: no word of it. Asked for all, or for none, they hold everything."""
+    letter = {"default": "Heron", "press": "Walrus"}
+    h.ok("POST", f"/api/projects/{pa}/settings", {"key": "org", "unset": True})
+    for budget in ("p", "ours", "each"):
+        h.ok("POST", f"/api/budgets/{budget}/remove")
+    # A tool and an agent of each, and a task that stands in every list of its organization by its word.
+    tasks = {}
+    for org, project in (("default", pa), ("press", pb)):
+        word = letter[org]
+        for kind, body in (("agents", {"name": f"{word} writer", "kind": "claude"}), ("goals", {"name": f"{word} goal"})):
+            h.ok("POST", f"/api/orgs/{org}/{kind}", body)
+        h.ok("POST", "/api/mcp", {"id": f"{word.lower()}-tool", "command": "/bin/cat"})
+        h.ok("POST", f"/api/mcp/{word.lower()}-tool/users", {"agents": [{"org": org, "id": f"{word.lower()}-writer"}]})
+        accept(h)
+        h.ok("POST", "/api/rooms", {"org": org, "name": f"{word} table", "agents": ["ann", "ben"]})
+        tasks[org] = h.new_task(project, "say x", title=f"{word} letter")
+    asked = lambda path, org: h.ok("GET", path + (f"?org={org}" if org else ""))
+    for path in ("/api/state", "/api/tasks", "/api/rooms", "/api/goals", "/api/mcp", "/api/hooks", "/api/requests", "/api/orgs"):
+        for org, other in (("default", "press"), ("press", "default")):
+            said = json.dumps(asked(path, org)).lower()
+            own = letter[org].lower() in said or path in ("/api/hooks", "/api/requests")
+            check(own and letter[other].lower() not in said and f"{other}-hook" not in said, f"{path} for {org} holds its own and no word of {other}'s",
+                  said[max(0, said.find(letter[other].lower()) - 200):][:400])
+        every, plain = asked(path, "*"), asked(path, None)
+        check(every == plain or path == "/api/state", f"{path} asked for all is what one that names none gets")
+        if path not in ("/api/hooks", "/api/requests"):
+            check(all(w.lower() in json.dumps(v).lower() for w in letter.values() for v in (every, plain)), f"and both organizations' things are in {path}")
+    here, there = asked("/api/state", "default"), asked("/api/state", "press")
+    row = next(t for t in here["tasks"] if t["id"] == tasks["press"])
+    check(row["elsewhere"] is True and "title" not in row and row["project_id"] == pb and next(t for t in there["tasks"] if t["id"] == tasks["press"])["title"] == "Walrus letter",
+          "a task of the other stays as a row that says only where it is", str(row))
+    count = lambda v: [len(v[k]) for k in ("tasks", "projects", "shares", "proposals", "held_messages", "waiting")]
+    check(count(here) == count(there) == count(asked("/api/state", None)), "and none is dropped from the count", f"{count(here)} {count(there)}")
+    mine = asked("/api/goals", "default")
+    check(mine["elsewhere"] == 1 and len(mine["goals"]) == 1, "a list says how many the others have", str(mine)[:300])
+
+    # Who may use a tool: a change made from one organization leaves the other's agents as they are.
+    h.ok("POST", "/api/mcp", {"id": "shared", "command": "/bin/cat"})
+    h.ok("POST", "/api/mcp/shared/users", {"agents": [{"org": "press", "id": "ann"}, {"org": "default", "id": "ann"}]})
+    has = lambda: sorted((a["org"], a["id"]) for a in next(t for t in asked("/api/mcp", None)["tools"] if t["id"] == "shared")["agents"])
+    h.ok("POST", "/api/mcp/shared/users?org=default", {"agents": [{"org": "default", "id": "ben"}]})
+    check(has() == [("default", "ben"), ("press", "ann")], "a change to who has a tool, made from one organization, keeps the other's agents", str(has()))
+    status, said = h.call("POST", "/api/mcp/shared/remove", {}, headers={"workroom-org": "default"})
+    check(status == 409 and "press" not in json.dumps(said).lower() and "an agent of another organization" in json.dumps(said), "the refusal to remove it counts them and names none", str(said))
+
+    # The live stream.
+    accept(h)
+    heard, done = {"default": [], "press": [], None: []}, threading.Event()
+
+    def listen(org):
+        with urllib.request.urlopen(h.url + f"/api/events?after={here['last_event']}" + (f"&org={org}" if org else ""), timeout=60) as r:
+            for raw in r:
+                line = raw.decode().strip()
+                if line.startswith("data: "):
+                    heard[org].append(json.loads(line[6:]))
+                if done.is_set():
+                    return
+
+    readers = [threading.Thread(target=listen, args=(org,), daemon=True) for org in heard]
+    for r in readers: r.start()
+    for org, project in (("default", pa), ("press", pb)):
+        t = h.new_task(project, f"say {letter[org]} said", start=True, title=f"{letter[org]} speaks")
+        h.wait(t, lambda v: idle(v) and v["turns"])
+    # Events after all of theirs, so each reader has read everything before it stops.
+    end = h.ok("GET", "/api/state")["last_event"]
+    done.set()
+    h.wait(h.new_task(pa, "say x", start=True, title="The end"), lambda v: idle(v) and v["turns"])
+    for r in readers: r.join(20)
+    numbers = {org: [e["id"] for e in events if 0 < (e.get("id") or 0) <= end] for org, events in heard.items()}
+    check(numbers["default"] == numbers["press"] == numbers[None] and len(numbers[None]) > 6, "every organization's page gets every number, so it can tell that it missed none",
+          str({k: len(v) for k, v in numbers.items()}))
+    for org, other in (("default", "press"), ("press", "default")):
+        said = json.dumps(heard[org])
+        away = [e for e in heard[org] if e.get("elsewhere")]
+        check(letter[org] in said and letter[other] not in said and away and all(set(e) <= {"id", "ts", "task_id", "kind", "elsewhere"} for e in away),
+              f"the live stream for {org} has its own words, and of {other} which task moved", said[max(0, said.find(letter[other]) - 200):][:400])
+    check(all(w in json.dumps(heard[None]) for w in letter.values()), "one that names no organization has all")

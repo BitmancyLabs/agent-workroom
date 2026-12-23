@@ -32,6 +32,7 @@ use crate::password;
 use crate::settings::{self, Settings};
 
 // The parts of the module, whose items are named as the module's own.
+mod apart;
 mod conn;
 use conn::Conn;
 mod gate;

@@ -126,7 +126,7 @@ mod packages;
 mod parts;
 mod per_turn;
 mod placing;
-pub(crate) use placing::{of_scope, Thing};
+pub(crate) use placing::{of_scope, Placing, Thing};
 mod plan_usage;
 mod probe;
 mod program_runs;

@@ -60,15 +60,14 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 // The projects, each with its folder and what it sets of its own, and a way to its settings. Settings that are not
 // a project's own are every project's.
 function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelOf: (key: string) => string }) {
-  const st = useAppState();
+  const count = useAppState()?.projects?.length ?? 0;
   const here = useHere();
   const scope = useScope();
-  const all: any[] = st?.projects ?? [];
-  const projects = scope.all ? all : here?.projects ?? [];
-  if (!all.length) return <p className="dim small">No projects yet.</p>;
+  const projects: any[] = scope.st?.projects ?? [];
+  if (!count) return <p className="dim small">No projects yet.</p>;
   return (
     <>
-    <div className="kit"><ScopeLine id="settings-projects-scope" scope={scope} more={all.length - (here?.projects.length ?? 0)} /></div>
+    <div className="kit"><ScopeLine id="settings-projects-scope" scope={scope} more={count - (here?.projects.length ?? 0)} /></div>
     <ul className="plain own-list">{projects.map((p) => {
       const own: string[] = p.own_settings ?? [];
       return (
@@ -219,7 +218,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="mono small">{v.file ?? "None: set HOME or WORKROOM_CONFIG."}</div>
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
-                <ProjectsOwn onOpen={(id) => { hide("settings"); openOrgOf(id); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
+                <ProjectsOwn onOpen={(id) => { hide("settings"); void openOrgOf(id).then((open) => { if (open) void openProjectSettings(id); }); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
                 <DatabaseCopies made={v.database_copies} />
                 <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>

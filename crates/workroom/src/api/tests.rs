@@ -467,7 +467,7 @@ fn a_stream(
     let (put, live) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let still = still.as_ref().map(|f| f.as_ref() as &dyn Fn() -> bool);
-        follow(&live, &mut Conn::plain(server_side), 0, still);
+        follow(&live, &mut Conn::plain(server_side), 0, still, &Some);
     });
     (put, browser)
 }

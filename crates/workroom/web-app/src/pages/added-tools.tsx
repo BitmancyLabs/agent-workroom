@@ -13,7 +13,7 @@ import { AgentAvatar, ErrorState, LoadingRows, useConfirm } from "@/components/w
 import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/components/app/form";
 import { Pill } from "@/components/app/pill";
 import type { Scope } from "@/components/app/scope";
-import { send } from "@/lib/api";
+import { at, EVERY, send } from "@/lib/api";
 import { loadConsent } from "@/lib/consent";
 import { openSettings } from "@/lib/openSettings";
 import { useOrgs } from "@/lib/org";
@@ -34,12 +34,14 @@ const COMMAND_PLACES: LedTo[] = [{ key: "agent.commands_egress", label: "Places 
 
 export const toolName = (t: { id: string; name?: string | null }) => t.name || t.id;
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
+/** How many agents have a tool, those of the organizations that are not shown too. */
+const usersOf = (t: Tool) => t.agents.length + (t.elsewhere ?? 0);
 /** The agents that have a tool, in words: those of the shown organizations by name, of the others how many. */
 const agentsOf = (t: Tool, scope: Scope): string => {
-  const names = t.agents.filter((a) => scope.shows(a.org)).map((a) => a.name), more = t.agents.length - names.length;
+  const names = t.agents.filter((a) => scope.shows(a.org)).map((a) => a.name), more = usersOf(t) - names.length;
   return listed(more ? [...names, `${more} ${more === 1 ? "agent" : "agents"} in other organizations`] : names);
 };
-const whoOf = (t: Tool, scope: Scope) => (t.every ? "For every agent" : t.agents.length ? `For ${agentsOf(t, scope)}` : "No agent may use it yet");
+const whoOf = (t: Tool, scope: Scope) => (t.every ? "For every agent" : usersOf(t) ? `For ${agentsOf(t, scope)}` : "No agent may use it yet");
 const mcpPath = (id: string) => `/api/mcp/${encodeURIComponent(id)}`;
 
 // What a tool's change makes the page read again: who may use one stands in the agents' files too.
@@ -54,8 +56,8 @@ export function AddedTools({ q, tools, scope }: { q: UseQueryResult<Tools>; tool
   const remove = async (t: Tool) => {
     const yes = await confirm({
       name: "tool-remove", danger: true, yes: "Remove tool", title: `Remove the tool ${toolName(t)}?`,
-      body: t.agents.length
-        ? `${agentsOf(t, scope)} still ${t.agents.length === 1 ? "has" : "have"} it, so Workroom will refuse: take it back first, under “Who may use it”.`
+      body: usersOf(t)
+        ? `${agentsOf(t, scope)} still ${usersOf(t) === 1 ? "has" : "have"} it, so Workroom will refuse: take it back first, under “Who may use it”.`
         : t.every ? "Every agent has it now. Tasks go on without it from their next turn." : "No agent may use it, so nothing else changes.",
     });
     if (yes) await send(`${mcpPath(t.id)}/remove`, {}, KEYS);
@@ -90,7 +92,7 @@ function ToolRow({ t, scope, onWho, onEdit, onRemove }: { t: Tool; scope: Scope;
   const Icon = remote ? Globe : Terminal;
   const what = remote ? t.url ?? "" : [t.command, ...(t.args ?? []).map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
   const env = Object.entries(t.env ?? {});
-  const nobody = !t.every && t.agents.length === 0;
+  const nobody = !t.every && usersOf(t) === 0;
   const note = serviceNote(t);
   return (
     <li data-tool={t.id} className="relative">
@@ -166,11 +168,10 @@ const whoBody = (w: Who) => (w.every ? { every: true } : { agents: w.picked.map(
 const SHOWN = 5;
 
 // The agents of the shown organizations to pick from. Those picked in another one stay picked, and are said by number.
-function WhoPicker({ who, scope, onChange }: { who: Who; scope: Scope; onChange: (w: Who) => void }) {
+function WhoPicker({ who, scope, elsewhere = 0, onChange }: { who: Who; scope: Scope; elsewhere?: number; onChange: (w: Who) => void }) {
   const orgs = (useOrgs().data?.orgs ?? []).filter((o) => scope.shows(o.id));
-  const elsewhere = who.picked.filter((k) => !scope.shows(k.slice(0, k.indexOf("/")))).length;
   const agents = useAgentsOf(orgs.map((o) => o.id), { staleTime: 10_000 }).filter((a) => a.name);
-  const nobody = !who.every && who.picked.length === 0;
+  const nobody = !who.every && who.picked.length + elsewhere === 0;
   return (
     <div className="grid gap-2" id="tool-who">
       <span className="text-sm font-semibold">Who may use it</span>
@@ -212,7 +213,7 @@ function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose
   const [consent, setConsent] = useState(false);
   const save = async () => {
     setBusy(true); setRefused(null);
-    const { r, error } = await send<Saved>(`${mcpPath(tool.id)}/users`, whoBody(who), KEYS);
+    const { r, error } = await send<Saved>(scope.every ? at(EVERY, `${mcpPath(tool.id)}/users`) : `${mcpPath(tool.id)}/users`, whoBody(who), KEYS);
     setBusy(false);
     if (!r) { setRefused(error); return; }
     if (r.consent_needed) setConsent(true); else onClose();
@@ -221,7 +222,7 @@ function WhoDialog({ tool, scope, onClose }: { tool: Tool; scope: Scope; onClose
   return (
     <FormDialog id="tool-who-form" open onOpenChange={(o) => !o && onClose()} busy={busy} onSubmit={() => void save()} submit="Save"
       title={`Who may use ${toolName(tool)}?`} description="Taking it back holds from a task’s next turn. Giving it to more agents asks “Before you start” again.">
-      <WhoPicker who={who} scope={scope} onChange={setWho} />
+      <WhoPicker who={who} scope={scope} elsewhere={tool.elsewhere} onChange={setWho} />
       <Refusal text={refused} />
     </FormDialog>
   );

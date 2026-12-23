@@ -28,12 +28,12 @@ import { useProgramRun, type What } from "./program-run";
 type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
 
 export default function AccountsPage() {
-  const q = useAccounts({ refetchOnMount: "always" });
+  const scope = useScope();
+  const q = useAccounts({ refetchOnMount: "always" }, scope.every);
   // A program was asked what it offers, as after a change here: its row may say now that it only starts another one.
   useLiveReread([["accounts"]], (e) => e.kind === "agent_offer", { ms: 300, mode: "debounce" });
   const programs = useAgentPrograms();
-  const scope = useScope();
-  const agents = useNamedAgents();
+  const agents = useNamedAgents(scope);
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
   const [keyFor, setKeyFor] = useState<Account | null>(null);
@@ -43,9 +43,8 @@ export default function AccountsPage() {
   const { runFor, runDialog } = useProgramRun();
 
   const all = q.data?.accounts ?? [];
-  const present = all.filter((a) => !(a.default && !a.found));
-  // One that only other organizations may use is theirs: here it is counted, not named.
-  const shown = present.filter((a) => scope.offers(a.orgs));
+  // One that only other organizations may use is theirs: here it is counted, not named (`elsewhere`).
+  const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
   const groups = (["signin", "key", "server"] as Way[]).map((w) => ({ way: w, rows: shown.filter((a) => wayOf(a) === w) })).filter((g) => g.rows.length);
   const users = (a: Account) => agents.filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
@@ -78,7 +77,7 @@ export default function AccountsPage() {
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
-      {q.data && <ScopeLine id="accounts-scope" scope={scope} more={scope.all ? undefined : present.length - shown.length} />}
+      {q.data && <ScopeLine id="accounts-scope" scope={scope} more={scope.all ? undefined : q.data.elsewhere ?? 0} />}
       <ListCard id="account-list" title="Your accounts" count={q.data ? shown.length : undefined}
         actions={q.data ? (
           <Button id="account-check" variant="outline" className="wb-press h-9 rounded-full" disabled={checking}
@@ -144,16 +143,17 @@ export default function AccountsPage() {
         <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
-      {removing && <RemoveDialog account={removing.account} users={removing.users} accounts={all.filter((a) => scope.offers(a.orgs))} onClose={() => setRemoving(null)} />}
+      {removing && <RemoveDialog account={removing.account} users={removing.users} accounts={all} onClose={() => setRemoving(null)} />}
       {runDialog}
       {dialog}
     </Page>
   );
 }
 
-/** Every named agent of every organization, with the account it runs as: who uses an account. */
-function useNamedAgents() {
-  return useAgentsOf((useHere()?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
+/** The named agents of the organizations shown, with the account each runs as: who uses an account. */
+function useNamedAgents(scope: Scope) {
+  const here = useHere();
+  return useAgentsOf((here?.orgs ?? []).map((o) => o.id).filter((id) => scope.every || id === here?.id), { refetchOnMount: "always" });
 }
 
 /** The accounts of a list, in its order, with those on one model server together: several programs can run on one server
@@ -233,7 +233,7 @@ function AccountRow({ a, users, scope, shared, onEdit, onRemove, onKey, onRemove
       </div>
       <div className="flex flex-wrap items-center gap-2 @min-[62rem]/main:grid @min-[62rem]/main:justify-items-start @min-[62rem]/main:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
-      <UsedBy users={users.filter((u) => scope.shows(u.org))} elsewhere={users.filter((u) => !scope.shows(u.org)).length} />
+      <UsedBy users={users} elsewhere={scope.every ? 0 : a.used_elsewhere ?? 0} />
       {actions.length > 0 ? (
         <div className="absolute right-3 top-3 @min-[62rem]/main:static"><RowMenu label={`More for ${a.label}`} actions={actions} /></div>
       ) : <span className="hidden @min-[62rem]/main:block" />}
