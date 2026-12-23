@@ -75,7 +75,7 @@ impl Engine {
                 continue;
             }
             let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
-            let to = match self.agent_of_kind(&project.path, &word) {
+            let to = match self.agent_of_kind(project.folder(), &word) {
                 Some(agent) => who_runs::RunsAs::of(&word, &agent),
                 // Not offered in the project now: the item runs once it is.
                 None => who_runs::RunsAs {

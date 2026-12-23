@@ -237,7 +237,7 @@ impl Engine {
         );
 
         const DISK: &str = "disk:free";
-        let free = crate::doctor::free_bytes(&self.home);
+        let free = crate::disk::free_bytes(&self.home);
         let disk = match free {
             Some(n) if n < FAIL_SPACE => check(
                 DISK,
@@ -248,7 +248,7 @@ impl Engine {
                 ),
                 vec![],
             ),
-            Some(n) if n < crate::doctor::LOW_SPACE => check(
+            Some(n) if n < crate::disk::LOW_SPACE => check(
                 DISK,
                 Status::Warn,
                 format!(

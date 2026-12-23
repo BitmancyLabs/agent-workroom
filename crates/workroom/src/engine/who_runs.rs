@@ -21,9 +21,10 @@ use super::*;
 
 /// What of an item's row says which agent runs it and how: what a step of its workflow puts on it, and what
 /// `own_agent` keeps of the agent the item was made to run as.
-pub(super) const WHO: [&str; 10] = [
+pub(super) const WHO: [&str; 11] = [
     "kind",
     "named_agent",
+    "agent_file",
     "agent_name",
     "agent_notes",
     "agent_tools",
@@ -116,10 +117,21 @@ fn changed(row: &Value, who: &Who) -> Vec<(&'static str, String)> {
         .collect()
 }
 
+/// Forget which version of its agent's file a task runs with, where an earlier Workroom, which knows nothing of versions,
+/// took one of the turns after `after`, up to `to`: a step may have put another agent, or a newer file, on the task then.
+pub(super) fn forget_file_version(c: &Connection, after: i64, to: i64) -> rusqlite::Result<()> {
+    c.execute(
+        "UPDATE tasks SET agent_file = '' WHERE agent_file != '' AND id IN \
+         (SELECT task_id FROM meter WHERE agent IS NULL AND turn_id > ?1 AND turn_id <= ?2)",
+        params![after, to],
+    )
+    .map(|_| ())
+}
+
 impl Engine {
     fn dir_of_row(&self, row: &Value) -> R<String> {
         let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
-        Ok(project.path)
+        Ok(project.folder().to_string())
     }
 
     /// The program `who` ran: as kept, else (a row from before it was kept) as the settings say now.
@@ -357,14 +369,15 @@ impl Engine {
             Some(_) => vec![],
             None => self.starting.under_way().iter().map(|s| s.0).collect(),
         };
+        let projects = project_folder::ROWS;
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
+                &format!("SELECT t.id, t.project_id, t.kind, t.model, t.effort, t.runs_program, t.own_agent, p.path, \
                  (SELECT COUNT(*) FROM sessions s WHERE s.task_id = t.id AND s.agent_session != '') AS talks \
-                 FROM tasks t JOIN projects p ON p.id = t.project_id \
+                 FROM tasks t JOIN {projects} p ON p.id = t.project_id \
                  WHERE CASE WHEN ?1 = 0 THEN t.state NOT IN ('merged', 'discarded') ELSE t.id = ?1 END \
-                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')",
+                 AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.task_id = t.id AND s.state = 'running')"),
                 params![only.unwrap_or(0)],
             )
         });
@@ -383,7 +396,7 @@ impl Engine {
     }
 
     fn settle_program(&self, row: &Value, switched: Option<(&str, &str)>) -> R<()> {
-        let dir = text(row, "path");
+        let dir = row.folder().to_string();
         // What the settings run now, where the row holds another program or none yet.
         let now_runs = |kind: &str, held: &str| {
             let offered = self.agent_of_kind(&dir, kind).map(|a| RunsAs::of(kind, &a));

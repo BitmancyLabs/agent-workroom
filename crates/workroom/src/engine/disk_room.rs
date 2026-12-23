@@ -13,6 +13,8 @@
 //! - `quick-checks/tN`: what the project's quick check keeps to be quicker the next time (`quick_check.rs`);
 //! - `check-copies/tN` and `wN`: the copy of the commit that the check, or a workflow's command, runs on (`check.rs`);
 //! - `checks/aN`, `checks/cN` and `commands/tN`: the sandbox's folder of a run, left when Workroom ended in its middle.
+//!   At a start, when no run goes on, all of these and `setups/` go, also those of a task at work
+//!   ([`Engine::clear_cut_runs`]).
 //!
 //! Nobody's work is in any of them: a task's own copy of the project (`worktrees/`), an agent's sandbox (`sessions/`), what
 //! was moved out of a copy and promised for a day (`set-aside/`), backups and the ready-made builds of projects are not on
@@ -44,7 +46,8 @@ use crate::copy_size::bytes_words;
 const LEAST_GB: u64 = 5;
 const MOST_GB: u64 = 50;
 /// How long a task must have been still before what it keeps goes for want of room: a person who reads its work often
-/// has one more word for it. With less than half of the room free, the shorter one.
+/// has one more word for it. The less is free the shorter it is, down to the short one at half of the room
+/// ([`still_secs`]).
 const STILL_SECS: u64 = 3600;
 const STILL_SHORT_SECS: u64 = 600;
 /// How long from one look to the next while there is too little room.
@@ -62,6 +65,8 @@ pub(super) struct Room {
     seen: Mutex<Seen>,
     /// A look is under way: one at a time.
     looking: AtomicBool,
+    /// What a thread counts and deletes already ([`Engine::clear_cut_runs`]): the daily look passes over it.
+    pub(super) going: Mutex<BTreeSet<PathBuf>>,
 }
 
 #[derive(Default)]
@@ -154,6 +159,14 @@ fn own_floor(total: Option<u64>) -> u64 {
     })
 }
 
+/// How long a task must have been still, with `free` bytes left of the `floor` that is to stay free.
+fn still_secs(free: u64, floor: u64) -> u64 {
+    let half = floor / 2;
+    let above = u128::from(free.saturating_sub(half).min(half));
+    let more = u128::from(STILL_SECS - STILL_SHORT_SECS) * above / u128::from(half.max(1));
+    STILL_SHORT_SECS + more as u64
+}
+
 /// The number in a folder's name after its letter: 12 for `t12`.
 fn number_in(name: &str, letter: char) -> Option<i64> {
     let digits = name.strip_prefix(letter)?;
@@ -207,7 +220,7 @@ impl Engine {
     /// How many bytes of the disk are to stay free; 0 for none looked after.
     fn disk_floor(&self) -> u64 {
         self.agents().machine_free_disk.map_or_else(
-            || own_floor(crate::doctor::disk_bytes(&self.home)),
+            || own_floor(crate::disk::disk_bytes(&self.home)),
             |gb| gb << 30,
         )
     }
@@ -225,6 +238,54 @@ impl Engine {
     fn short_with(&self, free: u64) -> Option<(u64, u64)> {
         let floor = self.disk_floor();
         (free < floor).then_some((free, floor))
+    }
+
+    /// At a start, before anything runs: the sandbox's folders of the runs that the end of Workroom cut off. Each holds a
+    /// copy of the work with all that was built in it, and nothing reads it again: a run that is made again lays out its
+    /// own. A task at work keeps what [`Engine::make_room`] would clear, and could keep these for days. Moved aside here,
+    /// so that a new run finds the place free; deleted after, on a thread.
+    pub(super) fn clear_cut_runs(self: &Arc<Self>) {
+        let mut runs = Vec::new();
+        for folder in ["checks", "commands", "setups"] {
+            let dir = self.home.join(folder);
+            for name in check::top_names(&dir) {
+                let (at, name) = (dir.join(&name), name.to_string_lossy().into_owned());
+                if !own_folder(&at) {
+                    continue;
+                }
+                if let Some(aside) = self.set_aside_to_delete(&at, &format!("cut-{name}")) {
+                    runs.push((format!("{folder}/{name}"), aside));
+                }
+            }
+        }
+        if runs.is_empty() {
+            return;
+        }
+        lock(&self.disk_room.going).extend(runs.iter().map(|(_, aside)| aside.clone()));
+        let engine = Arc::clone(self);
+        let started = std::thread::Builder::new()
+            .name("cut-runs".into())
+            .spawn(move || {
+                let mut bytes = 0;
+                for (_, aside) in &runs {
+                    bytes += frees(aside);
+                    tidy::delete_now(aside);
+                    // What could not be deleted is the next daily look's.
+                    lock(&engine.disk_room.going).remove(aside);
+                }
+                if bytes > 0 {
+                    let runs: Vec<&String> = runs.iter().map(|(run, _)| run).collect();
+                    engine.happened(
+                        "workroom",
+                        "builds.cleared",
+                        "workroom",
+                        json!({"bytes": bytes, "size": bytes_words(bytes), "why": "cut", "runs": runs}),
+                    );
+                }
+            });
+        if started.is_err() {
+            lock(&self.disk_room.going).clear();
+        }
     }
 
     /// Look whether what can be made again is to go: once a day and at the first look after a start, and every minute
@@ -292,11 +353,7 @@ impl Engine {
         // Other programs write meanwhile, so both count: what is free now, and what was and came free since.
         let enough =
             |freed: u64| free_bytes().is_some_and(|n| n.max(free.saturating_add(freed)) >= floor);
-        let still = minutes_waited(if free < floor / 2 {
-            STILL_SHORT_SECS
-        } else {
-            STILL_SECS
-        }) as i64;
+        let still = minutes_waited(still_secs(free, floor)) as i64;
         left.sort_by_key(|(_, of)| of.last);
         for (id, _) in left {
             if enough(freed) || self.starts_no_turns() {

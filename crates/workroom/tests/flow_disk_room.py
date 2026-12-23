@@ -81,10 +81,16 @@ def disk_room(base, others):
         con.execute("UPDATE turns SET ended_ts = ?1, started_ts = ?1 WHERE session_id IN (SELECT id FROM sessions WHERE task_id = ?2)", (int(time.time()) - hours * 3600, t))
         con.execute("UPDATE tasks SET created_ts = 1 WHERE id = ?", (t,))
     con.commit(); con.close()
+    # What a run of the task at work would have left if Workroom had ended in its middle.
+    cut = home / f"checks/a{works}/work/target"
+    cut.mkdir(parents=True); (cut / "lib").write_bytes(b"x" * MB)
     before = {t: tree(wt[t]) for t in (still, newer, works)}
     again(1 * GB - 3 * MB)
     until(lambda: notes(still), "room to be made")
     time.sleep(3)  # further looks, but none for room: the made-up figure of what is free does not grow
+    why = [r["detail"] for r in h.entries("builds.cleared") if r["detail"]["why"] == "cut"]
+    check(not cut.exists() and [w["runs"] for w in why] == [[f"checks/a{works}"]] and why[0]["bytes"] >= MB,
+          "what a cut-off run left goes at the start, also of a task at work", str(why))
     check(not (builds / f"a{still}").exists() and (builds / f"a{newer}/out/lib").is_file() and (builds / f"a{works}").is_dir(),
           "with the disk short of room, what the stillest task kept goes, and no more than is missing", str(list(builds.iterdir())))
     told = notes(still)

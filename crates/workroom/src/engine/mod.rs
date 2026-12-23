@@ -33,6 +33,7 @@ pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
 use crate::page_reads::{self, Reads};
+use crate::project_folder::{self, WorksIn};
 use crate::record_entry::to_ledger;
 use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
@@ -142,6 +143,7 @@ mod task_facts;
 use task_agent::*;
 mod tasks;
 mod tidy;
+pub mod track;
 mod turn;
 mod turn_line;
 mod update_waits;
@@ -846,7 +848,7 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, the one in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1003,10 +1005,15 @@ impl Engine {
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
+        let from = if table == "projects" {
+            project_folder::ROWS
+        } else {
+            table
+        };
         self.db(|c| {
             db::one(
                 c,
-                &format!("SELECT * FROM {table} WHERE id = ?1"),
+                &format!("SELECT * FROM {from} WHERE id = ?1"),
                 params![id],
             )
         })?
@@ -1031,7 +1038,7 @@ impl Engine {
         self.db(|c| {
             db::typed_one(
                 c,
-                "SELECT * FROM projects WHERE id = ?1",
+                &format!("SELECT * FROM {} WHERE id = ?1", project_folder::ROWS),
                 params![id],
                 rows::Project::from_row,
             )

@@ -34,20 +34,15 @@ impl Engine {
         // and the settings say why. The start is not refused for it: no project is taken out of the database, so
         // a Workroom that knew such a project before the rule would not start again, and the account could not be
         // changed from the page.
-        let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
+        let in_database = project_folder::all(&conn)?;
+        let projects: Vec<PathBuf> = in_database
             .iter()
-            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+            .map(|p| PathBuf::from(p.folder()))
             .collect();
         // The plain folders whose history Workroom keeps: from here on, every git call on one of them uses its
         // repository in the data folder (`engine/kept.rs`).
-        for r in db::rows(
-            &conn,
-            "SELECT path, history FROM projects WHERE history != ''",
-            [],
-        )? {
-            if let (Some(path), Some(git_dir)) = (r["path"].as_str(), r["history"].as_str()) {
-                worktree::keep_history(Path::new(path), Path::new(git_dir));
-            }
+        for p in in_database.iter().filter(|p| p.is_kept()) {
+            worktree::keep_history(Path::new(p.folder()), Path::new(p.history()));
         }
         let mut agents_now = cfg.agents.clone();
         let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
@@ -144,6 +139,7 @@ impl Engine {
         // Before anything else can happen to a task whose work was going into its project.
         engine.finish_after_restart();
         engine.drop_cut_making();
+        engine.start_track();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
         engine.flow_recover(None);

@@ -122,6 +122,7 @@ RULES = [
     (SRC + "main.rs", "flow:walk flow:task_command"),
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
     (SRC + "rows.rs", "flow:walk"),
+    (SRC + "project_folder.rs", "flow:walk flow:project_controls flow:tidy flow:agent_switch"),
     (SRC + "record*.rs", "flow:walk page:words"),
     (SRC + "task_state.rs", "flow:walk flow:archive"),
     (SRC + "task_cli/*", "flow:task_command"),
@@ -143,7 +144,10 @@ RULES = [
     (SRC + "consent/*", "flow:walk page:setup"),
     (SRC + "setup.rs", "flow:first_install"),
     (SRC + "doctor.rs", "flow:first_install flow:walk page:commands page:trial"),
+    (SRC + "machine_checks.rs", "flow:first_install flow:walk page:commands page:trial"),
+    (SRC + "settings_checks.rs", "flow:first_install flow:walk flow:harder flow:budgets flow:api_keys"),
     (SRC + "checks.rs", "flow:first_install flow:walk"),
+    (SRC + "disk.rs", "flow:walk flow:backups flow:repeats flow:big_copy"),
     (SRC + "installed.rs", "flow:first_install flow:walk"),
     (SRC + "first_project.rs", "flow:walk flow:kept page:folders"),
     (SRC + "copy_size.rs", "flow:big_copy flow:left_out page:left-out"),
@@ -347,7 +351,7 @@ RULES = [
 
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
-    ("crates/*.rs", "checks:module_loops"),
+    ("crates/*.rs", "checks:module_loops checks:project_folder"),
     ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored"),
     (APP + "*", "types web-lib.mjs"),

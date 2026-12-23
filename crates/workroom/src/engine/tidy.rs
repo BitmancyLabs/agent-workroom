@@ -18,8 +18,8 @@
 //! its work is nowhere else.
 //!
 //! The same daily look forgets the lines that went to and came from an agent's program (`frames`) once they are
-//! older than `FRAMES_KEEP_SECS`. Nothing in Workroom reads them back: they are kept to look into a turn by hand.
-//! What a turn said is in its events, which stay. (The lines agents had sent again, kept by earlier versions, are
+//! older than `FRAMES_KEEP_SECS`. They are kept to look into a turn by hand; Workroom itself reads them back once
+//! only, to tell which older turns had their whole cost counted (`track/older.rs`). What a turn said is in its events, which stay. (The lines agents had sent again, kept by earlier versions, are
 //! cleared apart from this look, once and later after a start: `space.rs`.) For the same time it keeps the folder of each run of a project's
 //! command for after Finish (`after-finish/tN-TIME/`, with all that the command printed) once its end was said; the
 //! end of what it printed is in the record and the task's conversation. And it takes away the read-only views of
@@ -126,11 +126,13 @@ impl Engine {
         let Ok(entries) = std::fs::read_dir(self.home.join("worktrees")) else {
             return;
         };
+        let going = lock(&self.disk_room.going).clone();
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
             if name.starts_with('.')
                 && name.contains(ASIDE)
                 && e.file_type().is_ok_and(|t| t.is_dir())
+                && !going.contains(&e.path())
             {
                 delete_aside(e.path());
             }
@@ -274,12 +276,13 @@ impl Engine {
         let runs = self.forget_old_after_finish(now);
         let views = self.forget_left_git_views();
         let quick = self.forget_left_quick_checks();
+        let projects = project_folder::ROWS;
         let rows = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT t.id, p.path, p.base_branch FROM tasks t JOIN projects p ON p.id = t.project_id \
-                     WHERE t.state = 'merged' ORDER BY t.id",
+                    &format!("SELECT t.id, p.path, p.base_branch FROM tasks t JOIN {projects} p ON p.id = t.project_id \
+                     WHERE t.state = 'merged' ORDER BY t.id"),
                     [],
                 )
             })
@@ -288,8 +291,8 @@ impl Engine {
         let mut repos = BTreeSet::new();
         for r in rows {
             let task_id = r["id"].as_i64().unwrap_or(0);
-            let repo = PathBuf::from(r["path"].as_str().unwrap_or(""));
-            let base = r["base_branch"].as_str().unwrap_or("");
+            let repo = PathBuf::from(r.folder());
+            let base = r.base_branch();
             if !repo.is_dir() {
                 continue;
             }

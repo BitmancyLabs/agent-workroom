@@ -217,7 +217,7 @@ impl Engine {
         let at = order.iter().position(|a| *a == from)?;
         let task = self.task(task_id).ok()?;
         let project = self.project(task.project_id).ok()?;
-        let path = project.path.as_str();
+        let path = project.folder();
         let to = order[at + 1..]
             .iter()
             .chain(order[..at].iter())
@@ -234,7 +234,7 @@ impl Engine {
         let row = self.row("tasks", task_id)?;
         let project = self.project(row["project_id"].as_i64().unwrap_or(0))?;
         let agent = self
-            .agent_of_kind(&project.path, to)
+            .agent_of_kind(project.folder(), to)
             .ok_or_else(|| no(409, format!("the account {to} is not offered here")))?;
         let to = who_runs::RunsAs::of(to, &agent);
         self.run_task_as(&row, &to, (true, false), None)

@@ -19,7 +19,7 @@ impl Engine {
     /// (none where that level does not set it), the value in use, the level it comes from, and whether the
     /// organization held it back. Also which agent new work on the project runs as, and why.
     pub(super) fn project_levels(&self, project: &Value, s: &Settings) -> Value {
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let org_id = self.org_of_project(project);
         let org = self.org_limits(&org_id);
         let org_name = if org.name.is_empty() {

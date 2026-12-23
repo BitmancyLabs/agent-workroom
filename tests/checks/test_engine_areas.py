@@ -30,7 +30,7 @@ AREAS = [
     ("Base", "acting mod org_files per_turn repeats said shell starting task_facts parts/"),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
-        model_server probe program_runs rest runs_as serving task_agent who_runs plan_usage/"""),
+        model_server probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
@@ -216,6 +216,7 @@ tasks actions::Flow::of
 tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
 tasks warm::end_kept
+track orgs::usable
 update_waits Engine::not_while_flowing
 versions Engine::commit_rest
 versions Engine::not_while_flowing

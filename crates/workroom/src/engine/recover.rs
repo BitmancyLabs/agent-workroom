@@ -130,8 +130,10 @@ impl Engine {
 
     /// At a start, before any copy runs: what copies that the last stop cut had staged beside the worktrees
     /// (`fence::copy`, "a copy that is killed cannot remove it"). It is in nobody's way and nothing reads it, but it
-    /// can be as large as the work itself. It is looked for now and removed beside the open page.
-    pub(super) fn drop_cut_copies(&self) {
+    /// can be as large as the work itself. It is looked for now and removed beside the open page. So is what cut-off
+    /// runs of tests and commands left.
+    pub(super) fn drop_cut_copies(self: &Arc<Self>) {
+        self.clear_cut_runs();
         let Ok(entries) = std::fs::read_dir(self.home.join("worktrees")) else {
             return;
         };
