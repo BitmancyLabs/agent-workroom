@@ -345,6 +345,10 @@ pub(super) struct CheckEnd {
     pub why: String,
 }
 
+/// How long a check that ended waits for the workflow to bring the item into the step that waits for it. Longer than the
+/// moves between two steps take, on a busy machine too; a list that runs a command of minutes is not waited for.
+const LIST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Engine {
     /// Set or clear a project's check command. An empty command means no check.
     pub fn set_check_command(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
@@ -597,6 +601,33 @@ impl Engine {
             && matches!(last["state"].as_str(), Some("passed" | "failed" | "unsure"))
     }
 
+    /// Whether an item's workflow waits for the check of it that has just ended. The check of a turn's work runs beside
+    /// what the workflow does after that turn, and a quick one ends before the item is in the step that waits for it: so
+    /// while the workflow acts on the item, or is about to as its turn has just ended, this gives it a moment to get there.
+    pub(super) fn check_is_followed(&self, task_id: i64) -> bool {
+        if !self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Self::on_own_workflow(&t))
+        {
+            return false;
+        }
+        let until = std::time::Instant::now() + LIST_WAIT;
+        loop {
+            // Looked up in this order: what follows a turn hands over to the list before it is done, and a list that ends
+            // in between has left its wait in the row.
+            let turn_ended = lock(&self.following).contains_key(&task_id)
+                && matches!(self.running_session(task_id), Ok(None));
+            let acts = turn_ended || lock(&self.flowing).contains(&task_id);
+            if self.waits_for_check(task_id) {
+                return true;
+            }
+            if !acts || std::time::Instant::now() >= until {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+
     /// Run the project's check once on the worktree as it is now, and keep, show and record the result.
     fn check_once(self: &Arc<Self>, task_id: i64, by: &str) {
         let Ok(task) = self.row("tasks", task_id) else {
@@ -661,6 +692,9 @@ impl Engine {
         };
         let ms = clock.elapsed().as_millis() as i64;
         drop(place);
+        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it. Asked before
+        // the end is written: whoever reads that end may move the item on at once, and it waits no more.
+        let followed = self.check_is_followed(task_id);
         let output = tail(&redact(&end.output), MAX_CHECK_OUTPUT);
         let _ = self.db(|c| {
             db::exec(
@@ -678,8 +712,6 @@ impl Engine {
                    "duration_ms": ms, "why": clip(&end.why, 600), "output_sha256": ledger::hex::sha256_hex(&output)}),
         );
         let failed = check_fix::failures(&output);
-        // Its workflow waits for it: what follows is the workflow's, and the page offers nothing beside it.
-        let followed = self.waits_for_check(task_id);
         self.emit(
             task_id,
             0,
@@ -688,13 +720,15 @@ impl Engine {
                    "duration_ms": ms, "why": end.why, "output": tail(&output, 4000), "by": by, "workflow": followed,
                    "failing": failed.tests, "errors": failed.errors, "project": project["id"]}),
         );
-        self.after_failed_check(
-            task_id,
-            (by, &head),
-            (end.state, &end.why),
-            &command,
-            &output,
-        );
+        if !followed {
+            self.after_failed_check(
+                task_id,
+                (by, &head),
+                (end.state, &end.why),
+                &command,
+                &output,
+            );
+        }
     }
 
     /// Run the project's check on `head` of the task whose worktree is `repo`: lay the commit out
