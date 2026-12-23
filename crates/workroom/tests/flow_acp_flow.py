@@ -78,7 +78,7 @@ def acp_flow(base, others):
               "the sandbox's description says that the sign-in is taken out before the prompt")
         check(record_of(h, t, "agent.acp") and record_of(h, t, "agent.acp")[0]["agent"] == "Stand-in ACP agent", "the record names the ACP agent")
         # a follow-up loads the same conversation; what the agent sends again while loading is not shown as new
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{}' > $HOME/.gemini/antigravity-cli/settings.json\nexists /run/workroom-login/credentials.json"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{\"allow\": \"all\"}' > $HOME/.gemini/antigravity-cli/settings.json\nexists /run/workroom-login/credentials.json"})
         v = h.wait(t, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
         v = h.wait(t, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "acp:execute")
