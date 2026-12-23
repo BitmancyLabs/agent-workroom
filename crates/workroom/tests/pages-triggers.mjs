@@ -113,6 +113,17 @@ try {
   ok(!(await b.evaluate("document.body.innerHTML")).includes(secret), "once the dialog is closed the key is nowhere on the page");
   await b.until("/Has a key/.test(document.querySelector('#hook-list li[data-hook=inbox]')?.innerText ?? '')", "the row to say it has a key");
 
+  // A sender that sends its body in pieces is refused, and the row tells its owner what to change.
+  const pieces = await fetch(new URL("/hooks/inbox", w.url), { method: "POST", duplex: "half", headers: { "content-type": "application/json" },
+    body: new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode("{}")); c.close(); } }) });
+  ok(pieces.status === 411, "a request sent in pieces is refused with 411", String(pieces.status));
+  await b.reload(); await w.open("triggers");
+  await b.until("/last refused/.test(document.querySelector('#hook-list li[data-hook=inbox]')?.innerText ?? '')", "the refusal on the hook's row");
+  const refusedRow = await b.text("#hook-list li[data-hook=inbox]");
+  ok(/1\s*refused/.test(refusedRow) && /did not say how long its body is/.test(refusedRow) && /send a Content-Length header/.test(refusedRow) && /chunked/.test(refusedRow),
+    "the hook's row counts it and says what its sender must change", refusedRow);
+  await w.shot("triggers-refused.png");
+
   // A request signed with that key makes an item that waits; the page lets it go.
   const body = JSON.stringify({ issue: { title: "Login broken", number: 7 } });
   const id = `msg_${crypto.randomUUID()}`, sent = String(Math.floor(Date.now() / 1000));
