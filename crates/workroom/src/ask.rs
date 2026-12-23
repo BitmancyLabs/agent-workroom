@@ -77,6 +77,32 @@ pub fn ask_up_to(
     })
 }
 
+/// Run a program with no input and read the first line it prints, waiting at most `wait`.
+pub fn first_line(program: &Path, args: &[&str], wait: Duration) -> Result<String, String> {
+    let Printed {
+        status,
+        stdout,
+        stderr,
+    } = ask(program, args, wait, &[], None)?;
+    let mut out = stdout;
+    out.push_str(&stderr);
+    let line = out
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if status.success() {
+        Ok(line)
+    } else {
+        Err(if line.is_empty() {
+            format!("it ended with {status}")
+        } else {
+            line
+        })
+    }
+}
+
 /// How long a program that gave its answer to [`ask_in_words`] is left to end by itself, its input closed: long enough
 /// to finish writing a file of its own, such as a sign-in it renewed to answer.
 const LET_END: Duration = Duration::from_secs(5);
@@ -267,5 +293,30 @@ mod tests {
         );
         assert!(p.status.success());
         assert_eq!(p.stdout, "version 1\n");
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_is_a_failure_with_words() {
+        let e = first_line(
+            Path::new("/nonexistent/program"),
+            &[],
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(!e.is_empty());
+        let e = first_line(
+            Path::new("/bin/sh"),
+            &["-c", "echo nope >&2; exit 3"],
+            Duration::from_secs(5),
+        )
+        .unwrap_err();
+        assert_eq!(e, "nope");
+        let e = first_line(
+            Path::new("/bin/sh"),
+            &["-c", "sleep 5"],
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(e.contains("did not answer"), "{e}");
     }
 }

@@ -24,7 +24,7 @@ impl Engine {
             crate::settings::Settings::load(),
         ) {
             let agent = self.agent_for(&real.to_string_lossy());
-            checks.extend(crate::doctor::sandbox_tools_checks(
+            checks.extend(crate::settings_checks::sandbox_tools_checks(
                 &settings,
                 &agent,
                 &home,

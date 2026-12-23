@@ -5,7 +5,7 @@
 //! that time, more often the less it is ([`wait_after`]), and at once when another sandbox starts or one that was held
 //! still goes on. Workroom has two limits for its data folder already:
 //!
-//! - below `doctor::LOW_SPACE` (2 GB), an agent whose scratch files take a good part of it is named once in its
+//! - below `disk::LOW_SPACE` (2 GB), an agent whose scratch files take a good part of it is named once in its
 //!   conversation;
 //! - below `health::FAIL_SPACE` (512 MB), where Workroom's own writes begin to fail, the sandbox with the most scratch
 //!   files is ended and its files are cleared. Its turn, check, setup or command says why.
@@ -250,7 +250,7 @@ impl Engine {
         said: &mut Option<Instant>,
     ) -> Look {
         // Free space that cannot be read is not taken for none: nothing is ended on a guess.
-        let Some(free) = free.filter(|n| *n < crate::doctor::LOW_SPACE) else {
+        let Some(free) = free.filter(|n| *n < crate::disk::LOW_SPACE) else {
             return Look::Room;
         };
         let full = free < health::FAIL_SPACE;
@@ -364,7 +364,7 @@ mod tests {
         let room = |free: u64| wait_after(Look::Room, Some(free), false);
         assert_eq!(room(100 << 30), LOOK_FAR);
         assert_eq!(room(20 << 30), LOOK_FAR);
-        assert!(room(crate::doctor::LOW_SPACE) < Duration::from_millis(250));
+        assert!(room(crate::disk::LOW_SPACE) < Duration::from_millis(250));
         assert_eq!(room(health::FAIL_SPACE + 1), LOOK_CLOSELY);
         // Whatever is free, a fast disk does not get past the lower limit before the next look (but for the shortest).
         for free in (1..200).map(|n| health::FAIL_SPACE + n * (512 << 20)) {
