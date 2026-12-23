@@ -91,7 +91,9 @@ def crates(root):
 
 def all_tests(root):
     """Every test the quick check could pick, by the names quick_check_rules.py uses."""
-    return [f"unit:{c}" for c in crates(root)] + ["flow:walk", *test_files(root), "web-lib.mjs", "pi-tools.mjs", "types", "install"]
+    never = {f"page:{pathlib.PurePosixPath(p).stem[6:]}" for p in NEVER if p.startswith(TESTS + "pages-")}
+    files = [t for t in test_files(root) if t not in never]
+    return [f"unit:{c}" for c in crates(root)] + ["flow:walk", *files, "web-lib.mjs", "pi-tools.mjs", "types", "install"]
 
 
 def same_name(path, tests):
@@ -423,7 +425,9 @@ PAGE_AGAIN = f"cd {APP} && npm run build"
 
 
 def build_env(target):
-    return {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(target)}
+    """The program is built without its page (build.rs), and the page tests have it read the page from the work: so no
+    change of the page builds the program again."""
+    return {**os.environ, "CARGO_PROFILE_DEV_DEBUG": "0", "CARGO_TARGET_DIR": str(target), "WORKROOM_PAGE_APART": "1"}
 
 
 def build_ahead(root=ROOT):
@@ -447,11 +451,9 @@ def say_errors(what, errors, out, kept, again):
         + f"{more}{kept.whole(out)}\n    to run it again: {again}")
 
 
-def page_state():
-    """The page's source and what was built from it, as one word."""
-    of = [p for p in sorted((ROOT / APP).rglob("*")) if "node_modules" not in p.relative_to(ROOT / APP).parts and p.is_file()]
-    of += sorted(p for p in (ROOT / WEB).rglob("*") if p.is_file())
-    return digest("".join(f"{p.relative_to(ROOT)} {digest(p.read_bytes())}\n" for p in of).encode())
+def page_is_fresh():
+    """Is the page built, and from its source as it is now?"""
+    return subprocess.run([ROOT / "scripts/build_page.sh", "--fresh"], capture_output=True).returncode == 0
 
 
 def packages(kept, copy):
@@ -479,22 +481,13 @@ def packages(kept, copy):
 
 
 def build_page(kept):
-    """Build the page from its source: None when that went well, or what to say. Says so when the files in the work were
-    not what the source builds, which the check refuses."""
-    if kept.read("page.json", None) == page_state():
-        return None
-    outs = [ROOT / WEB / n for n in ("ui.js", "ui-graph.js", "ui.css", "ui-licences.txt")]
-    were = [digest(p.read_bytes()) if p.is_file() else "" for p in outs]
+    """Build the page from its source: None when that went well, or its errors and where all it said is."""
     r = subprocess.run(["npm", "run", "build"], cwd=ROOT / APP, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **TEXT)
     out = kept.said / "page-build.txt"
     out.write_text(r.stdout)
     if r.returncode:
         lines = [line.strip() for line in r.stdout.splitlines() if re.search("error|✗|refused", line, re.I)]
         return [{line: line for line in lines or r.stdout.splitlines()[-6:]}, out]
-    stale = [p.name for p, was in zip(outs, were) if digest(p.read_bytes()) != was]
-    if stale:
-        return stale
-    kept.write("page.json", page_state())
     return None
 
 
@@ -867,27 +860,27 @@ def main(argv):
     for line in bad:
         say(f"FAILED {line}")
     of_page = [p for p in [*changed, *removed] if p.startswith((APP, WEB))]
+    # These look at the built page, which git does not keep.
+    by_page = [t for t in order if t.startswith("page:") or t == "web-lib.mjs"]
+    page_there = page_is_fresh()
     no_page = "npm is not here" if not shutil.which("npm") else ""
     said = None
     try:
         if not no_page and not packages(kept, given):
             no_page = "the page's packages are not here (make web-deps)"
-        if of_page and not no_page:
+        if (of_page or by_page) and not no_page and not page_there:
             said = build_page(kept)
+            page_there = not said
     except (OSError, subprocess.CalledProcessError) as e:
         no_page = f"npm could not do its work: {e}"
+    if said:
+        say_errors("the page does not build", *said, kept, PAGE_AGAIN)
+        return finish(kept, order, dict.fromkeys(order, "stopped"), {}, ["the page does not build"], why)
     if of_page and not no_page:
-        if said and isinstance(said[0], dict):
-            say_errors("the page does not build", *said, kept, PAGE_AGAIN)
-            return finish(kept, order, dict.fromkeys(order, "stopped"), {}, ["the page does not build"], why)
-        if said:
-            bad.append(f"{', '.join(said)} in the work is not what the page's source builds")
-            say(f"FAILED {bad[-1]}: run `make web` and keep what it writes. The tests below use the page built now")
-        else:
-            say("the page builds, and its built files are up to date")
-    elif no_page:
-        without = {t: no_page for t in order if t in ("types", "web-lib.mjs", "pi-tools.mjs")}
-        if of_page:
+        say("the page builds")
+    if no_page:
+        without = {t: no_page for t in order if t in ("types", "pi-tools.mjs") or t in by_page and not page_there}
+        if of_page and not page_there:
             without["the page's build"] = no_page
         order = [t for t in order if t not in without]
         why.update(without)
@@ -900,11 +893,10 @@ def main(argv):
         served = False
         if given:
             stamps = Stamps(builds)
-            # The page alone changed: the program is left as it is and reads the page from the work. One test changes the
-            # page inside the program, so it needs the program built.
-            served = stamps.only_page() and bool(stamps.changed) and "page:updated" not in order
+            # Only what the server sends beside the page's program changed: that too is read from the work.
+            served = stamps.only_page() and bool(stamps.changed)
             stamps.set(served)
-        if served:
+        if page_there:
             env["WORKROOM_TEST_WEB_DIR"] = str(ROOT / WEB)
         build = Build(kept, env, stamps.built if given and not served else lambda: None)
         build.programs.wait()

@@ -31,5 +31,9 @@ store = { path = "../store" }
 worktree = { path = "../worktree" }
 yaml-rust2 = { version = "0.13.2", default-features = false }
 
+# build.rs tells by it whether the built page is as its source.
+[build-dependencies]
+sha2 = "0.11.3"
+
 [dev-dependencies]
 testdir = { path = "../testdir" }

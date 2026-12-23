@@ -6,7 +6,8 @@
 #
 # It takes the newest release's archive for this machine, checks it against the release's SHA256SUMS, and puts the
 # two programs in place. When there is no release yet, or with --from-source, it builds them from the source instead,
-# which needs Rust. It never runs sudo and changes no system setting: what needs root (bubblewrap, socat, git, a C
+# which needs Rust and, for the page, Node.js: the one here, or one it downloads, checks and keeps for that
+# (scripts/build_page.sh). It never runs sudo and changes no system setting: what needs root (bubblewrap, socat, git, a C
 # compiler) it names, with the command for this Linux, for you to run. It edits no shell file: when the folder is not
 # on PATH it prints the line to add. Run it again to update; your data and settings are not touched.
 set -eu
@@ -257,6 +258,15 @@ from_source() {
 			run mkdir -p "$(dirname "$src")"
 			run git clone -q --depth 1 --branch "$REF" "$REPO_URL" "$src"
 		fi
+	fi
+	# The commit it is built from, so that it can be told later which one runs.
+	if [ -z "$DRY" ] && [ -e "$src/.git" ] && at=$(git -C "$src" log -1 --format='%h of %cd' --date=short 2>/dev/null); then say "The source is commit $at"; fi
+	# The page's program, which git does not keep. A version from before that has it, and no script to build it.
+	if [ -n "$DRY" ]; then
+		if [ -x "$src/scripts/build_page.sh" ]; then "$src/scripts/build_page.sh" --dry-run
+		else say "  would run: $src/scripts/build_page.sh"; fi
+	elif [ -x "$src/scripts/build_page.sh" ]; then
+		"$src/scripts/build_page.sh" || die "the page could not be built, so nothing was installed"
 	fi
 	say "Building (the first build takes a few minutes)"
 	# From inside the source, where rustup reads rust-toolchain.toml for the version to build with.
