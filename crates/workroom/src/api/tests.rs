@@ -1122,8 +1122,76 @@ fn a_long_api_answer_goes_gzipped_to_a_browser_that_takes_it_and_a_short_one_as_
     assert_eq!(body, br#"{"ok":true}"#);
 }
 
+#[path = "../page_files.rs"]
+mod page_files;
+
+/// Is the real page in this program? A debug build without Node.js has a page that says it is not built. Where all
+/// checks run (CI), it has to be the real one.
+fn page_is_built() -> bool {
+    let built = include!(concat!(env!("OUT_DIR"), "/page_built.rs"));
+    assert!(
+        built || std::env::var_os("CI").is_none(),
+        "the page is not built: scripts/build_page.sh comes before the tests"
+    );
+    built
+}
+
+#[test]
+fn a_built_page_that_is_missing_or_older_than_its_source_is_told_from_a_fresh_one() {
+    use page_files::{look, Page, BUILT, SOURCE};
+    use sha2::{Digest, Sha256};
+    let dir = testdir::TestDir::new("workroom-page-files", "look");
+    let top = dir.path();
+    let put = |name: &str, text: &str| {
+        let file = top.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let line = |name: &str| {
+        let sum = Sha256::digest(std::fs::read(top.join(name)).unwrap());
+        format!("{}  {name}\n", ledger::hex::hex(&sum))
+    };
+    put("web-app/src/main.tsx", "one");
+    put("web-app/package-lock.json", "{}");
+    put("web-app/node_modules/p/index.js", "a package");
+    put("web/design/theme.css", "blue");
+    assert_eq!(look(top), Ok(Page::Missing("ui.js")));
+    for file in BUILT {
+        put(&format!("web/{file}"), "built");
+    }
+    assert_eq!(look(top), Ok(Page::Missing(SOURCE)));
+    let source = [
+        "web-app/package-lock.json",
+        "web-app/src/main.tsx",
+        "web/design/theme.css",
+    ];
+    let built = BUILT.map(|f| line(&format!("web/{f}"))).concat();
+    put("web/ui-source.txt", &(source.map(line).concat() + &built));
+    assert_eq!(look(top), Ok(Page::Fresh));
+    // A package is no source of ours, and the server's other files are not the page's.
+    put("web-app/node_modules/p/index.js", "another");
+    put("web/signin.js", "other");
+    assert_eq!(look(top), Ok(Page::Fresh));
+    let older = |file: &str| Ok(Page::Older(file.to_string()));
+    put("web-app/src/main.tsx", "two");
+    assert_eq!(look(top), older("web-app/src/main.tsx"));
+    put("web-app/src/main.tsx", "one");
+    put("web-app/src/new.ts", "new");
+    assert_eq!(look(top), older("web-app/src/new.ts"));
+    std::fs::remove_file(top.join("web-app/src/new.ts")).unwrap();
+    // Cut off while it was written, as on a full disk.
+    put("web/ui.js", "bui");
+    assert_eq!(look(top), older("web/ui.js"));
+    put("web/ui.js", "built");
+    std::fs::remove_file(top.join("web/design/theme.css")).unwrap();
+    assert_eq!(look(top), older("web/design/theme.css"));
+}
+
 #[test]
 fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
+    if !page_is_built() {
+        return;
+    }
     assert_eq!(
         asset("/ui-graph.js"),
         Some(("text/javascript; charset=utf-8", UI_GRAPH_JS))
@@ -1137,6 +1205,9 @@ fn the_workflow_graph_is_a_file_of_its_own_that_ui_js_fetches_by_its_name() {
 
 #[test]
 fn the_pages_files_are_kept_and_sent_gzipped_to_a_browser_that_takes_it() {
+    if !page_is_built() {
+        return;
+    }
     let r = |h: &[(&str, &str)]| req("GET", h);
     let (status, more, body) = kept_reply(&r(&[]), UI_JS);
     assert_eq!((status, body), (200, UI_JS.as_bytes()));

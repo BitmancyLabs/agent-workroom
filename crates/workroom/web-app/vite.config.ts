@@ -1,8 +1,8 @@
 // Builds the page's React program into ../web/ui.js and ../web/ui.css, and the workflow graph, which the page fetches only
-// when it shows one, into ../web/ui-graph.js: fixed names the Rust program embeds, so building Workroom needs no Node.
-// The one lazy import (pages/Workflows.tsx) is the one other file; a second would be given the same name and fail
-// the build. `make web` runs this; CI builds it again and fails when the committed files differ from what
-// this source makes.
+// when it shows one, into ../web/ui-graph.js: fixed names the Rust program embeds. The one lazy import
+// (pages/Workflows.tsx) is the one other file; a second would be given the same name and fail the build. git ignores
+// what is built: two changes to the page would clash in it every time. `make web` and scripts/build_page.sh run this.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { defineConfig, type Plugin } from "vite";
@@ -37,6 +37,29 @@ function licences(): Plugin {
   };
 }
 
+// What the page was built from and what was written, beside it as ui-source.txt: the SHA-256 and the path of every file, as
+// `sha256sum` prints them, from the folder crates/workroom. By it the program's build (build.rs) and
+// scripts/build_page.sh tell a page that is older than its source, or cut off while it was written. The source is read
+// before the build, so a file edited during it leaves the page out of date; the list is written last of all.
+function source(): Plugin {
+  const top = path.resolve(import.meta.dirname, "..");
+  const files = (dir: string): string[] => fs.readdirSync(path.join(top, dir), { withFileTypes: true }).flatMap((f) =>
+    f.name === "node_modules" ? [] : f.isDirectory() ? files(`${dir}/${f.name}`) : f.isFile() ? [`${dir}/${f.name}`] : []);
+  const lines = (names: string[]) => names.map((f) => `${createHash("sha256").update(fs.readFileSync(path.join(top, f))).digest("hex")}  ${f}`);
+  let read: string[] = [];
+  return {
+    name: "workroom-source",
+    buildStart() {
+      read = lines([...files("web-app"), ...files("web/design")]);
+    },
+    writeBundle(_, bundle) {
+      const name = (line: string) => Buffer.from(line.slice(66)); // behind the sum and two spaces
+      const all = [...read, ...lines(Object.keys(bundle).map((f) => `web/${f}`))].sort((a, b) => Buffer.compare(name(a), name(b)));
+      fs.writeFileSync(path.join(top, "web/ui-source.txt"), `${all.join("\n")}\n`);
+    },
+  };
+}
+
 // The name of each file beside ui.js: the graph's, and rolldown's own helpers, which it puts in ui.js when, as here, one
 // lazy import shares them (the name is asked for and never written: \`make test-web\` fails on a file it does not know).
 function lazyFile(c: { name: string }): string {
@@ -46,7 +69,7 @@ function lazyFile(c: { name: string }): string {
 }
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), licences()],
+  plugins: [react(), tailwindcss(), licences(), source()],
   // `@/` is the app's src, as shadcn/ui and the design kit write their imports. "sonner" is Workroom's own toast strip
   // (src/lib/sonner-shim.ts), so the kit's toasts and the page's are one.
   resolve: { alias: { "@": path.resolve(import.meta.dirname, "src"), sonner: path.resolve(import.meta.dirname, "src/lib/sonner-shim.ts"),
