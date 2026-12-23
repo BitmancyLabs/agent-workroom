@@ -6,7 +6,7 @@
 // A pure function of the events: the same events always give the same conversation, however they arrived.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { ownToolWords } from "../lib/ownTools";
-import { capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
+import { allowedWords, capital, local, lower1, plural, quoted, seconds, short } from "../lib/words";
 import { cost } from "../lib/figures";
 import { plainWhy } from "../lib/plain";
 
@@ -400,7 +400,7 @@ function refuse(c: Building, s: Step, d: any) {
 }
 
 function allow(c: Building, s: Step, d: any) {
-  const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
+  const always = d.decision === "allow_always" ? ` · from now on${allowedWords(d).length ? ` for ${allowedWords(d).map((w) => `"${w}"`).join(", ")}` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
   if (d.by === "person") setState(s, "allowed", `you allowed it${always}`);
   else setState(s, "", "", `Went ahead: ${d.message ?? "a rule allowed it"}`);
   c.forgetFailed();

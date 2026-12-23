@@ -167,3 +167,6 @@ export function failWords(turn: any) {
 }
 
 export const CHECK_WORDS: Record<string, [string, string]> = { running: ["check running", "info"], passed: ["check passed", "ok"], failed: ["check failed", "bad"], unsure: ["check not sure", "warn"], error: ["check could not run", "warn"] };
+// The words an "always allow" was given for, from an answer's detail: none when it was for everything the tool does,
+// one, or one for each command of a line (`prefixes`).
+export const allowedWords = (d: { prefix?: string; prefixes?: string[] }): string[] => (d.prefixes?.length ? d.prefixes : d.prefix ? [d.prefix] : []);

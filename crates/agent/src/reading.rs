@@ -109,6 +109,16 @@ impl Part {
         reads(&self.words)
     }
 
+    /// The command in one line, for a person to read: its words with a space between, the quotes gone.
+    pub fn text(&self) -> String {
+        let words: Vec<&str> = self.words.iter().map(|w| w.text.as_str()).collect();
+        words
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     /// Its words, the first of them the program, each as the shell would give it; None when one of the first two
     /// is a pattern the shell expands, so no prefix could be offered for it.
     pub fn plain_words(&self) -> Option<Vec<&str>> {
