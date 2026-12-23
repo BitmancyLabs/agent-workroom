@@ -41,7 +41,7 @@ RULES = [
     (ENGINE + "warm.rs", "flow:warm_turns"),
     (ENGINE + "rest.rs", "flow:account_limits flow:quiet_turns"),
     (ENGINE + "recover.rs", "flow:cut_work flow:restart_sweeps"),
-    (ENGINE + "restart.rs", "flow:restart_waits flow:restart_sweeps"),
+    (ENGINE + "restart.rs", "flow:restart_waits flow:restart_cuts flow:restart_sweeps"),
     (ENGINE + "update_waits.rs", "flow:combine flow:base_remote"),
     (ENGINE + "gate.rs", "flow:waiting_asks flow:allow_lapse flow:walk"),
     (ENGINE + "asking.rs", "flow:waiting_asks page:plan"),

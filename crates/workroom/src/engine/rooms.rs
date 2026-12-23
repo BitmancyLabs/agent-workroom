@@ -996,6 +996,65 @@ impl Engine {
         self.rooms_in_line();
     }
 
+    /// Whether a team chat waits for the answer of this turn.
+    pub(super) fn room_waits_for(&self, turn_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM rooms WHERE turn = ?1 AND current != 0",
+                params![turn_id],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
+    /// A restart that was asked for cut the turn in which an agent answered its team chat: the agent goes back to the
+    /// front of the chat's line, and the answer that was lost costs the round no turn. It is told again what it had
+    /// been told: every line since its answer before began, which may repeat one it has seen, and leaves none out.
+    pub(super) fn room_asks_again(&self, turn_id: i64) {
+        if self.cut_why(turn_id).is_empty() {
+            return;
+        }
+        let _one = lock(&TURNING);
+        let room = self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM rooms WHERE turn = ?1 AND current != 0",
+                params![turn_id],
+            )
+        });
+        let Ok(Some(room)) = room else { return };
+        let id = room["id"].as_i64().unwrap_or(0);
+        let agent = room["current"].as_i64().unwrap_or(0);
+        let mut queue = Self::room_queue(&room);
+        queue.retain(|t| *t != agent);
+        queue.insert(0, agent);
+        let _ = self.room_line(
+            id,
+            "workroom",
+            agent,
+            "Workroom was restarted while this agent was answering. It is asked again by itself.",
+            json!({"kind": "asked_again"}),
+        );
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE room_members SET seen = COALESCE((SELECT MAX(l.id) FROM room_lines l WHERE l.room_id = ?1 AND l.ts < \
+                   (SELECT MAX(t.started_ts) FROM turns t WHERE t.id < ?3 AND t.state = 'done' AND t.id IN \
+                     (SELECT json_extract(own.extra, '$.turn') FROM room_lines own \
+                      WHERE own.room_id = ?1 AND own.task_id = ?2 AND own.who = 'agent' AND json_valid(own.extra)))), 0) \
+                 WHERE room_id = ?1 AND task_id = ?2",
+                params![id, agent, turn_id],
+            )?;
+            db::exec(
+                c,
+                "UPDATE rooms SET queue = ?1, current = 0, turn = 0, turns_left = turns_left + 1 WHERE id = ?2",
+                params![serde_json::to_string(&queue).unwrap_or_default(), id],
+            )
+        });
+        self.room_changed(id);
+    }
+
     /// Every room with agents waiting in its line and none answering goes on with the next.
     pub(super) fn rooms_in_line(self: &Arc<Self>) {
         let waiting = self

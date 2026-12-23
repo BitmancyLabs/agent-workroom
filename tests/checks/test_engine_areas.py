@@ -41,8 +41,8 @@ AREAS = [
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
         session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
-    ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
-        composer/"""),
+    ("Turns", """acp asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
+        turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
 
@@ -175,6 +175,7 @@ rest composer::Extra::stored_ask
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
+rooms Engine::cut_why
 rooms composer::Extra::add
 rooms composer::Extra::attached
 rooms composer::Extra::from_stored

@@ -50,15 +50,21 @@ pub(super) enum Next {
     CalledOff,
 }
 
-/// Restart the Workroom that the service `name` runs: at once with `now`, else when running work has ended, `minutes`
-/// at most (none: its own setting; `default` where it is too old to have one).
-pub(super) fn ask(
-    page: &dyn Page,
-    name: &str,
-    now: bool,
-    minutes: Option<u64>,
-    default: u64,
-) -> Result<Next, String> {
+/// How long to wait, as the command line says it: `--now`, `--wait MINUTES`, `--at-most MINUTES`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Wait {
+    /// Not at all.
+    pub now: bool,
+    /// The most minutes in which no new turn starts, in place of the setting.
+    pub minutes: Option<u64>,
+    /// The most minutes in all, also for a turn that a restart already cut.
+    pub at_most: Option<u64>,
+}
+
+/// Restart the Workroom that the service `name` runs: at once, or when running work has ended, within the minutes of
+/// `wait` (none: its own settings; `default` where it is too old to have them).
+pub(super) fn ask(page: &dyn Page, name: &str, wait: Wait, default: u64) -> Result<Next, String> {
+    let now = wait.now;
     let hint = |why: String| {
         format!(
             "{why}\n  Nothing was restarted, because running agents could not be waited for. To restart all the same, \
@@ -72,15 +78,24 @@ pub(super) fn ask(
         Err(_) if now => return Ok(Next::Systemd),
         Err(Refused::Said(why)) => {
             return match running_turns(page) {
-                Some(_) => Ok(wait_for_older(page, minutes.unwrap_or(default))),
+                Some(_) => {
+                    let minutes = wait.minutes.unwrap_or(default);
+                    let minutes = wait.at_most.map_or(minutes, |most| minutes.min(most));
+                    Ok(wait_for_older(page, minutes))
+                }
                 None => Err(hint(format!("the Workroom that runs refused: {why}"))),
             }
         }
         Err(Refused::NoAnswer(why)) => return Err(hint(why)),
     };
     let mut body = json!({"service": name, "now": now});
-    if let Some(m) = minutes {
-        body["wait_minutes"] = json!(m);
+    for (key, minutes) in [
+        ("wait_minutes", wait.minutes),
+        ("at_most_minutes", wait.at_most),
+    ] {
+        if let Some(m) = minutes {
+            body[key] = json!(m);
+        }
     }
     match page.post("/api/restart", &body) {
         Ok(_) => {}
@@ -88,6 +103,8 @@ pub(super) fn ask(
         Err(Refused::Said(why) | Refused::NoAnswer(why)) => return Err(hint(why)),
     }
     let mut said = String::new();
+    // Whether what was said last of the time was said of its closing part.
+    let mut closing_said = None;
     let mut silent = 0;
     let mut waited = 0;
     loop {
@@ -102,11 +119,17 @@ pub(super) fn ask(
             Ok(_) if now && waited >= NOW_WAIT => return Ok(Next::Systemd),
             Ok(v) => {
                 silent = 0;
-                let line = waits_for(&v["waiting"]["at_work"]);
+                let waiting = &v["waiting"];
+                let closing = closes(waiting);
+                let line = waits_for(waiting);
                 if !now && line != said && !line.is_empty() {
-                    if said.is_empty() {
-                        page.say(&at_the_latest(&v["waiting"], name));
+                    if closing_said != Some(closing) {
+                        page.say(&at_the_latest(waiting));
                     }
+                    if said.is_empty() {
+                        page.say(&ways_out(name));
+                    }
+                    closing_said = Some(closing);
                     page.say(&line);
                     said = line;
                 }
@@ -160,22 +183,46 @@ fn in_minutes(secs: u64) -> String {
     }
 }
 
-fn at_the_latest(waiting: &Value, name: &str) -> String {
-    let left = waiting["until"].as_i64().unwrap_or(0) - crate::clock::now();
+/// Whether no new turn starts any more. A version from before a restart had two parts does not say: it held them back
+/// from the start.
+fn closes(waiting: &Value) -> bool {
+    waiting["closing"] != false
+}
+
+/// Until when it waits at most, and what of new turns.
+fn at_the_latest(waiting: &Value) -> String {
+    let until = waiting["until"].as_i64().unwrap_or(0);
+    let left = in_minutes((until - crate::clock::now()).max(0) as u64);
+    let until = crate::engine::rest::when(until);
+    if closes(waiting) {
+        return format!(
+            "Workroom restarts once running work has ended, in {left} at the latest ({until}). No new turn starts \
+             until then."
+        );
+    }
     format!(
-        "Workroom restarts once running work has ended, in {} at the latest. No new turn starts until then.\n\
-         Ctrl+C leaves the restart planned; the page can call it off. To cut what runs: workroom service restart{} --now",
-        in_minutes(left.max(0) as u64),
+        "A turn that an earlier restart already cut still runs, so Workroom waits longer for it: {left} at most, until \
+         {until}. New turns start as usual until that turn has ended, or until {} at the latest.",
+        crate::engine::rest::when(waiting["closes"].as_i64().unwrap_or(0))
+    )
+}
+
+fn ways_out(name: &str) -> String {
+    format!(
+        "Ctrl+C leaves the restart planned; the page can call it off. To cut what runs: workroom service restart{} --now",
         super::name_flag(name)
     )
 }
 
-/// What a restart waits for, in one line; empty when for nothing.
-fn waits_for(work: &Value) -> String {
-    let items: Vec<String> = work
+/// What a restart waits for, in one line; empty when for nothing. Before its closing part that is only the turns it
+/// waits longer for.
+fn waits_for(waiting: &Value) -> String {
+    let closing = closes(waiting);
+    let items: Vec<String> = waiting["at_work"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|w| closing || w["longer"] == true)
         .map(|w| {
             let what = match w["what"].as_str() {
                 Some("check") => "its check runs",
@@ -183,8 +230,12 @@ fn waits_for(work: &Value) -> String {
                 _ if w["asks"] == true => "it waits for your answer on the page",
                 _ => "its agent works",
             };
+            let cut = match w["cuts"].as_i64().unwrap_or(0) {
+                0 => String::new(),
+                n => format!("; cut {} before", crate::engine::cuts::times(n)),
+            };
             format!(
-                "#{} {} ({what})",
+                "#{} {} ({what}{cut})",
                 w["task"],
                 w["title"].as_str().unwrap_or("")
             )
@@ -236,6 +287,18 @@ mod tests {
         }
     }
 
+    fn minutes(n: u64) -> Wait {
+        Wait {
+            minutes: Some(n),
+            ..Wait::default()
+        }
+    }
+    fn at_once() -> Wait {
+        Wait {
+            now: true,
+            ..Wait::default()
+        }
+    }
     fn gone() -> Refused {
         Refused::NoAnswer("no Workroom answers".into())
     }
@@ -259,7 +322,7 @@ mod tests {
             Err(gone()),
             idle("b", ""),
         ]);
-        assert_eq!(ask(&page, "workroom", false, Some(20), 15), Ok(Next::Done));
+        assert_eq!(ask(&page, "workroom", minutes(20), 15), Ok(Next::Done));
         let asked = page.asked.borrow();
         assert_eq!(asked[0], "GET /api/restart");
         let body: Value =
@@ -269,22 +332,75 @@ mod tests {
             json!({"service": "workroom", "now": false, "wait_minutes": 20})
         );
         let said = page.said.borrow();
-        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said.len(), 3, "{said:?}");
         assert!(said[0].contains("in 10 minutes at the latest"), "{said:?}");
-        assert_eq!(said[1], "Waiting for #7 Slow (its agent works)");
+        assert!(said[1].contains("workroom service restart --now"));
+        assert_eq!(said[2], "Waiting for #7 Slow (its agent works)");
+    }
+
+    #[test]
+    fn a_turn_cut_before_is_named_with_the_time_it_is_waited_for() {
+        let until = crate::clock::now() + 3600;
+        let work = json!([
+            {"task": 7, "title": "Slow", "what": "turn", "asks": false, "cuts": 2, "longer": true},
+            {"task": 8, "title": "New", "what": "turn", "asks": false, "cuts": 0, "longer": false},
+        ]);
+        let part = |closing: bool| {
+            Ok(
+                json!({"run": "a", "failed": "", "waiting": {"until": until, "closes": until - 900,
+                    "closing": closing, "at_work": work}}),
+            )
+        };
+        let page = Stub::of(vec![
+            idle("a", ""),
+            Ok(json!({})),
+            part(false),
+            part(false),
+            part(true),
+            idle("b", ""),
+        ]);
+        let wait = Wait {
+            at_most: Some(60),
+            ..Wait::default()
+        };
+        assert_eq!(ask(&page, "workroom", wait, 15), Ok(Next::Done));
+        assert!(page.asked.borrow()[1].contains("\"at_most_minutes\":60"));
+        let said = page.said.borrow();
+        let (until, closes) = (
+            crate::engine::rest::when(until),
+            crate::engine::rest::when(until - 900),
+        );
+        assert_eq!(said.len(), 5, "{said:?}");
+        assert!(
+            said[0].contains(&format!("60 minutes at most, until {until}."))
+                && said[0].contains(&format!("or until {closes} at the latest")),
+            "{said:?}"
+        );
+        assert_eq!(
+            said[2],
+            "Waiting for #7 Slow (its agent works; cut twice before)"
+        );
+        assert!(said[3].contains("No new turn starts until then"));
+        assert_eq!(
+            said[4],
+            "Waiting for #7 Slow (its agent works; cut twice before), #8 New (its agent works)"
+        );
     }
 
     #[test]
     fn a_restart_called_off_or_not_possible_ends_the_wait() {
         let page = Stub::of(vec![idle("a", ""), Ok(json!({})), idle("a", "")]);
-        assert_eq!(ask(&page, "workroom", false, None, 15), Ok(Next::CalledOff));
+        assert_eq!(
+            ask(&page, "workroom", Wait::default(), 15),
+            Ok(Next::CalledOff)
+        );
         let page = Stub::of(vec![
             idle("a", ""),
             Ok(json!({})),
             idle("a", "Not restarted: bad file"),
         ]);
         assert_eq!(
-            ask(&page, "workroom", false, None, 15),
+            ask(&page, "workroom", Wait::default(), 15),
             Err("Not restarted: bad file".into())
         );
     }
@@ -294,41 +410,41 @@ mod tests {
         let old = || Err(Refused::Said("no such address".into()));
         let turns = |n: u64| Ok(json!({"running_turns": n}));
         let page = Stub::of(vec![old(), turns(2), turns(2), turns(1), turns(0)]);
-        assert_eq!(ask(&page, "workroom", false, None, 15), Ok(Next::Systemd));
+        assert_eq!(
+            ask(&page, "workroom", Wait::default(), 15),
+            Ok(Next::Systemd)
+        );
         assert!(!page.asked.borrow().iter().any(|a| a.starts_with("POST")));
         assert_eq!(page.said.borrow().len(), 3, "{:?}", page.said.borrow());
         // Its time is up while a turn still runs.
         let mut answers = vec![old()];
         answers.extend((0..40).map(|_| turns(1)));
         let page = Stub::of(answers);
-        assert_eq!(
-            ask(&page, "workroom", false, Some(1), 15),
-            Ok(Next::Systemd)
-        );
+        assert_eq!(ask(&page, "workroom", minutes(1), 15), Ok(Next::Systemd));
         assert_eq!(page.asked.borrow().len(), 1 + 1 + 31);
     }
 
     #[test]
     fn one_that_cannot_be_asked_is_left_running_unless_now_is_said() {
-        let why = ask(&Stub::of(vec![]), "wr2", false, None, 15).unwrap_err();
+        let why = ask(&Stub::of(vec![]), "wr2", Wait::default(), 15).unwrap_err();
         assert!(
             why.contains("workroom service restart --name wr2 --now"),
             "{why}"
         );
         assert_eq!(
-            ask(&Stub::of(vec![]), "wr2", true, None, 15),
+            ask(&Stub::of(vec![]), "wr2", at_once(), 15),
             Ok(Next::Systemd)
         );
         // Told to restart now, it goes on as if nothing had been said: systemd ends it.
         let mut answers = vec![idle("a", ""), Ok(json!({}))];
         answers.extend((0..20).map(|_| waiting(json!([]))));
         assert_eq!(
-            ask(&Stub::of(answers), "workroom", true, None, 15),
+            ask(&Stub::of(answers), "workroom", at_once(), 15),
             Ok(Next::Systemd)
         );
         // One that went down and stays down is said, not waited for without end.
         let page = Stub::of(vec![idle("a", ""), Ok(json!({}))]);
-        assert!(ask(&page, "workroom", false, None, 15)
+        assert!(ask(&page, "workroom", Wait::default(), 15)
             .unwrap_err()
             .contains("has not answered"));
     }

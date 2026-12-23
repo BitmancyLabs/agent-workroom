@@ -38,7 +38,9 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
   for (const [file, text] of Object.entries({ "README.md": "# x\n", ...files })) fs.writeFileSync(`${repo}/${file}`, text);
   git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "first");
   const env = { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none",
-    WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` };
+    WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml`,
+    // The two programs a start keeps are linked, not copied: a debug build's are more than 200 MB a start (programs.rs).
+    WORKROOM_TEST_PROGRAMS_LINKED: "1" };
   for (const [k, v] of Object.entries(typeof more === "function" ? more(base) : more)) { if (v === undefined) delete env[k]; else env[k] = v; }
   let server, out = "", checks = 0, bad = 0;
   // However the check ends (a start that timed out, a refused call, an error nothing caught), the program is stopped

@@ -405,7 +405,11 @@ fn only_task(given: &Given) -> Result<i64, Fault> {
 }
 
 fn show(client: &Client, given: &Given) -> Done {
-    let status = status(client, only_task(given)?)?;
+    let id = only_task(given)?;
+    let mut status = status(client, id)?;
+    // A Workroom of another version may not say it: the task is shown all the same.
+    let restart = client.get("/api/restart").unwrap_or_default();
+    status["restart"] = said::of_restart(&restart, id);
     print(given, &status, || {
         said::show(&status, text(&status, "page"))
     });

@@ -103,7 +103,8 @@ For one task also:
 |---|---|
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
-| `last_turn` | Its last turn |
+| `last_turn` | Its last turn that ended: `state`, `outcome` (of one that Workroom's end cut: how often, and whether it goes on by itself), `ended_ts` |
+| `restart` | With `show` only, while a restart of Workroom waits for this task: `until` when at most, how often its turn was cut before (`cuts`), and whether it is waited for longer for that (`longer`). `null` otherwise |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |

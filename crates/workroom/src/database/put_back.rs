@@ -555,6 +555,13 @@ const STOPPED: &[(&str, &[&str], &str)] = &[
         "UPDATE {t} SET state = 'interrupted', ended_ts = {now}, \
          outcome = 'a copy of the database from while this turn ran was put back' WHERE state = 'running'",
     ),
+    // A turn that a restart had cut, and that was to start again (`engine/rest.rs` has these words).
+    (
+        "turns",
+        &["outcome"],
+        "UPDATE {t} SET outcome = replace(outcome, '; it goes on by itself', '; it did not go on by itself') \
+         WHERE state = 'interrupted' AND id IN (SELECT MAX(id) FROM {t} GROUP BY session_id)",
+    ),
     (
         "sessions",
         &["role"],
