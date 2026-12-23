@@ -317,15 +317,27 @@ class Runs(unittest.TestCase):
         self.assertIn("no test was run", end)
         self.assertNotIn("nothing failed", end)
 
+    def project(self):
+        """A copy of the project's files: the script makes folders in the project it stands in."""
+        top = pathlib.Path(self.dir.name) / "project"
+        for name in subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\0"):
+            if name and (ROOT / name).is_file():
+                (top / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / name, top / name, follow_symlinks=False)
+        subprocess.run(["git", "init", "-q", str(top)], check=True, capture_output=True)
+        return top
+
     def script(self, changed, path):
         """The script itself, as Workroom runs it, for these changed files and with only these folders on the PATH."""
+        top, there = self.project(), (ROOT / qc.BUILT).exists()
+        self.addCleanup(lambda: self.assertEqual((ROOT / qc.BUILT).exists(), there, "it left its folder in the project itself"))
         lists = pathlib.Path(self.dir.name) / "lists"
         lists.mkdir()
         (lists / "changed").write_bytes(b"".join(os.fsencode(c) + b"\0" for c in changed))
         (lists / "removed").write_bytes(b"")
         env = {**os.environ, "PATH": path, "WORKROOM_CHANGED_FILES": str(lists / "changed"), "WORKROOM_REMOVED_FILES": str(lists / "removed"),
                "WORKROOM_KEPT_DIR": str(pathlib.Path(self.dir.name) / "kept"), "WORKROOM_BASE_COMMIT": ""}
-        r = subprocess.run([sys.executable, str(ROOT / "scripts/quick_check.py")], env=env, capture_output=True, text=True, timeout=60)
+        r = subprocess.run([sys.executable, str(top / "scripts/quick_check.py")], cwd=top, env=env, capture_output=True, text=True, timeout=60)
         return r.returncode, r.stdout + r.stderr
 
     def test_it_ends_when_cargo_cannot_be_started_and_says_what_did_not_run(self):

@@ -32,7 +32,8 @@ yours. A project with nothing to build needs none, and notices nothing. It is of
   that the new one does not fit, is given the last one. At work means that its agent works, waits in line, or stopped less
   than an hour ago.
 - Whether a build fits a task is looked at before anything is copied. Where it does not, the conversation says why, and
-  the first test run builds everything.
+  the test run builds what it needs itself. When nothing of that could be kept, the next test run asks for the ready-made
+  build again, and is told again.
 - **The project's check never uses any of it.** It starts from the commit, as before.
 
 ## What it takes
@@ -65,8 +66,16 @@ is an exception to the second and the third. So it is when
   that build was made;
 - a makefile is new or has changed, also one that the ignore rules leave out, as `make` does not look at its own file;
 - the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
-  a folder of the same name as one in the build that lacks something the build's has;
+  a folder of the same name as one in the build that lacks something the build's has (one that holds nothing does not
+  count, see below);
 - the task's ignore rules do not leave out what the build made.
+
+A folder at the top of the task's copy that the ignore rules leave out and that holds nothing, or only folders that hold
+nothing, is nobody's work: a tool or a person made it in passing. It counts as if it were not there. The build, and what
+the task's earlier test runs built, takes its place in the run's own copy of the work, and what a run builds in it is
+kept for the next. The folder in the agent's own copy stays as it is. A folder with a file or a link in it, a link, and a
+folder that the ignore rules do not leave out are the task's own. So is one with a great many folders in it (over a
+thousand, or more than 16 one in another): Workroom does not look further.
 
 A tool that looks for files once and keeps the list, such as CMake's `file(GLOB)`, does not see a file the task added, as
 in any folder that was built in before: a new test may be left out until the tool is told to look again.

@@ -332,7 +332,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    check use, for as long as the check itself may run, and no longer than 10 minutes with nothing written (it is stuck
    then; time it is paused in for want of memory does not count: `check::Limits`). Its work copy is not changed, and the
    folders a run builds that the project ignores (`target/`) are kept for its next run, at the same place
-   (`check::built_out`), so a build with nothing new is quick.
+   (`check::built_out`), so a build with nothing new is quick. A folder of its work copy that the project ignores and that
+   holds nothing does not stand in the way of that (`check::nobodys`).
    A run goes on by itself (`engine/check_line.rs`): the call that asked for it comes back once the work copy was read
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
