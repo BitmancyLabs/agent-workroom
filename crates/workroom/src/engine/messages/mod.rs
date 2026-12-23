@@ -669,7 +669,7 @@ fn ended_in(c: &Connection, task: &Value) -> bool {
     .flatten()
     .and_then(|r| serde_json::from_str::<Value>(r["parsed"].as_str().unwrap_or("")).ok())
     .and_then(|p| {
-        workflows::step_of(&p, task["step"].as_str().unwrap_or(""))
+        task_facts::step_of(&p, task["step"].as_str().unwrap_or(""))
             .map(|s| s["final"] == json!(true))
     })
     .unwrap_or(false)

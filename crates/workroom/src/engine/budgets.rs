@@ -27,7 +27,7 @@
 
 use std::sync::Arc;
 
-use super::settings_page::{unusable, SAVING_SETTINGS};
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::budgets::{self, Budget, BudgetText, Measure, Reported, Turn, BUDGET_KEYS};
 use crate::settings::{self, Settings};

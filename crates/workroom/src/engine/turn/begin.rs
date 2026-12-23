@@ -404,7 +404,7 @@ impl Engine {
             return Err(no(409, why));
         }
         let budget = self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
-        let principal = actions::acting_for().unwrap_or_default();
+        let principal = acting::acting_for().unwrap_or_default();
         let row = TurnRow {
             sid: asked.sid,
             task_id: asked.task_id,
@@ -573,7 +573,7 @@ impl Engine {
                 .map(|sw| sw.told.clone())
                 .unwrap_or_default(),
             by: asked.by.to_string(),
-            principal: actions::acting_for(),
+            principal: acting::acting_for(),
         }
     }
 

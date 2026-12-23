@@ -411,7 +411,7 @@ impl Engine {
     /// file names for that folder's new tasks, if any. [`Engine::set_project_org`] asks the same as it saves.
     pub(super) fn may_be_in(&self, dir: &str, org: &str) -> R<()> {
         usable(org).map_err(named_in_body)?;
-        let settings = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let settings = crate::settings::Settings::load().map_err(unusable)?;
         crate::workflows::workflow_goes_with(&settings, dir, org).map_err(|why| no(409, why))
     }
 
@@ -433,7 +433,7 @@ impl Engine {
         let files = lock(&SAVING_ORG_FILES);
         usable(org).map_err(named_in_body)?;
         let one = lock(&settings_page::SAVING_SETTINGS);
-        let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let before = crate::settings::Settings::load().map_err(unusable)?;
         if before.project_org(&dir) == org {
             drop((one, files));
             return self.project_settings_view(project_id);

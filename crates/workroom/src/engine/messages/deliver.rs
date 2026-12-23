@@ -152,7 +152,7 @@ impl Engine {
             senders.join(", ")
         );
         let started = self.author_session(task_id).and_then(|s| {
-            actions::with_principal(&format!("message:{first}"), || {
+            acting::with_principal(&format!("message:{first}"), || {
                 self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
             })
         });

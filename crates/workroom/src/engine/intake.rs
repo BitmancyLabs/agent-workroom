@@ -408,7 +408,7 @@ impl Engine {
             .version(task["workflow_sha"].as_str().unwrap_or(""))
             .ok()
             .and_then(|p| {
-                super::workflows::step_of(&p, task["step"].as_str().unwrap_or("")).cloned()
+                super::task_facts::step_of(&p, task["step"].as_str().unwrap_or("")).cloned()
             })
             .is_some_and(|s| s["final"] == json!(true));
         Some((task, closed || in_final))
@@ -699,7 +699,7 @@ impl Engine {
     /// Write a hook's table to the settings file, or take it out, and say so in the record.
     fn hook_save(&self, id: &str, new: Option<&HookText>, action: &str) -> R<()> {
         let _one = lock(&SAVING_SETTINGS);
-        let before = Settings::load().map_err(settings_page::unusable)?;
+        let before = Settings::load().map_err(unusable)?;
         let was = before.hook_text(id);
         match (action, &was) {
             ("hook.add", Some(_)) => {

@@ -27,7 +27,7 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", "mod org_files per_turn repeats said shell starting parts/"),
+    ("Base", "acting mod org_files per_turn repeats said shell starting task_facts parts/"),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         model_server probe program_runs rest runs_as serving task_agent who_runs plan_usage/"""),
@@ -47,78 +47,58 @@ AREAS = [
 # new line: when the code that calls moves to another file of its area, or the function that is called to another file,
 # the line is changed to the new name.
 KNOWN = """
-account_keys settings_page::unusable
 account_users Engine::line_moved
 account_users Engine::stop_running
 accounts Engine::change_setting_from
 accounts Engine::require_consent
 accounts Engine::save_settings
 accounts Engine::settings_view
-accounts settings_page::unusable
 actions/agents Engine::begin_turn_with
 actions/agents composer::Extra::add
 actions/agents composer::offers::fixed_model
 actions/mod Engine::begin_turn_with
 actions/mod Engine::send_queued
 actions/outcomes composer::Extra::shown
-actions/stall Engine::in_line
 actions/status Engine::bringing_back
-actions/status Engine::in_line
 actions/status Engine::send_queued
 agents_page Engine::reports_by_agent
 agents_page orgs::usable
 big_copy Engine::commit_rest
 budgets Engine::notice
 budgets Engine::save_settings
-budgets settings_page::unusable
-check Engine::author_session
-check Engine::in_line
-check Engine::not_for_a_chat
 check Engine::task_view
 check actions::command_copy
 check big_copy::too_big
 check_ci publish::plain
 check_ci push_refused::explain
 check_ci push_refused::hook_words
-check_fix Engine::author_session
 check_fix Engine::begin_turn
 check_fix Engine::big_words
-check_fix Engine::in_line
 check_fix Engine::lead_news
 check_fix Engine::prompt_or_queue
 check_fix Engine::queued
-check_fix Engine::running_session
 check_fix big_copy::too_big
 check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
-disk_room Engine::in_line
 disk_room Engine::starts_no_turns
 examples Engine::add_workflow
 finish_line turn_line::place_words
-git_view Engine::is_chat
-goals Engine::is_chat
-guidance Engine::is_chat
 guidance Engine::reading_for
 health Engine::bringing_back_count
 intake Engine::backup_tick
 intake Engine::lapse_tick
 intake Engine::line_soon
 intake Engine::space_tick
-kept Engine::not_for_a_chat
 lead_choices Engine::load_workflow
 lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
-leads Engine::has_ended
 leads Engine::line_view
 leads Engine::note_referred
 leads Engine::starts_no_turns
 leads Engine::task_summary
-leads actions::with_principal
-links Engine::has_ended
-links Engine::is_chat
 links Engine::unblocked_soon
 made Engine::flow_claim
 made Engine::flow_starts
@@ -128,21 +108,17 @@ mcp_server Engine::answer_sent
 mcp_server Engine::ask_user
 mcp_server Engine::asks_here
 mcp_server asking::ask_tool
-memory Engine::is_chat
 memory Engine::lead_project
 memory Engine::workroom_server_for
 memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
-messages/deliver Engine::in_line
 messages/deliver Engine::not_while_flowing
 messages/deliver Engine::send
 messages/deliver Engine::starts_no_turns
 messages/deliver actions::Flow::of
 messages/deliver actions::Flow::waiting_for_person
-messages/deliver actions::with_principal
 messages/mod actions::Flow::of
 messages/mod actions::Flow::waiting_for_person
-messages/mod workflows::step_of
 mod Engine::accounts_view
 mod Engine::after_finish_resume
 mod Engine::bring_back
@@ -169,13 +145,11 @@ mod Engine::rooms_after_restart
 mod Engine::settle_programs
 mod Engine::start_memory_watch
 mod Engine::start_schedules
-mod actions::acting_for
 mod web::WebTools::note
 mod workflows::follow_builtin
 new_task Engine::flow_after
 new_task Engine::flow_hold
 new_task Engine::place_new_task
-new_task Engine::version
 new_task actions::Cause::event
 new_task actions::Cause::person
 new_task composer::Extra::attached
@@ -183,15 +157,10 @@ new_task composer::Extra::shown
 new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
-notices Engine::ended_in_flow
-notices Engine::in_line
-notices Engine::is_chat
 notices Engine::lead_news
-notices Engine::running_session
 notices Engine::turn_held
 notices actions::Flow::of
 notices actions::Flow::why
-packages Engine::is_chat
 probe Engine::acp_first
 probe acp::commands_offered
 probe acp::takes_images
@@ -201,12 +170,8 @@ probe composer::offers::pin_models
 probe composer::offers::server_vision
 project_controls Engine::stop_running
 project_controls composer::valid_choice
-project_files Engine::running_session
-prompts Engine::version
 proposals Engine::note_referred
-publish Engine::not_for_a_chat
 quick_check Engine::remove_kept
-reading Engine::ended_in_flow
 reading Engine::flow_view
 reading Engine::line_view
 reading Engine::open_proposals
@@ -224,10 +189,8 @@ rest Engine::asked_again_in
 rest Engine::begin_turn_with
 rest Engine::bringing_back
 rest Engine::cut_why
-rest Engine::in_line
 rest Engine::send_queued
 rest Engine::starts_no_turns
-rest actions::with_principal
 rest composer::Extra::whole_in
 rest restart::told_cut_on_purpose
 rooms Engine::begin_turn_with
@@ -239,13 +202,11 @@ rooms composer::Extra::keep_newest
 rooms composer::Extra::shown
 rooms composer::Extra::stored
 rooms composer::attachments::attachments_of
-runs_as Engine::author_session
 runs_as Engine::begin_turn_with
 runs_as Engine::flow_keep
 runs_as Engine::flow_kept
 runs_as Engine::line_moved
 runs_as Engine::not_while_flowing
-runs_as Engine::running_session
 runs_as Engine::task_view
 runs_as actions::own_agent_of
 scratch big_copy::free_now
@@ -253,7 +214,6 @@ session_reading Engine::task_summary
 settings_page Engine::project_workflow_view
 settings_page Engine::require_consent
 settings_page Engine::set_project_workflow
-shares Engine::is_chat
 shares Engine::prompt_or_queue
 shares Engine::versions_bind
 shares Engine::versions_note
@@ -270,8 +230,6 @@ tasks Engine::begin_turn
 tasks Engine::begin_turn_with
 tasks Engine::commit_rest
 tasks Engine::flow_keep
-tasks Engine::in_line
-tasks Engine::not_for_a_chat
 tasks Engine::not_while_flowing
 tasks Engine::out_of_line
 tasks Engine::reopen_in_workflow
@@ -282,18 +240,14 @@ tasks actions::Flow::of
 tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
 tasks warm::end_kept
-update_waits Engine::is_chat
 update_waits Engine::not_while_flowing
 versions Engine::commit_rest
-versions Engine::in_line
-versions Engine::not_for_a_chat
 versions Engine::not_while_flowing
 web Engine::gate_permission
 web Engine::require_consent
 web Engine::running_turn
 web Engine::wait_for_person
 who_runs Engine::line_moved
-who_runs Engine::running_session
 """
 
 TOKEN = re.compile(r"\w+|::|->|=>|\.\.|[^\s\w]")
