@@ -1,13 +1,15 @@
-//! Makes the two kinds of office file people hand to each other: a Word document (.docx) from Markdown ([`word`]), and
-//! an Excel workbook (.xlsx) from rows of cells ([`excel`]).
+//! Makes and reads the two kinds of office file people hand to each other: a Word document (.docx) from Markdown
+//! ([`word`]), an Excel workbook (.xlsx) from rows of cells ([`excel`]), and what either kind says, whoever made it
+//! ([`read`]).
 //!
 //! Both are zip files of XML (ECMA-376). Only what a plain, tidy document or table needs is written: headings, lists,
-//! tables, links; numbers, dates, formulas, number formats. Nothing here reads a file, runs a program or uses a network,
-//! and every size is bounded.
+//! tables, links; numbers, dates, formulas, number formats. Nothing here opens a file (it is given the bytes), runs a
+//! program or uses a network, and every size is bounded.
 
 pub mod excel;
 mod formula;
 mod functions;
+pub mod read;
 pub mod word;
 mod zip;
 

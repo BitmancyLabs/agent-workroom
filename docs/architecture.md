@@ -581,7 +581,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/signin` | Signing in to the page: the password and how it is stored, the kept sign-ins, the limit on wrong guesses and the first-time setup code. It knows of no request: the page's server (`api/gate.rs`) reads the cookie, asks it, and passes its answers on. Where it differs from Latchwise's rules is said at its top |
 | `crates/settings` | The settings: what the file and the environment say, every check of it, and writing it back. A budget and the web search service are here as the file says them; counting and searching are the program's |
 | `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
-| `crates/office` | Makes a Word document from Markdown and an Excel workbook from rows of cells, with the results of its formulas. It reads no file and uses no network ([files.md](files.md#making-a-word-document-or-an-excel-workbook)) |
+| `crates/office` | Makes a Word document from Markdown and an Excel workbook from rows of cells, with the results of its formulas, and reads what either says. It is given the bytes, opens no file and uses no network ([files.md](files.md#making-a-word-document-or-an-excel-workbook)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.

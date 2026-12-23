@@ -1,6 +1,6 @@
 [package]
 name = "office"
-description = "Makes Word documents and Excel workbooks from plain text and tables."
+description = "Makes Word documents and Excel workbooks from plain text and tables, and reads them."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
