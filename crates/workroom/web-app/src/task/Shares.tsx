@@ -61,12 +61,15 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
   const chat = isChatProject(st, s.project_id);
+  // Asked by an agent of a team chat: the team can have it with one answer, and the agent goes on in the team chat.
+  const team = !!s.room;
   const other = useHere()?.otherOf(s.project_id);
-  const allow = async (scope: "task" | "project") => {
+  const allow = async (scope: "task" | "project" | "team") => {
     setBusy(true); setWhy("");
     try {
-      const r: any = await api("POST", `/api/shares/${s.id}/allow`, { folder, for: scope });
-      toast(r.told === true ? `Shared at ${r.at}, read-only. The agent goes on with it now.` : `Shared at ${r.at}, read-only.${typeof r.told === "string" ? ` The agent was not told: ${r.told}` : ""}`);
+      const r: any = await (team ? api("POST", `/api/rooms/${s.room}/shares/${s.id}/allow`, { folder, all: scope === "team" }) : api("POST", `/api/shares/${s.id}/allow`, { folder, for: scope }));
+      const not = r.left_out?.length ? ` Not shared with ${r.left_out.join("; ")}.` : "";
+      toast((r.told === true ? `Shared at ${r.at}, read-only. The agent goes on with it now.` : `Shared at ${r.at}, read-only.${typeof r.told === "string" ? ` The agent was not told: ${r.told}` : ""}`) + not);
       again();
     } catch (e) { setWhy((e as Error).message); }
     setBusy(false);
@@ -78,9 +81,10 @@ export function ShareAskCard({ s, st, here = false }: { s: any; st: any; here?: 
   };
   return (
     <WaitCard className={cn("share-ask", here && "mt-2 max-w-3xl")} data-share={s.id} data-task={s.task_id} tone="amber" icon={FolderOpen} kind={here ? "The agent asks to read a folder" : "Asks to read a folder"}
-      project={chat ? CHAT_WORDS : [s.project_name, other].filter(Boolean).join(" · ")} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
+      project={team ? "Team chat" : chat ? CHAT_WORDS : [s.project_name, other].filter(Boolean).join(" · ")} ts={s.ts} title={s.what} from={here ? null : <FromTask className="share-open" id={s.task_id} title={s.from_title} />}
       actions={<>
-        <CardButton main className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{chat ? "Allow for this chat" : "Allow for this task"}</CardButton>
+        {team ? <CardButton main className="share-allow-team" disabled={busy || !folder.trim()} onClick={() => void allow("team")}>Allow for the whole team</CardButton> : null}
+        <CardButton main={!team} className="share-allow-task" disabled={busy || !folder.trim()} onClick={() => void allow("task")}>{team ? "Only for this agent" : chat ? "Allow for this chat" : "Allow for this task"}</CardButton>
         {chat ? null : <CardButton className="share-allow-project" disabled={busy || !folder.trim()} onClick={() => void allow("project")}>Allow for the whole project</CardButton>}
         <CardButton quiet className="share-decline" disabled={busy} onClick={() => void decline()}>Not now</CardButton>
       </>}>
@@ -125,7 +129,8 @@ export function SharedFolders({ id, taskId, projectId, st }: { id: string; taskI
         <div key={s.id} className="row shared-row" data-share={s.id} data-scope={s.scope}>
           <span className="mono grow truncate" title={s.folder}>{s.at}</span>
           <span className="dim small truncate" title={s.folder}>{`${s.what ? `${s.what} · ` : ""}${s.folder}${taskId && s.scope === "project" ? " · every task" : ""}${s.there ? "" : " · gone"}`}</span>
-          <button className="share-remove" type="button" onClick={() => void remove(s)}>Stop sharing</button>
+          {/* The project its team chat is about: shown to all of the team, and changed there. */}
+          {s.by === "room" ? null : <button className="share-remove" type="button" onClick={() => void remove(s)}>Stop sharing</button>}
         </div>
       )) : <div className="dim small">{q.isPending ? "…" : taskId ? "None yet. Its agent can ask for one, or share one here." : "No folders are shared with every task of this project."}</div>}
       {adding ? (

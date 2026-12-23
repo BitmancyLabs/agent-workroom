@@ -26,12 +26,13 @@ export async function saveWhole(of: Whose, path: string, at: string) {
   if (f) saveFile(path.split("/").pop()!, f.data);
 }
 
-/** The files of a team chat: a list, one opened from it, and the way into a project. `file` is the one that is open. */
-export function ChatFiles({ of, org, files, more, at, file, setFile, onClose }: {
-  of: Whose; org: string; files: ChatFile[]; more: number; at: string; file: string | null; setFile: (path: string | null) => void; onClose: () => void;
+/** The files of a team chat: a list, one opened from it, and the way into a project (`about` is the one the team chat is
+ *  about, offered first). `file` is the one that is open. */
+export function ChatFiles({ of, org, about, files, more, at, file, setFile, onClose }: {
+  of: Whose; org: string; about?: number; files: ChatFile[]; more: number; at: string; file: string | null; setFile: (path: string | null) => void; onClose: () => void;
 }) {
   const [putting, setPutting] = useState(false);
-  if (putting) return <PutInProject of={of} org={org} at={at} files={file ? [file] : files.map((f) => f.path)} onClose={() => setPutting(false)} />;
+  if (putting) return <PutInProject of={of} org={org} about={about} at={at} files={file ? [file] : files.map((f) => f.path)} onClose={() => setPutting(false)} />;
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent id="chat-files" className="kit flex max-h-[calc(100dvh-2rem)] flex-col gap-4 rounded-2xl p-5 sm:max-w-3xl [&_h2]:m-0 [&_p]:m-0">
@@ -77,7 +78,7 @@ type Did = { put: string[]; commit: string | null; taken: string[] };
 /** Put files into a project's folder: which ones, which project of the organization the chat is in (any, for a quick
  *  chat: ""), and what to do about files of the same name that are there already. They go in as they were when this
  *  opened. Afterwards it says where they are, and can take them out again. */
-export function PutInProject({ of, org, at, files: now, onClose }: { of: Whose; org: string; at: string; files: string[]; onClose: () => void }) {
+export function PutInProject({ of, org, about, at, files: now, onClose }: { of: Whose; org: string; about?: number; at: string; files: string[]; onClose: () => void }) {
   const state: any = useAppState();
   const orgs = useOrgs().data?.orgs ?? [];
   const mine = orgs.find((o) => o.id === org);
@@ -92,7 +93,8 @@ export function PutInProject({ of, org, at, files: now, onClose }: { of: Whose; 
   const [did, setDid] = useState<Did | null>(null);
   const [busy, setBusy] = useState(false);
   const [why, setWhy] = useState("");
-  const project = folders.find((p: any) => String(p.id) === (chosen || String(folders[0]?.id)));
+  // The one the team chat is about comes first, where it is a plain folder.
+  const project = folders.find((p: any) => String(p.id) === chosen) ?? folders.find((p: any) => p.id === about) ?? folders[0];
   // Another choice of files or folder: what was asked about the last one says nothing of it.
   const asAnew = () => { setTaken([]); setWhy(""); };
   const again = () => queryClient.invalidateQueries({ queryKey: ["folder-files", project?.id] });

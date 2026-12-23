@@ -201,7 +201,7 @@ impl Engine {
         self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
         let same_files = self.same_files_for_turn(task_id, chosen.read_only, &mut extra);
-        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra);
+        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra, &live.shares);
         self.say_begun(&ctx);
 
         // It runs.
@@ -395,7 +395,6 @@ impl Engine {
     fn make_sandbox(&self, asked: Asked, chosen: &Chosen) -> R<(Arc<Live>, String)> {
         let Asked { sid, task_id, .. } = asked;
         let Chosen { task, agent, .. } = chosen;
-        Self::test_slow_start(task);
         let live = self.live_for(sid, task, chosen.read_only)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
@@ -510,6 +509,12 @@ impl Engine {
             taken_over,
             first.tokens,
         );
+        // A command of the agent's own (`/compact`) takes the words after it as its own: it is told nothing.
+        extra.folders = if super::super::rest::is_agent_command(asked.text) {
+            String::new()
+        } else {
+            self.folders_told(&chosen.task, &live.shares)
+        };
     }
 
     /// The agent that takes the item over from another is said, on the item and in the record, as is a move to another
@@ -558,6 +563,7 @@ impl Engine {
         begun: &Begun,
         head: String,
         mut extra: composer::Extra,
+        shares: &[Value],
     ) -> TurnCtx {
         let Chosen {
             task,
@@ -599,6 +605,7 @@ impl Engine {
             head,
             worktree,
             extra,
+            shares: shares.to_vec(),
             allowed: begun.allowed.clone(),
             switch_told: chosen
                 .switch

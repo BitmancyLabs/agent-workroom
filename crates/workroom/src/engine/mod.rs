@@ -138,6 +138,7 @@ mod repeats;
 mod requests;
 pub mod rest;
 pub mod restart;
+mod room_project;
 mod rooms;
 mod runs_as;
 mod said;
@@ -703,6 +704,9 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
+    /// them is said from these, so it is never told of one that came or went while the work was copied in.
+    shares: Vec<Value>,
     /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
     /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
     /// settings may name others by then; those are never opened in this sandbox.
@@ -770,6 +774,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The person's folders the turn's sandbox shows (`Live::shares`).
+    shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -806,6 +812,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),

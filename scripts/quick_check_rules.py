@@ -115,6 +115,7 @@ RULES = [
     (ENGINE + "actions/command.rs", "flow:packages"),
     (ENGINE + "intake.rs", "page:triggers"),
     (ENGINE + "rooms.rs", "flow:team_chat page:team flow:team_files"),
+    (ENGINE + "room_project.rs", "flow:team_project page:team-project"),
     (ENGINE + "chat_files.rs", "flow:team_files page:team-files"),
     (ENGINE + "work_file.rs", "flow:team_files page:team-files flow:documents"),
     (ENGINE + "messages/*", "flow:same_tools"),
