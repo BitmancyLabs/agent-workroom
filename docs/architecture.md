@@ -580,7 +580,16 @@ apart from the module whose data it shows.
 
 Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
 file, `project_folder.rs`: everything else asks the project, and `tests/checks/test_project_folder.py` refuses a read
-of those columns anywhere else.
+or a write of those columns anywhere else.
+
+A folder is a row of its own (`folders`, `db/folders.rs`) with what belongs to the place: where it is on the disk, its
+base branch, its check, setup and quick check, its ready-made build, its made files and the command after Finish. The
+project keeps what belongs to the work: its name, instructions, coordinator, rules and who may do what. It names its one
+main folder, which the database itself insists on; `project_folders` says which folders a project uses, and whether its
+agents may change or only read each. Today that is the main one alone, and a folder is one project's. Reads go through
+the view `project_rows`, a project with its main folder's columns, so an answer of the API is what it was, and
+`project_folder::set` is the one writer. `finish_half`, which a half-done Finish leaves, stays with the project, and a
+folder shared for reading (`shares`) is not a row of `folders` yet.
 
 The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
 the database and the record at the bottom to backups at the top, and an area may use the ones below it.
@@ -855,7 +864,8 @@ every task's branch.
 
 The database has a version, SQLite's `user_version` (`db.rs`; 0 is every database from before it was kept). A start goes
 through what the program needs in one transaction: new tables and columns, which an older program does not mind, and
-the steps from the database's version to the program's, for what it would misread. When that would change anything, the
+the steps from the database's version to the program's, for what it would misread. (Version 2 gave
+a project's folder a table of its own.) When that would change anything, the
 transaction is taken back and the whole database is copied first (`database/`): `VACUUM INTO` a private file in
 `database-copies/` of the data folder, read through (`quick_check`, the same version, the same tables), written to the
 disk, renamed. Then the change is made, whole or not at all, with a row in `database_log` from which the start writes

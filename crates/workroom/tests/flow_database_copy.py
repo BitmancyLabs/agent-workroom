@@ -71,6 +71,7 @@ def database_copy(base, others):
 
     subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home)], env=h.env, check=True, capture_output=True)
     start(); up()
+    version = rows("PRAGMA user_version")[0][0]
     project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
     first = h.new_task(project, "say hello", title="Before", start=True); h.wait(first, idle)
     check(copies() == [] and h.ok("GET", "/api/settings")["database_copies"] == {"folder": str(folder), "copies": []},
@@ -100,7 +101,7 @@ def database_copy(base, others):
     made = copies()
     changed = h.entries("database.change")
     check(len(made) == 1 and made[0].endswith("-v0.db") and len(changed) == 1 and changed[0]["detail"]["copy"] == made[0]
-          and (changed[0]["detail"]["from"], changed[0]["detail"]["to"]) == (0, 1) and changed[0]["actor"] == "workroom",
+          and (changed[0]["detail"]["from"], changed[0]["detail"]["to"]) == (0, version) and changed[0]["actor"] == "workroom",
           "the change is made after the copy, and the record says it once, with the copy's name", str(changed))
     check((folder.stat().st_mode & 0o777, (folder / made[0]).stat().st_mode & 0o777) == (0o700, 0o600), "only its owner can read the copy")
     shown = h.ok("GET", "/api/settings")["database_copies"]["copies"]
@@ -158,10 +159,10 @@ def database_copy(base, others):
     stop()
 
     # And forward again, with the same command.
-    sql("PRAGMA user_version = 1;")
-    c = sqlite3.connect(folder / aside); c.execute("PRAGMA user_version = 1"); c.commit(); c.close()
-    os.rename(folder / aside, folder / aside.replace("-v99-", "-v1-"))
-    code, text = run("database", "put-back", aside.replace("-v99-", "-v1-"), "--yes")
+    c = sqlite3.connect(folder / aside); c.execute(f"PRAGMA user_version = {version}"); c.commit(); c.close()
+    kept = aside.replace("-v99-", f"-v{version}-")
+    os.rename(folder / aside, folder / kept)
+    code, text = run("database", "put-back", kept, "--yes")
     check(code == 0, "what was put aside is put back in the same way", text)
     start(); up()
     titles = [t["title"] for t in h.ok("GET", "/api/state")["tasks"]]

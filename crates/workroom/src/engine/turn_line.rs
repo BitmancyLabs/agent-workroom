@@ -1240,11 +1240,11 @@ mod tests {
 
     fn task(e: &Engine) -> (i64, i64) {
         e.db(|c| {
-            let p = db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/nonexistent/' || hex(randomblob(8)), 'main', 1)",
-                [],
-            )?;
+            let p = {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                project_folder::for_a_test(c, "p", &format!("/nonexistent/{n}"))
+            }?;
             let t = db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
@@ -1652,6 +1652,9 @@ mod tests {
         };
         ended("failed");
         e.db(|c| composer::queue_message(c, a.0, "held back", "", false))
+            .unwrap();
+        // Written before the turn failed, also when a second goes by just here.
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
             .unwrap();
         let sent = add("sent now");
         assert!(e.message_goes(a.0).unwrap(), "the one its place is for");

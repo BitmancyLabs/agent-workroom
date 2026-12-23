@@ -1,8 +1,9 @@
 """One place knows the folder a project works in: `crates/workroom/src/project_folder.rs`.
 
-A project will have several folders one day. Then the columns that say where its work is (`path`, `base_branch`,
-`history`) leave the table `projects`, and whatever reads them there by itself breaks, in SQL and in JSON rows without a
-word from the compiler. So everything asks the project (`project.folder()`, `.base_branch()`, `.history()`, `.is_kept()`)
+A folder is a row of its own (`db/folders.rs`): what is about it, such as `path` or `check_command`, is no column of the
+table `projects`, and a query that names one there breaks when it runs, without a word from the compiler. And a project
+will have several folders one day, so what reads where its work is (`path`, `base_branch`, `history`) from its JSON row
+would have to be found then. So everything asks the project (`project.folder()`, `.base_branch()`, `.history()`, `.is_kept()`)
 or a function of that file. The fields of the typed row are closed to others by the compiler; this holds the rest to it, by the names a
 project's row usually has: a row called something else gets by.
 """
@@ -15,9 +16,12 @@ SRC = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src"
 
 # The place itself, the typed row it is asked of, what makes, moves and puts back the tables, and the command that reads
 # the page server's answers, whose names stay.
-FREE = ("project_folder.rs", "rows.rs", "db.rs", "database/", "task_cli/")
+FREE = ("project_folder.rs", "rows.rs", "db.rs", "db/", "database/", "task_cli/")
 
 COLUMN = r"(?:path|base_branch|history)"
+# Every column of the folder's, as `db/folders.rs` names them.
+FOLDERS = re.search(r"pub const COLUMNS: &\[&str\] = &\[(.*?)\];", (SRC / "db" / "folders.rs").read_text("utf-8"), re.S)
+OF_FOLDER = "(?:" + "|".join(re.findall(r'"(\w+)"', FOLDERS[1])) + ")"
 # A string of Rust; comments and characters are matched too, so that a quote in one starts no string.
 TOKEN = re.compile(
     r"""(?P<note>//[^\n]*|/\*.*?\*/)|'(?:\\.|[^'\\])'|r(#*)"(?P<raw>.*?)"\2|"(?P<plain>(?:\\.|[^"\\])*)\"""", re.S
@@ -27,6 +31,11 @@ AFTER = r"(?:WHERE|ON|ORDER|LEFT|INNER|CROSS|JOIN|GROUP|LIMIT|UNION|SET)\b"
 TABLE = re.compile(rf"(?:\bFROM|\bJOIN|,)\s*(?:main\.)?projects\b(?:\s+(?:AS\s+)?(?!{AFTER})(\w+))?", re.I)
 WRITE = re.compile(r"\bUPDATE\s+(?:main\.)?\{?projects\}?\s+SET\b(.*)", re.I | re.S)
 INSERT = re.compile(r"\bINTO\s+(?:main\.)?\{?projects\b", re.I)
+# The folder's own tables, in the capitals queries are written in: "from folders" is a sentence too.
+OWN = re.compile(
+    r"\b(?:FROM|JOIN|INTO|UPDATE(?:\s+OR\s+[A-Z]+)?)\s+(?:main\.)?(?:project_)?folders\b"
+    r"|\bFROM\b[^()]*,\s*(?:main\.)?(?:project_)?folders\b"
+)
 # What a project's row is called in the code. The compiler cannot tell it from another JSON value, nor can this.
 ROW = r"(?:\b(?:p|r|row|proj|\w*projects?)(?:\[\w+\])?|\brow\(\s*\"projects\"[^;{}]*?\)\??)"
 JSON_READ = re.compile(
@@ -54,19 +63,19 @@ def selects(query: str) -> list[str]:
 
 
 def sql_faults(query: str) -> bool:
-    """Whether a query reads or writes a project's folder by the table's own columns."""
+    """Whether a query reads or writes a project's folder by the tables themselves."""
     query = re.sub(r"'[^']*'|\(\s*\*\s*\)", " ", re.sub(r'\\["\n]', " ", query))
     query = re.sub(r"\.\s+", ".", query)
-    if INSERT.search(query):
+    if INSERT.search(query) or OWN.search(query):
         return True
     if m := WRITE.search(query):
-        return bool(re.search(rf"\b{COLUMN}\b", m[1]))
+        return bool(re.search(rf"\b{OF_FOLDER}\b", m[1]))
     for m in TABLE.finditer(query):
-        if re.search(rf"\b{m[1] or 'projects'}\.(?:\*|{COLUMN}\b)", query):
+        if re.search(rf"\b{m[1] or 'projects'}\.(?:\*|{OF_FOLDER}\b)", query):
             return True
     # A bare name beside this table is its column: were it another's too, SQLite would refuse the query.
     return any(
-        TABLE.search(one) and re.search(rf"\bSELECT\s+(?:DISTINCT\s+)?\*|,\s*\*|(?<![\w.]){COLUMN}\b(?!\s*\.)", one, re.I)
+        TABLE.search(one) and re.search(rf"\bSELECT\s+(?:DISTINCT\s+)?\*|,\s*\*|(?<![\w.]){OF_FOLDER}\b(?!\s*\.)", one, re.I)
         for one in selects(query)
     )
 
@@ -92,10 +101,11 @@ class ProjectFolder(unittest.TestCase):
                 found,
                 [],
                 f"{where} reads where a project's work is by itself:\n{said}\n"
-                "Ask the project (`project.folder()`, `.base_branch()`, `.history()`, `.is_kept()`), or read whole rows "
-                "with a function of project_folder.rs.",
+                "Ask the project (`project.folder()`, `.base_branch()`, `.history()`, `.is_kept()`), read whole rows with "
+                "a function of project_folder.rs, and write what is about the folder with its `set`.",
             )
         self.assertGreater(read, 100, "the program's files were not found")
+        self.assertIn("after_finish", OF_FOLDER)
 
 
 class Reader(unittest.TestCase):
@@ -108,6 +118,13 @@ class Reader(unittest.TestCase):
             'r#"SELECT p.* FROM projects p"#',
             '"INSERT INTO projects (name) VALUES (?1)"',
             '"UPDATE projects SET base_branch = ?1 WHERE id = ?2"',
+            '"UPDATE projects SET check_command = ?1 WHERE id = ?2"',
+            '"SELECT id FROM projects WHERE ready_build != \'\'"',
+            '"UPDATE folders SET check_command = ?1 WHERE id = ?2"',
+            '"SELECT path FROM folders"',
+            '"SELECT t.id, f.path FROM tasks t, folders f"',
+            '"UPDATE OR IGNORE folders SET path = ?1"',
+            '"DELETE FROM project_folders"',
             'project["path"].as_str()',
             'p["path"]',
             'text(&project, "path")',
@@ -138,6 +155,7 @@ class Reader(unittest.TestCase):
             '"SELECT t.id, f.path, p.name FROM files f JOIN projects p ON p.id = f.project_id"',
             '"UPDATE projects SET lead_on = ?1 WHERE id = ?2"',
             '"SELECT * FROM tasks"',
+            '"Nothing is read from folders the task may not see"',
             '"SELECT t.* FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind = ?1"',
             '"SELECT * FROM tasks WHERE project_id IN (SELECT id FROM projects WHERE kind = ?1)"',
             '"SELECT COUNT(*) AS n FROM projects"',

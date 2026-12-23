@@ -155,7 +155,8 @@ pub fn load(c: &Connection, since: i64) -> Result<Work, String> {
         .prepare(&format!(
             "SELECT t.id, t.title, t.project_id, p.name, t.state, t.workflow, t.workflow_sha, t.step, \
                p.check_command != '' OR p.check_ci != '' \
-             FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?2 AND {}",
+             FROM tasks t JOIN {} p ON p.id = t.project_id WHERE p.kind != ?2 AND {}",
+            crate::project_folder::ROWS,
             only("t.id")
         ))
         .map_err(err)?;

@@ -79,13 +79,7 @@ fn state_omits_task_agent_report_and_uses_grouped_queries() {
     let dir = testdir::TestDir::new("wr", "state-snapshot");
     let eng = engine_in(&dir, "");
     let pid = eng
-        .db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/tmp/no-such-proj', 'main', 1)",
-                [],
-            )
-        })
+        .db(|c| project_folder::for_a_test(c, "p", "/tmp/no-such-proj"))
         .unwrap();
     let tid = eng
         .db(|c| {
@@ -549,14 +543,8 @@ fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
     let eng = engine_in(dir, "");
     let project = |name: &str| {
-        eng.db(|c| {
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, 'main', 1)",
-                params![name, format!("/tmp/no-such-{name}")],
-            )
-        })
-        .unwrap()
+        eng.db(|c| project_folder::for_a_test(c, name, &format!("/tmp/no-such-{name}")))
+            .unwrap()
     };
     let (one, two) = (project("one"), project("two"));
     (eng, one, two)

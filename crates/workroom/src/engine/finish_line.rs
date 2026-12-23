@@ -562,9 +562,12 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
-                 (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going')) AND NOT EXISTS \
-                 (SELECT 1 FROM projects WHERE id = ?1 AND after_group != '')",
+                &format!(
+                    "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
+                     (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going')) AND NOT EXISTS \
+                     (SELECT 1 FROM {} WHERE id = ?1 AND after_group != '')",
+                    project_folder::ROWS
+                ),
                 params![project_id],
             )
         });
@@ -580,8 +583,11 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT DISTINCT f.project_id FROM finish_line f JOIN projects p ON p.id = f.project_id \
-                     WHERE f.state IN ('waits', 'going', 'combines') OR (f.state = 'in' AND p.after_group != '')",
+                    &format!(
+                        "SELECT DISTINCT f.project_id FROM finish_line f JOIN {} p ON p.id = f.project_id \
+                         WHERE f.state IN ('waits', 'going', 'combines') OR (f.state = 'in' AND p.after_group != '')",
+                        project_folder::ROWS
+                    ),
                     [],
                 )
             })

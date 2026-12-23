@@ -302,7 +302,7 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            "UPDATE projects SET after_group = ?1, after_group_wait = ?2 WHERE id = ?3",
+            &project_folder::set("after_group = ?1, after_group_wait = ?2", 3),
             params![command, minutes.to_string(), project_id],
             "project.after_group",
             json!({"project": project_id, "command": command, "minutes": minutes}),
@@ -348,8 +348,11 @@ impl Engine {
         self.db(|c| {
             db::one(
                 c,
-                "SELECT 1 FROM finish_line f JOIN projects p ON p.id = f.project_id \
-                 WHERE f.task_id = ?1 AND f.state = 'in' AND p.after_group != ''",
+                &format!(
+                    "SELECT 1 FROM finish_line f JOIN {} p ON p.id = f.project_id \
+                     WHERE f.task_id = ?1 AND f.state = 'in' AND p.after_group != ''",
+                    project_folder::ROWS
+                ),
                 params![task_id],
             )
         })

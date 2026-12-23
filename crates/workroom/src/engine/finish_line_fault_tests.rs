@@ -36,7 +36,7 @@ impl Place {
             .db(|c| {
                 db::exec(
                     c,
-                    "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+                    &project_folder::set("after_finish = ?1", 2),
                     params![command, self.project],
                 )
             })

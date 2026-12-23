@@ -179,7 +179,7 @@ impl Engine {
         }
         let set = self.save_project_setting(
             project_id,
-            "UPDATE projects SET after_finish = ?1, after_finish_waits = ?2 WHERE id = ?3",
+            &project_folder::set("after_finish = ?1, after_finish_waits = ?2", 3),
             params![command, if waits { "" } else { NOT_WAITED_FOR }, project_id],
             "project.after_finish",
             json!({"project": project_id, "command": command, "next_waits": waits}),
