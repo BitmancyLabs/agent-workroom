@@ -35,8 +35,8 @@ AREAS = [
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities glance health news notices office reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish push_refused tasks tidy
-        update_waits versions"""),
+    ("Finish", """after_finish base_remote big_copy disk_room finish_command finish_line made publish push_refused tasks
+        tidy update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
     ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm waits turn/ composer/"),
@@ -78,7 +78,6 @@ check_fix Engine::lead_news
 check_fix Engine::prompt_or_queue
 check_fix Engine::queued
 check_fix big_copy::too_big
-check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back

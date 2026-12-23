@@ -1293,6 +1293,11 @@ impl Engine {
         );
     }
 
+    /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.
+    fn line_changed(&self) {
+        self.emit(0, 0, "state", json!({"line": true}));
+    }
+
     /// Tells the open pages what is under way now, without keeping it: no number, nothing in the store, nothing
     /// sent again to a page that connects later. For what only matters while it lasts, such as a sandbox being made
     /// for the turn a message is about to start.

@@ -682,11 +682,6 @@ impl Engine {
         }
     }
 
-    /// The open pages read the line again, and the task they show: this line, or that of heavy commands (`check_line.rs`).
-    pub(super) fn line_changed(&self) {
-        self.emit(0, 0, "state", json!({"line": true}));
-    }
-
     /// The task leaves the line. Whether it was in it.
     pub(super) fn leave_line(&self, task_id: i64) -> bool {
         let left = self
