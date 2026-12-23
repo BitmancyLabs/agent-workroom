@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "06:00",
+  "kind": "improved",
+  "title": "Two tasks changed the same file? The agent combines them",
+  "body": "When you finish several tasks and two of them changed the same thing, the agent of the later one now puts them together by itself, while the others go in. You look at the result and finish it. In the project's settings you can also let it go in without looking.",
+  "open": "projects",
+  "moved": []
+}

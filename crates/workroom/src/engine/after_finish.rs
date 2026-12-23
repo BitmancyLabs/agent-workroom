@@ -16,6 +16,11 @@
 //!   how it ended and the end of what it printed; the task's conversation says both. Every part of the command counts,
 //!   not its last alone (`parts/`): one that ended with 0 while a part of it failed is said to have failed.
 //!
+//! A second command may run once for all that was finished together (`finish_command.rs`), under the same rules and by the
+//! same way. It is given `WORKROOM_TASKS` (their numbers, with blanks between) and `WORKROOM_TITLES` (one a line) in
+//! place of `WORKROOM_TASK` and `WORKROOM_BRANCH`, and what it says is said in the conversation of each of them. The
+//! line of finished work waits for both.
+//!
 //! It outlives Workroom: a command that restarts Workroom itself (a deploy of a new version) is not cut off by that
 //! restart. Where systemd's user manager is there it runs as a unit of its own (`systemd-run --user`), else as a
 //! process group of its own. It writes what it prints and how it ended into a folder of Workroom's
@@ -30,6 +35,72 @@ pub(super) const MAX_AFTER_FINISH: usize = 2000;
 const LIMIT: Duration = Duration::from_secs(3600);
 /// How much of what it printed the conversation and the record keep: the end of it.
 const KEPT: usize = 4000;
+
+/// What `projects.after_finish_waits` says where the next task goes in without waiting for the command's end; empty
+/// where it waits, as it does unless the person says otherwise.
+const NOT_WAITED_FOR: &str = "no";
+
+/// What a command runs for.
+enum For<'a> {
+    /// One finished task, of this branch.
+    Task(i64, &'a str),
+    /// All that was finished together (`finish_command.rs`).
+    Group(&'a [i64]),
+}
+
+impl For<'_> {
+    fn tasks(&self) -> Vec<i64> {
+        match self {
+            For::Task(id, _) => vec![*id],
+            For::Group(ids) => ids.to_vec(),
+        }
+    }
+
+    /// What the command is called in a conversation.
+    fn step(&self) -> &'static str {
+        step_words(matches!(self, For::Group(_)))
+    }
+}
+
+fn step_words(group: bool) -> &'static str {
+    if group {
+        "own step for all that was finished together"
+    } else {
+        "own step after Finish"
+    }
+}
+
+/// The project's own commands for after Finish: for each task, and once for all that was finished together.
+pub(super) fn commands(project: &Value) -> Vec<&str> {
+    ["after_finish", "after_group"]
+        .iter()
+        .map(|c| project[c].as_str().unwrap_or("").trim())
+        .filter(|c| !c.is_empty())
+        .collect()
+}
+
+/// The command a request sets, as it is kept.
+pub(super) fn command_in(given: &Value) -> R<String> {
+    let command = given
+        .as_str()
+        .ok_or_else(|| {
+            no(
+                400,
+                "send {\"command\": \"...\"}; an empty command means none",
+            )
+        })?
+        .trim()
+        .to_string();
+    if command.len() > MAX_AFTER_FINISH || command.contains('\0') {
+        return Err(no(
+            400,
+            format!(
+                "the command run after Finish is one shell command of at most {MAX_AFTER_FINISH} bytes"
+            ),
+        ));
+    }
+    Ok(command)
+}
 
 /// The shell lines that run the command and leave how it ended where Workroom looks. Everything it uses comes in
 /// variables, so nothing of the command is quoted into it; the shell that runs the command (`shell::line`) is its
@@ -70,6 +141,21 @@ const PASSED: [&str; 8] = [
     "DBUS_SESSION_BUS_ADDRESS",
 ];
 
+/// The task whose run has its folder and did not start: Workroom was stopped in between, today. One that could not start
+/// was told of, and has its `result`.
+fn never_began(run: &Path) -> Option<i64> {
+    let (task, time) = run
+        .file_name()?
+        .to_str()?
+        .strip_prefix('t')?
+        .split_once('-')?;
+    let began: i64 = time.split('-').next()?.parse().ok()?;
+    if run.join("result").exists() || now() - began > 24 * 60 * 60 {
+        return None;
+    }
+    task.parse().ok()
+}
+
 impl Engine {
     /// Set or clear a project's after-finish command. An empty command means none.
     pub fn set_after_finish(&self, project_id: i64, body: &Value) -> R<Value> {
@@ -77,34 +163,34 @@ impl Engine {
         if project.is_chats() {
             return Err(no(409, "a quick chat is never finished"));
         }
-        let command = body["command"]
-            .as_str()
-            .ok_or_else(|| {
-                no(
-                    400,
-                    "send {\"command\": \"...\"}; an empty command means none",
-                )
-            })?
-            .trim()
-            .to_string();
-        if command.len() > MAX_AFTER_FINISH || command.contains('\0') {
-            return Err(no(
-                400,
-                format!(
-                    "the command run after Finish is one shell command of at most {MAX_AFTER_FINISH} bytes"
-                ),
-            ));
+        let command = command_in(&body["command"])?;
+        let waited_for = project.after_finish_waits != NOT_WAITED_FOR;
+        let waits = match &body["next_waits"] {
+            Value::Null => waited_for,
+            given => given
+                .as_bool()
+                .ok_or_else(|| no(400, "next_waits: true or false"))?,
+        };
+        if !body["group"].is_null() {
+            self.set_after_group(&project, &body["group"], &body["group_minutes"])?;
         }
-        if project.after_finish == command {
+        if project.after_finish == command && waited_for == waits {
             return self.row("projects", project_id);
         }
-        self.save_project_setting(
+        let set = self.save_project_setting(
             project_id,
-            &project_folder::set("after_finish = ?1", 2),
-            params![command, project_id],
+            &project_folder::set("after_finish = ?1, after_finish_waits = ?2", 3),
+            params![command, if waits { "" } else { NOT_WAITED_FOR }, project_id],
             "project.after_finish",
-            json!({"project": project_id, "command": command}),
-        )
+            json!({"project": project_id, "command": command, "next_waits": waits}),
+        )?;
+        if !command.is_empty() {
+            self.combined_is_shown(&project)?;
+        }
+        if command.is_empty() || !waits {
+            self.finish_waits_no_more(project_id, false)?;
+        }
+        Ok(set)
     }
 
     /// Start the project's after-finish command for a task just merged, when the project has one. Says so in the task's
@@ -112,16 +198,83 @@ impl Engine {
     pub(super) fn after_finish_start(&self, task: &Value, project: &Value, merged: &str) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let branch = task["branch"].as_str().unwrap_or("");
-        let _ = self.after_finish_launch(task_id, branch, project, merged, false);
+        let command = project["after_finish"].as_str().unwrap_or("").trim();
+        let of = For::Task(task_id, branch);
+        let _ = self.after_finish_launch(&of, command, project, merged, false);
+    }
+
+    /// Start the project's command for all that was finished together, for these tasks.
+    pub(super) fn after_group_launch(
+        &self,
+        project: &Value,
+        tasks: &[i64],
+        again: bool,
+    ) -> Result<PathBuf, String> {
+        let command = project["after_group"].as_str().unwrap_or("").trim();
+        let (dir, base) = (Path::new(project.folder()), project.base_branch());
+        let tip = worktree::head_of(dir, base).unwrap_or_default();
+        self.after_finish_launch(&For::Group(tasks), command, project, &tip, again)
+    }
+
+    /// The same again, by the person's hand: refused while anything the project waits for runs.
+    pub(super) fn after_group_again(&self, project: &Value, tasks: &[i64]) -> R<Value> {
+        if project["after_group"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+        {
+            return Err(no(
+                409,
+                "This project has no command for all that was finished together now. Set one in the project's settings, then run it again.",
+            ));
+        }
+        let _alone = self.after_finish_free(project)?;
+        let run = self
+            .after_group_launch(project, tasks, true)
+            .map_err(|why| no(500, why))?;
+        Ok(json!({"ok": true, "run": run.to_string_lossy()}))
+    }
+
+    /// One command after Finish at a time: refused while another of the project's runs that the line waits for. Nothing
+    /// goes into the project until what this gives is dropped.
+    fn after_finish_free(&self, project: &Value) -> R<finish_line::Moving> {
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        let alone = self.finish_alone(project_id)?;
+        match self.finish_command(project_id)? {
+            Some(out) if out.ended.is_none() => Err(conflict(format!(
+                "Another step of this project still runs. {}. Run this one again when that has ended.",
+                self.finish_command_words(&out)
+            ))),
+            _ => Ok(alone),
+        }
     }
 
     /// Run the project's after-finish command again for a task finished before, with the merge its last Finish made
     /// (from the record): for a run that failed, once the person fixed what made it fail. The project's command as it
     /// is now is the one run. Refused while a run of the task has not ended yet.
-    pub fn after_finish_again(&self, task_id: i64) -> R<Value> {
+    /// With `{"group": true}` it is the command for all that was finished together, for those it last ran for with this
+    /// task.
+    pub fn after_finish_again(&self, task_id: i64, body: &Value) -> R<Value> {
         let task = self.task(task_id)?;
         let project_id = task.project_id;
         let project = self.row("projects", project_id)?;
+        if body["group"] == true {
+            let said = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT json_extract(data, '$.group') AS tasks FROM events WHERE task_id = ?1 AND kind = 'note' \
+                     AND json_valid(data) AND json_extract(data, '$.group') IS NOT NULL ORDER BY id DESC LIMIT 1",
+                    params![task_id],
+                )
+            })?;
+            let tasks: Vec<i64> = said
+                .and_then(|r| serde_json::from_str(r["tasks"].as_str()?).ok())
+                .ok_or_else(|| {
+                    conflict("The step for all that was finished together never ran for this task.")
+                })?;
+            return self.after_group_again(&project, &tasks);
+        }
         if project["after_finish"]
             .as_str()
             .unwrap_or("")
@@ -142,6 +295,7 @@ impl Engine {
                 ),
             ));
         }
+        let _alone = self.after_finish_free(&project)?;
         let entries = self.record_entries(Some(task_id), None, usize::MAX)?;
         let last = entries["entries"]
             .as_array()
@@ -161,14 +315,15 @@ impl Engine {
                 "The record of this task's Finish names no merge commit.",
             ));
         }
+        let command = project["after_finish"].as_str().unwrap_or("").trim();
         let run = self
-            .after_finish_launch(task_id, branch, &project, merged, true)
+            .after_finish_launch(&For::Task(task_id, branch), command, &project, merged, true)
             .map_err(|why| no(500, why))?;
         Ok(json!({"ok": true, "run": run.to_string_lossy(), "merge_commit": merged}))
     }
 
     /// A run of this task's command that has not been said to have ended yet.
-    fn after_finish_running(&self, task_id: i64) -> Option<PathBuf> {
+    pub(super) fn after_finish_running(&self, task_id: i64) -> Option<PathBuf> {
         let prefix = format!("t{task_id}-");
         std::fs::read_dir(self.home.join("after-finish"))
             .ok()?
@@ -200,33 +355,53 @@ impl Engine {
 
     fn after_finish_launch(
         &self,
-        task_id: i64,
-        branch: &str,
+        of: &For,
+        command: &str,
         project: &Value,
         merged: &str,
         again: bool,
     ) -> Result<PathBuf, String> {
-        let command = project["after_finish"].as_str().unwrap_or("").trim();
-        if command.is_empty() || task_id == 0 {
+        let tasks = of.tasks();
+        if command.is_empty() || tasks.is_empty() || tasks.contains(&0) {
             return Err("no command for after Finish".into());
         }
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        let group = matches!(of, For::Group(_));
         let dir = PathBuf::from(project.folder());
         let started = now();
         // A folder of its own for each run, also for two in the same second (a run again right after one that failed
         // at once): a second run in the first's folder would find its ending there and never say its own.
         let runs = self.home.join("after-finish");
+        let whose = match of {
+            For::Task(id, _) => format!("t{id}"),
+            For::Group(_) => format!("p{project_id}"),
+        };
         let run = (0..100)
             .map(|n| match n {
-                0 => runs.join(format!("t{task_id}-{started}")),
-                n => runs.join(format!("t{task_id}-{started}-{n}")),
+                0 => runs.join(format!("{whose}-{started}")),
+                n => runs.join(format!("{whose}-{started}-{n}")),
             })
             .find(|p| !p.exists())
-            .unwrap_or_else(|| runs.join(format!("t{task_id}-{started}-{}", std::process::id())));
-        let began = crate::fsutil::private_dir(&run)
+            .unwrap_or_else(|| runs.join(format!("{whose}-{started}-{}", std::process::id())));
+        let made = crate::fsutil::private_dir(&run);
+        // Kept before it starts, so that nothing goes in beside it.
+        let kept = if group || project["after_finish_waits"] != NOT_WAITED_FOR {
+            self.finish_waits_for(project_id, group, &tasks, &run)
+        } else {
+            Ok(())
+        };
+        if let (true, Err(why)) = (group, &kept) {
+            // Nothing is lost, and nothing to tell: it is still to run for them, and is tried when the line is next
+            // looked at.
+            let _ = std::fs::remove_dir_all(&run);
+            return Err(why.clone());
+        }
+        let began = made
+            .and(kept)
             .and_then(|()| {
                 std::fs::write(
                     run.join("about.json"),
-                    json!({"task": task_id, "command": command, "started": started}).to_string(),
+                    json!({"task": tasks[0], "tasks": tasks, "group": group, "command": command, "started": started}).to_string(),
                 )
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
@@ -236,9 +411,20 @@ impl Engine {
                     std::fs::write(run.join("mark"), mark)
                         .map_err(|e| format!("cannot write in {}: {e}", run.display()))?;
                 }
-                let vars = [
-                    ("WORKROOM_TASK", task_id.to_string()),
-                    ("WORKROOM_BRANCH", branch.to_string()),
+                let mut vars = match of {
+                    For::Task(id, branch) => vec![
+                        ("WORKROOM_TASK", id.to_string()),
+                        ("WORKROOM_BRANCH", branch.to_string()),
+                    ],
+                    For::Group(ids) => {
+                        let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+                        vec![
+                            ("WORKROOM_TASKS", ids.join(" ")),
+                            ("WORKROOM_TITLES", self.titles_of(&tasks)),
+                        ]
+                    }
+                };
+                vars.extend([
                     ("WORKROOM_BASE", project.base_branch().to_string()),
                     ("WORKROOM_MERGE_COMMIT", merged.to_string()),
                     ("WORKROOM_PROJECT", dir.to_string_lossy().into_owned()),
@@ -249,29 +435,25 @@ impl Engine {
                     ),
                     ("WORKROOM_AFTER_FINISH_LIMIT", LIMIT.as_secs().to_string()),
                     (PARTS, run.join("parts").to_string_lossy().into_owned()),
-                ];
+                ]);
                 launch(&dir, &run, shell, &vars)
             });
         match began {
             Ok(how) => {
-                self.note(
-                    task_id,
-                    "person",
-                    "task.after_finish_start",
-                    json!({"command": command, "dir": dir.to_string_lossy(), "run": run.to_string_lossy(), "how": how, "again": again, "merge_commit": merged}),
-                );
+                let detail = json!({"command": command, "dir": dir.to_string_lossy(), "run": run.to_string_lossy(), "how": how, "again": again, "merge_commit": merged});
+                self.after_finish_noted(&tasks, group, true, detail);
                 let first = if again {
                     format!(
-                        "Running this project's own step after Finish again, on the merge {}",
+                        "Running this project's {} again, on the merge {}",
+                        of.step(),
                         &merged[..merged.len().min(10)]
                     )
                 } else {
-                    "Running this project's own step after Finish".to_string()
+                    format!("Running this project's {}", of.step())
                 };
-                self.emit(
-                    task_id,
-                    0,
-                    "note",
+                self.after_finish_tell(
+                    &tasks,
+                    group,
                     json!({"text": format!("{first}: `{command}`. You set it in the project's settings (After Finish); it runs in the project folder on this machine, outside the sandbox, and this conversation says when it ends. Until then what it prints goes to {}.", run.join("log").display()),
                         "after_finish": "started", "project": project["id"]}),
                 );
@@ -282,34 +464,103 @@ impl Engine {
                 Ok(run)
             }
             Err(why) => {
-                self.note(
-                    task_id,
-                    "person",
-                    "task.after_finish",
-                    json!({"command": command, "dir": dir.to_string_lossy(), "result": "not started", "why": why}),
+                let detail = json!({"command": command, "dir": dir.to_string_lossy(), "result": "not started", "why": why});
+                self.after_finish_noted(&tasks, group, false, detail);
+                self.after_finish_tell(
+                    &tasks,
+                    group,
+                    json!({"text": format!("This project's {} could not start: {why}", of.step()), "warn": true, "after_finish": "failed"}),
                 );
-                self.emit(
-                    task_id,
-                    0,
-                    "note",
-                    json!({"text": format!("The project's command for after Finish could not start: {why}"), "warn": true, "after_finish": "failed"}),
-                );
+                self.finish_command_ended(&run, "failed");
                 Err(why)
             }
+        }
+    }
+
+    /// Workroom was stopped when it was about to start a run for these tasks.
+    pub(super) fn after_finish_never_began(&self, tasks: &[i64], group: bool) {
+        let Some(first) = tasks.first() else {
+            return;
+        };
+        let why = "Workroom was stopped just before it";
+        eprintln!(
+            "workroom: the {} of task {first} did not start: {why}",
+            step_words(group)
+        );
+        self.after_finish_noted(
+            tasks,
+            group,
+            false,
+            json!({"result": "not started", "why": why}),
+        );
+        self.after_finish_tell(
+            tasks,
+            group,
+            json!({"text": format!("This project's {} did not start: {why}. Run it again.", step_words(group)), "warn": true, "after_finish": "failed"}),
+        );
+    }
+
+    /// The titles of these tasks, one a line.
+    fn titles_of(&self, tasks: &[i64]) -> String {
+        let title = |id: &i64| {
+            let task = self.row("tasks", *id).unwrap_or(Value::Null);
+            subject_line(task["title"].as_str().unwrap_or(""), 200)
+        };
+        tasks.iter().map(title).collect::<Vec<_>>().join("\n")
+    }
+
+    /// The record's entry of a run: of the task it is for, or of the project where it is for several.
+    fn after_finish_noted(&self, tasks: &[i64], group: bool, starts: bool, mut detail: Value) {
+        if !group {
+            let action = if starts {
+                "task.after_finish_start"
+            } else {
+                "task.after_finish"
+            };
+            return self.note(tasks[0], "person", action, detail);
+        }
+        let project = self
+            .row("tasks", tasks[0])
+            .map_or(0, |t| t["project_id"].as_i64().unwrap_or(0));
+        detail["tasks"] = json!(tasks);
+        let action = if starts {
+            "project.after_group_start"
+        } else {
+            "project.after_group_end"
+        };
+        self.happened("person", action, &format!("project/{project}"), detail);
+    }
+
+    /// Say it in the conversation of each task it is for.
+    fn after_finish_tell(&self, tasks: &[i64], group: bool, mut note: Value) {
+        if group {
+            note["group"] = json!(tasks);
+        }
+        for task in tasks {
+            self.emit(*task, 0, "note", note.clone());
         }
     }
 
     /// After a start of Workroom: watch every run that has not been said yet. One that ended while no Workroom ran
     /// (a command that restarted Workroom) is said now.
     pub(super) fn after_finish_resume(self: &Arc<Self>) {
+        self.finish_commands_resume();
         let Ok(list) = std::fs::read_dir(self.home.join("after-finish")) else {
             return;
         };
         for entry in list.flatten() {
             let run = entry.path();
-            if run.is_dir() && !run.join("told").exists() && run.join("about.json").is_file() {
+            if !run.is_dir() || run.join("told").exists() {
+                continue;
+            }
+            if run.join("about.json").is_file() {
                 let me = self.clone();
                 std::thread::spawn(move || me.after_finish_watch(run));
+            } else if let Some(task) = never_began(&run) {
+                // One that nothing waits for has no row that would tell of it (`finish_commands_resume`).
+                if std::fs::write(run.join("told"), "").is_ok() {
+                    self.after_finish_never_began(&[task], false);
+                }
             }
         }
     }
@@ -343,6 +594,14 @@ impl Engine {
             return;
         }
         let task_id = about["task"].as_i64().unwrap_or(0);
+        // A run of an older Workroom names its one task only.
+        let tasks: Vec<i64> = serde_json::from_value(about["tasks"].clone())
+            .ok()
+            .filter(|t: &Vec<i64>| !t.is_empty())
+            .unwrap_or_else(|| vec![task_id]);
+        let group = about["group"] == true;
+        let own = step_words(group);
+        let step = own.trim_start_matches("own ");
         let command = about["command"].as_str().unwrap_or("");
         let seconds = now() - about["started"].as_i64().unwrap_or_else(now);
         let code: Option<i32> = std::fs::read_to_string(run.join("status"))
@@ -361,36 +620,36 @@ impl Engine {
             Some(0) => match &parts {
                 Ok(None) => (
                     "done",
-                    format!("This project's own step after Finish ended well (0), in {took}: `{command}`."),
+                    format!("This project's {own} ended well (0), in {took}: `{command}`."),
                     false,
                 ),
                 Ok(Some(why)) => (
                     "unsure",
-                    format!("This project's own step after Finish, `{command}`, is not known to have gone well, after {took}: {why}."),
+                    format!("This project's {own}, `{command}`, is not known to have gone well, after {took}: {why}."),
                     true,
                 ),
                 Err(why) => (
                     "failed",
-                    format!("Finish merged the work here, but a part of the project's step after Finish, `{command}`, failed after {took}: {why}{}.", verdict::MAY_FAIL),
+                    format!("Finish merged the work here, but a part of the project's {step}, `{command}`, failed after {took}: {why}{}.", verdict::MAY_FAIL),
                     true,
                 ),
             },
             Some(124) | Some(137) => (
                 "failed",
                 format!(
-                    "This project's own step after Finish ran longer than {} minutes and was ended: `{command}`.",
+                    "This project's {own} ran longer than {} minutes and was ended: `{command}`.",
                     LIMIT.as_secs() / 60
                 ),
                 true,
             ),
             Some(n) => (
                 "failed",
-                format!("Finish merged the work here, but the project's step after Finish, `{command}`, failed after {took} (exit code {n})."),
+                format!("Finish merged the work here, but the project's {step}, `{command}`, failed after {took} (exit code {n})."),
                 true,
             ),
             None => (
                 "unknown",
-                format!("This project's own step after Finish wrote no ending (it was stopped, or the machine went down while it ran): `{command}`."),
+                format!("This project's {own} wrote no ending (it was stopped, or the machine went down while it ran): `{command}`."),
                 true,
             ),
         };
@@ -413,13 +672,9 @@ impl Engine {
                 " The pull request says which of its checks failed. Once that is fixed, press Run it again."
             });
         }
-        self.note(
-            task_id,
-            "person",
-            "task.after_finish",
-            json!({"command": command, "run": run.to_string_lossy(), "result": result, "exit_code": code, "seconds": seconds, "output": said,
-                "why": parts.unwrap_or_else(Some)}),
-        );
+        let detail = json!({"command": command, "run": run.to_string_lossy(), "result": result, "exit_code": code, "seconds": seconds, "output": said,
+            "why": parts.unwrap_or_else(Some)});
+        self.after_finish_noted(&tasks, group, false, detail);
         let text = if said.is_empty() {
             text
         } else {
@@ -439,13 +694,14 @@ impl Engine {
             .row("tasks", task_id)
             .ok()
             .and_then(|t| t["project_id"].as_i64());
-        self.emit(
-            task_id,
-            0,
-            "note",
+        self.after_finish_tell(
+            &tasks,
+            group,
             json!({"text": text, "warn": warn, "after_finish": result, "hint": hint, "summary": summary, "output": said,
                 "pulls": pulls, "project": project_id}),
         );
+        // Last: what goes in next goes in after all of it is said.
+        self.finish_command_ended(run, result);
     }
 }
 

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "04:50",
+  "kind": "new",
+  "title": "One update for several finished tasks",
+  "body": "A project can now run a command once for all the tasks you finished together, such as publishing a page or copying files to a shared drive. And the command that runs after each task no longer gets mixed up with the next one: that one waits its turn.",
+  "open": "projects",
+  "moved": []
+}

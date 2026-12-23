@@ -15,8 +15,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
    is behind it, the task says so in its conversation (`task.base_behind`). It says nothing when all that is online is
    here already, as other commits: whether bringing it in would change a file is worked out beside the project
-   (`worktree::online_brings`). The number it gives is that of the changes that are new here, and there is none where
-   that cannot be told. The fetch writes only
+   (`worktree::online_brings`). A change that was here and was later changed, or partly removed, on the same lines
+   counts as here. The number it gives is that of the changes that are new here, and there is none where that cannot be
+   told, or would take long to tell (many commits, or many files that both sides changed). The fetch writes only
    that branch's remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
    forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
@@ -53,6 +54,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
    own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
    history store and is fetched from the line of the conversation that names it, with no time limit.
+   Where one side removed a file, or gave a part of it away, Workroom looks for the lost text in the files that came or
+   changed on that side (`engine/moved.rs`: lines of a text, paragraphs of a `.docx`, rows of an `.xlsx`). It counts as
+   found when at least half of it, by letters, stands in them. Then the agent is told what the other side changed and
+   where the text is now, and is asked to bring the change over: the file counts as settled when each added passage is
+   new in one of those files, as often as the change has it or with all its new words together in one passage, each
+   removed one is gone from them, and a line that was moved deeper stands as deep there. A change that also puts the text
+   in another order is asked about. The conversation says which file it went to, and the changed version can still be
+   fetched. If it is not brought over, or the text was not found, the person is asked, sees what would be lost, and can
+   have the agent look in the whole project (`{"look": true}` on Update).
    A text the agent combined in a turn that ended well, with no line of the marks left in it, is settled at the end of
    that turn also where the update has to wait for another file, so the person's choice ends the update with no further
    turn. A text that holds even one such line, that the agent did not touch, or that it was at when its turn was cut
@@ -314,8 +324,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
-   task, it is ended too.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
+   discards the task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).
@@ -470,12 +480,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
    ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
    is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
-   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
-   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
-   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, or a versions
+   choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs is passed
+   meanwhile. One that clashes goes to its agent, as with the person's own Update, and is passed too
+   (`engine/finish_combine.rs`, state `combines`). What comes of it is new work nobody has read: it is shown to the
+   person, who finishes it, and it keeps its place for that. Where the person said so for the project
+   (`projects.after_combine`), it goes in by itself once its check has passed; never in a project with a command after
+   Finish, which runs outside the sandbox and so only on work somebody read. That is asked again right before it goes in,
+   and holds for what combining and the repair of its own check made, nothing else: another turn's work in it, or a
+   question of its agent's, and it is shown (`may_go_unseen`). Its agent is asked twice at most. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
    one with an edit of the person's own in the way. This line is not the one of turns that wait for room
    (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
-   /api/tasks/N/finish-line/first|out|take-back`): no agent tool and no workflow action does, which a test in
+   /api/tasks/N/finish-line/first|out|take-back|go-on|run-again`), and only the page's request sets what becomes of combined work (`POST
+   /api/projects/N/after-combine`): no agent tool and no workflow action does, which a test in
    `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
    After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
    looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
@@ -500,6 +517,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    One that did not end well offers Run it again (`POST /api/tasks/N/after-finish`, the person's button only): the
    project's command as it is set now runs on the merge commit of the task's last Finish, read from the record's
    `task.merge`, and is refused while a run of the task has not ended.
+   The next finished task waits for that command (`engine/finish_command.rs`, table `finish_command`), so it never sends
+   out another task's work: it goes in when the command has ended well, also when Workroom was stopped meanwhile. When
+   it did not end well, or that is not known, the line stands still and offers Run it again and Go on anyway; the person
+   can go on without waiting while it runs, too, or switch the waiting off for the project
+   (`projects.after_finish_waits`; off for a command that was set before there was this choice). A second command
+   (`projects.after_group`) runs once for all that were finished together: when nobody waits in the line any more, or
+   when the first of them has waited as long as the person set (`after_group_wait`, 20 minutes). It gets `WORKROOM_TASKS` (numbers with blanks between) and `WORKROOM_TITLES` (one a
+   line) in place of the task and its branch, holds the line in the same way, and each of its tasks says how it ended.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay. The conversation an ACP agent sends again while it is loaded is
    not stored a second time (`engine/repeats.rs`): the request, its answer and every line that is no piece of that

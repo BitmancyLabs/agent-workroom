@@ -1028,7 +1028,7 @@ impl Engine {
                     state: "error",
                     exit_code: None,
                     output,
-                    why: "it was ended, as the agent's work was stopped".into(),
+                    why: "it was ended, as the agent's work was stopped or its task is over".into(),
                 }
             }
             FencedEnd::DiskFull(why) => {

@@ -357,12 +357,22 @@ impl Engine {
 /// from an agent's last lines once, after its findings.
 pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
     let word = |k: &str| project[k].as_str().unwrap_or("").trim().to_string();
-    let (setup, check, prepare, after) = (
+    let (setup, check, prepare, each, group) = (
         word("task_setup"),
         word("check_command"),
         word("check_prepare"),
         word("after_finish"),
+        word("after_group"),
     );
+    // What runs once the person has finished the task, for it and once for all that they finish together.
+    let after = match (each.is_empty(), group.is_empty()) {
+        (true, true) => String::new(),
+        (false, true) => format!("`{each}`"),
+        (true, false) => format!("`{group}` (once for all that is finished together)"),
+        (false, false) => {
+            format!("`{each}`, and `{group}` once for all that is finished together,")
+        }
+    };
     // A plain folder whose history Workroom keeps (`kept.rs`): its person may never have heard of a commit, a branch
     // or a pull request, so its agent is told of none, and is not sent looking for a project's tests.
     let kept = super::kept::is_kept(project);
@@ -463,7 +473,7 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
         let then = if after.is_empty() {
             String::new()
         } else {
-            format!(", and then runs `{after}` in the folder, outside any sandbox, as the person")
+            format!(", and then runs {after} in the folder, outside any sandbox, as the person")
         };
         let unrun = if check.is_empty() {
             ""
@@ -488,7 +498,7 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
     }
     lines.push(match after.is_empty() {
         false => format!(
-            "- When the person presses Finish, Workroom merges the task into {base} and then runs `{after}` in the \
+            "- When the person presses Finish, Workroom merges the task into {base} and then runs {after} in the \
              project folder, outside any sandbox, as the person: that is how this project's work is delivered (a push, \
              a pull request, its own checks, a deploy). You do not push or open pull requests yourself. A check your \
              sandbox cannot run is left to that step: say which ones you did not run, and why, in the first lines of \

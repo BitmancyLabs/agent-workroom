@@ -139,7 +139,14 @@ impl Engine {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
-                let runs = self.after_finish_said(task_id)?["after_finish"] == "started";
+                let said = self.after_finish_said(task_id)?;
+                // One that did not go well is told at once, also where the command for all that was finished together
+                // is still to come.
+                let runs = match said["after_finish"].as_str() {
+                    Some("started") => true,
+                    Some("done") | None => self.finish_group_owed(task_id),
+                    _ => false,
+                };
                 return Ok(if runs { "finishing" } else { "finished" });
             }
             _ => {}
@@ -181,6 +188,10 @@ impl Engine {
             (task["waits"], task["line"]) = (waits, line);
             return Ok(word);
         }
+        // Its agent combined it for the line, which has not looked at it yet, or its check runs.
+        if self.finish_combining(task_id) {
+            return Ok("line_to_finish");
+        }
         if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
             task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
             return Ok("waits_for_tasks");
@@ -200,6 +211,10 @@ impl Engine {
         // The agent asked to read a folder and ended its turn: it goes on when it is answered.
         if self.waits(task_id, "shares", "asked")? {
             return Ok("asks");
+        }
+        // Its last turn was to combine it, and failed at that: why it did not go in says both.
+        if self.finish_not_combined_yet(task_id) {
+            return Ok("sent_back");
         }
         match self.last_author_turn(task_id)?["state"].as_str() {
             Some("failed") => return Ok("failed"),
