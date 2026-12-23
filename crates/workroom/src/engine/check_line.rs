@@ -108,6 +108,8 @@ pub(super) struct Lines {
 struct Heavy {
     id: u64,
     task: i64,
+    /// It lets every other go first (a project's ready-made build, `ready.rs`), also those asked for after it.
+    last: bool,
     /// Whose command it is, as the page names it: "The project's check".
     what: &'static str,
     asked: i64,
@@ -369,16 +371,47 @@ impl Lines {
         gone: &dyn Fn() -> bool,
         waits: &dyn Fn(),
     ) -> Option<Place<'_>> {
+        self.place_in(task, what, false, has, gone, waits)
+    }
+
+    /// The same for a command that lets every other go first: it stands behind all that wait, whenever they came.
+    pub(super) fn last_place(
+        &self,
+        what: &'static str,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Place<'_>> {
+        self.place_in(0, what, true, has, gone, &|| {})
+    }
+
+    fn place_in(
+        &self,
+        task: i64,
+        what: &'static str,
+        last: bool,
+        has: &dyn Fn() -> Has,
+        gone: &dyn Fn() -> bool,
+        waits: &dyn Fn(),
+    ) -> Option<Place<'_>> {
         let place = {
             let mut heavy = lock(&self.heavy);
-            let id = heavy.last().map_or(1, |h| h.id + 1);
-            heavy.push(Heavy {
-                id,
-                task,
-                what,
-                asked: now(),
-                went: None,
-            });
+            let id = heavy.iter().map(|h| h.id).max().unwrap_or(0) + 1;
+            // The list is the order they go in.
+            let behind = heavy
+                .iter()
+                .position(|h| !last && h.last && h.went.is_none());
+            let at = behind.unwrap_or(heavy.len());
+            heavy.insert(
+                at,
+                Heavy {
+                    id,
+                    task,
+                    last,
+                    what,
+                    asked: now(),
+                    went: None,
+                },
+            );
             Place { lines: self, id }
         };
         let mut told = false;
@@ -595,6 +628,15 @@ impl Engine {
             self.line_changed();
         }
         place
+    }
+
+    /// A place for a project's ready-made build (`ready.rs`), which lets every other command go first.
+    pub(super) fn last_heavy_place(
+        &self,
+        what: &'static str,
+        gone: &dyn Fn() -> bool,
+    ) -> Option<Place<'_>> {
+        self.check_line.last_place(what, &|| self.has_room(), gone)
     }
 
     /// Every task with a heavy command that waits for the machine: which, its place and what it waits for, in words.

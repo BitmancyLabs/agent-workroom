@@ -106,6 +106,7 @@ mod publish;
 mod push_refused;
 mod quick_check;
 mod reading;
+mod ready;
 mod recover;
 mod referred;
 mod repeats;
@@ -809,7 +810,7 @@ struct TurnEnd {
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
 ///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
 /// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
 ///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
@@ -860,6 +861,10 @@ pub struct Engine {
     /// Held while a new check copy is seeded from its project's seed, and while a merge puts a new seed in its place
     /// (`check.rs`): a copy is never seeded from two seeds at once.
     seeding: Mutex<()>,
+    /// Held while a project's ready-made build is copied for a task, and while a new one takes its place (`ready.rs`).
+    ready: Mutex<()>,
+    /// A ready-made build is being made: one at a time.
+    making_ready: AtomicBool,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
     offers: Mutex<probe::Offers>,
@@ -1024,6 +1029,8 @@ impl Engine {
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
+            ready: Mutex::new(()),
+            making_ready: AtomicBool::new(false),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),

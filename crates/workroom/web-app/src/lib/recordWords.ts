@@ -56,6 +56,8 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "project.check_ci": (d) => `set where the check runs to ${d.where}`,
   "check.tried": (d) => `ran ${d.command} in the check's sandbox: ${d.state === "passed" ? "passed" : d.state === "failed" ? "failed" : "could not run"}`,
   "project.quick_check": (d) => (d.command ? `set the quick check to ${d.command}` : "took the quick check away"),
+  "project.ready_build": (d) => (d.command ? `set the build made ready for new tasks to ${d.command}` : "took the build made ready for new tasks away"),
+  "project.ready_made": (d) => (d.state === "made" ? "built the project ahead of its tasks" : `could not build the project ahead of its tasks: ${d.why}`),
   "check.quick": (d) => `ran the project's quick check: ${d.state === "nothing" ? "it found nothing in what it looked at" : d.state === "found" ? "it found something" : "it could not run to its end"}`,
   "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),

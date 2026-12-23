@@ -73,7 +73,7 @@ pub(super) fn limits() -> Limits {
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
 /// again? One whose free space cannot be read counts as short. A flow check can say how much is free
 /// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
-fn disk_short(home: &Path, bytes: u64) -> bool {
+pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
     #[allow(unused_mut)]
     let mut free = crate::doctor::free_bytes(home);
     #[cfg(debug_assertions)]
@@ -150,7 +150,7 @@ impl Size {
     }
 }
 
-fn bytes_words(bytes: u64) -> String {
+pub(super) fn bytes_words(bytes: u64) -> String {
     const MB: f64 = (1 << 20) as f64;
     let mb = bytes as f64 / MB;
     if mb >= 1024.0 {

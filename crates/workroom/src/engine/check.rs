@@ -14,7 +14,7 @@ use super::*;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
-const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
@@ -195,6 +195,15 @@ pub(super) enum FencedEnd {
     Ended(Outcome),
 }
 
+/// Where a run in the check's sandbox keeps what it built, for the next one.
+pub(super) enum Keeps<'a> {
+    /// The project's check: in the task's check copy of this name, which all that the check wrote is brought back to.
+    CheckCopy(&'a str),
+    /// A run on a copy that is not the check's own (the agent's work copy, `run_check`): in a folder beside it, only
+    /// what [`built_out`] takes.
+    Folder(&'a mut ready::Kept),
+}
+
 pub(super) struct CheckEnd {
     pub state: &'static str,
     pub exit_code: Option<i32>,
@@ -258,6 +267,8 @@ impl Engine {
         let extras = Self::check_extras(body)?;
         // The project's quick check, set beside the check and there without one (`quick_check.rs`).
         let quick = Self::quick_check_sent(body)?;
+        // The command that builds the project ahead of its tasks (`ready.rs`).
+        let ready = Self::ready_build_sent(body)?;
         // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
         let when = match &body["when"] {
             Value::Null => None,
@@ -321,6 +332,9 @@ impl Engine {
         self.set_check_extras(&project, extras)?;
         if let Some(quick) = quick {
             self.set_quick_check(&project, &quick)?;
+        }
+        if let Some(ready) = ready {
+            self.set_ready_build(&project, &ready)?;
         }
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
@@ -553,7 +567,11 @@ impl Engine {
             Ok(copy) => {
                 let carried = carry_in(repo, &copy, &carry);
                 let mut end = self.check_in_sandbox(
-                    (&format!("c{cid}"), Some(key), HEAVY_CHECK_TIMEOUT),
+                    (
+                        &format!("c{cid}"),
+                        Keeps::CheckCopy(key),
+                        HEAVY_CHECK_TIMEOUT,
+                    ),
                     &agent,
                     &copy,
                     (repo, head),
@@ -582,14 +600,13 @@ impl Engine {
         end
     }
 
-    /// `run` names the run's own folders (`c12` for check 12); `back`, the check copy that what the check built is
-    /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
-    /// the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
+    /// `run` names the run's own folders (`c12` for check 12); `keeps`, where what it built is kept for the next one;
+    /// `most`, the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
     /// is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step. `copied` is
     /// called once `copy` was read: a change made to it after that does not reach the run.
     pub(super) fn check_in_sandbox(
         &self,
-        (run, back, most): (&str, Option<&str>, Duration),
+        (run, mut keeps, most): (&str, Keeps, Duration),
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
@@ -672,6 +689,10 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
+        // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
+        // copy of the work, under another name.
+        let same_place = matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
+        start.work_same_place = same_place;
         start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
@@ -680,10 +701,12 @@ impl Engine {
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
         // is made here, before the run, and only here: once a task's copies are dropped, nothing makes it again.
-        let keep = back
-            .is_none()
-            .then(|| self.home.join("check-builds").join(run))
-            .filter(|keep| crate::fsutil::private_dir(keep).is_ok());
+        let mut keep = match &mut keeps {
+            Keeps::Folder(kept) => {
+                Some(&mut **kept).filter(|k| crate::fsutil::private_dir(&k.folder).is_ok())
+            }
+            Keeps::CheckCopy(_) => None,
+        };
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
         let read = fence.hand_in(copy);
         copied();
@@ -692,14 +715,21 @@ impl Engine {
                 "the commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => {
-                if let Some(keep) = &keep {
+                if let Some(keep) = &mut keep {
                     let names = top_names(fence.work_copy());
-                    built_in(keep, fence.work_copy(), &names);
+                    keep.settle(fence.work_copy());
+                    built_in(&keep.folder, fence.work_copy(), &names);
                     handed = Some(names);
                 }
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
+                // What the command is given is made: from here on git in the sandbox finds the work where it is shown.
+                let in_place = || {
+                    if same_place && view_dir.is_dir() {
+                        let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
+                    }
+                };
                 let limit = if heavy {
                     HEAVY_CHECK_TIMEOUT
                 } else {
@@ -707,11 +737,15 @@ impl Engine {
                 }
                 .min(most);
                 match quick {
-                    None => self.prepare_and_run(&mut fence, prepare, command, limit),
+                    None => {
+                        in_place();
+                        self.prepare_and_run(&mut fence, prepare, command, limit)
+                    }
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
                     Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
                         Err(e) => failed(format!("what the task changed could not be read: {e}")),
                         Ok(()) => {
+                            in_place();
                             let argv = shell::argv(command);
                             let ran = self.run_in_fence(
                                 &mut fence,
@@ -729,12 +763,13 @@ impl Engine {
         };
         fence.stop();
         // A run whose work copy was never handed in built nothing worth keeping.
-        if let (Some(keep), Some(handed)) = (&keep, &handed) {
-            built_out(keep, fence.work_copy(), handed, repo);
+        if let (Some(keep), Some(handed)) = (keep, &handed) {
+            built_out(&keep.folder, fence.work_copy(), handed, repo);
+            keep.ended();
         }
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
-        if let Some(key) = back {
+        if let Keeps::CheckCopy(key) = keeps {
             if fence.take_back().is_err() {
                 self.drop_check_copy(key);
             }
@@ -1131,10 +1166,7 @@ impl Engine {
         self.drop_task_check_copy(task_id);
         // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
         if !self.check_line.busy(task_id) {
-            self.remove_kept(
-                &self.home.join("check-builds").join(format!("a{task_id}")),
-                &format!("t{task_id}-check-build"),
-            );
+            self.drop_run_builds(task_id);
             self.drop_quick_check_dir(task_id);
         }
         self.drop_check_copy(&super::actions::command_copy(task_id));
@@ -1335,7 +1367,7 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
 const MOST_KEPT: usize = 64;
 
 /// The names at the top of a folder.
-fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
+pub(super) fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
     std::fs::read_dir(dir)
         .map(|r| r.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default()
@@ -1370,9 +1402,13 @@ fn keepable(name: &std::ffi::OsStr, at: &Path) -> bool {
 fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
     for name in top_names(keep) {
         let from = keep.join(&name);
-        // What the agent's work copy has itself is its own: it is not replaced.
-        if handed.contains(&name) || !keepable(&name, &from) {
+        if !keepable(&name, &from) {
             remove_tree(&from);
+            continue;
+        }
+        // What the agent's work copy has itself is its own: it is not replaced. The kept one stays for a later run
+        // whose work copy has none: an agent that builds once by itself does not lose what its runs built.
+        if handed.contains(&name) {
             continue;
         }
         let _ = std::fs::rename(&from, work.join(&name));
@@ -1453,15 +1489,20 @@ mod tests {
     fn a_run_gets_back_only_real_folders_its_work_copy_lacks() {
         let t = testdir::TestDir::new("workroom-check", "built-in");
         let (keep, work) = (t.path().join("keep"), t.path().join("work"));
-        for d in ["target", "src", ".git"] {
+        for d in ["target", "dist", ".git"] {
             std::fs::create_dir_all(keep.join(d)).unwrap();
         }
-        std::fs::create_dir_all(work.join("src")).unwrap();
+        // The agent built this one itself: its own is used, and the kept one is there again once its own is gone.
+        std::fs::create_dir_all(work.join("dist/own")).unwrap();
         std::fs::write(keep.join("loose"), "x").unwrap();
         built_in(&keep, &work, &top_names(&work));
         assert!(work.join("target").is_dir());
         assert!(!work.join(".git").exists() && !work.join("loose").exists());
-        assert!(top_names(&keep).is_empty(), "{:?}", top_names(&keep));
+        assert!(work.join("dist/own").is_dir());
+        assert_eq!(top_names(&keep), ["dist"]);
+        std::fs::remove_dir_all(work.join("dist")).unwrap();
+        built_in(&keep, &work, &top_names(&work));
+        assert!(work.join("dist").is_dir() && top_names(&keep).is_empty());
     }
 
     #[test]
