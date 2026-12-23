@@ -79,7 +79,13 @@ impl Engine {
         });
         let mut left = Vec::new();
         if merging.is_some() && unchecked.is_none() {
-            match self.agent_settled(task_id, sid, ended_well && problem.is_none(), &removed) {
+            match self.agent_settled(
+                task_id,
+                sid,
+                ended_well && problem.is_none(),
+                &brought,
+                &removed,
+            ) {
                 Ok(open) => left = open,
                 Err(e) => unchecked = Some(e),
             }

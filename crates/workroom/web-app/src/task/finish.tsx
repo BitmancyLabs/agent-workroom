@@ -99,8 +99,8 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     }
     if (merged || !asked.versions) return !!merged;
     const picks = await choose(asked.versions);
-    if (picks === "agent") await letAgentCombine(id);
-    if (!picks || picks === "agent") return false;
+    if (picks === "agent" || picks === "look") await letAgentCombine(id, picks === "look");
+    if (!picks || typeof picks === "string") return false;
     // Chosen for the task's own copy: the person looks at the result first, and finishes that.
     if (asked.versions.under_way) { await keepChoice(id, picks); return false; }
     const chosen = await act(() => merge(picks), null);

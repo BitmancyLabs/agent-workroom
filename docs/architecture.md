@@ -54,6 +54,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
    own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
    history store and is fetched from the line of the conversation that names it, with no time limit.
+   Where one side removed a file, or gave a part of it away, Workroom looks for the lost text in the files that came or
+   changed on that side (`engine/moved.rs`: lines of a text, paragraphs of a `.docx`, rows of an `.xlsx`). It counts as
+   found when at least half of it, by letters, stands in them. Then the agent is told what the other side changed and
+   where the text is now, and is asked to bring the change over: the file counts as settled when each added passage is
+   new in one of those files, as often as the change has it or with all its new words together in one passage, each
+   removed one is gone from them, and a line that was moved deeper stands as deep there. A change that also puts the text
+   in another order is asked about. The conversation says which file it went to, and the changed version can still be
+   fetched. If it is not brought over, or the text was not found, the person is asked, sees what would be lost, and can
+   have the agent look in the whole project (`{"look": true}` on Update).
    A text the agent combined in a turn that ended well, with no line of the marks left in it, is settled at the end of
    that turn also where the update has to wait for another file, so the person's choice ends the update with no further
    turn. A text that holds even one such line, that the agent did not touch, or that it was at when its turn was cut

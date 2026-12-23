@@ -65,7 +65,7 @@ RULES = [
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),
-    (ENGINE + "versions.rs", "flow:documents flow:combine"),
+    (ENGINE + "versions.rs", "flow:documents flow:combine flow:combined_once"),
     (ENGINE + "shell.rs", "flow:check_fix flow:after_finish"),
     (ENGINE + "setup.rs", "flow:task_setup page:task-setup flow:check_fix"),
     (ENGINE + "publish.rs", "flow:check_ci flow:harder page:plain-words"),

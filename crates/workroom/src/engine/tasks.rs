@@ -718,8 +718,9 @@ impl Engine {
     /// the author is asked to resolve it, and the commit at the end of that turn concludes the merge. Asked for again
     /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
     /// asked again.
-    pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        let updated = self.update_by(task_id, "person")?;
+    /// `look`: the person wants its agent to look where the text of a removed file belongs that Workroom found nowhere.
+    pub fn update(self: &Arc<Self>, task_id: i64, look: bool) -> R<Value> {
+        let updated = self.update_and_look(task_id, "person", look)?;
         // What it was sent back out of the line of finished work for is seen to now.
         self.finish_updated(task_id);
         Ok(updated)
@@ -733,8 +734,12 @@ impl Engine {
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
     pub(super) fn update_by(self: &Arc<Self>, task_id: i64, by: &str) -> R<Value> {
+        self.update_and_look(task_id, by, false)
+    }
+
+    fn update_and_look(self: &Arc<Self>, task_id: i64, by: &str, look: bool) -> R<Value> {
         let ran = std::cell::Cell::new(false);
-        let done = self.update_now(task_id, by, &ran);
+        let done = self.update_now(task_id, by, look, &ran);
         if ran.get() {
             self.after_making(task_id);
         }
@@ -746,6 +751,7 @@ impl Engine {
         self: &Arc<Self>,
         task_id: i64,
         by: &str,
+        look: bool,
         ran: &std::cell::Cell<bool>,
     ) -> R<Value> {
         self.not_for_a_chat(task_id, "update from")?;
@@ -755,6 +761,9 @@ impl Engine {
         // For the line of finished work: the person may take the task out of it, or stop it, at any time before its
         // agent begins.
         let called_off = || by == finish_combine::FOR_THE_LINE && !self.finish_combining(task_id);
+        // Whether its agent can do something about a file that has no marks: else the person is asked at once.
+        let for_the_agent =
+            |t: &versions::TwoVersions| t.for_the_agent() || (look && t.can_be_looked_for());
         let mut ask_instead = None;
         // Files with two versions and no marks in them, and as the agent is told of them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
@@ -811,12 +820,13 @@ impl Engine {
                 let marked = worktree::still_marked(wt).map_err(|e| no(500, e))?;
                 unsure = left.clone();
                 unsure.retain(|f| !marked.contains(f));
-                if left.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it) {
+                if left.is_empty() && !open.iter().any(for_the_agent) {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
-                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
-                unmarked = Self::told_of_versions(wt, &open);
+                self.put_versions(&task, &open, look)
+                    .map_err(|e| no(500, e))?;
+                unmarked = Self::told_of_versions(wt, &open, look);
                 left.extend(open.iter().map(|t| t.file.clone()));
                 who = format!("Not combined yet: {}", left.join(", "));
                 (base.to_string(), left, true)
@@ -956,9 +966,9 @@ impl Engine {
                             .map_err(|e| no(500, e))?;
                         who = self.who_changed_words(&task, &project, &files);
                         let texts = without(files.clone(), &open);
-                        // One side removed each of them: there is nothing to combine, so the person is asked at once.
-                        if texts.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it)
-                        {
+                        // One side removed each of them, and its text is nowhere else: there is nothing to combine, so
+                        // the person is asked at once.
+                        if texts.is_empty() && !open.iter().any(for_the_agent) {
                             self.ask_which_version(task_id, 0, &open);
                             self.set_task(
                                 task_id,
@@ -967,8 +977,9 @@ impl Engine {
                             );
                             return self.task_view(task_id);
                         }
-                        self.put_versions(&task, &open).map_err(|e| no(500, e))?;
-                        unmarked = Self::told_of_versions(wt, &open);
+                        self.put_versions(&task, &open, look)
+                            .map_err(|e| no(500, e))?;
+                        unmarked = Self::told_of_versions(wt, &open, look);
                         (base.to_string(), files, false)
                     }
                 }
@@ -997,6 +1008,13 @@ impl Engine {
                 format!("{told}\n\n{unmarked}")
             };
         }
+        let parts = if marked.is_empty() {
+            String::new()
+        } else {
+            let task = self.row("tasks", task_id)?;
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            self.told_of_parts(&task, &project, &marked)
+        };
         let not_yet = if again {
             "it is not concluded yet: "
         } else {
@@ -1014,7 +1032,7 @@ impl Engine {
                  In each of them both sides are marked with lines that start with <<<<<<<, ======= and >>>>>>>. Resolve every \
                  conflict so that the result keeps what both sides meant, remove every marker line, and change nothing else. \
                  Make a file that a build writes again with that build, from the combined sources, rather than by hand. \
-                 {git}{}{}{unmarked}",
+                 {git}{}{parts}{}{unmarked}",
                 marked.join(", "),
                 self.due_told(task_id),
                 if unmarked.is_empty() { "" } else { "\n\n" },
@@ -1027,6 +1045,7 @@ impl Engine {
             .who_combines(task_id)
             .and_then(|s| self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom"));
         // Said once it is known whether the agent has begun.
+        let doing = versions::doing(&files, &open);
         let (why, does, to_do) = if only_unmade {
             let it = files.join(", ");
             (
@@ -1036,9 +1055,9 @@ impl Engine {
             )
         } else {
             (
-                format!("{who}. "),
-                "combines the two versions".to_string(),
-                "combine the two versions".to_string(),
+                format!("{who}. {}", doing.found),
+                doing.does.to_string(),
+                doing.to_do.to_string(),
             )
         };
         let then = match &started {
@@ -1048,7 +1067,7 @@ impl Engine {
             Ok(restart::HELD) => Some(format!("The agent {does} once Workroom has restarted.")),
             // The note on the command said already that the agent is asked.
             Ok(_) if only_unmade => None,
-            Ok(_) => Some("The agent is combining the two versions.".to_string()),
+            Ok(_) => Some(format!("The agent is {}.", doing.now)),
             Err(e) => Some(format!("The agent could not start to {to_do}: {}.", e.text)),
         };
         if let Some(then) = then {
@@ -1153,9 +1172,10 @@ impl Engine {
                 ));
             }
             if !open.is_empty() {
-                self.put_versions(&task, &open).map_err(|e| no(500, e))?;
+                self.put_versions(&task, &open, false)
+                    .map_err(|e| no(500, e))?;
                 preface.push_str("\n\n");
-                preface.push_str(&Self::told_of_versions(&wt, &open));
+                preface.push_str(&Self::told_of_versions(&wt, &open, false));
             }
             (
                 format!(

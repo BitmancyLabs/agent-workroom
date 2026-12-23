@@ -211,7 +211,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
-        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),
         // Files with two versions the person chooses from, their choice, and a version that was not kept
         // (`engine::versions`).
         ("GET", ["api", "tasks", id, "versions"]) => engine.versions_view(id_of(id)?),

@@ -84,7 +84,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            it, do LINE, one of these; each such line adds one. So it can combine one file and forget
                            another, or remove a file the project removed too, as real agents do
   onversions LINE          later in this conversation, when Workroom asks to make one file of two versions that cannot be
-                           marked (a document, a picture), do LINE, one of these; each such line adds one. Without any,
+                           marked (a document, a picture), or to bring a change to a file that one side split, renamed or
+                           removed to where its text is now, do LINE, one of these; each such line adds one. Without any,
                            the agent leaves the files alone, as the real one does where no program here writes them
   digest PATH              read a file of any kind without asking, and say the first 12 letters of its sha256
   context TOKENS [silent]  report a conversation of so many tokens (by default 3000 and 2000 more each turn) of a
@@ -532,7 +533,7 @@ while True:
         prompt += "\nwritenow " + state["onclash"]
     if "Workroom merged the branch " in prompt:
         prompt += "".join("\n" + line for line in state.get("oncombine", []))
-    if "which cannot be marked: " in prompt:
+    if any(w in prompt for w in ("which cannot be marked: ", "One side took these files apart", "One side removed these files, and")):
         prompt += "".join("\n" + line for line in state.get("onversions", []))
     for raw in prompt.split("\n"):
         line = raw.strip()

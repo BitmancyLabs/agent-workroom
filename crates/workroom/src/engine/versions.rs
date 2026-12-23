@@ -11,6 +11,9 @@
 //!   Otherwise **the person chooses** ([`Engine::settle_versions`]): one, the other, or both, the second beside the
 //!   first with whose it is in its name, as Dropbox names a conflicted copy. It is the choice a plain folder's Finish
 //!   asks for (`kept.rs`), with the same words here.
+//! - **A file that one side took apart** (split, renamed, put into another) while the other changed it is the agent's to
+//!   settle too: the change belongs in the files its text went to (`moved.rs`). Where none are found it was removed, and
+//!   the person is asked at once; they can have the agent look all the same.
 //! - **A version that was not kept can be fetched** from the line in the conversation that says so
 //!   ([`Engine::version_file`]), as Excel lets one open an unmerged copy, but for as long as the history has it.
 
@@ -151,16 +154,81 @@ fn changed_words(files: &[(String, Who)]) -> String {
     first_big(&all.join(", and "))
 }
 
+/// What was done to these files in the project, changed or removed, as a sentence without its end.
+fn done_words(two: &[TwoVersions]) -> String {
+    let (removed, changed): (Vec<_>, Vec<_>) = two.iter().partition(|t| t.theirs.is_none());
+    let changed: Vec<(String, Who)> = changed
+        .into_iter()
+        .map(|t| (t.file.clone(), t.who.clone()))
+        .collect();
+    let removed: Vec<String> = removed.iter().map(|t| t.who.removed(&t.file)).collect();
+    let removed = removed.join(", and ");
+    match (changed.is_empty(), removed.is_empty()) {
+        (_, true) => changed_words(&changed),
+        (true, _) => first_big(&removed),
+        _ => format!("{}, and {removed}", changed_words(&changed)),
+    }
+}
+
+/// What the agent does about the files of an update, for the line that says so.
+pub(super) struct Doing {
+    /// What was found of their text, as sentences.
+    pub found: String,
+    pub does: &'static str,
+    pub to_do: &'static str,
+    pub now: &'static str,
+}
+
+/// `files`: all it is asked about, those in `open` and those that are marked.
+pub(super) fn doing(files: &[String], open: &[TwoVersions]) -> Doing {
+    let found: Vec<String> = open.iter().filter_map(TwoVersions::went_words).collect();
+    let found = match found.is_empty() {
+        true => String::new(),
+        false => format!("{}. ", found.join(". ")),
+    };
+    let only = |of: fn(&TwoVersions) -> bool| {
+        files
+            .iter()
+            .all(|f| open.iter().any(|t| t.file == *f && of(t)))
+    };
+    let (does, to_do, now) = if only(TwoVersions::can_be_looked_for) {
+        (
+            "looks where the change belongs",
+            "look where the change belongs",
+            "looking where the change belongs",
+        )
+    } else if only(|t| t.moved.went.is_some()) {
+        (
+            "brings the change over to it",
+            "bring the change over to it",
+            "bringing the change over to it",
+        )
+    } else {
+        (
+            "combines the two versions",
+            "combine the two versions",
+            "combining the two versions",
+        )
+    };
+    Doing {
+        found,
+        does,
+        to_do,
+        now,
+    }
+}
+
 /// Where a task's work and the project meet: the commit each side is at, and the one they parted at.
 pub(super) struct Meeting {
     /// A folder git answers in for both.
-    dir: PathBuf,
+    pub(super) dir: PathBuf,
     project: Value,
     task_id: i64,
     title: String,
-    start: String,
-    theirs: String,
-    ours: String,
+    pub(super) start: String,
+    pub(super) theirs: String,
+    pub(super) ours: String,
+    pub(super) read: moved::Read,
 }
 
 /// The versions of one file, and who changed the project's.
@@ -168,15 +236,66 @@ pub(super) struct Meeting {
 pub(super) struct TwoVersions {
     pub file: String,
     pub who: Who,
-    start: Option<Version>,
-    ours: Option<Version>,
-    theirs: Option<Version>,
+    pub(super) start: Option<Version>,
+    pub(super) ours: Option<Version>,
+    pub(super) theirs: Option<Version>,
+    /// Where its text went, when one side took it apart.
+    pub(super) moved: moved::Moved,
 }
 
 impl TwoVersions {
     pub(super) fn both_have_it(&self) -> bool {
         self.ours.is_some() && self.theirs.is_some()
     }
+
+    /// Its agent can settle it: make one file of the two, or bring the change over to where the text went.
+    pub(super) fn for_the_agent(&self) -> bool {
+        self.both_have_it() || self.moved.went.is_some()
+    }
+
+    /// One side removed it, and its text was found nowhere: the agent can look, if the person wants that.
+    pub(super) fn can_be_looked_for(&self) -> bool {
+        !self.for_the_agent() && self.moved.has_text
+    }
+
+    /// Whose change it is that has to come over to the files the text of `file` went to.
+    fn change_words(&self) -> String {
+        match (self.moved_ours(), &self.who) {
+            (false, _) => format!("This task's change to {}", self.file),
+            (true, Who::You) => format!("Your change to {}", self.file),
+            (true, Who::Task(t)) => {
+                format!("The change from the task {} to {}", quoted(t), self.file)
+            }
+            (true, Who::Newer) => format!("The newer change to {}", self.file),
+        }
+    }
+
+    /// It was this task that took the file apart or removed it, and the project that changed it.
+    pub(super) fn moved_ours(&self) -> bool {
+        match &self.moved.went {
+            Some(w) => w.ours,
+            None => self.ours.is_none(),
+        }
+    }
+
+    /// Where its text is now, as a sentence without its end.
+    fn went_words(&self) -> Option<String> {
+        let went = self.moved.went.as_ref()?;
+        let part = if self.both_have_it() {
+            "Part of the text"
+        } else {
+            "The text"
+        };
+        Some(format!(
+            "{part} of {} is now in {}",
+            self.file,
+            names(&went.files)
+        ))
+    }
+}
+
+fn names(files: &[String]) -> String {
+    listed(&files.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// A version to be fetched later, as a line of the conversation has it.
@@ -193,6 +312,10 @@ fn changes(file: &str, start: &[u8], now: &[u8]) -> Option<Vec<String>> {
             paragraphs_changed(&strings(&a["paragraphs"]), &strings(&b["paragraphs"]))
         }
         (Some("sheets"), Some("sheets")) => cells_changed(&a["sheets"], &b["sheets"]),
+        _ if office::kind_of(file).is_none() => {
+            let text = |b: &[u8]| moved::text_of(file, b).map(|t| t.pieces);
+            paragraphs_changed(&text(start)?, &text(now)?)
+        }
         _ => return None,
     };
     if out.is_empty() {
@@ -330,15 +453,18 @@ fn cells_changed(a: &Value, b: &Value) -> Vec<String> {
     out
 }
 
+pub(super) fn words_of(text: &str) -> BTreeSet<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || ".,-".contains(c)))
+        .map(|w| w.trim_matches(|c: char| ".,-".contains(c)).to_lowercase())
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
 /// The words of an office file's text; none when it cannot be read.
 fn words_in(file: &str, bytes: &[u8]) -> Option<BTreeSet<String>> {
     fn all(v: &Value, out: &mut BTreeSet<String>) {
         match v {
-            Value::String(s) => out.extend(
-                s.split(|c: char| !(c.is_alphanumeric() || ".,-".contains(c)))
-                    .map(|w| w.trim_matches(|c: char| ".,-".contains(c)).to_lowercase())
-                    .filter(|w| !w.is_empty()),
-            ),
+            Value::String(s) => out.extend(words_of(s)),
             Value::Array(a) => a.iter().for_each(|v| all(v, out)),
             Value::Object(o) => o.values().for_each(|v| all(v, out)),
             _ => {}
@@ -419,6 +545,7 @@ impl Engine {
             start: worktree::parted_at(dir, ours, theirs).unwrap_or_default(),
             theirs: theirs.into(),
             ours: ours.into(),
+            read: moved::Read::default(),
         }
     }
 
@@ -483,13 +610,52 @@ impl Engine {
         } else {
             (Side::Incoming, Side::Here)
         };
-        TwoVersions {
-            file: c.file.clone(),
-            who: self.who_changed(m, &c.file),
-            start: c.side(Side::Start).cloned(),
-            ours: c.side(ours).cloned(),
-            theirs: c.side(theirs).cloned(),
+        self.versions_of(
+            m,
+            &c.file,
+            [Side::Start, ours, theirs].map(|s| c.side(s).cloned()),
+        )
+    }
+
+    /// The versions of a file: the one before both, the task's and the project's.
+    fn versions_of(
+        &self,
+        m: &Meeting,
+        file: &str,
+        [start, ours, theirs]: [Option<Version>; 3],
+    ) -> TwoVersions {
+        let mut two = TwoVersions {
+            file: file.into(),
+            who: self.who_changed(m, file),
+            start,
+            ours,
+            theirs,
+            moved: moved::Moved::default(),
+        };
+        two.moved = moved::of(m, &two);
+        two
+    }
+
+    /// What the agent is told of the texts both sides are marked in where one side gave part of its text to other files:
+    /// a change in that part belongs there.
+    pub(super) fn told_of_parts(&self, task: &Value, project: &Value, marked: &[String]) -> String {
+        let Some(m) = self.update_under_way(task, project) else {
+            return String::new();
+        };
+        let parts: Vec<String> = worktree::marked_by_git(&m.dir)
+            .unwrap_or_default()
+            .iter()
+            .filter(|c| marked.contains(&c.file))
+            .filter_map(|c| self.two_of(&m, c, true).went_words())
+            .collect();
+        if parts.is_empty() {
+            return String::new();
         }
+        format!(
+            "\n\n{}. A change the other side made in that part belongs there: bring it into those files, not back into \
+             the old one.",
+            parts.join(". ")
+        )
     }
 
     /// The update a task is in the middle of, when it is in one.
@@ -522,14 +688,30 @@ impl Engine {
         project: &Value,
         files: &[String],
     ) -> String {
-        let named: Vec<(String, Who)> = match self.update_under_way(task, project) {
-            Some(m) => files
-                .iter()
-                .map(|f| (f.clone(), self.who_changed(&m, f)))
-                .collect(),
-            None => files.iter().map(|f| (f.clone(), Who::Newer)).collect(),
+        let Some(m) = self.update_under_way(task, project) else {
+            let named: Vec<(String, Who)> = files.iter().map(|f| (f.clone(), Who::Newer)).collect();
+            return changed_words(&named);
         };
-        changed_words(&named)
+        let clashes = worktree::clashes(&m.dir).unwrap_or_default();
+        let removed = |f: &String| {
+            clashes.iter().any(|c| {
+                c.file == *f && c.incoming.is_none() && c.here.is_some() && c.start.is_some()
+            })
+        };
+        let (gone, changed): (Vec<&String>, Vec<&String>) = files.iter().partition(|f| removed(f));
+        let named: Vec<(String, Who)> = changed
+            .into_iter()
+            .map(|f| (f.clone(), self.who_changed(&m, f)))
+            .collect();
+        let gone: Vec<String> = gone
+            .into_iter()
+            .map(|f| self.who_changed(&m, f).removed(f))
+            .collect();
+        match (named.is_empty(), gone.is_empty()) {
+            (_, true) => changed_words(&named),
+            (true, _) => first_big(&gone.join(", and ")),
+            _ => format!("{}, and {}", changed_words(&named), gone.join(", and ")),
+        }
     }
 
     /// The same at Finish, where the task's work at `seen` clashes with the project as it is now.
@@ -581,8 +763,23 @@ impl Engine {
         })
     }
 
-    /// Put each version of these files where the task's agent can read it, in place of what was there.
-    pub(super) fn put_versions(&self, task: &Value, two: &[TwoVersions]) -> Result<(), String> {
+    /// Whether the person had the agent look for where the text of a removed file belongs, which was found nowhere.
+    fn asked_to_look(&self, task_id: i64, two: &TwoVersions) -> bool {
+        let top = self.versions_dir(task_id);
+        two.can_be_looked_for()
+            && Self::names_of(two)
+                .iter()
+                .any(|(name, v)| v.is_some() && top.join(name).exists())
+    }
+
+    /// Put each version of these files where the task's agent can read it, in place of what was there. `look`: also of
+    /// those it is only to look for.
+    pub(super) fn put_versions(
+        &self,
+        task: &Value,
+        two: &[TwoVersions],
+        look: bool,
+    ) -> Result<(), String> {
         use std::os::unix::fs::DirBuilderExt;
         let task_id = task["id"].as_i64().unwrap_or(0);
         self.clear_versions(task_id);
@@ -590,7 +787,7 @@ impl Engine {
         let wt = Path::new(task["worktree"].as_str().unwrap_or(""));
         for (name, v) in two
             .iter()
-            .filter(|t| t.both_have_it())
+            .filter(|t| t.for_the_agent() || (look && t.can_be_looked_for()))
             .flat_map(Self::names_of)
         {
             let Some(v) = v else { continue };
@@ -631,7 +828,7 @@ impl Engine {
     fn changes_of(dir: &Path, two: &TwoVersions) -> [Option<Vec<String>>; 2] {
         let read = |v: &Option<Version>| {
             v.as_ref()
-                .filter(|v| v.is_plain() && office::kind_of(&two.file).is_some())
+                .filter(|v| v.is_plain())
                 .and_then(|v| worktree::read(dir, v, MAX_READ).ok())
                 .filter(|(_, cut)| !cut)
                 .map(|(bytes, _)| bytes)
@@ -657,7 +854,17 @@ impl Engine {
             .filter(|t| t.both_have_it())
             .map(|t| t.file.as_str())
             .collect();
-        (!names.is_empty()).then(|| {
+        let apart: Vec<String> = open.iter().filter_map(TwoVersions::went_words).collect();
+        let apart = if apart.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\nThe project was brought into this task, and one side had taken a file apart that the other changed. \
+                 {}. The change is not in those files yet: bring it over only when you are asked to.",
+                apart.join(". ")
+            )
+        };
+        let both = (!names.is_empty()).then(|| {
             format!(
                 "\n\nThe project was brought into this task, and there are two versions of these files, not yet made \
                  into one: {}. Your work copy has this task's version of each. The others are in {}/{SHOWN_AS}, \
@@ -666,13 +873,137 @@ impl Engine {
                 names.join(", "),
                 shares::SHARE_ROOT
             )
-        })
+        });
+        let all = both.unwrap_or_default() + &apart;
+        (!all.is_empty()).then_some(all)
     }
 
     /// What the agent is told when it is asked to make one file of two versions: which files, where each version is,
-    /// what each side changed, and what to do. Empty when there is none for it.
-    pub(super) fn told_of_versions(wt: &Path, open: &[TwoVersions]) -> String {
-        let (two, removed): (Vec<_>, Vec<_>) = open.iter().partition(|t| t.both_have_it());
+    /// what each side changed, and what to do. Empty when there is none for it. `look`: it is to look for where the text
+    /// of the others belongs.
+    pub(super) fn told_of_versions(wt: &Path, open: &[TwoVersions], look: bool) -> String {
+        let (apart, open): (Vec<_>, Vec<_>) = open.iter().partition(|t| t.moved.went.is_some());
+        let (two, removed): (Vec<_>, Vec<_>) = open.into_iter().partition(|t| t.both_have_it());
+        let (sought, removed): (Vec<_>, Vec<_>) = removed
+            .into_iter()
+            .partition(|t| look && t.can_be_looked_for());
+        let mut out = Self::told_of_two(wt, &two);
+        let mut add = |more: String| {
+            if !more.is_empty() {
+                out.push_str(if out.is_empty() { "" } else { "\n\n" });
+                out.push_str(&more);
+            }
+        };
+        add(Self::told_of_apart(wt, &apart));
+        add(Self::told_of_sought(wt, &sought));
+        if !removed.is_empty() && !out.is_empty() {
+            let names: Vec<&str> = removed.iter().map(|t| t.file.as_str()).collect();
+            out.push_str(&format!(
+                "\n\nOne side removed {} and the other changed it. Leave that as it is: Workroom asks the person.",
+                names.join(", ")
+            ));
+        }
+        out
+    }
+
+    /// Where the agent finds the version one side changed and the one before, and what that side changed.
+    fn told_of_change(wt: &Path, t: &TwoVersions) -> String {
+        let at = format!("{}/{SHOWN_AS}", shares::SHARE_ROOT);
+        let mut out = String::new();
+        let [ours, theirs] = Self::changes_of(wt, t);
+        for ((name, v), told) in Self::names_of(t).into_iter().zip([ours, theirs, None]) {
+            if v.is_some() {
+                out.push_str(&format!("\n- {at}/{name}"));
+            }
+            for line in told.into_iter().flatten() {
+                out.push_str(&format!("\n  - {line}"));
+            }
+        }
+        out
+    }
+
+    /// Of files one side took apart while the other changed them.
+    fn told_of_apart(wt: &Path, apart: &[&TwoVersions]) -> String {
+        if apart.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "One side took these files apart (split them, gave them another name, or put them into another file), and the \
+             other side changed them meanwhile. The change is not in the files the text went to yet, and would be lost. \
+             The versions are outside your work copy, read-only:",
+        );
+        for t in apart {
+            let by = if t.moved_ours() {
+                "you did, in this task"
+            } else {
+                "the project has it so"
+            };
+            out.push_str(&format!(
+                "\n\n{} ({by}). {}. {}, to be brought over:",
+                t.file,
+                t.went_words().unwrap_or_default(),
+                t.change_words()
+            ));
+            out.push_str(&Self::told_of_change(wt, t));
+        }
+        out.push_str(
+            "\n\nBring each of these changes into the file that has the passage now, and keep everything else there as it \
+             is. What the change removed must be removed there too. ",
+        );
+        let gone: Vec<&str> = apart
+            .iter()
+            .filter(|t| !t.both_have_it())
+            .map(|t| t.file.as_str())
+            .collect();
+        if !gone.is_empty() {
+            out.push_str(&format!(
+                "Leave {} as it is, also where it still lies in your work copy: Workroom takes it away when the change is \
+                 in the other files. ",
+                gone.join(", ")
+            ));
+        }
+        let left: Vec<&str> = apart
+            .iter()
+            .filter(|t| t.both_have_it())
+            .map(|t| t.file.as_str())
+            .collect();
+        if !left.is_empty() {
+            out.push_str(&format!(
+                "{} must end without the part that went to the other files, and with what both sides changed in the rest. ",
+                left.join(", ")
+            ));
+        }
+        out.push_str(
+            "Open what you wrote and check it. If you cannot do it (no program here writes such a file), change nothing and \
+             say so in your reply: Workroom then asks the person.",
+        );
+        out
+    }
+
+    /// Of files one side removed, whose text was found nowhere, and that the person had it look for.
+    fn told_of_sought(wt: &Path, sought: &[&TwoVersions]) -> String {
+        if sought.is_empty() {
+            return String::new();
+        }
+        let mut out = String::from(
+            "One side removed these files, and the other changed them meanwhile. Workroom did not find their text in other \
+             files, and the person asks you to look where the change belongs. The versions are outside your work copy, \
+             read-only:",
+        );
+        for t in sought {
+            out.push_str(&format!("\n\n{}. {}:", t.file, t.change_words()));
+            out.push_str(&Self::told_of_change(wt, t));
+        }
+        out.push_str(
+            "\n\nLook whether what those files said is in others now, in other words or in another form. Where it is, bring \
+             the change into them, and keep everything else there as it is. Leave the removed files as they are. Where the \
+             change belongs nowhere, change nothing and say so in your reply: Workroom then asks the person.",
+        );
+        out
+    }
+
+    /// Of files that both sides have and that cannot be marked.
+    fn told_of_two(wt: &Path, two: &[&TwoVersions]) -> String {
         if two.is_empty() {
             return String::new();
         }
@@ -683,17 +1014,9 @@ impl Engine {
              and nothing of the other's. Each version is a file in {at}, read-only and outside your work copy:",
             names.join(", ")
         );
-        for t in &two {
+        for t in two {
             out.push_str(&format!("\n\n{} ({}):", t.file, t.who.changed("it")));
-            let [ours, theirs] = Self::changes_of(wt, t);
-            for ((name, v), told) in Self::names_of(t).into_iter().zip([ours, theirs, None]) {
-                if v.is_some() {
-                    out.push_str(&format!("\n- {at}/{name}"));
-                }
-                for line in told.into_iter().flatten() {
-                    out.push_str(&format!("\n  - {line}"));
-                }
-            }
+            out.push_str(&Self::told_of_change(wt, t));
         }
         out.push_str(
             "\n\nMake one file of the versions that keeps what both sides changed, and write it at its own place in \
@@ -702,13 +1025,6 @@ impl Engine {
              Workroom then asks the person which version to keep. Never put one side's version there as the result, \
              and do not copy the files of that folder into your work copy.",
         );
-        if !removed.is_empty() {
-            let names: Vec<&str> = removed.iter().map(|t| t.file.as_str()).collect();
-            out.push_str(&format!(
-                "\n\nOne side removed {} and the other changed it. Leave that as it is: Workroom asks the person.",
-                names.join(", ")
-            ));
-        }
         out
     }
 
@@ -717,12 +1033,13 @@ impl Engine {
     /// At the end of a turn in an update's middle: take the files the agent made of both versions, when the turn ended
     /// well, and give those still to be settled. `removed` are the files the agent itself removed in this turn: one the
     /// project removed too is settled, as both sides agree. A file that is only not there (a turn that was cut, a copy
-    /// that had to be cleared) is not in it, and is asked about.
+    /// that had to be cleared) is not in it, and is asked about. `brought` are the files it changed.
     pub(super) fn agent_settled(
         &self,
         task_id: i64,
         sid: i64,
         ended_well: bool,
+        brought: &[String],
         removed: &[String],
     ) -> Result<Vec<TwoVersions>, String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
@@ -735,6 +1052,12 @@ impl Engine {
         let mut left = Vec::new();
         for c in worktree::unsettled(&m.dir)? {
             let two = self.two_of(&m, &c, true);
+            if two.moved.went.is_some() || self.asked_to_look(task_id, &two) {
+                if !ended_well || !self.brought_over(&m, &c, &two, sid, brought)? {
+                    left.push(two);
+                }
+                continue;
+            }
             if ended_well
                 && two.theirs.is_none()
                 && removed.contains(&c.file)
@@ -783,6 +1106,64 @@ impl Engine {
             }
         }
         Ok(left)
+    }
+
+    /// Settle a file one side took apart when the other side's change to it is in the files its text went to. False: it
+    /// is not there, or that cannot be told.
+    fn brought_over(
+        &self,
+        m: &Meeting,
+        c: &Clash,
+        two: &TwoVersions,
+        sid: i64,
+        brought: &[String],
+    ) -> Result<bool, String> {
+        let wrote = worktree::is_combined(&m.dir, c)
+            .then(|| worktree::keep_written(&m.dir, &c.file).ok())
+            .flatten()
+            .map(|v| {
+                let name = worktree::labelled(&c.file, "what the agent wrote");
+                to_get("Get what the agent wrote".into(), name, &v)
+            });
+        let places = match moved::came_over(m, two, brought) {
+            Ok(places) => places,
+            Err(why) => {
+                if !brought.is_empty() {
+                    self.emit(m.task_id, sid, "note", json!({
+                        "text": format!("{} does not count as brought over to the other files: {why}.", two.change_words()),
+                        "get": wrote.into_iter().collect::<Vec<_>>(),
+                    }));
+                }
+                return Ok(false);
+            }
+        };
+        let mut text = format!("{} is now in {}.", two.change_words(), names(&places));
+        let (version, whose) = if two.moved_ours() {
+            (two.theirs.as_ref(), two.who.version())
+        } else {
+            (two.ours.as_ref(), two.who.ours().to_string())
+        };
+        let mut get: Vec<Value> = Self::get_one(two, version, &whose).into_iter().collect();
+        if two.both_have_it() {
+            worktree::accept(&m.dir, &c.file)?;
+        } else {
+            worktree::settle_removed(&m.dir, &c.file)?;
+            text.push_str(&format!(" {} stays removed.", c.file));
+            get.extend(wrote);
+        }
+        self.emit(
+            m.task_id,
+            sid,
+            "note",
+            json!({"text": text, "get": get, "brought_over": c.file}),
+        );
+        self.note(
+            m.task_id,
+            &self.agent_actor(m.task_id),
+            "task.version",
+            json!({"file": c.file, "kept": format!("its change, now in {}", names(&places))}),
+        );
+        Ok(true)
     }
 
     /// Say that a file the project removed is settled, as the agent removed it here too.
@@ -908,12 +1289,11 @@ impl Engine {
 
     /// Ask the person which version to keep. Gives the outcome of the turn that led here.
     pub(super) fn ask_which_version(&self, task_id: i64, sid: i64, two: &[TwoVersions]) -> String {
-        let named: Vec<(String, Who)> = two
-            .iter()
-            .map(|t| (t.file.clone(), t.who.clone()))
-            .collect();
         let files: Vec<&str> = two.iter().map(|t| t.file.as_str()).collect();
-        let why = if two.iter().all(TwoVersions::both_have_it) {
+        let apart: Vec<String> = two.iter().filter_map(TwoVersions::went_words).collect();
+        let why = if !apart.is_empty() {
+            &format!("{}, and the change was not brought over.", apart.join(". "))
+        } else if two.iter().all(TwoVersions::both_have_it) {
             "The agent did not make one file of the two versions."
         } else if two.iter().any(TwoVersions::both_have_it) {
             "The two versions are not one file yet, and one of them may be a removed file."
@@ -921,7 +1301,7 @@ impl Engine {
             "One of the two removed it, and the other changed it."
         };
         self.emit(task_id, sid, "note", json!({
-            "text": format!("{}. {why} Choose which version to keep. Until then nothing is lost: both are kept apart.", changed_words(&named)),
+            "text": format!("{}. {why} Choose which version to keep. Until then nothing is lost: both are kept apart.", done_words(two)),
             "ask_versions": files,
         }));
         format!("{WAITS}: {}", listed(&files))
@@ -946,6 +1326,8 @@ impl Engine {
         });
         json!({
             "file": two.file,
+            "went": two.moved.went.as_ref().map(|w| &w.files),
+            "came": two.moved.came_with,
             "says": first_big(&if two.theirs.is_none() { two.who.removed("this file") } else { two.who.changed("this file") }),
             "you": two.who == Who::You,
             "theirs": theirs,
@@ -964,10 +1346,6 @@ impl Engine {
         under_way: bool,
     ) -> Refusal {
         let files: Vec<&str> = two.iter().map(|t| t.file.as_str()).collect();
-        let named: Vec<(String, Who)> = two
-            .iter()
-            .map(|t| (t.file.clone(), t.who.clone()))
-            .collect();
         let text = if two.iter().all(|t| t.who == Who::You) && !under_way {
             format!(
                 "Not kept yet: you and the agent both changed {} since the task began. Choose for each which version \
@@ -977,7 +1355,7 @@ impl Engine {
         } else {
             format!(
                 "Not finished yet, and nothing changed. {}. Choose for each which version to keep, or keep both.",
-                changed_words(&named)
+                done_words(two)
             )
         };
         Refusal {
@@ -987,7 +1365,8 @@ impl Engine {
                 "both_changed": files,
                 "versions": two.iter().map(|t| Self::choice_shown(dir, title, t)).collect::<Vec<_>>(),
                 "under_way": under_way,
-                "agent": two.iter().any(TwoVersions::both_have_it),
+                "agent": two.iter().any(TwoVersions::for_the_agent),
+                "look": two.iter().any(TwoVersions::can_be_looked_for),
             })),
         }
     }
@@ -1108,11 +1487,25 @@ impl Engine {
                 "the changed version".to_string(),
             ),
         };
+        let changed = if two.moved_ours() {
+            &two.theirs
+        } else {
+            &two.ours
+        };
+        let kept = match choice {
+            Choice::Mine => &two.theirs,
+            Choice::Agents => &two.ours,
+            Choice::Both(_) => changed,
+        };
+        let twice = match two.went_words() {
+            Some(went) if kept == changed => format!(" {went} too, so that is there twice now."),
+            _ => String::new(),
+        };
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": text, "get": get, "kept_version": file}),
+            json!({"text": text + &twice, "get": get, "kept_version": file}),
         );
         self.note(
             task_id,
@@ -1138,13 +1531,7 @@ impl Engine {
         let m = self.meeting(folder, task, project, seen, &before);
         for (file, choice) in choices {
             let at = |commit: &str| worktree::version_at(folder, commit, file);
-            let two = TwoVersions {
-                file: file.clone(),
-                who: self.who_changed(&m, file),
-                start: at(&m.start),
-                ours: at(&m.ours),
-                theirs: at(&m.theirs),
-            };
+            let two = self.versions_of(&m, file, [at(&m.start), at(&m.ours), at(&m.theirs)]);
             // A choice for a file only one side changed settled nothing.
             if two.ours == two.theirs || two.start == two.ours || two.start == two.theirs {
                 continue;
@@ -1173,7 +1560,7 @@ impl Engine {
             .choice_before_finish(&task, &project)
             .and_then(|r| r.api)
             .unwrap_or_else(
-                || json!({"both_changed": [], "versions": [], "under_way": false, "agent": false}),
+                || json!({"both_changed": [], "versions": [], "under_way": false, "agent": false, "look": false}),
             ))
     }
 

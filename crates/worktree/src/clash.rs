@@ -258,6 +258,71 @@ pub fn read(dir: &Path, v: &Version, max: usize) -> Result<(Vec<u8>, bool), Stri
     Ok((out, cut))
 }
 
+/// Read many versions in one go: `each` gets the number of each in turn and what is in it, or none for one that is
+/// larger than `max` or not there.
+pub fn read_each(
+    dir: &Path,
+    versions: &[&Version],
+    max: usize,
+    mut each: impl FnMut(usize, Option<&[u8]>),
+) -> Result<(), String> {
+    use std::io::{BufRead, Read, Write};
+    if versions.is_empty() {
+        return Ok(());
+    }
+    let failed = |e: std::io::Error| format!("the versions could not be read: {e}");
+    let mut child = command(dir, &["cat-file", "--batch"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    let (Some(mut ask), Some(answers)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err("git could not be asked".into());
+    };
+    let names: String = versions.iter().map(|v| format!("{}\n", v.object)).collect();
+    let mut answers = std::io::BufReader::new(answers);
+    let mut read = || -> std::io::Result<()> {
+        for n in 0..versions.len() {
+            let mut head = String::new();
+            answers.read_line(&mut head)?;
+            // NAME blob SIZE, then the bytes and a line's end; or NAME missing.
+            let words: Vec<&str> = head.trim_end().split(' ').collect();
+            let Some(size) = words.get(2).and_then(|s| s.parse::<u64>().ok()) else {
+                if words.len() < 2 {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into());
+                }
+                each(n, None);
+                continue;
+            };
+            let mut content = answers.by_ref().take(size + 1);
+            if words[1] != "blob" || size > max as u64 {
+                std::io::copy(&mut content, &mut std::io::sink())?;
+                each(n, None);
+                continue;
+            }
+            let mut bytes = Vec::new();
+            content.read_to_end(&mut bytes)?;
+            if bytes.len() as u64 != size + 1 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
+            }
+            each(n, Some(&bytes[..size as usize]));
+        }
+        Ok(())
+    };
+    // Asked on a thread of its own: git answers while it is still being asked, and would wait for a reader.
+    let done = std::thread::scope(|s| {
+        s.spawn(move || ask.write_all(names.as_bytes()));
+        let done = read();
+        if done.is_err() {
+            let _ = child.kill();
+        }
+        done
+    });
+    let _ = child.wait();
+    done.map_err(failed)
+}
+
 /// Write a version whole as a new file at `to`, without holding it in memory.
 pub fn write_version(dir: &Path, v: &Version, to: &Path) -> Result<(), String> {
     let file = std::fs::File::create(to)
@@ -288,6 +353,54 @@ pub fn version_at(dir: &Path, commit: &str, file: &str) -> Option<Version> {
         }),
         _ => None,
     }
+}
+
+/// A file that is there at one commit, and was not, or was another, at an earlier one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Came {
+    pub file: String,
+    pub was: Option<Version>,
+    pub now: Version,
+}
+
+/// The plain files that came or changed between two commits, new ones first. A file with a new name is a new one.
+pub fn came(dir: &Path, from: &str, to: &str) -> Result<Vec<Came>, String> {
+    let listed = git(
+        dir,
+        &[
+            "diff-tree",
+            "-r",
+            "-z",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-abbrev",
+            "--diff-filter=AM",
+            from,
+            to,
+        ],
+    )?;
+    let mut out = Vec::new();
+    let mut parts = listed.split('\0');
+    while let (Some(meta), Some(file)) = (parts.next(), parts.next()) {
+        let words: Vec<&str> = meta.trim_start_matches(':').split(' ').collect();
+        let [old_mode, mode, old, now, _] = words[..] else {
+            continue;
+        };
+        let version = |mode: &str, object: &str| Version {
+            mode: mode.into(),
+            object: object.into(),
+        };
+        let came = Came {
+            file: file.into(),
+            was: (old_mode != "000000").then(|| version(old_mode, old)),
+            now: version(mode, now),
+        };
+        if came.now.is_plain() {
+            out.push(came);
+        }
+    }
+    out.sort_by_key(|c| c.was.is_some());
+    Ok(out)
 }
 
 /// Whether what is in the folder is a new version made of the two: a plain file that is neither side's, nor the one
@@ -370,6 +483,11 @@ pub(crate) fn settle_as(
 /// [`Choice::Agents`] the task's own version.
 pub fn settle_update(dir: &Path, file: &str, choice: &Choice) -> Result<Option<String>, String> {
     settle_as(dir, file, choice, Side::Incoming)
+}
+
+/// Settle a file of a task's update that one side removed as removed: what the other side changed in it is elsewhere.
+pub fn settle_removed(dir: &Path, file: &str) -> Result<(), String> {
+    put(dir, file, None)
 }
 
 /// Settle the files of a merge in progress that have no second version ([`Clash::is_alone`]): where both sides gave a

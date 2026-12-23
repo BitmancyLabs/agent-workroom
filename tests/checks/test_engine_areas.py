@@ -35,7 +35,7 @@ AREAS = [
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities glance health news notices office reading"),
-    ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made publish
+    ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made moved publish
         push_refused tasks tidy update_waits versions"""),
     ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),

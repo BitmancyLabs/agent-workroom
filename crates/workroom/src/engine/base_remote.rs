@@ -381,7 +381,7 @@ impl Engine {
                 task.state == TaskState::Idle && matches!(self.running_session(task_id), Ok(None));
             let closed = TaskState::parse(&task.state).is_some_and(TaskState::closed);
             if made && at_rest {
-                match self.update(task_id) {
+                match self.update(task_id, false) {
                     Ok(_) => said.push_str(" This task is on the newest version too."),
                     Err(e) => said.push_str(&format!(
                         " This task could not be updated from it: {}.",

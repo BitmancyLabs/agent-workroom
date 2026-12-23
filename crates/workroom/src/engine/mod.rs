@@ -94,6 +94,7 @@ mod memory;
 mod memory_watch;
 mod messages;
 mod model_server;
+mod moved;
 mod new_task;
 mod news;
 mod notices;
