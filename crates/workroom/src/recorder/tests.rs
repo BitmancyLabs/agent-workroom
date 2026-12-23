@@ -6,9 +6,11 @@ use rusqlite::Connection;
 use std::fs;
 use testdir::TestDir;
 
+/// Ten times what a step takes, not just enough for it: a program that another test starts holds this process's open files,
+/// and with them the record's lock, until it runs its own code, and on a busy machine that is long.
 const QUICK: Waits = Waits {
-    ask: Duration::from_millis(120),
-    happened: Duration::from_millis(40),
+    ask: Duration::from_secs(2),
+    happened: Duration::from_millis(400),
     again: Duration::from_millis(20),
 };
 
@@ -475,7 +477,7 @@ fn many_threads_during_a_stall_lose_nothing_and_write_nothing_twice() {
                 }
             });
         }
-        std::thread::sleep(Duration::from_millis(80));
+        soon("steps wait", || r.waiting().steps >= 8);
         drop(held);
     });
     soon("all are in", || {

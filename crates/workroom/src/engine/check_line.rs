@@ -864,7 +864,7 @@ impl Engine {
         let has = self.has_room();
         for w in waiting {
             view.entry(w.task).or_insert_with(|| {
-                json!({"words": format!("{} waits for room: {}", w.what, turn_line::place_words(w.ahead)),
+                json!({"words": format!("{} waits for room: {}", w.what, task_facts::place_words(w.ahead)),
                     "what": w.what, "ahead": w.ahead, "why": short_words(w.short, &has, w.must), "since": w.asked})
             });
         }

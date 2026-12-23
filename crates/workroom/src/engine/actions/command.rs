@@ -199,9 +199,9 @@ impl Engine {
         if matches!(result, COMMAND_OK | COMMAND_FAILED) {
             // `ok` and `failed` are followed only while the task's branch is still at the commit the command
             // ran on: now, and again when a later `use_outcome` of the list reads the word.
-            still_at(&head, &head_after, "the command")
+            still_at(&head, &head_after, BY_COMMAND)
                 .map_err(|why| format!("{why}, so its result ({result}) was not followed"))?;
-            chain.about = Some((head.clone(), "the command"));
+            chain.about = Some((head.clone(), BY_COMMAND));
             chain.stale = None;
         }
         match result {

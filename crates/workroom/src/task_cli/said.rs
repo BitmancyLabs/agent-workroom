@@ -25,6 +25,11 @@ pub fn standing(status: &Value) -> String {
             return format!("could not start yet, {}", plain(text(waits, "words")));
         }
         "in_line" if text(waits, "for") == "held" => return format!("waiting in line: {why}"),
+        // The place, as the page says it.
+        "waits_for_room" if !text(waits, "words").is_empty() => {
+            return plain(text(waits, "words")).replacen('W', "w", 1)
+        }
+        "waits_for_room" => "waiting for room in its workflow",
         "not_started" => "not started",
         "working" => "working",
         "resting" => "resting until its account's usage limit resets",
@@ -57,7 +62,7 @@ pub fn standing(status: &Value) -> String {
 fn why(status: &Value) -> &str {
     match text(status, "standing") {
         "in_line" if text(&status["line"], "for") != "held" => text(&status["line"], "why"),
-        "waits_for_tasks" => text(&status["line"], "why"),
+        "waits_for_tasks" | "waits_for_room" => text(&status["line"], "why"),
         "starts_later" | "resting" => text(&status["waits"], "why"),
         _ => "",
     }
@@ -79,7 +84,7 @@ pub fn wait_code(status: &Value) -> u8 {
         "asks" | "held" | "decide" | "not_started" | "before_you_start" | "sent_back"
         | "check_unsure" => NEEDS_AN_ANSWER,
         "working" | "resting" | "restarting" | "starts_later" | "in_line" | "waits_for_tasks"
-        | "waits_for_items" | "line_to_finish" | "finishing" => TIME_IS_UP,
+        | "waits_for_items" | "waits_for_room" | "line_to_finish" | "finishing" => TIME_IS_UP,
         _ => 1,
     }
 }
@@ -404,6 +409,7 @@ mod tests {
         }
         assert_eq!(code("working"), TIME_IS_UP);
         assert_eq!(code("waits_for_tasks"), TIME_IS_UP);
+        assert_eq!(code("waits_for_room"), TIME_IS_UP);
         let after =
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));
@@ -450,6 +456,14 @@ mod tests {
         assert!(
             out.contains("waiting in line: the project \"p\" is paused.\n")
                 && !out.contains("room"),
+            "{out}"
+        );
+        let full = json!({"for": "step", "words": "Waiting for room in Building: 2 ahead of it",
+            "why": "At most 3 items may be there at once."});
+        let out = said("waits_for_room", "line", full);
+        assert!(
+            out.starts_with("Task 5 (t): waiting for room in Building: 2 ahead of it.\n")
+                && out.contains("Why:     At most 3 items may be there at once."),
             "{out}"
         );
         let limit = json!({"for": "limit", "why": "Its next turn starts by itself at NOON."});

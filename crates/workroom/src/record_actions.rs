@@ -588,6 +588,10 @@ pub const ACTIONS: &[Action] = &[
         "workflow.stalled",
         "nothing ran in step {step} for {stall_after}, so the workflow moved the item to {to}",
     ),
+    a(
+        "workflow.room",
+        "by a limit of its workflow, the item {what}",
+    ),
     a("workflow.prompt", "told the agent the prompt {path}"),
     a("workflow.stop", "stopped what the workflow ran or waited for"),
     a("prompt.write", "wrote the prompt {path}"),

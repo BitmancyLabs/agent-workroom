@@ -737,7 +737,7 @@ impl Engine {
                 commit_sha,
                 worktree::parent(&wt, head_end).as_deref(),
             ) {
-                Ok(head) => chain.about = Some((head, "the agent")),
+                Ok(head) => chain.about = Some((head, BY_AGENT)),
                 Err(why) => {
                     chain.stale = Some(format!(
                         "the work changed after the agent looked at it: {why}"

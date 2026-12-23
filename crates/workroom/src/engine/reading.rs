@@ -379,8 +379,8 @@ impl Engine {
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
             let tid = task["id"].as_i64().unwrap_or(0);
             let line = in_line.remove(&tid).unwrap_or(Value::Null);
-            task["line"] = self.say_line(tid, line, &all);
             task["waits"] = self.waits_for(task, facts.to_start.get(&tid), &all);
+            task["line"] = self.say_line(tid, line, &task["waits"], &all);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
             task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
@@ -559,7 +559,7 @@ impl Engine {
         say_resumes(&mut task, to_start.first());
         task["waits"] = self.waits_for(&task, to_start.first(), &all);
         let line = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
-        task["line"] = self.say_line(task_id, line, &all);
+        task["line"] = self.say_line(task_id, line, &task["waits"], &all);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
         task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         task["changes"] = json!(named_files::expected_of(&task));
