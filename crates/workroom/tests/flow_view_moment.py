@@ -42,26 +42,32 @@ def view_moment(base, others):
             stops(moved)       # the task is in its new step, and the step has asked nobody yet
             viewed.write_text("")
             got = []
-            reader = threading.Thread(target=lambda: got.append(read()), daemon=True)
+
+            def reads():
+                try:
+                    got.append(read())
+                except Exception as e:  # said in the check below, not lost with the thread
+                    got.append(("", {"failed": repr(e)[:300]}))
+            reader = threading.Thread(target=reads, daemon=True)
             reader.start()
             stops(viewed)      # the read has the task's rows and has said nothing of them yet
             moved.unlink()
             # Where the task stands is asked of another reader, which nothing holds: it needs the person once the
             # step has asked and the run of actions holds the task no longer.
-            ended = until(lambda: h.ok("GET", f"/api/tasks/{task}/status")["needs_you"], "the move to end", every=0.05)
+            # The reader's request is open meanwhile and is given 30 seconds, so the move gets fewer.
+            until(lambda: h.ok("GET", f"/api/tasks/{task}/status")["needs_you"], "the move to end", secs=20, every=0.05)
             viewed.unlink()
             reader.join(60)
-            return got[0] if got else None, bool(ended)
+            return got[0] if got else ("", {"failed": "the read did not come back"})
 
         card = lambda task: [c for s in h.ok("GET", f"/api/board?project={pa}&workflow=ask")["steps"] for c in s["tasks"] if c["id"] == task][0]
         for where, read in (("task's view", lambda t: (lambda v: (v["task"]["step"], v["workflow"]))(h.task(t))),
                             ("board's card", lambda t: (lambda c: (c["step"], c["status"]))(card(t)))):
             t = h.new_task(pa, "say hi", title=f"Read in a move by the {where}", workflow="ask")
-            got, ended = read_in_the_move(t, lambda: read(t))
-            step, w = got or ("", {})
-            check(ended and step == "mine" and w.get("busy") is True and not w.get("waiting"),
+            step, w = read_in_the_move(t, lambda: read(t))
+            check(step == "mine" and w.get("busy") is True and not w.get("waiting"),
                   f"the {where} of a task read in the middle of a workflow's move says the workflow is acting on it, not that it is at rest in its new step",
-                  f"the move ended: {ended}; step {step!r}, busy {w.get('busy')}, waiting {w.get('waiting')}")
+                  f"step {step!r}, busy {w.get('busy')}, waiting {w.get('waiting')} {w.get('failed', '')}")
             step, w = read(t)
             check(step == "mine" and w["busy"] is False and w["waiting"] and (where != "task's view" or [o["word"] for o in w["offered"]] == ["go"]),
                   f"and read once the move has ended, the {where} says the item waits for the person", str(w)[:300])

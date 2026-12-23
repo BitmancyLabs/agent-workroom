@@ -266,9 +266,10 @@ impl Claim {
 
 impl Drop for Claim {
     fn drop(&mut self) {
+        // Counted before the set changes, under its lock: whoever sees the count as it was sees the set as it was.
         let mut flowing = lock(&self.engine.flowing);
-        flowing.remove(&self.task_id);
         self.engine.flow_changes.fetch_add(1, Ordering::SeqCst);
+        flowing.remove(&self.task_id);
     }
 }
 
@@ -530,9 +531,10 @@ impl Engine {
         let engine = self.me()?;
         // A claim is made only when the task was free: one that is dropped lets the task go.
         let mut flowing = lock(&self.flowing);
-        let free = flowing.insert(task_id);
+        let free = !flowing.contains(&task_id);
         if free {
             self.flow_changes.fetch_add(1, Ordering::SeqCst);
+            flowing.insert(task_id);
         }
         free.then(|| Claim { engine, task_id })
     }

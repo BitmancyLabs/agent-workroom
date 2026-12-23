@@ -933,8 +933,8 @@ only after `wait_for_person`: that is how you go on from an item that needs you.
 `waiting` (the item waits for you) and `needs_person` (it waits because the workflow could not go on), `why`, `limit` (a
 step's tries were used up, and `why` says so),
 `offered` (the step's words, each with the step it leads to), `busy` and `running` (what the workflow does on it
-now; the answer is of one moment, so `busy` false in a step means that what the step does on entering has been
-done, and `busy` may be true for one answer with nothing in `running`), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
+now; the answer is of one moment: an item its workflow has just moved into a step has `busy` true until what the
+step does on entering has been done, and `busy` can be true with nothing in `running`, while a list of actions runs), `moves` (how many moves the workflow made by itself), `last` (its last actions and their results),
 `visits` (how often it came into each step in its whole life), `parent` and `children` (each with its step and whether it has ended), `note` (what the agent of
 the last finished turn said), `steps` (each step of its version of the workflow, with `manual` and `final`) and
 `can_run_again` (a move with `"again": true` would be taken now). The board has the first eight of
