@@ -1,466 +1,332 @@
-//! What a Word document (.docx) or an Excel workbook (.xlsx) says, for Review & finish's preview: a document's
-//! paragraphs, and a workbook's sheets as rows of cell text. Someone whose project is a folder of everyday files reads
-//! what the agent changed in them without opening a program, and without a diff of zipped XML.
+//! What a Word document (.docx) or an Excel workbook (.xlsx) says: for the preview in Review & finish and on the page's
+//! files ([`read`]), where someone whose project is a folder of everyday files sees what an agent changed in them
+//! without opening a program, and for an agent, as text it works from ([`say`]).
 //!
-//! Both are zip files of XML. They are read here with the deflate Workroom already has (`miniz_oxide`) and a small XML
-//! scanner, not a package of their own: only the text is wanted, never the layout. What is read is bounded (the file,
-//! each part unzipped, the rows and columns shown), so a crafted file cannot make Workroom use much memory.
+//! The reading itself is the `office` package's (`office::read`), which bounds what a file can make Workroom hold. Here
+//! it is bounded once more to what is shown or said.
 
+use ::office::read::excel::{Book, How, Row};
+use ::office::read::word::{self, Form, Line};
+use ::office::read::{clip, Unread};
 use serde_json::{json, Value};
 
-/// The most one part of the file may unzip to.
-const PART: usize = 32 << 20;
 /// The most paragraphs, sheets, rows and columns shown.
 pub(super) const PARAGRAPHS: usize = 3000;
 pub(super) const SHEETS: usize = 20;
 const ROWS: usize = 500;
 pub(super) const COLUMNS: usize = 60;
-/// The most text one file is read as, in bytes: a small file can name one long string in every cell.
+/// The most text one file is shown as, in bytes: a small file can name one long string in every cell.
 const TEXT: usize = 4 << 20;
-/// The most a workbook's list of sheets may unzip to, the most strings its cells share, and the longest name of a sheet
-/// in bytes (Excel's own limit is 31 characters).
-const LISTS: usize = 8 << 20;
-const STRINGS: usize = 1 << 20;
-const NAME: usize = 200;
+/// The most columns of a sheet, and the most text of one file, that an agent is told, over all it asks for.
+const COLUMNS_SAID: usize = 200;
+const SAID: usize = 16 << 20;
+/// How many rows of a sheet are looked at for how wide it is, before the first is said.
+const LOOKED_AT: usize = 100;
 
-/// Which kind of office file a path is, by its name.
+/// Which kind of office file a path is, by its name. One with macros (.docm, .xlsm) is the same kind: they are not run.
 pub(super) fn kind_of(path: &str) -> Option<&'static str> {
     let p = path.to_ascii_lowercase();
-    if p.ends_with(".docx") {
+    if p.ends_with(".docx") || p.ends_with(".docm") {
         Some("document")
-    } else if p.ends_with(".xlsx") {
+    } else if p.ends_with(".xlsx") || p.ends_with(".xlsm") {
         Some("sheets")
     } else {
         None
     }
 }
 
-/// The preview of an office file's bytes: `{"kind": "document", "paragraphs": [...]}` or
-/// `{"kind": "sheets", "sheets": [{"name", "rows", "more_rows"}]}`; `{"kind": "unreadable"}` when it is not one.
+/// The preview of an office file's bytes: `{"kind": "document", "paragraphs": [...], "forms": [...]}`, where a form
+/// says of the paragraph at its place that it is a heading (`h1`), a list's item (`li0`, by its depth; `li0 3` for the third of a numbered one) or a row of a
+/// table (`row`, its cells with tabs between), or `{"kind": "sheets", "sheets": [{"name", "rows", "more_rows",
+/// "hidden", "unread"}]}`; `{"kind": "unreadable"}` when it is not one.
 pub(super) fn read(path: &str, bytes: &[u8]) -> Value {
     let got = match kind_of(path) {
-        Some("document") => document(bytes).map(|p| json!({"kind": "document", "paragraphs": p})),
-        Some("sheets") => workbook(bytes).map(|s| json!({"kind": "sheets", "sheets": s})),
-        _ => None,
+        Some("document") => document(bytes),
+        Some("sheets") => workbook(bytes),
+        _ => Err(Unread::Damaged),
     };
-    got.unwrap_or_else(|| json!({"kind": "unreadable"}))
+    got.unwrap_or_else(|why| json!({"kind": "unreadable", "why": why.why()}))
 }
 
-/// What an office file says as plain text, for an agent that cannot open it: a document's paragraphs, or a workbook's
-/// sheets, each under its name, a line a row with tabs between the cells. None when it is not one.
-pub(super) fn text(path: &str, bytes: &[u8]) -> Option<String> {
-    match kind_of(path)? {
-        "document" => document(bytes).map(|p| p.join("\n\n")),
-        _ => workbook(bytes).map(|sheets| {
-            let said = |s: &Value| {
-                let mut out = format!("Sheet: {}", s["name"].as_str().unwrap_or(""));
-                for row in s["rows"].as_array().into_iter().flatten() {
-                    let cells: Vec<&str> = row
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|c| c.as_str().unwrap_or(""))
-                        .collect();
-                    out.push('\n');
-                    out.push_str(&cells.join("\t"));
-                }
-                match s["more_rows"].as_u64() {
-                    Some(n) if n > 0 => out.push_str(&format!("\n(and {n} more rows)")),
-                    _ => {}
-                }
-                out
-            };
-            sheets.iter().map(said).collect::<Vec<_>>().join("\n\n")
-        }),
-    }
+fn document(bytes: &[u8]) -> Result<Value, Unread> {
+    let (mut paragraphs, mut forms) = (Vec::new(), Vec::new());
+    word::read(bytes, TEXT, &mut |line| {
+        paragraphs.push(line.words());
+        forms.push(match line.form {
+            Form::Text => String::new(),
+            Form::Heading(n) => format!("h{n}"),
+            Form::Item(deep, None) => format!("li{deep}"),
+            Form::Item(deep, Some(n)) => format!("li{deep} {n}"),
+            Form::Row { .. } => "row".into(),
+        });
+        paragraphs.len() < PARAGRAPHS
+    })?;
+    Ok(json!({"kind": "document", "paragraphs": paragraphs, "forms": forms}))
 }
 
-/// The paragraphs of a .docx's main text, empty ones left out. A tab is a tab and a line break a new line.
-fn document(bytes: &[u8]) -> Option<Vec<String>> {
-    let xml = part(bytes, "word/document.xml", PART)?;
-    let mut out = Vec::new();
-    let mut para = String::new();
+fn workbook(bytes: &[u8]) -> Result<Value, Unread> {
+    let book = Book::open(bytes)?;
     let mut room = TEXT;
-    let mut in_text = false;
-    for t in Tokens::new(&xml) {
-        match t {
-            Token::Open(name, _, empty) => match name {
-                "w:t" if !empty => in_text = true,
-                "w:tab" => para.push('\t'),
-                "w:br" | "w:cr" => para.push('\n'),
-                _ => {}
-            },
-            Token::Close(name) => match name {
-                "w:t" => in_text = false,
-                "w:p" => {
-                    let p = std::mem::take(&mut para);
-                    if !p.trim().is_empty() {
-                        room = room.saturating_sub(p.len());
-                        out.push(p);
-                        if out.len() >= PARAGRAPHS || room == 0 {
-                            break;
-                        }
-                    }
+    let how = How {
+        columns: COLUMNS,
+        formulas: false,
+    };
+    let sheets: Vec<Value> = (0..book.sheets.len().min(SHEETS))
+        .map(|n| {
+            let mut rows: Vec<Vec<String>> = Vec::new();
+            let mut more = 0;
+            let read = book.read(n, how, &mut |row| {
+                let size: usize = row.cells.iter().map(|(_, text)| text.len()).sum();
+                // Rows are counted on past the last one shown, for how many more there are.
+                if row.number > ROWS || size > room {
+                    more = more.max(row.number.saturating_sub(ROWS)).max(1);
+                    return true;
                 }
-                _ => {}
-            },
-            Token::Text(s) if in_text && para.len() < room => {
-                para.push_str(clip(&unescape(s), room))
-            }
-            Token::Text(_) => {}
+                room -= size;
+                if rows.len() < row.number {
+                    rows.resize(row.number, Vec::new());
+                }
+                let to = &mut rows[row.number - 1];
+                for (column, text) in row.cells {
+                    if to.len() < column {
+                        to.resize(column, String::new());
+                    }
+                    to[column - 1] = text;
+                }
+                true
+            });
+            let about = &book.sheets[n];
+            json!({"name": about.name, "rows": rows, "more_rows": more, "hidden": about.hidden,
+                "unread": read.is_err()})
+        })
+        .collect();
+    Ok(json!({"kind": "sheets", "sheets": sheets}))
+}
+
+/// A part of what a file says, as an agent reads it: from `offset` on, so many bytes.
+pub(super) struct Part {
+    skip: usize,
+    room: usize,
+    said: usize,
+    pub text: String,
+    /// There is more after it.
+    pub more: bool,
+}
+
+impl Part {
+    pub fn new(offset: usize, most: usize) -> Part {
+        Part {
+            skip: offset,
+            room: most,
+            said: 0,
+            text: String::new(),
+            more: false,
         }
     }
-    if !para.trim().is_empty() && out.len() < PARAGRAPHS && room > 0 {
-        out.push(para);
+
+    /// Say more; false when the part is full and nothing further is wanted.
+    fn say(&mut self, text: &str) -> bool {
+        // Where the part begins in this text, never in the middle of a character.
+        let mut from = self.skip.saturating_sub(self.said).min(text.len());
+        while !text.is_char_boundary(from) {
+            from += 1;
+        }
+        self.said += text.len();
+        let fits = clip(&text[from..], self.room - self.text.len());
+        self.text.push_str(fits);
+        self.more = self.more || from + fits.len() < text.len();
+        !self.more
     }
-    Some(out)
+
+    /// Whether what is said so far is all that is told of any one file.
+    fn too_far(&self) -> bool {
+        self.said > SAID
+    }
 }
 
-/// The sheets of an .xlsx, in the workbook's order, each as rows of cell text from A1.
-fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
-    let book = part(bytes, "xl/workbook.xml", LISTS)?;
-    let rels = part(bytes, "xl/_rels/workbook.xml.rels", LISTS);
-    let strings = part(bytes, "xl/sharedStrings.xml", PART).map(|s| shared_strings(&s));
-    let strings = strings.unwrap_or_default();
-    // Each relationship's id and where its part is, relative to xl/ (or from the zip's root when it starts with /).
-    let targets: Vec<(String, String)> = rels
-        .as_deref()
-        .map(|r| {
-            Tokens::new(r)
-                .filter_map(|t| match t {
-                    Token::Open("Relationship", a, _) => Some((attr(a, "Id")?, attr(a, "Target")?)),
-                    _ => None,
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut sheets = Vec::new();
-    let mut room = TEXT;
-    for (i, t) in Tokens::new(&book)
-        .filter_map(|t| match t {
-            Token::Open("sheet", a, _) => Some(a),
-            _ => None,
-        })
-        .take(SHEETS)
-        .enumerate()
-    {
-        let name = attr(t, "name").unwrap_or_else(|| format!("Sheet {}", i + 1));
-        let id = attr(t, "r:id");
-        let part = id
-            .and_then(|id| {
-                targets
-                    .iter()
-                    .find(|(r, _)| *r == id)
-                    .map(|(_, p)| p.clone())
-            })
-            .map(|p| match p.strip_prefix('/') {
-                Some(root) => root.to_string(),
-                None => format!("xl/{p}"),
-            })
-            .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", i + 1));
-        let Some(xml) = self::part(bytes, &part, PART) else {
-            continue;
+/// What an office file says as text, into `part`: a document as Markdown, a workbook's sheets (or the one asked for)
+/// each under its name, a line a row, with the row's number and tabs between the cells. Returns what else is to be known
+/// of it, in a few words, or why it cannot be read.
+pub(super) fn say(
+    path: &str,
+    bytes: &[u8],
+    sheet: Option<&str>,
+    formulas: bool,
+    part: &mut Part,
+) -> Result<String, String> {
+    match kind_of(path) {
+        Some("document") => say_document(bytes, part).map_err(|e| e.why().into()),
+        Some("sheets") => say_workbook(bytes, sheet, formulas, part),
+        _ => Err("it is not a Word document (.docx) or an Excel workbook (.xlsx)".into()),
+    }
+}
+
+fn say_document(bytes: &[u8], part: &mut Part) -> Result<String, Unread> {
+    let mut last = Form::Text;
+    let mut say = |part: &mut Part, line: &Line| {
+        // A list's items and a table's rows stand together, everything else apart.
+        let together = matches!(
+            (last, line.form),
+            (Form::Item(..), Form::Item(..)) | (_, Form::Row { first: false })
+        );
+        last = line.form;
+        let between = match (part.said, together) {
+            (0, _) => "",
+            (_, true) => "\n",
+            _ => "\n\n",
         };
-        let (rows, more) = sheet(&xml, &strings, &mut room);
-        sheets.push(json!({"name": clip(&name, NAME), "rows": rows, "more_rows": more}));
-    }
-    Some(sheets)
-}
-
-/// The workbook's shared strings, in order: each `<si>`'s text runs joined (phonetic guides left out).
-fn shared_strings(xml: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let (mut in_t, mut in_ph) = (false, false);
-    for t in Tokens::new(xml) {
-        if out.len() >= STRINGS {
+        part.say(&format!("{between}{}", line.markdown())) && !part.too_far()
+    };
+    let (beside, all) = word::read(bytes, SAID, &mut |line| say(part, &line))?;
+    for (title, lines) in &beside.more {
+        if !part.say(&format!("\n\n[{title}]")) || !lines.iter().all(|line| say(part, line)) {
             break;
         }
-        match t {
-            Token::Open("t", _, false) => in_t = true,
-            Token::Open("rPh", _, false) => in_ph = true,
-            Token::Close("t") => in_t = false,
-            Token::Close("rPh") => in_ph = false,
-            Token::Close("si") => out.push(std::mem::take(&mut cur)),
-            Token::Open("si", _, true) => out.push(String::new()),
-            Token::Text(s) if in_t && !in_ph => cur.push_str(&unescape(s)),
-            _ => {}
-        }
     }
-    out
+    let mut about = Vec::new();
+    if !beside.paper.is_empty() {
+        about.push(beside.paper);
+    }
+    about.extend(not_shown(&[(beside.pictures, "picture")]));
+    if !all && !part.more {
+        about.push("too long to be read to its end".into());
+    }
+    Ok(about.join(", "))
 }
 
-/// A sheet's rows of cell text, by each cell's place (`r="C4"`), up to [`ROWS`] rows and [`COLUMNS`] columns, with
-/// how many rows more it has. Trailing empty cells are left off each row.
-fn sheet(xml: &str, strings: &[String], room: &mut usize) -> (Vec<Vec<String>>, usize) {
-    let mut rows: Vec<Vec<String>> = Vec::new();
-    let mut more = 0usize;
-    let (mut row_no, mut col_no) = (0usize, 0usize);
-    let mut kind = String::new();
-    let mut value = String::new();
-    let (mut in_v, mut in_t, mut in_cell) = (false, false, false);
-    for t in Tokens::new(xml) {
-        match t {
-            Token::Open("row", a, _) => {
-                row_no = attr(a, "r")
-                    .and_then(|r| r.parse().ok())
-                    .unwrap_or(row_no + 1);
-                col_no = 0;
-            }
-            Token::Open("c", a, empty) => {
-                let place = attr(a, "r").and_then(|r| cell_place(&r));
-                if let Some((r, c)) = place {
-                    row_no = r;
-                    col_no = c;
+/// `2 charts and 1 picture that are not shown here`.
+fn not_shown(what: &[(usize, &str)]) -> Option<String> {
+    let some = what.iter().filter(|(n, _)| *n > 0);
+    let said: Vec<String> = some
+        .map(|(n, one)| format!("{n} {one}{}", if *n == 1 { "" } else { "s" }))
+        .collect();
+    let are = if said == ["1 picture"] || said == ["1 chart"] {
+        "is"
+    } else {
+        "are"
+    };
+    (!said.is_empty()).then(|| format!("{} that {are} not shown here", said.join(" and ")))
+}
+
+fn say_workbook(
+    bytes: &[u8],
+    sheet: Option<&str>,
+    formulas: bool,
+    part: &mut Part,
+) -> Result<String, String> {
+    let book = Book::open(bytes).map_err(|e| e.why())?;
+    let named = |s: &str| {
+        let same = |of: &::office::read::excel::About| of.name.to_lowercase() == s.to_lowercase();
+        let names = || {
+            let names = book.sheets.iter().take(30).map(|s| format!("{:?}", s.name));
+            names.collect::<Vec<_>>().join(", ")
+        };
+        let at = book.sheets.iter().position(same);
+        at.ok_or_else(|| format!("sheet: it has none called {s:?}, but {}", names()))
+    };
+    let wanted = match sheet {
+        Some(s) => {
+            let at = named(s)?;
+            at..at + 1
+        }
+        None => 0..book.sheets.len(),
+    };
+    let how = How {
+        columns: COLUMNS_SAID,
+        formulas,
+    };
+    for n in wanted {
+        let about = &book.sheets[n];
+        let hidden = if about.hidden { ", hidden" } else { "" };
+        let between = if part.said > 0 { "\n\n" } else { "" };
+        let title = format!(
+            "{between}Sheet {:?} ({} of {}{hidden})",
+            about.name,
+            n + 1,
+            book.sheets.len()
+        );
+        // The first rows wait until it is known how many columns to name above them.
+        let mut first: Vec<Row> = Vec::new();
+        let mut named = false;
+        let mut go_on = part.say(&title);
+        if go_on {
+            let read = book.read(n, how, &mut |row| {
+                if !named {
+                    first.push(row);
+                    if first.len() < LOOKED_AT {
+                        return true;
+                    }
+                    named = true;
+                    go_on = rows(&std::mem::take(&mut first), true, part);
                 } else {
-                    col_no += 1;
+                    go_on = rows(&[row], false, part);
                 }
-                kind = attr(a, "t").unwrap_or_default();
-                value.clear();
-                in_cell = !empty;
-            }
-            Token::Open("v", _, false) if in_cell => in_v = true,
-            Token::Open("t", _, false) if in_cell => in_t = true,
-            Token::Close("v") => in_v = false,
-            Token::Close("t") => in_t = false,
-            Token::Text(s) if in_v || in_t => value.push_str(&unescape(s)),
-            Token::Close("c") if in_cell => {
-                in_cell = false;
-                let text = match kind.as_str() {
-                    "s" => value
-                        .trim()
-                        .parse::<usize>()
-                        .ok()
-                        .and_then(|i| strings.get(i))
-                        .map_or("", String::as_str),
-                    "b" if value.trim() == "1" => "TRUE",
-                    "b" => "FALSE",
-                    _ => value.as_str(),
+                go_on
+            });
+            if !named && go_on {
+                go_on = match (&read, first.is_empty()) {
+                    (Err(why), _) => part.say(&format!("\n(not read: {})", why.why())),
+                    (_, true) => part.say("\n(empty)"),
+                    _ => rows(&first, true, part),
                 };
-                if text.is_empty() || row_no == 0 || col_no == 0 || col_no > COLUMNS {
-                    continue;
-                }
-                if row_no > ROWS {
-                    more = more.max(row_no - ROWS);
-                    continue;
-                }
-                if text.len() > *room {
-                    more = more.max(1);
-                    continue;
-                }
-                *room -= text.len();
-                if rows.len() < row_no {
-                    rows.resize(row_no, Vec::new());
-                }
-                let row = &mut rows[row_no - 1];
-                if row.len() < col_no {
-                    row.resize(col_no, String::new());
-                }
-                row[col_no - 1] = text.to_string();
-            }
-            _ => {}
-        }
-    }
-    (rows, more)
-}
-
-/// `"C4"` as (row 4, column 3).
-fn cell_place(r: &str) -> Option<(usize, usize)> {
-    let letters = r.chars().take_while(|c| c.is_ascii_alphabetic()).count();
-    if letters == 0 || letters > 3 {
-        return None;
-    }
-    let col = r[..letters].chars().fold(0usize, |n, c| {
-        n * 26 + (c.to_ascii_uppercase() as usize - 'A' as usize + 1)
-    });
-    let row = r[letters..].parse().ok()?;
-    Some((row, col))
-}
-
-/// One part of an office file as text, at most `most` bytes: it is UTF-8 as Word and Excel write it, else none.
-fn part(zip: &[u8], name: &str, most: usize) -> Option<String> {
-    String::from_utf8(unzip(zip, name, most)?).ok()
-}
-
-/// One file out of a zip, unzipped: stored or deflated, at most `most` bytes. None when the zip or the entry is not
-/// one this reads (zip64, encrypted, another method).
-fn unzip(zip: &[u8], name: &str, most: usize) -> Option<Vec<u8>> {
-    let u16_at = |i: usize| {
-        zip.get(i..i + 2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
-    };
-    let u32_at = |i: usize| {
-        zip.get(i..i + 4)
-            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
-    };
-    // The end of central directory record: within the last 64 KB and its 22 bytes.
-    let from = zip.len().saturating_sub(22 + 65535);
-    let end = (from..=zip.len().checked_sub(22)?)
-        .rev()
-        .find(|&i| u32_at(i) == Some(0x0605_4b50))?;
-    let count = u16_at(end + 10)?;
-    let mut at = u32_at(end + 16)?;
-    for _ in 0..count {
-        if u32_at(at)? != 0x0201_4b50 {
-            return None;
-        }
-        let (flags, method) = (u16_at(at + 8)?, u16_at(at + 10)?);
-        let (packed, size) = (u32_at(at + 20)?, u32_at(at + 24)?);
-        let (n, extra, comment) = (u16_at(at + 28)?, u16_at(at + 30)?, u16_at(at + 32)?);
-        let local = u32_at(at + 42)?;
-        let entry = zip.get(at + 46..at + 46 + n)?;
-        at += 46 + n + extra + comment;
-        if entry != name.as_bytes() {
-            continue;
-        }
-        if flags & 1 != 0 || size > most || u32_at(local)? != 0x0403_4b50 {
-            return None;
-        }
-        let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
-        let data = zip.get(start..start.checked_add(packed)?)?;
-        return match method {
-            0 => Some(data.to_vec()),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, most).ok(),
-            _ => None,
-        };
-    }
-    None
-}
-
-/// A piece of XML: a tag that opens (its name, its attributes' text, and whether it closes itself), one that closes,
-/// or text between tags. Declarations, comments and CDATA's markers are passed over.
-#[derive(Debug, PartialEq)]
-enum Token<'a> {
-    Open(&'a str, &'a str, bool),
-    Close(&'a str),
-    Text(&'a str),
-}
-
-struct Tokens<'a> {
-    xml: &'a str,
-    at: usize,
-}
-
-impl<'a> Tokens<'a> {
-    fn new(xml: &'a str) -> Self {
-        Tokens { xml, at: 0 }
-    }
-}
-
-impl<'a> Iterator for Tokens<'a> {
-    type Item = Token<'a>;
-    fn next(&mut self) -> Option<Token<'a>> {
-        loop {
-            let rest = self.xml.get(self.at..)?;
-            if rest.is_empty() {
-                return None;
-            }
-            if !rest.starts_with('<') {
-                let n = rest.find('<').unwrap_or(rest.len());
-                self.at += n;
-                return Some(Token::Text(&rest[..n]));
-            }
-            let (skip_to, plain) = if rest.starts_with("<!--") {
-                ("-->", false)
-            } else if rest.starts_with("<![CDATA[") {
-                let end = rest.find("]]>").unwrap_or(rest.len());
-                self.at += (end + 3).min(rest.len());
-                return Some(Token::Text(&rest[9.min(end)..end]));
-            } else if rest.starts_with("<?") || rest.starts_with("<!") {
-                (">", false)
-            } else {
-                (">", true)
-            };
-            let end = rest.find(skip_to).map_or(rest.len(), |e| e + skip_to.len());
-            self.at += end;
-            if !plain {
-                continue;
-            }
-            let inner = rest[1..end.saturating_sub(1).max(1)].trim_end();
-            if let Some(name) = inner.strip_prefix('/') {
-                return Some(Token::Close(name.trim()));
-            }
-            let empty = inner.ends_with('/');
-            let inner = inner.trim_end_matches('/');
-            let split = inner
-                .find(|c: char| c.is_whitespace())
-                .unwrap_or(inner.len());
-            return Some(Token::Open(&inner[..split], &inner[split..], empty));
-        }
-    }
-}
-
-/// An attribute's value from a tag's attribute text, unescaped.
-fn attr(attrs: &str, name: &str) -> Option<String> {
-    let mut rest = attrs;
-    loop {
-        let i = rest.find(name)?;
-        let before_ok = i == 0 || rest[..i].ends_with(char::is_whitespace);
-        let after = rest[i + name.len()..].trim_start();
-        if let Some(v) = after.strip_prefix('=').filter(|_| before_ok) {
-            let v = v.trim_start();
-            let q = v.chars().next()?;
-            if q == '"' || q == '\'' {
-                let end = v[1..].find(q)?;
-                return Some(unescape(&v[1..1 + end]));
             }
         }
-        rest = &rest[i + name.len()..];
-    }
-}
-
-/// The start of a text, at most `most` bytes and never the middle of a character.
-fn clip(s: &str, most: usize) -> &str {
-    let mut end = most.min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    &s[..end]
-}
-
-/// XML's five named entities and numbered characters, as text.
-fn unescape(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_string();
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        // An entity is short: looked for only near its `&`, so a text of nothing but `&` is read in one pass.
-        let Some(end) = rest.bytes().take(11).position(|b| b == b';') else {
-            out.push('&');
-            rest = &rest[1..];
-            continue;
-        };
-        let ent = &rest[1..end];
-        let ch = match ent {
-            "lt" => Some('<'),
-            "gt" => Some('>'),
-            "amp" => Some('&'),
-            "quot" => Some('"'),
-            "apos" => Some('\''),
-            _ => ent
-                .strip_prefix("#x")
-                .or_else(|| ent.strip_prefix("#X"))
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-                .or_else(|| ent.strip_prefix('#').and_then(|d| d.parse().ok()))
-                .and_then(char::from_u32),
-        };
-        match ch {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        if !go_on {
+            break;
         }
     }
-    out.push_str(rest);
-    out
+    let (charts, pictures) = book.drawn();
+    let sheets = book.sheets.len();
+    let mut about = vec![format!(
+        "{sheets} sheet{}",
+        if sheets == 1 { "" } else { "s" }
+    )];
+    about.extend(not_shown(&[(charts, "chart"), (pictures, "picture")]));
+    if part.too_far() && !part.more {
+        about.push("too long to be read to its end".into());
+    }
+    Ok(about.join(", "))
+}
+
+/// Say rows of a sheet, the first ones below their columns' letters. False when no more is wanted.
+fn rows(rows: &[Row], first: bool, part: &mut Part) -> bool {
+    let mut out = String::new();
+    if first {
+        let widest = rows
+            .iter()
+            .filter_map(|r| r.cells.iter().map(|c| c.0).max());
+        out.push('\n');
+        for column in 0..widest.max().unwrap_or(0) {
+            out.push('\t');
+            out.push_str(&::office::excel::letters(column));
+        }
+    }
+    for row in rows {
+        out.push_str(&format!("\n{}", row.number));
+        let mut at = 0;
+        for (column, text) in &row.cells {
+            // A line is a row, and a tab goes to the next cell.
+            let text = text.replace(['\t', '\r'], " ").replace('\n', " / ");
+            out.push_str(&"\t".repeat(column.saturating_sub(at)));
+            out.push_str(&text);
+            at = at.max(*column);
+        }
+        if row.wider {
+            out.push_str("\t(more columns to the right)");
+        }
+        // As far as is wanted, not all of a hundred long rows at once.
+        if !part.say(&std::mem::take(&mut out)) || part.too_far() {
+            return false;
+        }
+    }
+    part.say(&out)
+}
+
+/// What an office file says as plain text, all that is told of one. None when it is not one that can be read.
+pub(super) fn text(path: &str, bytes: &[u8]) -> Option<String> {
+    let mut part = Part::new(0, TEXT);
+    say(path, bytes, None, false, &mut part).ok()?;
+    Some(part.text)
 }
 
 #[cfg(test)]
@@ -530,7 +396,8 @@ pub(super) mod tests {
         );
         assert_eq!(
             got,
-            json!({"kind": "document", "paragraphs": ["Field notes", "It rained twice\t& then <snowed>", "Cell one"]})
+            json!({"kind": "document", "paragraphs": ["Field notes", "It rained twice\t& then <snowed>", "Cell one"],
+                "forms": ["", "", "row"]})
         );
     }
 
@@ -559,8 +426,8 @@ pub(super) mod tests {
         assert_eq!(
             got,
             json!({"kind": "sheets", "sheets": [
-                {"name": "Budget & plan", "more_rows": 400, "rows": [["Item", "Cost"], ["Rent", "1200.5", "", "TRUE"], [], ["", "", "note"]]},
-                {"name": "Empty", "more_rows": 0, "rows": []},
+                {"name": "Budget & plan", "more_rows": 400, "hidden": false, "unread": false, "rows": [["Item", "Cost"], ["Rent", "1200.5", "", "TRUE"], [], ["", "", "note"]]},
+                {"name": "Empty", "more_rows": 0, "hidden": false, "unread": false, "rows": []},
             ]})
         );
     }
@@ -588,7 +455,7 @@ pub(super) mod tests {
         ]);
         assert_eq!(
             text("prices.xlsx", &book).as_deref(),
-            Some("Sheet: Prices\nRefill\t14")
+            Some("Sheet \"Prices\" (1 of 1)\n\tA\tB\n1\tRefill\t14")
         );
         assert_eq!(text("prices.xlsx", b"not a zip"), None);
         assert_eq!(text("notes.md", b"notes"), None);
@@ -628,8 +495,11 @@ pub(super) mod tests {
         ];
         files.extend(names.iter().map(|n| (n.as_str(), part.as_str())));
         let said = text("big.xlsx", &zip_of(&files)).unwrap();
-        assert!(said.len() < TEXT + (1 << 20), "{}", said.len());
-        assert!(said.contains("more rows"), "what is left out is said");
+        assert_eq!(said.len(), TEXT);
+        let shown = read("big.xlsx", &zip_of(&files));
+        assert!(shown.to_string().len() < TEXT + (1 << 20));
+        let last = shown["sheets"].as_array().unwrap().last().unwrap();
+        assert_ne!(last["more_rows"], 0, "what is left out is said");
 
         // A sheet's name is no way round it, and a part that is not UTF-8 is not one of Excel's.
         let book = format!(r#"<workbook><sheets><sheet name="{long}"/></sheets></workbook>"#);
@@ -657,8 +527,75 @@ pub(super) mod tests {
             "unreadable"
         );
         assert_eq!(kind_of("a.doc"), None);
-        assert_eq!(cell_place("AA10"), Some((10, 27)));
-        assert_eq!(attr(r#" xt="no" t="s""#, "t"), Some("s".into()));
-        assert_eq!(unescape("&#65;&#x42;&bogus; &"), "AB&bogus; &");
+        assert_eq!(kind_of("Macros.XLSM"), Some("sheets"));
+        let locked = read("a.xlsx", b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1");
+        assert!(locked["why"].as_str().unwrap().contains("password"));
+    }
+
+    fn part(
+        path: &str,
+        bytes: &[u8],
+        sheet: Option<&str>,
+        offset: usize,
+        most: usize,
+    ) -> (String, bool, String) {
+        let mut part = Part::new(offset, most);
+        let about = say(path, bytes, sheet, false, &mut part).unwrap();
+        (part.text, part.more, about)
+    }
+
+    #[test]
+    fn a_long_file_is_said_part_by_part_and_none_of_it_twice_or_never() {
+        let text = "# Brief\n\nThe caf\u{e9} opens at 9.\n\n- one\n- tw\u{f6}\n\n| a | b |\n| --- | --- |\n| 1 | \u{20ac}2 |\n\nEnd.";
+        let bytes = ::office::word::document(text, ::office::word::Page::A4).unwrap();
+        let (all, more, about) = part("a.docx", &bytes, None, 0, 9999);
+        assert_eq!((all.as_str(), more), (text, false));
+        assert_eq!(about, "A4, upright");
+        for most in [7, 20] {
+            let (mut got, mut more) = (String::new(), true);
+            while more {
+                let (text, on, _) = part("a.docx", &bytes, None, got.len(), most);
+                assert!(!text.is_empty() && text.len() <= most);
+                got.push_str(&text);
+                more = on;
+            }
+            assert_eq!(got, all);
+        }
+        assert_eq!(
+            part("a.docx", &bytes, None, 99_999, 50),
+            (String::new(), false, about)
+        );
+    }
+
+    #[test]
+    fn a_workbook_is_said_sheet_by_sheet_with_its_rows_and_columns_named() {
+        let book = r#"<workbook><sheets><sheet name="Plan"/><sheet name="Old" state="hidden"/><sheet name="None"/><sheet name="Gone"/></sheets></workbook>"#;
+        let rows: String = (1..=150)
+            .map(|n| format!(r#"<row r="{n}"><c r="B{n}"><v>{n}</v></c></row>"#))
+            .collect();
+        let plan = format!("<worksheet>{rows}</worksheet>");
+        let old = r#"<worksheet><row r="3"><c r="A3" t="inlineStr"><is><t>two
+lines</t></is></c><c r="GZ3"><v>1</v></c></row></worksheet>"#;
+        let bytes = zip_of(&[
+            ("xl/workbook.xml", book),
+            ("xl/worksheets/sheet1.xml", &plan),
+            ("xl/worksheets/sheet2.xml", old),
+            ("xl/worksheets/sheet3.xml", "<worksheet/>"),
+            ("xl/charts/chart1.xml", "<c/>"),
+        ]);
+        let (all, _, about) = part("p.xlsx", &bytes, None, 0, 99_999);
+        assert_eq!(about, "4 sheets, 1 chart that is not shown here");
+        assert!(
+            all.starts_with("Sheet \"Plan\" (1 of 4)\n\tA\tB\n1\t\t1\n2\t\t2\n"),
+            "{all}"
+        );
+        assert!(all.ends_with(
+            "\n150\t\t150\n\nSheet \"Old\" (2 of 4, hidden)\n\tA\n3\ttwo / lines\t(more columns to the right)\
+             \n\nSheet \"None\" (3 of 4)\n(empty)\n\nSheet \"Gone\" (4 of 4)\n(not read: it is damaged, or not the kind of file its name says)"
+        ), "{all}");
+        let (one, ..) = part("p.xlsx", &bytes, Some("old"), 0, 99_999);
+        assert!(one.starts_with("Sheet \"Old\""), "{one}");
+        let none = say("p.xlsx", &bytes, Some("New"), false, &mut Part::new(0, 9));
+        assert!(none.unwrap_err().contains("\"Plan\", \"Old\""));
     }
 }
