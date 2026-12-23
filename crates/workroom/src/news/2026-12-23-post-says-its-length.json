@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "03:55",
+  "kind": "fixed",
+  "title": "A webhook sent in pieces no longer arrives empty",
+  "body": "Workroom now refuses a request that does not say how long it is, instead of losing what it held. Schedules and webhooks shows it and says what the sender must change. A script of yours that uses curl -X POST with no data needs -d '{}'.",
+  "open": "triggers",
+  "moved": []
+}

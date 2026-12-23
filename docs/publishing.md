@@ -40,6 +40,10 @@ The check is a copy, byte for byte, of `scripts/check-public-text.py` in
 [gh-workflows](https://github.com/Ait0u5hi/gh-workflows), which keeps the full tests of every rule.
 `scripts/vendored.sha256` records the copy's hash and source commit, and `make test-checks` fails when the file
 differs from it. To change the check, change it there and copy it here again.
+The check of the sign-in, `scripts/sign_in_check.py`, is pinned the same way: a copy of
+`conformance/sign_in_check.py` in [Latchwise](https://github.com/Ait0u5hi/latchwise) (Apache-2.0, named in `NOTICE`).
+This copy is newer than the file there: it adds `--live-path` (rule SI-26). Its source commit is added to
+`scripts/vendored.sha256` once that version is on GitHub.
 
 The names of private machines, repositories and people are a special case: a list of them in this repository would
 publish them. The list stays outside. A maintainer's clone reads it from a file, CI can read it from the secret

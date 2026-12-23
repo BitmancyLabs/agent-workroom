@@ -2,7 +2,7 @@
 //! and written the same way; the times a request is given are set on the TCP connection under it either way.
 
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -61,6 +61,24 @@ impl Conn {
     pub(super) fn peer_addr(&self) -> io::Result<SocketAddr> {
         self.tcp.peer_addr()
     }
+
+    /// Say that nothing more is written: the other end reads to the end of the answer, and can still be read from.
+    pub(super) fn end_writing(&mut self) {
+        self.end_tls();
+        let _ = self.tcp.shutdown(Shutdown::Write);
+    }
+
+    /// End TLS with its closing alert, so the browser knows the answer is whole. Said once, however often it is asked.
+    fn end_tls(&mut self) {
+        if let Some(tls) = &mut self.tls {
+            tls.send_close_notify();
+            while tls.wants_write() {
+                if tls.write_tls(&mut self.tcp).is_err() {
+                    break;
+                }
+            }
+        }
+    }
 }
 
 impl Read for Conn {
@@ -89,15 +107,7 @@ impl Write for Conn {
 }
 
 impl Drop for Conn {
-    /// A TLS connection is ended with its closing alert, so the browser knows the answer is whole.
     fn drop(&mut self) {
-        if let Some(tls) = &mut self.tls {
-            tls.send_close_notify();
-            while tls.wants_write() {
-                if tls.write_tls(&mut self.tcp).is_err() {
-                    break;
-                }
-            }
-        }
+        self.end_tls();
     }
 }
