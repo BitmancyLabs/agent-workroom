@@ -52,6 +52,7 @@ mod task_state;
 #[cfg(test)]
 mod test_script;
 mod tools_bridge;
+mod track;
 mod usage_cli;
 mod web;
 mod words;
