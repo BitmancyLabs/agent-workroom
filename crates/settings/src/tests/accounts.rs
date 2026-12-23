@@ -104,6 +104,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         hooks: BTreeMap::new(),
         schedules_on: false,
         hooks_run: false,
+        sandbox_off: Default::default(),
         messages_reach: "project",
         sessions_reach: "goal",
         searches: None,

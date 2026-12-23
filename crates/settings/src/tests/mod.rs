@@ -4,6 +4,7 @@ mod accounts;
 mod agents;
 mod entries;
 mod named;
+mod sandbox_off;
 mod table;
 
 fn from(text: &str) -> Result<Settings, String> {
