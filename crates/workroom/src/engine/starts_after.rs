@@ -247,12 +247,12 @@ impl Engine {
 
     /// Whoever holds this is the only one that looks at the task's wait, or ends it. None: another does.
     pub(super) fn after_claim(&self, task_id: i64) -> Option<Looking<'_>> {
-        lock(&self.after_looking)
-            .insert(task_id)
-            .then_some(Looking {
-                engine: self,
-                task_id,
-            })
+        // Made only where the claim is won: one that is made and let go again takes this same lock, and the first's claim.
+        let won = lock(&self.after_looking).insert(task_id);
+        won.then(|| Looking {
+            engine: self,
+            task_id,
+        })
     }
 
     /// Start what is due, each in a thread of its own: its copy of the project is made, which can take a while.
@@ -409,6 +409,24 @@ mod tests {
             since: 1,
             person: String::new(),
         }
+    }
+
+    #[test]
+    fn who_comes_second_to_a_wait_is_told_so_and_neither_hangs_nor_ends_the_firsts_look() {
+        let dir = testdir::TestDir::new("wr", "after-claim");
+        let engine = crate::engine::tests::engine_in(&dir, "");
+        let (done, through) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let first = engine.after_claim(1);
+            let others = [
+                engine.after_claim(1).is_some(),
+                engine.after_claim(1).is_some(),
+            ];
+            drop(first);
+            let _ = done.send((others, engine.after_claim(1).is_some()));
+        });
+        let told = through.recv_timeout(Duration::from_secs(20));
+        assert_eq!(told, Ok(([false, false], true)));
     }
 
     #[test]
