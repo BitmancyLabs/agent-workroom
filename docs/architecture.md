@@ -190,6 +190,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project as it is by then (`worktree::start_over_at_base`), so that moving them helps. In the middle of a
    turn nothing is cleared: an agent whose `run_check` is refused for the size of its work copy is told which build
    folders are big, and deletes them itself.
+   What Workroom keeps for a task's runs in its data folder (what they built, the copy its check runs on, what the quick
+   check keeps, the folder of a run that was cut off) goes by itself when the disk is short of room, the stillest task's
+   first, and after some days without anything in the task (`engine/disk_room.rs`,
+   [agents.md](agents.md#room-on-the-disk)). The file begins with the closed list of those folders; nothing else is ever
+   removed by it. A task is looked at again under the gate its turns start through, and a folder is moved aside under the
+   lock that says whether a run uses it, never through a link; its files are deleted after.
    The commands you write for a project (the check, its prepare step, the setup, the command that writes its made files and the command after Finish) and an
    agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
    when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure

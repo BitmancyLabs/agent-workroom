@@ -171,7 +171,7 @@ fn shown(top: &Path, rel: &str) -> String {
 
 /// Delete the file or folder at `rel` below `top`. No link is followed, on the way there or inside it, so nothing
 /// outside `top` can go, also while a program of the agent's changes the folder.
-fn delete(top: &Path, rel: &str) -> Result<(), String> {
+pub(super) fn delete(top: &Path, rel: &str) -> Result<(), String> {
     if let Some(why) = fence::copy::path_refusal(rel) {
         return Err(why.to_string());
     }
