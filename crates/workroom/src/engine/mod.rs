@@ -93,6 +93,7 @@ mod glance;
 mod goals;
 mod guidance;
 mod health;
+mod how_runs;
 mod instructions;
 mod intake;
 mod kept;
@@ -553,6 +554,9 @@ impl Live {
 
 /// How long the processes of a program with no sandbox are given to hold still before they are ended as they are.
 const OPEN_TREE_WAIT: Duration = Duration::from_millis(500);
+/// How long the output of a program with no sandbox is waited for once it has ended: something it left running may hold
+/// it open.
+const LEFT_WAIT: Duration = Duration::from_secs(2);
 
 /// End the process group that `child` leads (it was started with `process_group(0)`), so that what it started ends
 /// with it. Only for a program that has not been waited for yet: until then its number, and so its group's, cannot

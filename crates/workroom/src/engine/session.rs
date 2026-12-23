@@ -1,5 +1,6 @@
 //! A session: the answers to what its agent asks, and the fence it runs behind.
 
+use super::how_runs::{open_path, NoSandbox};
 use super::no_sandbox::server_at;
 use super::*;
 use crate::keys;
@@ -611,7 +612,7 @@ impl Engine {
         let claude = agent.protocol() == Protocol::ClaudeStream;
         let open = match is_open {
             true => Some(
-                self.open_session(sid, began, &agent)
+                self.open_session(sid, NoSandbox { task_id, began }, &agent)
                     .map_err(|e| no(500, e))?,
             ),
             // What an agent with no sandbox could change is not gone on with in one.
@@ -621,15 +622,7 @@ impl Engine {
             }
         };
 
-        let backend = if is_open {
-            Backend::None
-        } else {
-            Backend::Bwrap
-        };
-        let mut start = Start::new(backend, &agent.id, &dir, &self.cfg.fence_bin);
-        start.chosen = open.as_ref().and_then(|_| {
-            fence::none::Chosen::new("no sandbox for this project's agents (agent.sandbox = off)")
-        });
+        let mut start = self.start_for(&agent.id, &dir, is_open);
         start.limits = crate::copy_size::limits();
         start.login_dir = Some(login.clone());
         // Its home folder stays in memory (`home_on_disk` is off): an agent has a sign-in.
@@ -963,16 +956,11 @@ impl Engine {
         }
         let path = shown_browsers.path(agent.fenced_path());
         let path = if is_open {
-            // The person's own programs, as a command in their terminal finds them, after the ones named for the agent.
-            let theirs = std::env::var("PATH").unwrap_or_default();
-            let named = path.unwrap_or_default();
-            let named = named.trim_end_matches(agent::entry::FENCED_PATH);
-            let own = if run_check_cmd {
-                format!("{}:", crate::run_check_cli::FENCED_BIN_DIR)
-            } else {
-                String::new()
+            let own = match run_check_cmd {
+                true => format!("{}:", crate::run_check_cli::FENCED_BIN_DIR),
+                false => String::new(),
             };
-            Some(format!("{own}{named}{theirs}"))
+            Some(format!("{own}{}", open_path(path)))
         } else if run_check_cmd {
             Some(format!(
                 "{}:{}",
@@ -1277,7 +1265,7 @@ impl Engine {
         } else {
             format!(
                 "Sandbox ready ({}). {} files handed in. Network: {}.",
-                backend.label(),
+                Backend::Bwrap.label(),
                 handed.files,
                 if network.is_empty() {
                     "none".to_string()
@@ -1295,7 +1283,7 @@ impl Engine {
             "workroom",
             "session.sandbox",
             json!({
-                "session": sid, "backend": backend.label(), "scope": scoped, "network": held_to(network),
+                "session": sid, "backend": if is_open { Backend::None.label() } else { Backend::Bwrap.label() }, "scope": scoped, "network": held_to(network),
                 "commands_network": held_to(if claude { Vec::new() } else { agent.commands_reach() }),
                 "tools_network": held_to(agent.commands_reach()),
                 "work": if read_only { "read-only" } else { "writable" },

@@ -4,10 +4,6 @@ use super::super::warm::{self, Program};
 use super::*;
 use std::time::Instant;
 
-/// How long the error output of a program with no sandbox is waited for once it has ended: something it left running
-/// may hold it open.
-const LEFT_WAIT: Duration = Duration::from_secs(2);
-
 fn has_ended(child: &Mutex<Child>) -> bool {
     matches!(lock(child).try_wait(), Ok(Some(_)))
 }

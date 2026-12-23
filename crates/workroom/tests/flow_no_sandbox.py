@@ -1,7 +1,7 @@
 """The flow check's `no_sandbox` part, in Workrooms of its own: `flow.py WORKROOM --only no_sandbox` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, until, Workroom
+from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
 # fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
@@ -139,6 +139,47 @@ def no_sandbox(base, others):
     a.prompt(t, f'wr send_message {{"to": {other}, "text": "say woken", "needs_reply": true}}')
     v = a.wait(other, lambda v: idle(v) and len(v["turns"]) == 2)
     check(all(r["text"].startswith("No sandbox") for r in ready(v)), "where the computer says `always`, so does what another agent's message starts", json.dumps(ready(v))[:600])
+
+
+    # A task's setup, its check and the commands of its agent run as its agent does.
+    c = Workroom(base / "h-open-checks", {"WORKROOM_CONFIG": str(base / "open-checks-settings" / "config.toml"),
+                                          "WORKROOM_TEST_SANDBOX_OFF": "attended"}).start(); others.append(c)
+    project = c.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-checks"))})["id"]
+    c.ok("POST", f"/api/projects/{project}/setup", {"command": f"cp {outside} from-setup.txt"})
+    # It leaves a program running that holds its output open, as a test that starts a server may.
+    c.ok("POST", f"/api/projects/{project}/check-command", {"command": f"cat {outside} && setsid -f sleep 77.7 && echo 1 passed", "fix_rounds": 0})
+    checks = lambda v: [e["data"] for e in v["events"] if e["kind"] == "check" and e["data"]["state"] != "running"]
+    t = c.new_task(project, f'writenow d.txt one\ncat from-setup.txt\nwr run_check {{"command": "cat {outside}"}}', title="Checked", start=True)
+    v = c.wait(t, lambda v: idle(v) and checks(v))
+    ran = checks(v)[-1]
+    check(ran["state"] == "passed" and "a file of the person's" in ran["output"] and ran["no_sandbox"] is True and ran["duration_ms"] < 20000,
+          "its check runs with no sandbox, says so, and is not held up by what it left running", json.dumps(ran)[:600])
+    check(running(b"sleep\x0077.7") == [], "which is ended with it", str(running(b"sleep\x0077.7")))
+    said = says(v)
+    check(any(x.startswith("cat from-setup.txt: a file of the person's") for x in said) and any(x.startswith("workroom said: ") and "a file of the person's" in x for x in said),
+          "so do the project's setup and what the agent runs with run_check", str(said)[-900:])
+    check(record_of(c, t, "check.tried")[-1]["no_sandbox"] is True and record_of(c, t, "check.run")[-1]["no_sandbox"] is True, "the record says so of each")
+    # A workflow's command too.
+    c.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("looks", "look",
+        step_yaml("look", "Look", "active", on={"enter": ['run_command: { run: ["cat", "%s"], timeout: 30 }' % outside]}, outcomes={"ok": "good", "failed": "bad"}),
+        step_yaml("good", "Good", "done"), step_yaml("bad", "Bad", "stopped"))})
+    w = c.new_task(project, "say hi", title="Looks", workflow="looks")
+    v = c.wait(w, lambda v: v["task"]["step"] in ("good", "bad"))
+    check(v["task"]["step"] == "good" and c.acted(w, "run_command")[-1]["detail"]["no_sandbox"] is True, "a workflow's command runs so where a person made its task",
+          json.dumps(c.acted(w, "run_command"))[:600])
+    # One that runs when an organization comes to require the sandbox is ended, and the next is in it.
+    c.ok("POST", f"/api/projects/{project}/check-command", {"command": f"cat {outside} && sleep 60", "fix_rounds": 0})
+    c.ok("POST", f"/api/tasks/{t}/check")
+    c.wait(t, lambda v: (v["check"] or {}).get("state") == "running")
+    folder = base / "open-checks-settings" / "orgs" / "clinic"
+    folder.mkdir(parents=True)
+    (folder / "org.md").write_text("---\nschema_version: 1\nname: Clinic\nsandbox.off: never\n---\n")
+    before = len(checks(c.task(t)))
+    v = c.wait(t, lambda v: len(checks(v)) > before)
+    check(checks(v)[-1]["state"] == "error" and "an organization on this computer requires it" in checks(v)[-1]["why"], "a check is ended when an organization requires the sandbox", json.dumps(checks(v)[-1])[:500])
+    c.ok("POST", f"/api/tasks/{t}/check")
+    v = c.wait(t, lambda v: len(checks(v)) > before + 1)
+    check(checks(v)[-1]["state"] == "failed" and checks(v)[-1]["no_sandbox"] is False, "and the next one runs in the sandbox, where the person's file is not there", json.dumps(checks(v)[-1])[:500])
 
 
 def read(path):
