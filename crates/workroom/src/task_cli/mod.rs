@@ -579,7 +579,14 @@ fn finish(client: &Client, given: &Given) -> Done {
     let id = only_task(given)?;
     let now = status(client, id)?;
     // The page shows these before it asks; here nobody is asked, so they stop it unless the caller says so.
-    if text(&now, "standing") != "ready" && !given.on("--anyway") {
+    // Work that is done and whose check still runs waits for that in the line, as on the page; so does what was sent back
+    // once it is finished again.
+    let checks = text(&now, "state") == "idle"
+        && now["check"]["state"] == "running"
+        && now["last_turn"]["state"] == "done";
+    let ready =
+        checks || ["ready", "sent_back", "line_to_finish"].contains(&text(&now, "standing"));
+    if !ready && !given.on("--anyway") {
         return Err(Fault::Failed(format!(
             "not finished: task {id} is not ready ({}). See `workroom task show {id}`; --anyway finishes it as it is",
             said::standing(&now)
@@ -594,6 +601,11 @@ fn finish(client: &Client, given: &Given) -> Done {
         let mut out = said::line(&status);
         if diff["uncommitted"].as_i64().unwrap_or(0) > 0 {
             out.push_str("  Files changed by hand in its work copy were not committed, so they are not in it.\n");
+        }
+        if text(&status, "standing") == "line_to_finish" {
+            out.push_str(&format!(
+                "  It goes in by itself. See when it is in: workroom task wait {id}\n"
+            ));
         }
         if text(&status, "standing") == "finishing" {
             out.push_str(&format!("  See how that ends: workroom task wait {id}\n"));

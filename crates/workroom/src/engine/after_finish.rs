@@ -13,7 +13,8 @@
 //!   `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`, `WORKROOM_MERGE_COMMIT` and `WORKROOM_PROJECT`. What it runs is the merged work, which the person read before pressing Finish: a Makefile an
 //!   agent changed is run as changed. That is what running `make` in the project folder after a merge does too.
 //! - **Written to the record** when it starts (`task.after_finish_start`) and when it ends (`task.after_finish`), with
-//!   how it ended and the end of what it printed; the task's conversation says both.
+//!   how it ended and the end of what it printed; the task's conversation says both. Every part of the command counts,
+//!   not its last alone (`parts/`): one that ended with 0 while a part of it failed is said to have failed.
 //!
 //! It outlives Workroom: a command that restarts Workroom itself (a deploy of a new version) is not cut off by that
 //! restart. Where systemd's user manager is there it runs as a unit of its own (`systemd-run --user`), else as a
@@ -37,6 +38,25 @@ const KEPT: usize = 4000;
 const WRAPPER: &str = r#"run="$WORKROOM_AFTER_FINISH_RUN"
 /usr/bin/timeout --kill-after=30 "$WORKROOM_AFTER_FINISH_LIMIT" /usr/bin/env -u BASH_ENV -u SHELLOPTS -u BASHOPTS "$1" -c "$WORKROOM_AFTER_FINISH" >"$run/log" 2>&1 </dev/null
 echo $? >"$run/status.new" && mv "$run/status.new" "$run/status""#;
+
+/// The variable that names the file where the command's shell says how each part of it ended (`parts/`). A Workroom
+/// that starts later reads it with the mark kept beside it (`mark`).
+const PARTS: &str = "WORKROOM_AFTER_FINISH_PARTS";
+
+/// What failed in a command that ended with 0, or else what cannot be said of it, from the run's own folder.
+fn parts_of(run: &Path, command: &str) -> Result<Option<String>, String> {
+    let mark = std::fs::read_to_string(run.join("mark")).ok();
+    let followed = shell::followed_before(command, mark);
+    let mut sieve = followed.sieve();
+    // Piece by piece: the command can write to that file too, as much as it likes.
+    if let Ok(mut file) = std::fs::File::open(run.join("parts")) {
+        let mut piece = [0u8; 8192];
+        while let Ok(n @ 1..) = file.read(&mut piece) {
+            sieve.pass(&piece[..n]);
+        }
+    }
+    verdict::of_parts(&followed.judge(0, &sieve.end().1))
+}
 
 /// The variables of the person's environment a systemd unit is given: its manager's own may lack them.
 const PASSED: [&str; 8] = [
@@ -163,6 +183,21 @@ impl Engine {
             })
     }
 
+    /// Whether a run of this task's command began at `since` or later: its folder (`tN-TIME`) says when.
+    pub(super) fn after_finish_began(&self, task_id: i64, since: i64) -> bool {
+        let prefix = format!("t{task_id}-");
+        std::fs::read_dir(self.home.join("after-finish"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let time = name.strip_prefix(&prefix)?.split('-').next()?.to_string();
+                time.parse::<i64>().ok()
+            })
+            .any(|began| began >= since)
+    }
+
     fn after_finish_launch(
         &self,
         task_id: i64,
@@ -196,7 +231,11 @@ impl Engine {
                 .map_err(|e| format!("cannot write in {}: {e}", run.display()))
             })
             .and_then(|()| {
-                let (shell, line) = shell::line(command);
+                let (followed, shell, line) = shell::followed_to(command, PARTS);
+                if let Some(mark) = followed.mark() {
+                    std::fs::write(run.join("mark"), mark)
+                        .map_err(|e| format!("cannot write in {}: {e}", run.display()))?;
+                }
                 let vars = [
                     ("WORKROOM_TASK", task_id.to_string()),
                     ("WORKROOM_BRANCH", branch.to_string()),
@@ -212,6 +251,7 @@ impl Engine {
                         run.to_string_lossy().into_owned(),
                     ),
                     ("WORKROOM_AFTER_FINISH_LIMIT", LIMIT.as_secs().to_string()),
+                    (PARTS, run.join("parts").to_string_lossy().into_owned()),
                 ];
                 launch(&dir, &run, shell, &vars)
             });
@@ -312,16 +352,32 @@ impl Engine {
             .ok()
             .and_then(|t| t.trim().parse().ok());
         let said = std::fs::read(run.join("log"))
-            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .map(|b| shell::without_ours(&String::from_utf8_lossy(&b)))
             .unwrap_or_default();
         let said = clip_ends(&redact(said.trim()), KEPT);
         let took = took_words(seconds);
+        let parts = match code {
+            Some(0) => parts_of(run, command),
+            _ => Ok(None),
+        };
         let (result, text, warn) = match code {
-            Some(0) => (
-                "done",
-                format!("This project's own step after Finish ended well (0), in {took}: `{command}`."),
-                false,
-            ),
+            Some(0) => match &parts {
+                Ok(None) => (
+                    "done",
+                    format!("This project's own step after Finish ended well (0), in {took}: `{command}`."),
+                    false,
+                ),
+                Ok(Some(why)) => (
+                    "unsure",
+                    format!("This project's own step after Finish, `{command}`, is not known to have gone well, after {took}: {why}."),
+                    true,
+                ),
+                Err(why) => (
+                    "failed",
+                    format!("Finish merged the work here, but a part of the project's step after Finish, `{command}`, failed after {took}: {why}{}.", verdict::MAY_FAIL),
+                    true,
+                ),
+            },
             Some(124) | Some(137) => (
                 "failed",
                 format!(
@@ -352,7 +408,9 @@ impl Engine {
             if let Some(last) = last_words(&said) {
                 summary.push_str(&format!(" It said last: {last}."));
             }
-            summary.push_str(if pulls.is_empty() {
+            summary.push_str(if result == "unsure" {
+                " What it printed is below: look whether it did what you wanted. Press Run it again if it did not."
+            } else if pulls.is_empty() {
                 " What it printed is below. Once what made it fail is fixed, press Run it again."
             } else {
                 " The pull request says which of its checks failed. Once that is fixed, press Run it again."
@@ -362,7 +420,8 @@ impl Engine {
             task_id,
             "person",
             "task.after_finish",
-            json!({"command": command, "run": run.to_string_lossy(), "result": result, "exit_code": code, "seconds": seconds, "output": said}),
+            json!({"command": command, "run": run.to_string_lossy(), "result": result, "exit_code": code, "seconds": seconds, "output": said,
+                "why": parts.unwrap_or_else(Some)}),
         );
         let text = if said.is_empty() {
             text
@@ -518,6 +577,47 @@ mod tests {
         let read = |name: &str| std::fs::read_to_string(run.path().join(name)).unwrap();
         assert_eq!(read("log"), "/no-such-file*\nran\n");
         assert_eq!(read("status").trim(), "3");
+    }
+
+    #[test]
+    fn how_its_parts_ended_is_read_from_the_runs_own_folder() {
+        let end = |name: &str, command: &str| {
+            let run = testdir::TestDir::new("workroom-after-finish", name);
+            let (followed, shell, line) = shell::followed_to(command, PARTS);
+            if let Some(mark) = followed.mark() {
+                std::fs::write(run.path().join("mark"), mark).unwrap();
+            }
+            let ended = Command::new("/bin/sh")
+                .args(["-c", WRAPPER, "after-finish", shell])
+                .env("WORKROOM_AFTER_FINISH_RUN", run.path())
+                .env("WORKROOM_AFTER_FINISH_LIMIT", "20")
+                .env("WORKROOM_AFTER_FINISH", line)
+                .env(PARTS, run.path().join("parts"))
+                .status()
+                .unwrap();
+            assert!(ended.success());
+            let read = |name: &str| std::fs::read_to_string(run.path().join(name)).unwrap();
+            assert_eq!(read("status").trim(), "0");
+            // What is printed is the command's own, with nothing of bash's in it.
+            assert_eq!(read("log"), "sent\n");
+            parts_of(run.path(), command)
+        };
+        let hidden = end("parts-hidden", "sh -c 'echo sent; exit 4' | tail -5").unwrap_err();
+        assert!(hidden.contains("ended with 4"), "{hidden}");
+        assert_eq!(end("parts-well", "true; echo sent | cat"), Ok(None));
+        assert_eq!(end("parts-one", "echo sent"), Ok(None));
+        let half = end("parts-half", "sh -c 'exit 3' & echo sent").unwrap();
+        assert!(half.is_some_and(|w| w.contains("not known")));
+    }
+
+    #[test]
+    fn a_file_of_ends_that_the_command_fills_is_no_pass() {
+        let run = testdir::TestDir::new("workroom-after-finish", "parts-filled");
+        std::fs::write(run.path().join("mark"), "aa").unwrap();
+        let line = "\u{1e}aa\u{1f}X\u{1f}7\u{1f}0\u{1f}0\u{1f}\u{1d}\u{1f}";
+        std::fs::write(run.path().join("parts"), line.repeat(200_000)).unwrap();
+        let end = parts_of(run.path(), "true; echo sent").unwrap();
+        assert!(end.is_some_and(|w| w.contains("more commands than Workroom follows")));
     }
 
     #[test]

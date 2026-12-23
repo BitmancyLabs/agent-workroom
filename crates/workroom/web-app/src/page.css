@@ -314,7 +314,7 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .said { min-width:0; overflow-wrap:anywhere; }
 .said-more > summary { cursor:pointer; width:max-content; margin-top:2px; font-size:12px; color:var(--wb-muted); }
 .said-text { margin:4px 0 2px; padding:6px 8px; max-height:240px; overflow:auto; background:var(--well); border:1px solid var(--wb-hairline); border-radius:6px; font-family:var(--mono); font-size:12px; color:var(--wb-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
-.event.check .check-why { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.event.check .check-why, .event.tried .check-why { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .event.check .check-command { margin:2px 0; overflow-wrap:anywhere; }
 table.projects td { vertical-align:middle; }
 /* Finding a project's folder: found repositories, browsing, a clone, a new folder. */

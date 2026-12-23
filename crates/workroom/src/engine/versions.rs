@@ -392,7 +392,7 @@ fn counts(
 }
 
 /// The change of `file` at a commit, when a task's Finish made it: the task's number. Workroom's own message.
-fn finished_task(message: &str) -> Option<i64> {
+pub(super) fn finished_task(message: &str) -> Option<i64> {
     let first = message.lines().next()?;
     let rest = first.strip_prefix("Merge task T")?;
     let (id, _) = rest.split_once(':')?;

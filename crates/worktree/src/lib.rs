@@ -231,7 +231,7 @@ fn status_entries(dir: &Path) -> Result<Vec<String>, String> {
 /// that [`commit_work`] leaves out of every commit (a `__pycache__` folder a test run wrote, say). That is nobody's
 /// work, and the next build makes it again, so it does not keep a worktree that is done with.
 pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
-    let mut seen = std::collections::BTreeMap::new();
+    let mut seen = Seen::default();
     Ok(status_entries(dir)?
         .iter()
         // Only a path git does not track can be build output: a changed tracked file is somebody's work wherever it is.
@@ -258,11 +258,11 @@ pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> 
             "--ignored=matching",
         ],
     )?;
-    let rust = dir.join("Cargo.toml").is_file();
     Ok(out
         .split('\0')
         .filter_map(|e| e.strip_prefix("!! "))
-        .filter(|path| build_folder(path, rust).is_none())
+        // By name here: the project's own rules leave the folder out, whatever its tool wrote in it.
+        .filter(|path| !in_named_folder(dir, path))
         .filter(|path| {
             let p = path.trim_end_matches('/');
             !also
@@ -275,22 +275,42 @@ pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> 
 
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
 pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
-    let out = git(dir, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
     let (mut files, mut bytes) = (0, 0);
-    for entry in out.split('\0').filter(|e| !e.is_empty()) {
-        // "<mode> <type> <object> <size>\t<name>"; a submodule's size is "-".
-        let head = entry.split('\t').next().unwrap_or("");
-        let mut words = head.split_whitespace();
-        if words.nth(1) != Some("blob") {
-            continue;
+    each_committed(dir, |blob, size, _| {
+        if blob {
+            files += 1;
+            bytes += size;
         }
-        files += 1;
-        bytes += words
-            .nth(1)
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-    }
+    })?;
     Ok((files, bytes))
+}
+
+/// What is at the top of the commit at HEAD, each with its bytes and how many files and folders it is.
+pub fn committed_parts(
+    dir: &Path,
+) -> Result<std::collections::BTreeMap<String, (u64, u64)>, String> {
+    let mut parts = std::collections::BTreeMap::<String, (u64, u64)>::new();
+    each_committed(dir, |_, size, name| {
+        let top = name.split('/').next().unwrap_or(name);
+        let part = parts.entry(top.to_string()).or_default();
+        part.0 += size;
+        part.1 += 1;
+    })?;
+    Ok(parts)
+}
+
+/// Tell `of` each entry of the commit at HEAD: whether it is a file, its size, and its path.
+fn each_committed(dir: &Path, mut of: impl FnMut(bool, u64, &str)) -> Result<(), String> {
+    let out = git(dir, &["ls-tree", "-r", "-t", "-l", "-z", "HEAD"])?;
+    for entry in out.split('\0').filter(|e| !e.is_empty()) {
+        // "<mode> <type> <object> <size>\t<name>"; the size of a folder and of a submodule is "-".
+        let (head, name) = entry.split_once('\t').unwrap_or((entry, ""));
+        let mut words = head.split_whitespace().skip(1);
+        let blob = words.next() == Some("blob");
+        let size = words.nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        of(blob, size, name);
+    }
+    Ok(())
 }
 
 /// Whether the repository's ignore rules (its `.gitignore` files and `.git/info/exclude`) leave `path` out of a
@@ -299,6 +319,25 @@ pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
 /// chose, never one an agent wrote.
 pub fn ignores(dir: &Path, path: &str) -> bool {
     command(dir, &["check-ignore", "-q", "--no-index", "--", path])
+        .env_remove("GIT_LITERAL_PATHSPECS")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.code() == Some(0))
+}
+
+/// The same by the rules of the files in `tree`, a folder with the files of one of `repo`'s commits.
+pub fn ignores_in(repo: &Path, tree: &Path, path: &str) -> bool {
+    if tree == repo {
+        return ignores(repo, path);
+    }
+    let Ok(git_dir) = one_line(repo, &["rev-parse", "--absolute-git-dir"]) else {
+        return false;
+    };
+    let work_tree = tree.to_string_lossy();
+    let words = ["--git-dir", &git_dir, "--work-tree", &work_tree];
+    let asked = ["check-ignore", "-q", "--no-index", "--", path];
+    command(tree, &[&words[..], &asked].concat())
         .env_remove("GIT_LITERAL_PATHSPECS")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -325,19 +364,26 @@ mod clone;
 pub use clone::*;
 mod commit;
 pub use commit::*;
+mod cut;
+pub use cut::*;
 mod history;
 pub use history::*;
 mod in_name;
 pub use in_name::*;
 mod keeping;
 pub use keeping::*;
+mod left_out;
+pub use left_out::*;
 mod made;
 pub use made::*;
 pub mod made_again;
+pub use made_again::{made_by_a_tool, may_be_built};
 mod merge;
 pub use merge::*;
 mod never_saved;
 pub(crate) use never_saved::*;
+mod online;
+pub use online::*;
 mod remote;
 pub use remote::*;
 mod tracking;

@@ -225,6 +225,14 @@ impl Recorder {
         lock(&self.seen).clone()
     }
 
+    /// Whether a step `action` whose detail says `value` under `key` waits. One that does not is in the record already,
+    /// if it ever happened: whoever has to know asks this first and reads the record after it.
+    pub fn waits(&self, action: &str, key: &str, value: &str) -> bool {
+        lock(&self.late).steps.iter().any(|k| {
+            k.step.action == action && k.step.detail.get(key).and_then(Value::as_str) == Some(value)
+        })
+    }
+
     /// Write a step that has not happened yet, and give its entry's number. An error means that it is not in the
     /// record, and must not happen.
     pub fn ask(&self, e: Entry) -> Result<u64, String> {

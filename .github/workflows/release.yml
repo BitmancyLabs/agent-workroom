@@ -52,6 +52,9 @@ jobs:
       - name: Test on the machine that builds the release
         env:
           CI: "true"
+          # Ubuntu 22.04's bubblewrap (0.6.1) has no --disable-userns: what only a newer one can show, CI's own runs on
+          # Ubuntu 24.04 have shown before the commit came to main (crates/fence/tests/claude_commands.rs).
+          OLD_BUBBLEWRAP: "true"
         run: make rust test-fence test-flow licences
       - name: Build the archive
         id: dist

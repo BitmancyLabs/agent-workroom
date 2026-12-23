@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,7 +21,7 @@ import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { go, place, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
-import { stageOf } from "../lib/words";
+import { finishPlace, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../lib/openSettings";
@@ -46,6 +46,7 @@ type Task = any;
 export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox; stages: string[]; about: string }[] = [
   { id: "you", words: "Waiting on you", tone: "amber", icon: Hand, stages: ["asks", "held", "yours", "failed"], about: "It asks you something, waits for your next message, or its last turn failed" },
   { id: "finish", words: "Ready to finish", tone: "green", icon: CircleCheck, stages: ["finish"], about: "Done in its workflow: Finish adds its work to the base branch" },
+  { id: "finishing", words: "In line to finish", tone: "green", icon: CircleCheck, stages: ["finishing"], about: "Finished by you: its work goes into the project by itself when its turn comes" },
   { id: "working", words: "Working", tone: "primary", icon: Loader2, stages: ["running"], about: "Its agent is taking a turn" },
   { id: "line", words: "Waiting in line", tone: "muted", icon: Clock, stages: ["line"], about: "Its next turn starts by itself when there is room for it" },
   { id: "new", words: "Not started", tone: "muted", icon: CircleDot, stages: ["new"], about: "Made, with no turn yet" },
@@ -53,11 +54,13 @@ export const GROUPS: { id: string; words: string; tone: Tone; icon: typeof Inbox
   { id: "finished", words: "Finished", tone: "muted", icon: CircleCheck, stages: ["finished"], about: "Its work was added to the base branch" },
 ];
 export const groupOf = (t: Task) => GROUPS.find((g) => g.stages.includes(stageOf(t)))?.id ?? "quiet";
-// A project's tasks in their groups, newest change first in each: the coordinator's own conversation is not one of them.
+// A project's tasks in their groups, newest change first in each, and those in line to finish in the order they go in:
+// the coordinator's own conversation is not one of them.
 export function grouped(tasks: Task[]): Record<string, Task[]> {
   const by: Record<string, Task[]> = Object.fromEntries(GROUPS.map((g) => [g.id, []]));
   for (const t of tasks) by[groupOf(t)].push(t);
   for (const k of Object.keys(by)) by[k].sort((a, b) => (b.state_ts ?? b.created_ts ?? 0) - (a.state_ts ?? a.created_ts ?? 0));
+  by.finishing.sort((a, b) => (finishPlace(a)?.order ?? 0) - (finishPlace(b)?.order ?? 0));
   return by;
 }
 
@@ -72,7 +75,8 @@ function TaskRow({ t }: { t: Task }) {
         <span className={cn("size-2 flex-none rounded-full", g.id === "you" ? "bg-wb-s-amber" : g.id === "finish" ? "bg-wb-s-green" : g.id === "working" ? "bg-wb-bright wb-live" : "bg-wb-dim")} aria-hidden />
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{t.title}</span>
         {t.pending > 0 ? <Pill tone="amber">asks you</Pill> : stageOf(t) === "failed" ? <Pill tone="red">turn failed</Pill>
-          : t.line ? <span className="flex-none text-xs text-muted-foreground" title={t.line.why}>{t.line.words}</span> : null}
+          : t.line ? <span className="flex-none text-xs text-muted-foreground" title={t.line.why}>{t.line.words}</span>
+          : t.finish_line ? <span className="min-w-0 max-w-[50%] truncate text-xs text-muted-foreground" title={[t.finish_line.words, t.finish_line.why].filter(Boolean).join(" · ")}>{t.finish_line.words}</span> : null}
         {isArchived(t) ? <span className="flex-none font-mono text-[11px] text-muted-foreground">archived</span> : null}
         <span className="w-8 flex-none text-right font-mono text-[11px] text-muted-foreground wb-num" title="Since it last changed">{ago(t.state_ts ?? t.created_ts)}</span>
       </button>
@@ -257,6 +261,26 @@ function SharedList({ projectId }: { projectId: number }) {
   ) : <p className="text-xs text-muted-foreground">None. Every task sees only its own copy of the project; an agent can ask for another folder and you allow it on a card.</p>;
 }
 
+// What the agents of a plain folder do not see of it, by name and with why. Nothing is drawn when nothing is left out.
+function LeftOut({ projectId }: { projectId: number }) {
+  const q = useQuery<{ groups: { why: string; own: string | null; paths: string[]; more: number }[]; cut: boolean }>({ queryKey: ["left-out", projectId], queryFn: () => api("GET", `/api/projects/${projectId}/left-out`) });
+  if (q.error) return <Side id="pp-left-out" icon={FolderMinus} title="Not in agents' copies"><p className="text-xs text-destructive">{(q.error as Error).message}</p></Side>;
+  const { groups, cut } = q.data ?? { groups: [], cut: false };
+  if (!groups.length && !cut) return null;
+  return (
+    <Side id="pp-left-out" icon={FolderMinus} title="Not in agents' copies">
+      {groups.length ? <p className="text-pretty text-xs text-muted-foreground">These parts of your folder are left out of agents' copies and of the history Workroom keeps. They stay in your folder as they are.</p> : null}
+      {groups.map((g) => (
+        <div key={g.why} className="flex min-w-0 flex-col gap-0.5 text-xs">
+          <ul className="flex min-w-0 flex-col gap-0.5">{g.paths.map((p) => <li key={p} className="font-mono wrap-anywhere">{p}</li>)}</ul>
+          <p className="text-pretty text-muted-foreground">{`${g.more ? `and ${g.more} more. ` : ""}Why: ${g.why}.${g.own ? ` ${g.own}.` : ""}`}</p>
+        </div>
+      ))}
+      {cut ? <p id="pp-left-out-cut" className="text-pretty text-xs text-muted-foreground">{groups.length ? "This is a big folder, and Workroom stopped looking after a few seconds, so there may be more." : "This is a big folder, and Workroom stopped looking after a few seconds. Some parts of it may be left out of agents' copies."}</p> : null}
+    </Side>
+  );
+}
+
 export default function ProjectPage() {
   const st = useAppState();
   const route = useRoute();
@@ -334,6 +358,7 @@ export default function ProjectPage() {
             <Side id="pp-shares" icon={FolderOpen} title="Shared folders" edit={() => void openProjectSettings(p.id, "shares")} editWords="Manage">
               <SharedList projectId={p.id} />
             </Side>
+            {p.history ? <LeftOut projectId={p.id} /> : null}
             {/* A check is optional: a project of letters or notes needs none, so having none is not shown as a warning. */}
             <Side id="pp-check" icon={CircleCheck} title="Check after each turn" edit={() => void openProjectSettings(p.id, "check")} editWords={p.check_command ? "Change" : "Add one"}>
               {p.check_command ? <>

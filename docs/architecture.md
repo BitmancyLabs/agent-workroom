@@ -13,8 +13,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
    follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
-   is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
-   remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
+   is behind it, the task says so in its conversation (`task.base_behind`). It says nothing when all that is online is
+   here already, as other commits: whether bringing it in would change a file is worked out beside the project
+   (`worktree::online_brings`). The number it gives is that of the changes that are new here, and there is none where
+   that cannot be told. The fetch writes only
+   that branch's remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
    forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
    while a rebase or bisect is on it, or where a change not committed would be overwritten; moved in the worktree that
@@ -204,6 +207,51 @@ copy of your files. What it wrote comes back through one checked path, and you r
      at which variable.
 
    For sh itself, write `sh -c '...'`, or put the lines in a script and run `sh SCRIPT`.
+   **Every part of such a command counts**, each program of a pipe and each command of a row, not only the last, whose
+   end is all that a shell gives (`engine/parts/`). The command runs exactly as written: `pipefail` and `errexit` stay
+   off. Bash is asked, by a `DEBUG` trap in front of the command, to say before each command how the one before it
+   ended, and by an `ERR` trap what failed with nothing to handle it (a loop whose file is not there), on descriptor
+   219, which leads into the run's error output; Workroom takes those lines out again before anybody reads it (after
+   Finish they go to a file of the run's own folder). They change no boundary: a sandbox is given nothing more, and a
+   program that writes such lines itself can only make its own run look better or worse, which it can do with its end
+   and its output already. It cannot fill Workroom's memory with them: at most 120,000 lines and 16 MB are kept of a
+   run, and one that wrote more is not known. All shells of a run share one budget of 30,000 commands, which bash takes
+   from descriptor 218; past it no command is named any more, and only what the `ERR` trap sees is known. These ends are no failures: what `||`, an `if`, `while` or `until`, or `!`
+   handles; one the next command looks at (`[ $? -eq 1 ]`, or a kept `rc=$?` that is used); 1 from a program that
+   answers with it (`grep`, `diff`, `cmp`, `test`, `which`, `pgrep`), also where something else hands that end on: a
+   variable set to `$(...)`, a function (`return $?`), `wait` for that job, an `eval` of one command, or a pipe under
+   `pipefail`; and a broken pipe (141) before a program that had read enough (`head`). An end of 2 or more that is handed
+   on is a failure, as it is for `grep` itself, and where the program behind an end of 1 cannot be told, it is not known.
+   What nothing here can tell is said and counted as neither: a program before `head`, `grep -q` or `sed q` that ended with
+   another error, which may have come of the broken pipe; what `sh -c '... | ...'` runs inside, since only its own end
+   is seen; a program put in the background that no `wait NUMBER` asks for; a command that looks at the shell itself
+   (`trap -p`, `$-`, `set -v`), which is not followed so that it sees what it would see; more than 30,000 commands in
+   one run, where it has a pipe, a `&&` or a program in the background; several commands that `eval` makes; a program
+   started with `coproc`; what the command's own `trap` runs, when a part of that fails or stands in a pipe; a machine
+   with no bash. A script or a Makefile is one part, whatever it runs. A followed command could notice that descriptors
+   218 and 219 are open and that a shell array `_workroom` is there; bash says a line such as `Killed` where a signal
+   ended the last program; and each command costs about 0.1 ms more, which only a loop of thousands shows.
+   What this makes of a run (`engine/verdict.rs`):
+
+   | Command | A part failed, its end 0 | It cannot be known |
+   |---|---|---|
+   | the project's check | failed, with what is new and `PART \|\| true` as the way to allow it | neither: the task is not ready, and waits for you |
+   | an agent's `run_check` | failed | neither |
+   | the quick check | it found something | neither |
+   | the check's prepare step | the check could not run | the check goes on, with a line that says so |
+   | the setup, and what writes made files | it did not end well | it goes on, and says so |
+   | the command after Finish | failed | neither |
+   | a workflow's `bash -c` | `failed` | `ok`, and the item says what is not known |
+
+   For the first two the output is read as well, for a failed test or an error that it names, and for words that say no
+   test ran (`running 0 tests` alone, `no tests ran`, a test file that is not there). A count of none (`FAIL: 0`,
+   `ERROR: none`) and a test marked `# TODO` name no failure. The project's own check goes by how its parts ended, since
+   a test that passes may log an error on purpose and the agent cannot change the command: when every part was judged
+   and ended well it has passed, and what its output names is told beside that. The agent's run of the same check gets
+   the same mark. A command that an agent put together itself is then not known to have passed. Where the project's check
+   is not known to have passed, the page says what you can do: finish anyway, or put its lines into a script. A check
+   that ended with 0 and failed by a part before its end is sent to the agent too, which can fix that part; it is told
+   that the command is yours to change. Tests are spoken of only where the output holds a test program's words. The output of the others is never read.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
@@ -230,7 +278,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
-   run passed, 1 when it failed and 2 when it could not run. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
+   run passed, 1 when it failed, 2 when it could not run and 3 when it is not known to have passed. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
    named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
@@ -242,9 +290,23 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sandboxes that are apart. The command runs files of the agent's own work copy, and those can write the folder, so what
    is kept there is no proof of anything. It stands in the line of the agent's runs like any
    other, but ends with the turn, however that ends. A folder that is left by a task that is merged,
-   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from its exit code
-   alone: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
+   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
+   of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
+   program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
+   more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
+   folder an agent's run wrote in, or one task could hand its build to the next. A task's first `run_check` gets a copy:
+   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. So the
+   check's sandbox is handed that one thing it was not before, and a write there reaches neither the kept build nor
+   another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
+   name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
+   nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
+   neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
+   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   file counts as the one the build saw only when its content is the same and the agent has not written it since its
+   first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
+   `engine/ready.rs`).
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
@@ -350,6 +412,26 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow action or agent tool starts them, and an agent cannot reach the page. Each run is written to the record
    (`task.push`, `task.draft_pr`) with the commands, how they ended and the end of what they printed. Nothing asks a
    question (a sign-in that needs one fails), and a run is ended after 10 minutes.
+   Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
+   ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
+   is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
+   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
+   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   one with an edit of the person's own in the way. This line is not the one of turns that wait for room
+   (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
+   /api/tasks/N/finish-line/first|out|take-back`): no agent tool and no workflow action does, which a test in
+   `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
+   After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
+   looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
+   finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
+   after Finish starts only then, and nobody else goes in before. The entry `task.merge` holds nothing up: while the
+   record cannot take it, it waits beside it, where it is looked for too before another is written. A finish refuses a
+   project with a staged change, so none ever goes into a task's commit. A file of the person's that an ignore rule
+   leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
+   the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
+   finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
+   and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge
@@ -396,7 +478,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
-| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 

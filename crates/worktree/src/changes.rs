@@ -15,7 +15,7 @@ pub fn same_files(dir: &Path, a: &str, b: &str) -> bool {
 }
 
 /// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).
-fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(super) fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     Ok(split_names(&git(dir, args)?))
 }
 
@@ -77,7 +77,8 @@ pub struct ChangedFiles {
 
 /// The files of the work copy `work` that differ from the commit `base`, committed or not, read through the view of
 /// its repository at `view` ([`view`](super::view)). Left out, as a commit of the work leaves them out: what the
-/// project ignores, and new files in a folder of build output ([`BUILD_OUTPUT`]) that the project tracks nothing in.
+/// project ignores, and new files in a folder of build output ([`BUILD_OUTPUT`]) that the project tracks nothing in
+/// (for a plain folder whose history Workroom keeps, in any such folder).
 /// Also left out: an empty file that cannot be written under one of [`PLACEHOLDER_NAMES`], which is the agent
 /// program's own. A repository inside the work copy is not looked into.
 pub fn changed_in_view(view: &Path, work: &Path, base: &str) -> Result<ChangedFiles, String> {
@@ -128,13 +129,23 @@ pub fn changed_in_view(view: &Path, work: &Path, base: &str) -> Result<ChangedFi
             there.insert(pair[1].clone());
         }
     }
-    let rust = std::fs::symlink_metadata(work.join("Cargo.toml")).is_ok_and(|m| m.is_file());
+    let mut made = std::collections::BTreeMap::new();
     let mut tracked: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
-    // Whether a new file is in a folder of build output that the project tracks nothing in.
+    // The view names the repository's objects, which are in its git folder.
+    let kept = std::fs::read_to_string(view.join("objects/info/alternates")).is_ok_and(|objects| {
+        Path::new(objects.trim_end_matches('\n'))
+            .parent()
+            .is_some_and(keeps_a_history)
+    });
+    // Whether a new file is in a folder of build output that the project tracks nothing in, or in any such folder of a
+    // plain folder whose history Workroom keeps.
     let mut built = |name: &OsString| -> Result<bool, String> {
-        let Some(folder) = build_folder(&name.to_string_lossy(), rust) else {
+        let Some(folder) = build_folder(work, &name.to_string_lossy(), &mut made) else {
             return Ok(false);
         };
+        if kept {
+            return Ok(true);
+        }
         if let Some(own) = tracked.get(&folder) {
             return Ok(!*own);
         }

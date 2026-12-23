@@ -1153,7 +1153,8 @@ impl Engine {
     // ------------------------------------------------------------------ after a restart
 
     /// At a start: what the last Workroom was writing when it ended goes. An update makes it again (`update_after`)
-    /// and a turn goes on; a finish does not by itself, and the person is told that nothing went in.
+    /// and a turn goes on; a finish goes in again from its place in the line (`finish_line.rs`), and where it has none
+    /// the person is told that nothing went in.
     pub(super) fn drop_cut_making(self: &Arc<Self>) {
         let Ok(entries) = std::fs::read_dir(self.home.join("made")) else {
             return;
@@ -1171,7 +1172,9 @@ impl Engine {
                 .task(task_id)
                 .and_then(|t| Ok((self.project(t.project_id)?.path, t.state)));
             if let Ok((_, state)) = &repo {
-                if at == At::Finish.word() && *state == *TaskState::Idle.as_str() {
+                // One that waits in the project's line starts again by itself (`finish_line.rs`).
+                let again = self.in_finish_line(task_id);
+                if at == At::Finish.word() && *state == *TaskState::Idle.as_str() && !again {
                     self.emit(task_id, 0, "note", json!({"text": "Workroom was restarted while it finished this task. Nothing went into the project: finish it again.", "warn": true}));
                 }
             }

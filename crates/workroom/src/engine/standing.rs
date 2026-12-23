@@ -25,6 +25,7 @@ const GOES_ON: &[&str] = &[
     "resting",
     "in_line",
     "waits_for_items",
+    "line_to_finish",
     "finishing",
 ];
 const NEEDS_YOU: &[&str] = &[
@@ -35,6 +36,8 @@ const NEEDS_YOU: &[&str] = &[
     "stopped",
     "interrupted",
     "check_failed",
+    "check_unsure",
+    "sent_back",
     "ready",
 ];
 
@@ -113,6 +116,11 @@ impl Engine {
         Ok((task, word))
     }
 
+    #[cfg(test)]
+    pub(super) fn standing_word(&self, task_id: i64) -> &'static str {
+        self.standing(task_id).unwrap().1
+    }
+
     fn word_for(&self, task_id: i64, task: &Value, busy: bool) -> R<&'static str> {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
@@ -124,6 +132,10 @@ impl Engine {
         }
         if self.waits(task_id, "permissions", "pending")? {
             return Ok("asks");
+        }
+        // Its finished work waits to go into the project, for its check perhaps (`finish_line.rs`).
+        if self.in_finish_line(task_id) {
+            return Ok("line_to_finish");
         }
         if busy || task["state"] == TaskState::Working {
             return Ok("working");
@@ -168,10 +180,17 @@ impl Engine {
             return Ok("answered");
         }
         let check = self.last_check(task_id);
-        if check["current"] == json!(true)
-            && ["failed", "error"].contains(&check["state"].as_str().unwrap_or(""))
-        {
-            return Ok("check_failed");
+        if check["current"] == json!(true) {
+            match check["state"].as_str() {
+                Some("failed" | "error") => return Ok("check_failed"),
+                Some("unsure") => return Ok("check_unsure"),
+                _ => {}
+            }
+        }
+        // Finished, and not in the project: also once its agent has put right what kept it out, until the person
+        // finishes it again.
+        if self.left_finish_line(task_id) {
+            return Ok("sent_back");
         }
         // Its own workflow has ended, and there is nothing on its branch to merge.
         let ended = self.ended_in_flow(task, &mut HashMap::new());
@@ -213,7 +232,7 @@ impl Engine {
             c => json!({
                 "state": c["state"], "current": c["current"], "command": c["command"], "exit_code": c["exit_code"],
                 "why": c["why"],
-                "output": if c["state"] == "failed" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
+                "output": if c["state"] == "failed" || c["state"] == "unsure" { check::tail(c["output"].as_str().unwrap_or(""), CHECK_END) } else { String::new() },
             }),
         };
         let after = if TaskState::of(&task) == Some(TaskState::Merged) {
@@ -236,6 +255,7 @@ impl Engine {
             "errors": self.errors_now(id)?,
             "note": task["note"],
             "command_waits": self.heavy_view().remove(&id),
+            "finish_line": self.finish_view().remove(&id),
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],

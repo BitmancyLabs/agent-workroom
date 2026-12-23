@@ -16,7 +16,8 @@
 //!   no proof of anything.
 //!
 //! What it prints is what the agent and the person get, as it comes and unread: no failed test is looked for in it. It
-//! ends with 0 when it found nothing, and with another number when it found something.
+//! ends with 0 when it found nothing, and with another number when it found something. Every part of the command counts
+//! (`parts/`): in `look | tail` the end of `look` too. Where that cannot be known, its end is `unsure`.
 //!
 //! It is never the project's check. Nothing here writes to `checks`, which is what says how a task stands
 //! (`standing.rs`), and its ends have words of their own: nothing found, something found, could not run. The record
@@ -104,12 +105,29 @@ pub(super) fn command_of(project: &Value) -> Option<&str> {
     (!c.is_empty()).then_some(c)
 }
 
-/// How a quick check ended, from how its command did: by its exit code alone, never by what it printed.
-pub(super) fn end_of(end: check::FencedEnd, output: String, limit: Duration) -> CheckEnd {
+/// How a quick check ended, from how its command did: by the exit codes of its parts (`parts/`), never by what it
+/// printed. One that ended with 0 while a part of it failed did not find nothing.
+pub(super) fn end_of(followed: &parts::Followed, ran: check::Fenced, limit: Duration) -> CheckEnd {
     use check::FencedEnd;
-    let (state, exit_code, why) = match end {
+    let output = ran.output;
+    let (state, exit_code, why) = match ran.end {
         FencedEnd::Ended(Outcome::Program(0) | Outcome::Unrecorded(0)) => {
-            ("nothing", Some(0), String::new())
+            let ends = followed.judge(0, &ran.said);
+            let (state, why) = match verdict::of_parts(&ends) {
+                Ok(None) => ("nothing", String::new()),
+                Ok(Some(why)) => ("unsure", why),
+                // A part that could not start or was ended did not look: it found nothing out.
+                Err(why)
+                    if ends
+                        .failed
+                        .iter()
+                        .all(|f| matches!(f.code, 126 | 127 | 129..=159)) =>
+                {
+                    ("error", why)
+                }
+                Err(why) => ("found", why),
+            };
+            (state, Some(0), why)
         }
         FencedEnd::Ended(Outcome::Program(code @ (126 | 127))) => {
             let why = match shell::stopped_at(&output) {
@@ -161,10 +179,14 @@ pub(super) fn end_of(end: check::FencedEnd, output: String, limit: Duration) -> 
 }
 
 /// How it ended, in words that fit any work.
-fn ended_words(state: &str, why: &str) -> String {
-    match state {
+fn ended_words(end: &CheckEnd) -> String {
+    let why = &end.why;
+    match end.state {
         "nothing" => "found nothing in what it looked at".into(),
+        // Its own word is 0, and a part of it says otherwise.
+        "found" if end.exit_code == Some(0) => format!("found something: {why}"),
         "found" => "found something".into(),
+        "unsure" => format!("is not known to have looked at everything: {why}"),
         _ => format!("could not run to its end: {why}"),
     }
 }
@@ -356,12 +378,17 @@ impl Engine {
             counts: Mutex::new((0, 0)),
         };
         let clock = std::time::Instant::now();
+        let mut builds = self.kept_for_runs(task_id, project);
         let mut end = self.check_in_sandbox(
-            (&format!("a{task_id}"), None, limit),
+            (
+                &format!("a{task_id}"),
+                check::Keeps::Folder(&mut builds),
+                limit,
+            ),
             &self.project_agent(project),
             work,
             (repo, head),
-            ("", command, &check_fix::check_needs(project)),
+            ("", command, &check_fix::check_needs(project), false),
             (Some(&given), &|| self.check_line.copied(task_id, n)),
         );
         passed_on.end();
@@ -369,7 +396,7 @@ impl Engine {
         let ms = clock.elapsed().as_millis() as i64;
         let output = check::tail(&redact(&end.output), check_fix::RUN_CHECK_OUTPUT);
         let counts = *lock(&given.counts);
-        let ended = ended_words(end.state, &end.why);
+        let ended = ended_words(&end);
         self.note(
             task_id,
             "agent",
@@ -394,7 +421,10 @@ impl Engine {
             )
         };
         let code = match end.exit_code {
-            Some(code) if end.state != "error" => format!(" (it ended with {code})"),
+            // One that ended with 0 while a part failed has its parts' ends in its words.
+            Some(code) if end.state != "error" && end.why.is_empty() == (code == 0) => {
+                format!(" (it ended with {code})")
+            }
             _ => String::new(),
         };
         Ok(check_line::End {
@@ -426,9 +456,41 @@ mod tests {
         assert_eq!(listed(&[]), b"");
     }
 
+    fn ended_as(end: FencedEnd, said: &str) -> CheckEnd {
+        let ran = check::Fenced {
+            end,
+            output: said.to_string(),
+            said: Vec::new(),
+        };
+        let one = parts::Followed::new("sh look.sh", true);
+        end_of(&one, ran, Duration::from_secs(540))
+    }
+
+    #[test]
+    fn every_part_of_it_counts_and_what_it_prints_does_not() {
+        let end = |command: &str| {
+            let (followed, code, output, said) = parts::run_for_test(command);
+            let ran = check::Fenced {
+                end: FencedEnd::Ended(Outcome::Program(code)),
+                output,
+                said,
+            };
+            end_of(&followed, ran, Duration::from_secs(540))
+        };
+        let hidden = end("sh -c 'echo a.txt:3; exit 1' | tail -5");
+        assert_eq!((hidden.state, hidden.exit_code), ("found", Some(0)));
+        assert!(ended_words(&hidden).contains("ended with 1"), "{hidden:?}");
+        assert_eq!(end("no-such-program | tail -5").state, "error");
+        assert_eq!(end("echo FAILED a.py::b | tail -5").state, "nothing");
+        assert_eq!(end("echo a | grep -v a; true").state, "nothing");
+        let half = end("sh -c 'exit 3' & echo looked");
+        assert_eq!(half.state, "unsure", "{half:?}");
+        assert!(ended_words(&half).contains("not known"), "{half:?}");
+    }
+
     #[test]
     fn its_exit_code_says_how_it_ended_and_its_words_never_do() {
-        let at = |end, said: &str| end_of(end, said.to_string(), Duration::from_secs(540));
+        let at = ended_as;
         let ran = |code| FencedEnd::Ended(Outcome::Program(code));
         // Words a test program prints for a failure say nothing here, either way.
         assert_eq!(at(ran(0), "FAILED tests/a.py::b").state, "nothing");
@@ -454,20 +516,14 @@ mod tests {
 
     #[test]
     fn a_command_that_a_signal_ended_could_not_run_to_its_end() {
-        let at = |outcome| {
-            end_of(
-                FencedEnd::Ended(outcome),
-                String::new(),
-                Duration::from_secs(540),
-            )
-        };
+        let at = |outcome| ended_as(FencedEnd::Ended(outcome), "");
         // What bash ends with when the kernel, short of memory, killed the program it ran, and when one crashed.
         for (code, signal) in [(137, 9), (139, 11), (143, 15)] {
             for outcome in [Outcome::Program(code), Outcome::Unrecorded(code)] {
                 let end = at(outcome);
                 assert_eq!((end.state, end.exit_code), ("error", Some(code)));
                 assert!(end.why.contains(&format!("signal {signal}")), "{}", end.why);
-                assert!(ended_words(end.state, &end.why).starts_with("could not run to its end"));
+                assert!(ended_words(&end).starts_with("could not run to its end"));
             }
         }
         assert!(at(Outcome::Program(137)).why.contains("memory"));

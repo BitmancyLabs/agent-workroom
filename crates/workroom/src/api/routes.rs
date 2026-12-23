@@ -101,6 +101,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "shares", id, "decline"]) => engine.decline_share(id_of(id)?),
         ("POST", ["api", "shares", id, "remove"]) => engine.remove_share(id_of(id)?),
         ("GET", ["api", "tasks", id, "shares"]) => engine.task_shares(id_of(id)?),
+        ("GET", ["api", "projects", id, "left-out"]) => engine.left_out(id_of(id)?),
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
@@ -175,6 +176,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "line", "first"]) => engine.line_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "line", "now"]) => engine.line_now(id_of(id)?),
         ("POST", ["api", "tasks", id, "line", "out"]) => engine.line_out(id_of(id)?),
+        // The line of finished work, which goes into its project one after the other: the person's acts on it.
+        ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "take-back"]) => {
+            engine.finish_take_back(id_of(id)?)
+        }
         ("POST", ["api", "tasks", id, "stop"]) => engine.stop(id_of(id)?),
         // Messages between agents (`engine::messages`): an item's, and the person's two acts on a held one.
         ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),

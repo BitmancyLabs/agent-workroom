@@ -8,13 +8,16 @@
 //! metadata, as the agent's has none, so a command that runs git finds no repository. It may run for
 //! `CHECK_TIMEOUT` at most. The result changes nothing by itself: nothing is merged or refused because of it.
 
+use super::parts::Followed;
 use super::*;
 
 /// The longest a check may run before Workroom ends it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
+pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
-const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
+pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
 /// How much of the end of a check's output is kept and shown.
 const MAX_CHECK_OUTPUT: usize = 32 * 1024;
 /// The longest command taken.
@@ -162,6 +165,9 @@ pub(super) fn offline_hint(output: &str) -> Option<String> {
     })
 }
 
+/// How a text begins whose start was cut off ([`tail`]).
+const CUT: &str = "… (";
+
 /// The end of a text, cut on a character, with what was cut said in front.
 pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -171,7 +177,7 @@ pub(super) fn tail(text: &str, max: usize) -> String {
     while !text.is_char_boundary(at) {
         at += 1;
     }
-    format!("… ({at} bytes before this not shown)\n{}", &text[at..])
+    format!("{CUT}{at} bytes before this not shown)\n{}", &text[at..])
 }
 
 /// Hears what a program behind a fence writes, as it comes (both of its outputs, from a thread each).
@@ -181,6 +187,8 @@ pub(super) type Hear = Arc<dyn Fn(&str) + Send + Sync>;
 pub(super) struct Fenced {
     pub end: FencedEnd,
     pub output: String,
+    /// What bash said of the command's parts, for [`Followed::judge`].
+    pub said: Vec<String>,
 }
 
 pub(super) enum FencedEnd {
@@ -198,6 +206,16 @@ pub(super) enum FencedEnd {
     Ended(Outcome),
 }
 
+/// Where a run in the check's sandbox keeps what it built, for the next one.
+pub(super) enum Keeps<'a> {
+    /// The project's check: in the task's check copy of this name, which all that the check wrote is brought back to.
+    CheckCopy(&'a str),
+    /// A run on a copy that is not the check's own (the agent's work copy, `run_check`): in a folder beside it, only
+    /// what [`built_out`] takes.
+    Folder(&'a mut ready::Kept),
+}
+
+#[derive(Debug)]
 pub(super) struct CheckEnd {
     pub state: &'static str,
     pub exit_code: Option<i32>,
@@ -261,6 +279,8 @@ impl Engine {
         let extras = Self::check_extras(body)?;
         // The project's quick check, set beside the check and there without one (`quick_check.rs`).
         let quick = Self::quick_check_sent(body)?;
+        // The command that builds the project ahead of its tasks (`ready.rs`).
+        let ready = Self::ready_build_sent(body)?;
         // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
         let when = match &body["when"] {
             Value::Null => None,
@@ -319,6 +339,9 @@ impl Engine {
         if let Some(quick) = quick {
             self.set_quick_check(&project, &quick)?;
         }
+        if let Some(ready) = ready {
+            self.set_ready_build(&project, &ready)?;
+        }
         if project["check_command"].as_str() == Some(command.as_str()) {
             return self.row("projects", project_id);
         }
@@ -370,7 +393,7 @@ impl Engine {
 
     /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends, as
     /// the check of whoever asked for it: the person's ask is not shown as Workroom's own after-turn check.
-    fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
+    pub(super) fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let command = project["check_command"].as_str().unwrap_or("").to_string();
@@ -550,11 +573,15 @@ impl Engine {
             Ok(copy) => {
                 let carried = carry_in(repo, &copy, &carry);
                 let mut end = self.check_in_sandbox(
-                    (&format!("c{cid}"), Some(key), HEAVY_CHECK_TIMEOUT),
+                    (
+                        &format!("c{cid}"),
+                        Keeps::CheckCopy(key),
+                        HEAVY_CHECK_TIMEOUT,
+                    ),
                     &agent,
                     &copy,
                     (repo, head),
-                    (prepare, command, &needs),
+                    (prepare, command, &needs, true),
                     (None, &|| {}),
                 );
                 if !carried.is_empty() {
@@ -579,18 +606,18 @@ impl Engine {
         end
     }
 
-    /// `run` names the run's own folders (`c12` for check 12); `back`, the check copy that what the check built is
-    /// brought back to, or none for a copy that is not the check's own (the agent's work copy, `run_check`); `most`,
-    /// the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
+    /// `run` names the run's own folders (`c12` for check 12); `keeps`, where what it built is kept for the next one;
+    /// `most`, the longest it may run, below the check's own limit. `quick`: this is the project's quick check, with what it
     /// is given (`quick_check.rs`); its end is then in that check's own words, and it has no prepare step. `copied` is
-    /// called once `copy` was read: a change made to it after that does not reach the run.
+    /// called once `copy` was read: a change made to it after that does not reach the run. `own`: `command` is the
+    /// project's own check, whoever asked for it, and is judged as that (`verdict.rs`).
     pub(super) fn check_in_sandbox(
         &self,
-        (run, back, most): (&str, Option<&str>, Duration),
+        (run, mut keeps, most): (&str, Keeps, Duration),
         agent: &AgentEntry,
         copy: &Path,
         (repo, head): (&Path, &str),
-        (prepare, command, needs): (&str, &str, &[&str]),
+        (prepare, command, needs, own): (&str, &str, &[&str], bool),
         (quick, copied): (Option<&quick_check::Given>, &dyn Fn()),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
@@ -615,7 +642,7 @@ impl Engine {
             Err(why) => return failed(why),
         };
         start.home_on_disk = true;
-        start.limits = super::big_copy::limits();
+        start.limits = crate::copy_size::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),
@@ -674,6 +701,11 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
+        // A run that starts from a ready-made build finds its work where that build was made (`ready.rs`): the same
+        // copy of the work, under another name.
+        let waits = matches!(&keeps, Keeps::Folder(kept) if kept.waits(copy));
+        let same_place = !waits && matches!(&keeps, Keeps::Folder(kept) if kept.same_place());
+        start.work_same_place = same_place;
         start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
@@ -681,11 +713,13 @@ impl Engine {
         };
         // The agent's own runs (`run_check`, no check copy of their own): what an earlier run built is put back (see
         // `built_in` and `built_out`), so a run where nothing to build changed does not build it all again. The folder
-        // is made here, before the run, and only here: once a task's copies are dropped, nothing makes it again.
-        let keep = back
-            .is_none()
-            .then(|| self.home.join("check-builds").join(run))
-            .filter(|keep| crate::fsutil::private_dir(keep).is_ok());
+        // is made before the run, and never after it: once a task's copies are dropped, nothing makes it again.
+        let mut keep = match &mut keeps {
+            Keeps::Folder(kept) if !waits => {
+                Some(&mut **kept).filter(|k| crate::fsutil::private_dir(&k.folder).is_ok())
+            }
+            _ => None,
+        };
         let mut handed: Option<Vec<std::ffi::OsString>> = None;
         let read = fence.hand_in(copy);
         copied();
@@ -694,14 +728,35 @@ impl Engine {
                 "the commit could not be handed to the sandbox: {e}"
             )),
             Ok(_) => {
-                if let Some(keep) = &keep {
+                if let Some(keep) = &mut keep {
+                    self.start_from_ready(keep);
                     let names = top_names(fence.work_copy());
-                    built_in(keep, fence.work_copy(), &names);
+                    if keep.same_place() {
+                        // A commit's files are all its own.
+                        let ignored = if keep.of_a_commit() {
+                            Ok(Vec::new())
+                        } else {
+                            let work = fence.work_copy();
+                            if keep.all_ignored(|name| worktree::ignores_in(repo, work, name)) {
+                                worktree::ignored_in(repo, work)
+                            } else {
+                                Err("the task keeps what was built among its own files".into())
+                            }
+                        };
+                        keep.settle(fence.work_copy(), copy, ignored.ok());
+                    }
+                    built_in(&keep.folder, fence.work_copy(), &names);
                     handed = Some(names);
                 }
                 if objects.is_some() && view_dir.is_dir() {
                     self.check_git_view(&view_dir, repo, fence.work_copy(), head);
                 }
+                // What the command is given is made: from here on git in the sandbox finds the work where it is shown.
+                let in_place = || {
+                    if same_place && view_dir.is_dir() {
+                        let _ = worktree::view_work_at(&view_dir, fence::bwrap::SANDBOX_WORK);
+                    }
+                };
                 let limit = if heavy {
                     HEAVY_CHECK_TIMEOUT
                 } else {
@@ -709,21 +764,25 @@ impl Engine {
                 }
                 .min(most);
                 match quick {
-                    None => self.prepare_and_run(&mut fence, prepare, command, limit),
+                    None => {
+                        in_place();
+                        self.prepare_and_run(&mut fence, (prepare, command), limit, own)
+                    }
                     // Nothing has run in the sandbox yet: the lists are of the work copy as the agent has it.
                     Some(given) => match given.write_lists(&view_dir, fence.work_copy()) {
                         Err(e) => failed(format!("what the task changed could not be read: {e}")),
                         Ok(()) => {
-                            let argv = shell::argv(command);
+                            in_place();
+                            let (followed, argv) = shell::followed(command);
                             let ran = self.run_in_fence(
                                 &mut fence,
-                                &argv,
+                                (&argv, Some(&followed)),
                                 limit,
                                 MAX_CHECK_OUTPUT,
                                 Some(&given.stop),
                                 Some(given.hear.clone()),
                             );
-                            quick_check::end_of(ran.end, ran.output, limit)
+                            quick_check::end_of(&followed, ran, limit)
                         }
                     },
                 }
@@ -731,12 +790,22 @@ impl Engine {
         };
         fence.stop();
         // A run whose work copy was never handed in built nothing worth keeping.
-        if let (Some(keep), Some(handed)) = (&keep, &handed) {
-            built_out(keep, fence.work_copy(), handed, repo);
+        if let (Some(keep), Some(handed)) = (keep, &handed) {
+            // By the ignore rules of the files it was built from: of a commit those are in its copy.
+            let tree = if keep.of_a_commit() {
+                keep.look_again(fence.work_copy());
+                copy
+            } else {
+                repo
+            };
+            built_out(&keep.folder, fence.work_copy(), handed, |name| {
+                worktree::ignores_in(repo, tree, name)
+            });
+            keep.ended();
         }
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
         // back whole is not used again.
-        if let Some(key) = back {
+        if let Keeps::CheckCopy(key) = keeps {
             if fence.take_back().is_err() {
                 self.drop_check_copy(key);
             }
@@ -765,27 +834,30 @@ impl Engine {
     fn prepare_and_run(
         &self,
         fence: &mut Session,
-        prepare: &str,
-        command: &str,
+        (prepare, command): (&str, &str),
         limit: Duration,
+        own: bool,
     ) -> CheckEnd {
         if prepare.is_empty() {
-            return self.run_fenced(fence, command, limit);
+            return self.run_fenced(fence, command, limit, own);
         }
-        let ready = self.run_fenced(fence, prepare, limit);
-        let said = format!("$ {prepare}\n{}", ready.output);
-        if ready.state != "passed" {
+        let ready = self.run_fenced(fence, prepare, limit, true);
+        let mut said = format!("$ {prepare}\n{}", ready.output);
+        // Whether the work is ready to be checked is what the check itself shows, when the step only may have failed.
+        if ready.state == "unsure" {
+            said.push_str(&format!("\n[Workroom] The prepare step: {}\n", ready.why));
+        } else if ready.state != "passed" {
             return CheckEnd {
                 state: "error",
                 exit_code: ready.exit_code,
                 output: said,
                 why: format!(
-                    "the prepare step `{prepare}` did not end with 0 ({}), so the work was not checked",
+                    "the prepare step `{prepare}` did not end well ({}), so the work was not checked",
                     ready.why
                 ),
             };
         }
-        let mut end = self.run_fenced(fence, command, limit);
+        let mut end = self.run_fenced(fence, command, limit, own);
         end.output = format!(
             "{}\n$ {command}\n{}",
             tail(&said, MAX_CHECK_OUTPUT / 4),
@@ -794,10 +866,18 @@ impl Engine {
         end
     }
 
-    fn run_fenced(&self, fence: &mut Session, command: &str, limit: Duration) -> CheckEnd {
-        let argv = shell::argv(command);
-        let ran = self.run_in_fence(fence, &argv, limit, MAX_CHECK_OUTPUT, None, None);
-        let output = ran.output;
+    /// `own`: it is the project's own check, and not a command of an agent's (`verdict.rs`).
+    fn run_fenced(
+        &self,
+        fence: &mut Session,
+        command: &str,
+        limit: Duration,
+        own: bool,
+    ) -> CheckEnd {
+        let (followed, argv) = shell::followed(command);
+        let run = (&argv[..], Some(&followed));
+        let ran = self.run_in_fence(fence, run, limit, MAX_CHECK_OUTPUT, None, None);
+        let (output, said) = (ran.output, ran.said);
         let outcome = match ran.end {
             FencedEnd::NotStarted(why) => {
                 return CheckEnd {
@@ -846,12 +926,6 @@ impl Engine {
             };
         }
         match outcome {
-            Outcome::Program(0) => CheckEnd {
-                state: "passed",
-                exit_code: Some(0),
-                output,
-                why: String::new(),
-            },
             // The shell's words for a program it could not find or start: nothing was checked.
             Outcome::Program(code @ (126 | 127)) => CheckEnd {
                 state: "error",
@@ -867,16 +941,23 @@ impl Engine {
                     if code == 127 { NOT_THERE } else { "" }
                 ),
             },
-            Outcome::Program(code) => CheckEnd {
-                state: "failed",
-                why: format!(
-                    "it ended with {code}{}{}",
-                    check_fix::failures_words(&check_fix::failures(&output)),
-                    offline_hint(&output).unwrap_or_default()
-                ),
-                exit_code: Some(code),
-                output,
-            },
+            Outcome::Program(code) | Outcome::Unrecorded(code) => {
+                let cut = followed.leaves_out() || output.starts_with(CUT);
+                let ends = followed.judge(code, &said);
+                let verdict::Verdict { state, mut why } =
+                    verdict::of_check(&ends, code, &output, cut, own);
+                if state == "failed" {
+                    why.push_str(&offline_hint(&output).unwrap_or_default());
+                } else if state == "error" {
+                    why.push_str(NOT_THERE);
+                }
+                CheckEnd {
+                    state,
+                    exit_code: Some(code),
+                    output,
+                    why,
+                }
+            }
             Outcome::Fence(why) => CheckEnd {
                 state: "error",
                 exit_code: None,
@@ -889,16 +970,6 @@ impl Engine {
                 output,
                 why: format!("it was ended by signal {signal}"),
             },
-            Outcome::Unrecorded(code) => CheckEnd {
-                state: if code == 0 { "passed" } else { "failed" },
-                exit_code: Some(code),
-                output,
-                why: if code == 0 {
-                    String::new()
-                } else {
-                    format!("it ended with {code}")
-                },
-            },
         }
     }
 
@@ -910,7 +981,7 @@ impl Engine {
     pub(super) fn run_in_fence(
         &self,
         fence: &mut Session,
-        argv: &[OsString],
+        (argv, followed): (&[OsString], Option<&Followed>),
         timeout: Duration,
         keep: usize,
         stop: Option<&AtomicBool>,
@@ -919,6 +990,7 @@ impl Engine {
         let not_started = |why: String| Fenced {
             end: FencedEnd::NotStarted(why),
             output: String::new(),
+            said: Vec::new(),
         };
         let mut run = match fence.command(argv, now()) {
             Ok(run) => run,
@@ -938,6 +1010,9 @@ impl Engine {
         // The lines that said something failed, read from all of the output as it came: only its end is kept, and
         // in a long run (a suite of suites) the failures are often said before it (`check_fix::says_failure`).
         let seen: Arc<Mutex<(Vec<String>, bool)>> = Arc::new(Mutex::new((Vec::new(), false)));
+        // What bash says of the command's parts comes with its error output, and is taken out of it here.
+        let parts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let mut sieves = [None, followed.map(Followed::sieve)].into_iter();
         let readers: Vec<_> = [
             child
                 .stdout
@@ -954,14 +1029,29 @@ impl Engine {
             let output = output.clone();
             let seen = seen.clone();
             let hear = hear.clone();
+            let parts = parts.clone();
+            let mut sieve = sieves.next().flatten();
             std::thread::spawn(move || {
                 let mut buf = [0u8; 8192];
                 let mut line = String::new();
-                while let Ok(n) = stream.read(&mut buf) {
-                    if n == 0 {
+                loop {
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let own = match (&mut sieve, n) {
+                        (Some(s), 1..) => s.pass(&buf[..n]),
+                        (None, 1..) => buf[..n].to_vec(),
+                        (_, 0) => match sieve.take() {
+                            Some(s) => {
+                                let (rest, said) = s.end();
+                                *lock(&parts) = said;
+                                rest
+                            }
+                            None => Vec::new(),
+                        },
+                    };
+                    if n == 0 && own.is_empty() {
                         break;
                     }
-                    let text = String::from_utf8_lossy(&buf[..n]);
+                    let text = String::from_utf8_lossy(&own);
                     if let Some(hear) = &hear {
                         hear(&text);
                     }
@@ -1016,6 +1106,12 @@ impl Engine {
             let _ = r.join();
         }
         let mut output = std::mem::take(&mut *lock(&output));
+        // Bash prints a command it cannot read whole, with what it was given before it.
+        if let Some(before) = followed.map(Followed::before).filter(|b| !b.is_empty()) {
+            if output.contains(before) {
+                output = output.replace(before, "");
+            }
+        }
         let (said, cut) = std::mem::take(&mut *lock(&seen));
         if cut && !said.is_empty() && hear.is_none() {
             output.push_str(&check_fix::seen_block(&said));
@@ -1033,7 +1129,8 @@ impl Engine {
             }
         };
         scratch::clear_later(run, disk);
-        Fenced { end, output }
+        let said = std::mem::take(&mut *lock(&parts));
+        Fenced { end, output, said }
     }
 
     /// The task's latest check, with whether it was on the commit the task is at now. Null when there was none.
@@ -1157,10 +1254,7 @@ impl Engine {
         self.drop_task_check_copy(task_id);
         // What the agent's runs of tests built (`built_out`), unless one of those runs is going on right now.
         if !self.check_line.busy(task_id) {
-            self.remove_kept(
-                &self.home.join("check-builds").join(format!("a{task_id}")),
-                &format!("t{task_id}-check-build"),
-            );
+            self.drop_run_builds(task_id);
             self.drop_quick_check_dir(task_id);
         }
         self.drop_check_copy(&super::actions::command_copy(task_id));
@@ -1243,8 +1337,8 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE checks SET state = 'error', why = 'Workroom ended while it ran' WHERE state = 'running'",
-                [],
+                "UPDATE checks SET state = 'error', why = ?1 WHERE state = 'running'",
+                params![CUT_BY_A_STOP],
             )
         });
         cut.iter()
@@ -1361,7 +1455,7 @@ fn carry_in(worktree: &Path, copy: &Path, carry: &[String]) -> Vec<String> {
 const MOST_KEPT: usize = 64;
 
 /// The names at the top of a folder.
-fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
+pub(super) fn top_names(dir: &Path) -> Vec<std::ffi::OsString> {
     std::fs::read_dir(dir)
         .map(|r| r.flatten().map(|e| e.file_name()).collect())
         .unwrap_or_default()
@@ -1406,8 +1500,13 @@ fn built_in(keep: &Path, work: &Path, handed: &[std::ffi::OsString]) {
 }
 
 /// The run ended: its build output goes back to `keep` (see [`built_in`]). Only real folders (never a link), and only
-/// those the repository's own ignore rules leave out, asked of git in the task's worktree by their names.
-fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Path) {
+/// those the project's own ignore rules leave out, asked of git by their names (`ignored`).
+fn built_out(
+    keep: &Path,
+    work: &Path,
+    handed: &[std::ffi::OsString],
+    ignored: impl Fn(&str) -> bool,
+) {
     let mut asked = 0;
     for name in top_names(work) {
         if handed.contains(&name) {
@@ -1427,7 +1526,7 @@ fn built_out(keep: &Path, work: &Path, handed: &[std::ffi::OsString], repo: &Pat
             break;
         }
         asked += 1;
-        if worktree::ignores(repo, &format!("{text}/")) {
+        if ignored(&format!("{text}/")) {
             remove_tree(&keep.join(&name));
             let _ = std::fs::rename(&at, keep.join(&name));
         }
