@@ -344,6 +344,7 @@ RULES = [
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
     ("crates/*.rs", "checks:module_loops"),
+    ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored"),
     (APP + "*", "types web-lib.mjs"),
     (APP + "*.ts*", "checks:page_loops"),
