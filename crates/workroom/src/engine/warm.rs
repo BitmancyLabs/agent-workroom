@@ -25,6 +25,8 @@ use std::time::Instant;
 pub(super) const MOST_KEPT: usize = 4;
 /// How long a program's processes are given to stop before it is ended instead of kept.
 const HOLD_WAIT: Duration = Duration::from_secs(3);
+/// How long is waited for one more line of what a held program said before it was held.
+const LATE_LINES: Duration = Duration::from_millis(20);
 
 /// What the program's output thread hands the turn that reads it.
 pub(super) enum Out {
@@ -152,6 +154,10 @@ pub(super) struct Kept {
     pub conversation: String,
     /// Where an ACP agent's conversation stands, which the next turn goes on from.
     pub acp: Option<acp::AcpKept>,
+    /// Claude Code answered where its total stands at its last turn's start, so it will at the next one's.
+    pub answers: bool,
+    /// Its processes, held still.
+    held: Vec<fence::pause::Id>,
     pub since: Instant,
     /// Which keeping this is, for the timer that ends it: one taken by a turn and kept again is another.
     pub id: u64,
@@ -227,11 +233,13 @@ pub(super) fn keep(
     key: String,
     conversation: String,
     acp: Option<acp::AcpKept>,
+    answers: bool,
     for_secs: u64,
 ) -> Result<u64, Box<(Program, String)>> {
-    if let Err(why) = fence::pause::hold(root_of(&program), HOLD_WAIT) {
-        return Err(Box::new((program, why)));
-    }
+    let held = match fence::pause::hold(root_of(&program), HOLD_WAIT) {
+        Ok(held) => held,
+        Err(why) => return Err(Box::new((program, why))),
+    };
     if let Some(watched) = &program.scratch {
         watched.held_still(true);
     }
@@ -241,6 +249,8 @@ pub(super) fn keep(
         key,
         conversation,
         acp,
+        answers,
+        held,
         since: Instant::now(),
         id,
     });
@@ -265,21 +275,51 @@ pub(super) fn keep(
     Ok(id)
 }
 
-/// The program `live` keeps, let go again for a turn with `key` in `conversation`: `None` when none is kept, or the
-/// one kept was started with something else, holds another conversation, speaks another protocol or has ended. Such a
-/// one is ended here.
-pub(super) fn take(live: &Live, key: &str, conversation: &str, acp: bool) -> Option<Kept> {
-    let kept = lock(&live.warm).take()?;
-    let alive = matches!(lock(&kept.program.child).try_wait(), Ok(None));
-    if alive && kept.key == key && kept.conversation == conversation && kept.acp.is_some() == acp {
-        if let Some(watched) = &kept.program.scratch {
-            watched.held_still(false);
-        }
-        fence::pause::release(root_of(&kept.program));
-        return Some(kept);
+/// What [`take`] found.
+pub(super) enum Taken {
+    /// The program, let go again, and what it said after the answer of its last turn.
+    Kept(Box<Kept>, Vec<Vec<u8>>),
+    /// The one kept has ended meanwhile, or a part of it has.
+    Gone,
+    /// None is kept, or not one this turn can go on in.
+    None,
+}
+
+/// The program `live` keeps, let go again for a turn with `key` in `conversation`, unless the one kept was started with
+/// something else, holds another conversation, speaks another protocol or has ended. Such a one is ended here.
+///
+/// Whether it has ended is asked while it is still held, before anything is sent to it: later nobody could tell
+/// whether the turn's prompt was read, and a prompt is never sent twice.
+pub(super) fn take(live: &Live, key: &str, conversation: &str, acp: bool) -> Taken {
+    let Some(kept) = lock(&live.warm).take() else {
+        return Taken::None;
+    };
+    if kept.key != key || kept.conversation != conversation || kept.acp.is_some() != acp {
+        end(kept);
+        return Taken::None;
     }
-    end(kept);
-    None
+    let alive = matches!(lock(&kept.program.child).try_wait(), Ok(None));
+    if !alive || !fence::pause::all_live(&kept.held) {
+        end(kept);
+        return Taken::Gone;
+    }
+    // Held still, it says nothing more: what comes now it said before, and is none of the new turn's.
+    let mut late = Vec::new();
+    loop {
+        match kept.program.lines.recv_timeout(LATE_LINES) {
+            Ok(Out::Line(line)) => late.push(line),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Ok(Out::TooLong | Out::End) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                end(kept);
+                return Taken::Gone;
+            }
+        }
+    }
+    if let Some(watched) = &kept.program.scratch {
+        watched.held_still(false);
+    }
+    fence::pause::release(root_of(&kept.program));
+    Taken::Kept(Box::new(kept), late)
 }
 
 impl Engine {

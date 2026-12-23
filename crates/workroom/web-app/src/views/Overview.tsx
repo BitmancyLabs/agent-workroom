@@ -499,7 +499,7 @@ export function TasksView() {
           <tbody>{tasks.map((t) => (
             <tr key={t.id} className="click" data-task={t.id} {...opens(t.id)}>
               <td className="t-title">{t.title}</td><td className="t-project">{projectNameOf(st, t.project_id)}</td><td className="t-state"><TaskStatePill task={t} base={baseOf(st, t.project_id)} /></td>
-              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} waits={checkWaits(t)} title={t.check?.current ? "on the commit the task is at" : "on an earlier commit"} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
+              <td className="t-model" data-label="model">{[t.kind ? taskAgentName(st, t) : "", t.model || "default"].filter(Boolean).join(" · ")}</td><td className="t-check"><CheckPill c={t.check} finished={t.state === "merged"} waits={checkWaits(t)} /></td><td className="dim t-since">{ago(t.state_ts)}</td>
             </tr>
           ))}</tbody>
         </table>}</div>

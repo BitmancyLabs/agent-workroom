@@ -52,6 +52,7 @@ mod account_runs;
 mod account_users;
 mod accounts;
 mod acp;
+mod acp_used;
 mod acting;
 mod actions;
 mod adding;
@@ -570,13 +571,16 @@ fn forget_unit(unit: &str) {
         .status();
 }
 
+/// How the words begin that say that the agent's program takes nothing any more.
+const NOT_WRITTEN: &str = "could not write to the agent";
+
 /// Write one line to the program's input. Only the input's own lock is held while the write may block.
 fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
     let mut guard = lock(stdin);
     let pipe = guard.as_mut().ok_or("the agent's input is closed")?;
     pipe.write_all(format!("{line}\n").as_bytes())
         .and_then(|_| pipe.flush())
-        .map_err(|e| format!("could not write to the agent: {e}"))
+        .map_err(|e| format!("{NOT_WRITTEN}: {e}"))
 }
 
 /// The first line of a text as a short subject (a commit's, a chat's name), with nothing added but the cut mark.
@@ -896,6 +900,8 @@ struct TurnEnd {
     answer_cost: f64,
     model: String,
     acp_cost: Option<(f64, String)>,
+    /// How far Copilot CLI's own lines on what it used were read (`acp_used.rs`).
+    records: acp_used::Records,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
