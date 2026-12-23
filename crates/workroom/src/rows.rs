@@ -37,7 +37,7 @@ macro_rules! row_struct {
 
 row_struct! {
     /// A row of `tasks`: an item of work. The columns from `id` to `created_ts` are the table's first ones; the rest
-    /// came later (`db::migrate`), each with its default.
+    /// came later (`db::missing_columns`), each with its default.
     #[allow(dead_code)]
     Task {
         id: i64,
@@ -88,7 +88,7 @@ row_struct! {
 
 row_struct! {
     /// A row of `projects`: a folder of the person's that tasks work on, with what the person set for it. What each
-    /// column holds is said where it is added (`db::migrate`); an empty text is "none set" in all of them.
+    /// column holds is said where it is added (`db::missing_columns`); an empty text is "none set" in all of them.
     #[allow(dead_code)]
     Project {
         id: i64,
