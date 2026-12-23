@@ -162,6 +162,8 @@ def leads(base, others):
           "one turn starts at most three tasks", str(many)[:900])
 
     # Turned off: its tools are gone, its news stops, its conversation stays as a chat.
+    # The tasks it just started end meanwhile, and their news starts it: not in the middle of what is asked here.
+    calm()
     h.ok("POST", f"/api/projects/{pa}/coordinator", {"on": False})
     off = wr(lead, "project_status")
     told = " ".join(turn(lead, "argv"))

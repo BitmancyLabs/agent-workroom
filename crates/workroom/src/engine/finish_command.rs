@@ -183,7 +183,12 @@ impl Engine {
     /// A run ended, `how`: the line goes on, or stands still for the person.
     pub(super) fn finish_command_ended(&self, run: &Path, how: &str) {
         let at = run.to_string_lossy();
-        let _ = std::fs::write(run.join("result"), how);
+        // Whole at once: read half written, the run would have ended in no known way.
+        let _ = crate::fsutil::write_atomic(
+            &run.join("result"),
+            how.as_bytes(),
+            crate::fsutil::WriteOpts::default(),
+        );
         if how == "done" {
             let _ = self.finish_command_gone(&at);
         } else {
@@ -343,20 +348,28 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether the task's work is in, and the command for all that was finished together is still to run for it.
+    /// Whether the task's work is in, and the command for all that was finished together is still to run for it, or
+    /// runs. That it runs is said in the conversation only a moment after it started.
     pub(super) fn finish_group_owed(&self, task_id: i64) -> bool {
         self.db(|c| {
-            db::one(
+            db::rows(
                 c,
                 &format!(
-                    "SELECT 1 FROM finish_line f JOIN {} p ON p.id = f.project_id \
-                     WHERE f.task_id = ?1 AND f.state = 'in' AND p.after_group != ''",
+                    "SELECT '' AS run FROM finish_line f JOIN {} p ON p.id = f.project_id \
+                     WHERE f.task_id = ?1 AND f.state = 'in' AND p.after_group != '' \
+                     UNION ALL SELECT f.run FROM finish_command f, \
+                     json_each(CASE WHEN json_valid(f.tasks) THEN f.tasks ELSE '[]' END) t \
+                     WHERE f.kind = 'group' AND f.state = 'runs' AND t.value = ?1",
                     project_folder::ROWS
                 ),
                 params![task_id],
             )
         })
-        .is_ok_and(|r| r.is_some())
+        .is_ok_and(|rows| {
+            rows.iter()
+                .filter_map(|r| r["run"].as_str())
+                .any(|run| run.is_empty() || ended(Path::new(run)).is_none())
+        })
     }
 
     /// Run the command for all that was finished together, when it is time: nobody waits any more, or the first of them

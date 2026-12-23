@@ -30,6 +30,10 @@
 //! or of one before it, unless a file went between them. But nearly every change adds a file, and a build made after that
 //! saw one that the task does not have. So before a build is replaced, each task at work that could use it and not the
 //! next is given it ([`Engine::left_behind`]). What Cargo built is of use all the same (`cargos.rs`).
+//!
+//! **A task without one.** Its runs go on from each other too, at the place of its own copy (`Files::apart`). They are given
+//! their files' times by the same list, since a file that the agent put back, or wrote while a run went, may be older than
+//! what was built from another content of it.
 
 use std::collections::{BTreeMap, HashSet as Set};
 use std::os::fd::OwnedFd;
@@ -62,6 +66,10 @@ type Time = (i64, u32);
 const ANOTHER: Time = (i64::MIN, 0);
 /// The hash of a file that the build itself wrote anew: what was built may be from that content, which no commit has.
 const REWRITTEN: &str = "!";
+/// What the first line of a list says of the build besides its end ([`Files`]).
+const READY: &str = " ready";
+const APART: &str = " apart";
+const BEGAN: &str = " began ";
 /// Why nothing is used where a file cannot be listed.
 const UNLISTED: &str = "a file has a name that is no text";
 /// In place of a hash: a file in a folder that git leaves out in the agent's copy, known by its time and size alone.
@@ -95,16 +103,37 @@ struct Files {
     /// Did a task's build begin as a ready-made one? Until the task builds from nothing there may be things in it that
     /// were built from what only the base branch has.
     ready: bool,
+    /// Was it made at the place of the task's own copy, as every build of a task that had no ready-made one?
+    apart: bool,
+    /// From when on a time before `ended` is one that the file was written at, and so says what came before what: the work
+    /// was copied for the last run from then on. None in a build that began as a ready-made one, where nobody asks.
+    began: Option<Time>,
     files: BTreeMap<String, Seen>,
 }
 
 impl Files {
+    /// Those of a task's build that began as no ready-made one, and of which nobody noted what it was made from: every file
+    /// is new to it, in the order of their times. `ended` as there: none where there is no build.
+    fn unknown(ended: Option<Time>) -> Files {
+        Files {
+            ended,
+            apart: true,
+            began: ended.and(Some(ANOTHER)),
+            ..Files::default()
+        }
+    }
+
     /// A line for each. No name holds a line break: a file with one goes into no sandbox.
     fn text(&self) -> String {
         use std::fmt::Write;
         let at = |t: Time| format!("{}.{:09}", t.0, t.1);
         let ended = self.ended.map_or("-".into(), at);
-        let mut out = format!("{ended}{}\n", if self.ready { " ready" } else { "" });
+        let word = |it: bool, word: &'static str| if it { word } else { "" };
+        let (ready, apart) = (word(self.ready, READY), word(self.apart, APART));
+        let began = self
+            .began
+            .map_or(String::new(), |t| format!("{BEGAN}{}", at(t)));
+        let mut out = format!("{ended}{ready}{apart}{began}\n");
         for (path, f) in &self.files {
             let _ = writeln!(
                 out,
@@ -126,7 +155,13 @@ impl Files {
         };
         let mut lines = text.lines();
         let first = lines.next()?;
-        let ready = first.strip_suffix(" ready");
+        let (first, began) = match first.split_once(BEGAN) {
+            Some((first, t)) => (first, Some(at(t)?)),
+            None => (first, None),
+        };
+        let apart = first.strip_suffix(APART);
+        let first = apart.unwrap_or(first);
+        let ready = first.strip_suffix(READY);
         let ended = match ready.unwrap_or(first) {
             "-" => None,
             t => Some(at(t)?),
@@ -146,6 +181,8 @@ impl Files {
         Some(Files {
             ended,
             ready: ready.is_some(),
+            apart: apart.is_some(),
+            began,
             files,
         })
     }
@@ -233,8 +270,13 @@ enum Fit {
 ///   are not. A package that is kept in the project (`cargo vendor`) has no times that Cargo looks at: another content
 ///   of one of its files is as a file that is gone.
 ///
-/// Once a task has built from nothing, its own runs go on from each other as they do without a ready-made build: the
-/// rules for its ignored folders, for files that are gone and for makefiles are then not asked any more.
+/// Once a task has built from nothing, and in one that had no ready-made build, its own runs go on from each other, as
+/// builds in one folder do: the rules for files that are gone, for makefiles and for what is older than the task are not
+/// asked there. What is still looked for is a file that no time gives away: one put back with its old time, or written
+/// while the run before went. One put back is the newest of all, for the agent may also have built from what it was between.
+/// Those written while a run went keep their order, what git leaves out among them: a tool that finds what was installed or
+/// generated older than what it was made from makes it again, in every run, or cannot. A link that leads elsewhere is no
+/// matter where all that is there now is new itself ([`Walk::all_new`]), as with one that leads to the latest of some logs.
 ///
 /// `source` is the folder the work was copied from, for its folders' times: a copy's have the time of the copying. No
 /// link in it is followed either, as the agent may be at work in there. `touched`: from when on the agent may have
@@ -264,6 +306,10 @@ fn settle(
         own: Vec<(Time, String, bool)>,
         /// The latest time a file that is as listed has in the folder the work was copied from.
         begun: Time,
+        /// The latest time of what git leaves out and is new, where that is after the last run's end.
+        latest: Time,
+        /// The links that lead elsewhere than they did, and where to, in a build that is not `strict`.
+        links: Vec<(String, PathBuf)>,
         /// The first thing found that no time can tell.
         why_not: Option<String>,
         /// Did Cargo build some of what is kept? And the first thing found that no time can tell, but Cargo can.
@@ -324,13 +370,16 @@ fn settle(
                     self.need_but_for_cargo(!self.strict() || !is_makefile(&rel), || {
                         format!("{rel} is new or has changed")
                     });
-                    if self.strict() && self.is_vendored(&rel) {
+                    if (self.strict() || self.cargos) && self.is_vendored(&rel) {
+                        let why = format!(
+                            "{rel}, of a package kept in the project, is new or has changed"
+                        );
                         self.all_again = true;
-                        self.need_but_for_cargo(false, || {
-                            format!(
-                                "{rel}, of a package kept in the project, is new or has changed"
-                            )
-                        });
+                        if self.strict() {
+                            self.need_but_for_cargo(false, || why);
+                        } else {
+                            self.need(false, || why);
+                        }
                     }
                     self.same_settings &= !cargos::is_settings(&rel);
                     if self.ignored.contains(&rel) {
@@ -358,16 +407,64 @@ fn settle(
             self.old.ready || self.touched.is_none()
         }
 
+        /// One that cannot be listed, so nobody could say that it changed: a file is new each time.
+        fn unlisted(&mut self, entry: &std::fs::DirEntry) -> std::io::Result<()> {
+            if self.strict() || !entry.file_type()?.is_file() {
+                self.need(false, || UNLISTED.into());
+                return Ok(());
+            }
+            set_time(&entry.path(), clock().max(next(self.ended)))
+        }
+
         /// A link is listed with a `//` at its end, and by the text of where it leads.
         fn link(&mut self, rel: &str, at: &Path) -> std::io::Result<()> {
             let sha = link_hash(at)?;
             let key = format!("{rel}//");
             let as_it_was = self.old.files.get(&key).is_some_and(|o| o.sha == sha);
-            self.need(as_it_was, || {
-                format!("the link {rel} is new or leads elsewhere")
-            });
+            if !as_it_was && !self.strict() {
+                self.links.push((rel.into(), std::fs::read_link(at)?));
+            } else {
+                self.need(as_it_was, || {
+                    format!("the link {rel} is new or leads elsewhere")
+                });
+            }
             self.new.insert(key, seen(0, (0, 0), sha));
             Ok(())
+        }
+
+        /// Is all that the link `rel` leads to, by its text `to`, newer than the last run's end? Only the list is asked, and
+        /// only for a place in the work that no other link is on the way to, or in.
+        fn all_new(&self, rel: &str, to: &Path) -> bool {
+            let mut at: Vec<&str> = rel.split('/').collect();
+            at.pop();
+            for part in to.components() {
+                match part {
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir if at.pop().is_some() => {}
+                    std::path::Component::Normal(name) => match name.to_str() {
+                        Some(name) => at.push(name),
+                        None => return false,
+                    },
+                    _ => return false,
+                }
+                if self.new.contains_key(&format!("{}//", at.join("/"))) {
+                    return false;
+                }
+            }
+            if at.is_empty() {
+                return false;
+            }
+            let (at, mut any) = (at.join("/"), false);
+            let below = format!("{at}/");
+            let there = self.new.range(below.clone()..);
+            let there = there.take_while(|(path, _)| path.starts_with(&below));
+            for (path, seen) in self.new.get_key_value(&at).into_iter().chain(there) {
+                if path.ends_with("//") || seen.given <= self.ended {
+                    return false;
+                }
+                any |= !path.ends_with('/');
+            }
+            any
         }
 
         /// Note the files of a folder that git leaves out, `depth` folders below the topmost such one. A link has to
@@ -378,7 +475,7 @@ fn settle(
             for entry in std::fs::read_dir(&at)? {
                 let entry = entry?;
                 let Ok(name) = entry.file_name().into_string() else {
-                    self.need(false, || UNLISTED.into());
+                    self.unlisted(&entry)?;
                     continue;
                 };
                 // What tools keep among the packages, such as `node_modules/.cache`, they built.
@@ -397,13 +494,16 @@ fn settle(
                             found.given = o.given
                         }
                         _ => {
-                            self.need_but_for_cargo(packages || !is_makefile(&rel), || {
+                            let fine = !self.strict() || packages || !is_makefile(&rel);
+                            self.need_but_for_cargo(fine, || {
                                 format!("{rel} is new or has changed")
                             });
                             self.own.push((found.was, rel.clone(), packages));
                         }
                     }
                     self.new.insert(rel, found);
+                } else if meta.is_symlink() && !self.strict() {
+                    self.link(&rel, &entry.path())?;
                 } else if meta.is_symlink() {
                     let stays = stays(&std::fs::read_link(entry.path())?, depth);
                     self.need(stays, || format!("the link {rel} leads out of its folder"));
@@ -417,8 +517,7 @@ fn settle(
             for entry in std::fs::read_dir(self.top.join(rel))? {
                 let entry = entry?;
                 let Ok(name) = entry.file_name().into_string() else {
-                    // It cannot be listed, so nobody could say that it changed.
-                    self.need(!self.strict(), || UNLISTED.into());
+                    self.unlisted(&entry)?;
                     continue;
                 };
                 let below = format!("{rel}{name}/");
@@ -427,7 +526,7 @@ fn settle(
                 }
                 if !self.ignored.contains(&below) {
                     names.push(name);
-                } else if self.old.ready {
+                } else if self.touched.is_some() {
                     self.own(&below, 0, false)?;
                 }
             }
@@ -478,6 +577,8 @@ fn settle(
         changed: BTreeMap::new(),
         own: Vec::new(),
         begun: ANOTHER,
+        latest: ANOTHER,
+        links: Vec::new(),
         why_not: None,
         cargos,
         only_cargos: None,
@@ -491,6 +592,16 @@ fn settle(
         .and_then(|s| fence::sys::open_dir_no_links(&s))
         .ok();
     walk.folder("", from)?;
+    if !walk.strict() && walk.cargos {
+        let listed = |path: &str| walk.new.contains_key(path);
+        let gone = old.files.iter().filter(|(path, _)| !listed(path));
+        let vendored = gone.map(|(path, _)| path).find(|p| walk.is_vendored(p));
+        if let Some(path) = vendored.cloned() {
+            walk.need(false, || {
+                format!("{path}, of a package kept in the project, is gone")
+            });
+        }
+    }
     if walk.strict() {
         // What the agent built goes and comes. A file it had there and has not any more is as without a ready-made build.
         let gone: Vec<&str> = old
@@ -517,23 +628,61 @@ fn settle(
     }
     // One that is new gets a time after the files that are as they were. That turns nothing round only where it was later
     // than they are: one from before may have been built from another content of theirs, unless it was installed.
+    let strict = walk.strict();
+    // A time that is still to come is no time to go by: all that changes later would have to be newer than that.
+    let now = if strict { (i64::MAX, 0) } else { clock() };
+    let mut own: BTreeMap<Time, Vec<String>> = BTreeMap::new();
     for (was, path, packages) in std::mem::take(&mut walk.own) {
-        if was <= walk.ended {
-            walk.need(packages || was > walk.begun, || {
+        if was <= walk.ended || was > now {
+            walk.need(!strict || packages || was > walk.begun, || {
                 format!("{path}, which git leaves out, is older than the task's other files")
             });
-            walk.changed.entry(was).or_default().push(path);
+            let of = if strict { &mut walk.changed } else { &mut own };
+            of.entry(was).or_default().push(path);
+        } else {
+            walk.latest = walk.latest.max(was);
         }
     }
     let mut last = walk.ended;
-    for (was, paths) in &walk.changed {
+    let mut give = |was: Time, paths: &[String], last: &mut Time| {
         // One that is just later than the end may come before the last that was put there.
-        last = if *was > last { *was } else { next(last) };
+        *last = if was > *last { was } else { next(*last) };
         for path in paths {
             if let Some(seen) = walk.new.get_mut(path) {
-                seen.given = last;
+                seen.given = *last;
             }
         }
+    };
+    if strict {
+        for (was, paths) in &walk.changed {
+            give(*was, paths, &mut last);
+        }
+    } else {
+        // First those written while the last run went, in their order, then those after it.
+        let began = old.began.unwrap_or(walk.ended).min(walk.ended);
+        let mut real = walk.changed.split_off(&began);
+        let to_come = real.split_off(&next(now));
+        for (was, paths) in own.split_off(&began) {
+            let into = if was > now { &mut own } else { &mut real };
+            into.entry(was).or_default().extend(paths);
+        }
+        for (was, paths) in &real {
+            give(*was, paths, &mut last);
+        }
+        // Those with a time that says nothing come after all that has one, and the project's own files after what git
+        // leaves out: that may have been built from them.
+        last = last.max(walk.latest);
+        for paths in own
+            .values()
+            .chain(walk.changed.values())
+            .chain(to_come.values())
+        {
+            give(ANOTHER, paths, &mut last);
+        }
+    }
+    for (rel, to) in std::mem::take(&mut walk.links) {
+        let fine = walk.all_new(&rel, &to);
+        walk.need(fine, || format!("the link {rel} is new or leads elsewhere"));
     }
     for (path, seen) in &walk.new {
         // A folder's time in the copy is that of the copying; a file's is already the one it was copied with.
@@ -553,6 +702,8 @@ fn settle(
         files: Files {
             ended: None,
             ready: old.ready && walk.why_not.is_none(),
+            apart: old.apart,
+            began: None,
             files: walk.new,
         },
         why_not: walk.why_not,
@@ -665,7 +816,7 @@ fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
 /// A run whose build output is kept in a folder of its own, for [`Engine::check_in_sandbox`].
 pub(super) struct Kept {
     pub(super) folder: PathBuf,
-    /// The files the build in it was made from, when it began as a ready-made one or is one.
+    /// The files the build in it was made from. None only while [`Kept::settle`] has them.
     files: Option<Files>,
     /// As [`settle`] takes it.
     touched: Option<Time>,
@@ -676,6 +827,8 @@ pub(super) struct Kept {
     /// When the run before this one ended, and when this one began.
     before: Option<Time>,
     began: Option<Time>,
+    /// When the copying of the work for this run began: what has a later time was written then or after it.
+    copied: Option<Time>,
     /// This is a task's first run, and it is to start from the project's ready-made build, which is here: `folder` has
     /// nothing yet ([`Engine::settle_kept`]).
     ready: Option<PathBuf>,
@@ -691,13 +844,20 @@ impl Kept {
             .map(|text| Files::read(&text).unwrap_or_default());
         Kept {
             folder,
-            // A build of a commit's files is always listed; a task's only when it began as one.
-            files: files.or(touched.is_none().then(Files::default)),
+            // A build of a commit's files is always listed. A task's without a list is from before Workroom listed them.
+            files: files.or_else(|| {
+                Some(if touched.is_none() {
+                    Files::default()
+                } else {
+                    Files::unknown(Some(clock()))
+                })
+            }),
             touched,
             task: None,
             from_nothing: false,
             before: None,
             began: None,
+            copied: None,
             ready: None,
             first: false,
         }
@@ -707,7 +867,7 @@ impl Kept {
     /// itself, at its own place. The run finds that build there, with the files' own times, as in a project without a
     /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it.
     pub(super) fn waits(&self, copy: &Path) -> bool {
-        if self.files.is_none() || self.touched.is_none() {
+        if !self.same_place() || self.touched.is_none() {
             return false;
         }
         let from = self.ready.as_ref().unwrap_or(&self.folder);
@@ -715,9 +875,14 @@ impl Kept {
         !kept.is_empty() && kept.iter().all(|name| own.contains(name))
     }
 
+    /// The work is about to be copied for this run.
+    pub(super) fn copies(&mut self) {
+        self.copied = Some(clock());
+    }
+
     /// Does the run find its work at the place the build was made at?
     pub(super) fn same_place(&self) -> bool {
-        self.files.is_some()
+        self.files.as_ref().is_some_and(|f| !f.apart)
     }
 
     /// Do the ignore rules of the work leave out each folder of the build in `from`? Only such a folder is ever kept.
@@ -743,9 +908,7 @@ impl Kept {
         from: &Path,
         ignored: Result<Vec<String>, String>,
     ) -> Fit {
-        let Some(old) = self.files.take() else {
-            return Fit::Whole;
-        };
+        let old = self.files.take().unwrap_or_default();
         self.before = old.ended;
         // Files with times nobody can vouch for: nothing that was built is used with them.
         let settled = ignored.and_then(|names| {
@@ -755,7 +918,14 @@ impl Kept {
                 .map_err(|e| format!("its files cannot be read: {e}"))
         });
         let (mut new, mut why_not, only_cargos) = settled.map_or_else(
-            |why| (Files::default(), Some(why), None),
+            |why| {
+                let apart = old.apart;
+                let files = Files {
+                    apart,
+                    ..Files::default()
+                };
+                (files, Some(why), None)
+            },
             |s| (s.files, s.why_not, s.only_cargos),
         );
         // Of a folder that both have, the agent's is used. What is kept was built beside the other one, so the agent's has
@@ -867,6 +1037,8 @@ impl Kept {
             // what is built is as new as that.
             let given = files.files.values().map(|f| f.given).max();
             files.ended = Some(clock()).max(self.before).max(given);
+            let began = self.copied.or(self.began);
+            files.began = began.filter(|_| !files.ready && !self.of_a_commit());
             self.write(&files);
             self.files = Some(files);
         }
@@ -1001,7 +1173,10 @@ impl Engine {
         if first {
             // A list that is there without a build is left from a removal that was cut off, or belongs to one that is being
             // given right now: `settle_kept` looks, once nothing is given any more.
-            kept.files = ready.is_some().then(Files::default);
+            kept.files = Some(match ready {
+                Some(_) => Files::default(),
+                None => Files::unknown(None),
+            });
             kept.ready = ready;
         }
         kept
@@ -1027,7 +1202,7 @@ impl Engine {
         Some(ready.join(BUILD))
     }
 
-    /// Before a run whose work is at the build's place: give the files of `work`, copied from `copy`, their times, and for
+    /// Before a run: give the files of `work`, copied from `copy`, their times, and for
     /// a task's first run copy the ready-made build, once it is sure that it can be used. That may take a while: the call
     /// that asked for the run stays open until the work is copied, so this comes after that. What cannot be used is not
     /// there, and the run builds from nothing.
@@ -1041,7 +1216,8 @@ impl Engine {
             // start from one has its work at another place, so it cannot use it.
             let given = Some(!check::top_names(&kept.folder).is_empty() && kept.same_place())
                 .filter(|there| *there)
-                .and_then(|_| Kept::at(kept.folder.clone(), kept.touched).files);
+                .and_then(|_| Kept::at(kept.folder.clone(), kept.touched).files)
+                .filter(|files| !files.apart);
             if given.is_some() {
                 first = None;
                 kept.files = given;
@@ -1049,9 +1225,6 @@ impl Engine {
                 kept.empty();
                 let _ = std::fs::remove_file(list_of(&kept.folder));
             }
-        }
-        if !kept.same_place() {
-            return;
         }
         if let Some(build) = &first {
             kept.files = Some(files_for_a_copy(build).unwrap_or_default());
@@ -1710,11 +1883,11 @@ mod tests {
         std::fs::remove_file(task.work().join("local/came")).unwrap();
         second.ended = Some((5000, 0));
         assert!(task.settle(&second, TOUCHED, &ignored).1);
-        // Not once the task has built from nothing: its folders are then left as they are.
+        // Also once the task has built from nothing.
         second.ready = false;
         task.put("local/x", "x", (400, 0));
         assert!(task.settle(&second, TOUCHED, &ignored).1);
-        assert_eq!(task.time("local/x"), (400, 0));
+        assert_eq!(task.time("local/x"), x);
 
         // Packages have the time their makers gave them, often from before everything here. Nobody builds one from the
         // project's files, but for what tools keep there.
@@ -2012,6 +2185,171 @@ mod tests {
         assert!(!keep.join("out").exists());
     }
 
+    /// A task that had no ready-made build: the list of its last run, which ended at [`ENDED`].
+    fn of_a_task(f: &Folder, ignored: &[&str]) -> Files {
+        let mut files = f.settle(&Files::unknown(None), TOUCHED, ignored).0;
+        files.ended = Some(ENDED);
+        files
+    }
+
+    #[test]
+    fn in_a_task_without_a_ready_made_build_a_file_put_back_or_written_during_a_run_is_new() {
+        let f = Folder::new("plain");
+        std::fs::create_dir_all(f.work().join("gen")).unwrap();
+        for name in ["same", "back", "during", "gen/same", "gen/back"] {
+            f.put(name, "one", (100, 0));
+        }
+        let ran = of_a_task(&f, &["gen/"]);
+        assert!(ran.apart && !ran.ready);
+        // Its old time, or one from before; while the run went; after it.
+        f.put("back", "two", (90, 0));
+        f.put("gen/back", "two", (90, 0));
+        f.put("during", "two", (900, 0));
+        f.put("after", "two", (1100, 0));
+        let (files, usable) = f.settle(&ran, TOUCHED, &["gen/"]);
+        assert!(usable && files.apart);
+        for name in ["same", "gen/same"] {
+            assert_eq!(f.time(name), (100, 0), "{name}");
+        }
+        assert_eq!(f.time("after"), (1100, 0));
+        assert!(ENDED < f.time("gen/back") && f.time("gen/back") < f.time("back"));
+        assert!(f.time("back") < f.time("during"));
+        // The next run gives each what it had.
+        let given = ["back", "gen/back", "during"].map(|n| f.time(n));
+        f.put("back", "two", (90, 0));
+        f.put("gen/back", "two", (90, 0));
+        f.put("during", "two", (900, 0));
+        let mut again = files;
+        again.ended = Some((1200, 0));
+        assert!(f.settle(&again, TOUCHED, &["gen/"]).1);
+        assert_eq!(["back", "gen/back", "during"].map(|n| f.time(n)), given);
+    }
+
+    #[test]
+    fn what_was_installed_or_generated_while_a_run_went_stays_newer_than_what_it_was_made_from() {
+        let f = Folder::new("plain-order");
+        std::fs::create_dir_all(f.work().join("deps")).unwrap();
+        let put = |at: i64, text: &str| {
+            f.put("deps.txt", text, (at, 0));
+            f.put("deps/stamp", text, (at + 10, 0));
+        };
+        put(100, "one");
+        let mut ran = of_a_task(&f, &["deps/"]);
+        ran.began = Some((800, 0));
+        put(850, "two");
+        f.put("back", "two", (90, 0));
+        let now = |f: &Folder| ["deps.txt", "deps/stamp", "back"].map(|n| f.time(n));
+        assert!(f.settle(&ran, TOUCHED, &["deps/"]).1);
+        let [list, stamp, back] = now(&f);
+        assert!(ENDED < list && list < stamp && stamp < back);
+        // So it is for a build that nobody listed: a run that cannot install would fail each time.
+        put(100, "one");
+        assert!(
+            f.settle(&Files::unknown(Some(ENDED)), TOUCHED, &["deps/"])
+                .1
+        );
+        let [list, stamp, _] = now(&f);
+        assert!(ENDED < list && list < stamp);
+    }
+
+    #[test]
+    fn a_time_still_to_come_makes_nothing_else_wait_for_it() {
+        let f = Folder::new("plain-to-come");
+        std::fs::create_dir_all(f.work().join("env")).unwrap();
+        let soon = (clock().0 + 7200, 0);
+        for name in ["a", "zone", "env/zone"] {
+            f.put(name, "one", soon);
+        }
+        let ran = of_a_task(&f, &["env/"]);
+        assert!(ran.files.values().all(|seen| seen.given < clock()));
+        f.put("a", "two", (1100, 0));
+        let (files, usable) = f.settle(&ran, TOUCHED, &["env/"]);
+        assert!(usable && f.time("a") == (1100, 0));
+        assert!(files.files.values().all(|seen| seen.given < clock()));
+    }
+
+    #[test]
+    fn a_link_to_what_is_all_new_costs_no_build() {
+        let f = Folder::new("plain-latest");
+        for name in ["r1", "r2"] {
+            std::fs::create_dir_all(f.work().join("logs").join(name)).unwrap();
+        }
+        f.put("logs/r1/x", "one", (100, 0));
+        f.link("logs/latest", "r1");
+        let ran = of_a_task(&f, &["logs/"]);
+        let usable = |to: &str| {
+            f.link("logs/latest", to);
+            f.settle(&ran, TOUCHED, &["logs/"]).1
+        };
+        assert!(!usable("r2"), "nothing is there");
+        f.put("logs/r2/x", "two", (1100, 0));
+        for to in ["r2", "./r2/x", "../logs/r2"] {
+            assert!(usable(to), "{to}");
+        }
+        // What was there before, all of it or some; what is elsewhere; and what another link leads on to.
+        f.put("logs/r2/old", "two", (90, 0));
+        assert!(usable("r2"), "it is new too, whatever its time says");
+        for to in ["../logs", "..", "../..", "/etc/hosts", "gone"] {
+            assert!(!usable(to), "{to}");
+        }
+        f.link("logs/r2/on", "../r1");
+        assert!(!usable("r2") && !usable("r2/on") && !usable("r2/on/x"));
+    }
+
+    #[test]
+    fn a_file_put_back_is_newer_than_what_the_agent_built_itself_meanwhile() {
+        let f = Folder::new("plain-own");
+        std::fs::create_dir_all(f.work().join("out")).unwrap();
+        f.put("a", "one", (100, 0));
+        let ran = of_a_task(&f, &["out/"]);
+        // Changed and built in the agent's own folder, then put back with a time from before that.
+        f.put("out/a", "two", (1500, 0));
+        f.put("a", "six", (90, 0));
+        assert!(f.settle(&ran, TOUCHED, &["out/"]).1);
+        assert_eq!(f.time("out/a"), (1500, 0));
+        assert!(f.time("a") > (1500, 0));
+    }
+
+    #[test]
+    fn what_no_time_can_tell_is_not_built_on_without_a_ready_made_build_either() {
+        use std::os::unix::ffi::OsStrExt;
+        let f = Folder::new("plain-links");
+        std::fs::create_dir_all(f.work().join("env")).unwrap();
+        f.put("a", "one", (100, 0));
+        f.link("env/python", "/usr/bin/python3");
+        let ran = of_a_task(&f, &["env/"]);
+        assert!(f.settle(&ran, TOUCHED, &["env/"]).1, "as it was");
+        f.link("env/python", "/usr/bin/python2");
+        assert!(!f.settle(&ran, TOUCHED, &["env/"]).1);
+        f.link("env/python", "/usr/bin/python3");
+        // A name that is no text cannot be listed: that file is new each time.
+        let odd = f.work().join(std::ffi::OsStr::from_bytes(b"odd\xff"));
+        std::fs::write(&odd, "x").unwrap();
+        set_time(&odd, (100, 0)).unwrap();
+        assert!(f.settle(&ran, TOUCHED, &["env/"]).1);
+        assert!(time_of(&std::fs::metadata(&odd).unwrap()) > ENDED);
+        // Files that go, and other rules for `make`, are as in any folder that was built in before.
+        std::fs::remove_file(f.work().join("a")).unwrap();
+        f.put("Makefile", "all:", (1100, 0));
+        assert!(f.settle(&ran, TOUCHED, &["env/"]).1);
+    }
+
+    #[test]
+    fn a_build_from_before_builds_were_listed_has_every_file_new() {
+        let t = testdir::TestDir::new("workroom-ready", "unlisted");
+        let (keep, f) = (t.path().join("a1"), Folder::new("unlisted-task"));
+        f.put("a", "one", (100, 0));
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        let before = clock();
+        let mut kept = Kept::at(keep.clone(), TOUCHED);
+        assert!(!kept.same_place());
+        let fit = kept.settle((&f.work(), &f.work()), &keep, Ok(Vec::new()));
+        assert_eq!(fit, Fit::Whole);
+        assert!(keep.join("out").is_dir() && f.time("a") > before);
+        kept.ended();
+        assert!(!Kept::at(keep, TOUCHED).same_place());
+    }
+
     #[test]
     fn an_agents_own_build_is_used_where_it_has_all_that_is_kept() {
         let t = testdir::TestDir::new("workroom-ready", "own");
@@ -2026,7 +2364,7 @@ mod tests {
         std::fs::create_dir_all(copy.join("gen")).unwrap();
         assert!(waits());
         std::fs::remove_file(list_of(&keep)).unwrap();
-        assert!(!waits(), "it did not begin as a ready-made one");
+        assert!(!waits(), "nobody noted what it was made from");
     }
 
     #[test]
@@ -2052,7 +2390,14 @@ mod tests {
         let mut files = f.built((12, 34));
         assert_eq!(Files::read(&files.text()), Some(files.clone()));
         files.ended = None;
-        assert_eq!(Files::read(&files.text()), Some(files));
+        for (ready, apart, began) in [
+            (true, true, None),
+            (false, true, Some((5, 6))),
+            (false, false, Some(ANOTHER)),
+        ] {
+            (files.ready, files.apart, files.began) = (ready, apart, began);
+            assert_eq!(Files::read(&files.text()), Some(files.clone()));
+        }
         assert_eq!(Files::read(""), None);
         assert_eq!(Files::read("-\n3 1.0 nonsense"), None);
     }

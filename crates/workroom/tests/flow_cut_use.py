@@ -1,7 +1,7 @@
 """The flow check's `cut_use` part, in Workrooms of its own: `flow.py WORKROOM --only cut_use` runs it alone.
 What the parts share is in flowlib.py."""
 import signal, sqlite3
-from flowlib import check, FAKE_ACP, idle, new_repo, processes_of, until, Workroom
+from flowlib import check, FAKE_ACP, idle, new_repo, processes_of, turn_end, until, Workroom
 
 
 # Two calls to the model, and then a tool that takes long: Workroom asks for the total again a second after the last
@@ -54,7 +54,7 @@ def cut_use(base, others):
         check(v["turns"][0]["state"] in ("stopped", "interrupted", "failed") and near(v["turns"][0]["cost_usd"], 0.7) and near(r["cost_usd"], 0.7)
               and tokens(r) == (200, 1000, 20_000, 2000) and r["no_cost"] == "" and r["no_tokens"] == "" and r["model"] == "stand-in-model",
               "a turn a person stopped keeps the cost, the tokens and the model of the calls it had made", f"{v['turns'][0]} {r}"[:700])
-        end = h.entries("turn.end", task=t)[-1]["detail"]["usage"]
+        end = turn_end(h, t)["usage"]
         check(near(end["cost_usd"], 0.7) and end["output_tokens"] == 1000, "the record's entry of its end holds them", str(end))
 
         t = h.new_task(p, CUT.format("restarted is done"), title="Restarted", start=True)

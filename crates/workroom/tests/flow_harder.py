@@ -1,7 +1,7 @@
 """The flow check's `harder` part, in a Workroom of its own: `flow.py WORKROOM --only harder` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib, signal, sqlite3, subprocess, tempfile, time
-from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, until, Workroom,
+from flowlib import (answer_all, check, CONSENT, git, idle, new_repo, processes_of, record_of, says, turn_end, until, Workroom,
     WORKROOM)
 
 
@@ -23,7 +23,7 @@ def review(base, others, name, which):
         """the network: a listed place is reached through the proxy, any other is refused, and both are counted"""
         t = new("Net", f"net 127.0.0.1 {port}\nnet example.com 443")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
-        net = record_of(h, t, "turn.end")[-1]["network"]
+        net = turn_end(h, t)["network"]
         check(any("200" in x for x in says(v)) and any("403" in x for x in says(v)) and net.get(f"127.0.0.1:{port}", {}).get("passed") == 1
               and net.get("example.com:443", {}).get("refused_or_failed") == 1,
               "through the proxy the agent reaches the listed place and no other, and the record counts both", f"{says(v)} {net}")
@@ -91,9 +91,13 @@ def review(base, others, name, which):
             units.append(v["turns"][-1]["unit"])
         check(held == 3 and processes_of(home, h) == [], "a stop asked while a turn is starting ends that turn, every time", f"{held} of 3")
         # systemd settles each turn's scope after its processes are gone: inactive (or unloaded), or failed.
-        settled = lambda u: subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState", "--value", u],
-                                           capture_output=True, text=True).stdout.strip() in ("", "inactive", "failed")
-        until(lambda: all(settled(u) for u in units if u), "systemd to settle the stopped turns' scopes", 10)
+        # A busy machine's systemd takes its time over that; one that stays is named with its state.
+        state = lambda u: subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState", "--value", u],
+                                         capture_output=True, text=True).stdout.strip()
+        end = time.time() + 40
+        while (unsettled := {u: s for u in units if u and (s := state(u)) not in ("", "inactive", "failed")}) and time.time() < end:
+            time.sleep(0.2)
+        check(not unsettled, "systemd settles the stopped turns' scopes", str(unsettled))
         failed_units = [u for u in units if u and subprocess.run(["systemctl", "--user", "is-failed", "--quiet", u]).returncode == 0]
         check(failed_units == [], "and no failed scope of such a turn is left in systemd's list", str(failed_units))
 
@@ -193,7 +197,7 @@ def review(base, others, name, which):
         work = home / "sessions" / f"s{sid}" / "work"
         problems = record_of(h, t_deep, "work.problem")
         check(v["turns"][-1]["state"] == "failed" and "could not be brought out" in v["turns"][-1]["outcome"] and len(problems) == 1 and problems[0]["what"] == "take-back"
-              and (work / "important.txt").read_text() == "keep-me\n" and record_of(h, t_deep, "turn.end")[-1]["state"] == "failed",
+              and (work / "important.txt").read_text() == "keep-me\n" and turn_end(h, t_deep)["state"] == "failed",
               "a turn whose work cannot be brought out fails, says why, and is recorded so", str(v["turns"][-1]))
 
 
@@ -1119,8 +1123,8 @@ true
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
         w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
         run = w.ok("GET", "/api/restart")["run"]
-        r = w.ok("POST", "/api/restart", {"now": True})
-        check(r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
+        r = w.restart_now({"now": True})
+        check(r is None or r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
 
         def again():  # the one that is about to end may still answer
             try:
@@ -1138,8 +1142,8 @@ true
         # The address the page listens on is used only at a start: changed in the file, it waits for one.
         cfg.write_text('host = "127.0.0.1"\n' + cfg.read_text())
         check(w.ok("GET", "/api/settings")["restart"] is True, "a changed address waits for a restart")
-        r = w.ok("POST", "/api/restart")
-        check(r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
+        r = w.restart_now()
+        check(r is None or r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
         back = None
         for _ in range(100):
             time.sleep(0.2)

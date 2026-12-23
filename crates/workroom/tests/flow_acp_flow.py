@@ -1,7 +1,7 @@
 """The flow check's `acp_flow` part, in a Workroom of its own: `flow.py WORKROOM --only acp_flow` runs it alone.
 What the parts share is in flowlib.py."""
 import json, os, pathlib, signal
-from flowlib import (check, children_of, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, until,
+from flowlib import (check, children_of, FAKE_ACP, git, idle, new_repo, record_of, rested, says, step_yaml, turn_end, until,
     workflow_yaml, Workroom)
 
 
@@ -171,7 +171,7 @@ def acp_flow(base, others):
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"})
         v = h.wait(t2, idle)
         after = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("after_no")]
-        check(record_of(h, t2, "turn.end")[-1]["state"] == "done" and len(prompts(v)) == 1 and after and "Send a follow-up" in after[0],
+        check(turn_end(h, t2)["state"] == "done" and len(prompts(v)) == 1 and after and "Send a follow-up" in after[0],
               "a plain no ends the turn quietly too, and nothing is sent after it", str(after))
         h.kill(signal.SIGTERM)
 
@@ -225,7 +225,7 @@ def acp_flow(base, others):
         pid = w.ok("POST", "/api/projects", {"path": str(repo2)})["id"]
         t = w.new_task(pid, "say hi", title="No sign-in", start=True)
         v = w.wait(t, idle)
-        turn = record_of(w, t, "turn.end")[-1]
+        turn = turn_end(w, t)
         check(turn["state"] == "failed" and "not signed in" in turn["outcome"] and "Authentication required" in turn["outcome"],
               "an agent that is not signed in fails the turn with words to act on", str(turn))
         w.kill(signal.SIGTERM)
@@ -238,7 +238,7 @@ def acp_flow(base, others):
         error = "Error: You have exceeded your monthly quota (Request ID: 0000-test)"
         t = w.new_task(pid, f"only {error}", title="Quota", start=True)
         v = w.wait(t, idle)
-        turn = record_of(w, t, "turn.end")[-1]
+        turn = turn_end(w, t)
         result = [e["data"] for e in v["events"] if e["kind"] == "result"]
         check(turn["state"] == "failed" and "sent an error as its reply" in turn["outcome"] and "monthly quota" in turn["outcome"]
               and result and result[-1]["is_error"] is True and record_of(w, t, "agent.reply_error"),
@@ -248,16 +248,16 @@ def acp_flow(base, others):
         for i, words in enumerate(("Error: Rate limit reached for requests", "Error: context length limit reached")):
             tl = w.new_task(pid, f"only {words}", title=f"Not a rest {i}", start=True)
             w.wait(tl, idle)
-            end = record_of(w, tl, "turn.end")[-1]
+            end = turn_end(w, tl)
             check(end["state"] == "failed" and "limit reached" in end["outcome"] and not record_of(w, tl, "account.rest")
                   and not [a for a in w.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]],
                   f"another program's {words!r} fails the turn and rests no account", str(end)[:400] + str(record_of(w, tl, "account.rest")))
         t2 = w.new_task(pid, "only Errors are now logged.", title="Fine", start=True)
         w.wait(t2, idle)
-        check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")
+        check(turn_end(w, t2)["state"] == "done", "an answer that only starts like one is still an answer")
         t3 = w.new_task(pid, "silent", title="Silent", start=True)
         w.wait(t3, idle)
-        end3 = record_of(w, t3, "turn.end")[-1]
+        end3 = turn_end(w, t3)
         check(end3["state"] == "failed" and "ended its turn without a reply" in end3["outcome"] and record_of(w, t3, "agent.no_reply"),
               "an agent that ends its turn without a word fails the turn instead of showing it as finished", str(end3)[:400])
         w.kill(signal.SIGTERM)

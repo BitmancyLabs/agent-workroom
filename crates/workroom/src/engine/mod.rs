@@ -139,6 +139,7 @@ mod repeats;
 mod requests;
 pub mod rest;
 pub mod restart;
+mod room_project;
 mod rooms;
 mod runs_as;
 mod said;
@@ -451,14 +452,26 @@ fn allowed_rows(rows: Vec<Value>) -> Value {
         .collect()
 }
 
-/// The words offered for "always allow" on a request to run a command, when there are any to offer: words a grant of
-/// which, with the task's grants, would let this command through under its agent's rules (`rules::suggest_prefix`).
-fn offered_prefix(
+/// Put on a request, as the page shows it, the words offered for "always allow" when it runs a command, under the
+/// task's grants and its agent's rules (`rules::suggest_prefixes`): `prefix`, the one that would let the command
+/// through alone; `prefixes`, every one offered, which would do it together; and `still_asks`, the commands of the line
+/// that keep asking whatever is allowed.
+fn say_offer(
+    request: &mut Value,
     tool: &str,
     input: &Value,
     (grants, rules): &(Vec<rules::Grant>, rules::Rules),
-) -> Option<String> {
-    rules::command_of(tool, input).and_then(|c| rules::suggest_prefix(tool, &c, grants, rules))
+) {
+    let offer = rules::command_of(tool, input)
+        .map(|c| rules::suggest_prefixes(tool, &c, grants, rules))
+        .unwrap_or_default();
+    let alone = match (&offer.words[..], &offer.still_asks[..]) {
+        ([one], []) => Some(one),
+        _ => None,
+    };
+    request["prefix"] = json!(alone);
+    request["prefixes"] = json!(offer.words);
+    request["still_asks"] = offer.still_asks.iter().map(|c| clip(c, 120)).collect();
 }
 
 fn summarize(tool: &str, input: &Value) -> String {
@@ -704,6 +717,9 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The person's folders the sandbox shows (`shares.rs`), as they were when it was made: what the agent is told of
+    /// them is said from these, so it is never told of one that came or went while the work was copied in.
+    shares: Vec<Value>,
     /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
     /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
     /// settings may name others by then; those are never opened in this sandbox.
@@ -771,6 +787,8 @@ struct TurnCtx {
     worktree: PathBuf,
     /// Files and images that go with the prompt, and files of the work copy it points at.
     extra: composer::Extra,
+    /// The person's folders the turn's sandbox shows (`Live::shares`).
+    shares: Vec<Value>,
     /// The rows of `budget_allowed` whose turns a person allowed past a stop this turn used: given back when its
     /// program never starts.
     allowed: Vec<i64>,
@@ -809,6 +827,7 @@ impl TurnCtx {
             head: String::new(),
             worktree: PathBuf::new(),
             extra: composer::Extra::default(),
+            shares: Vec::new(),
             allowed: Vec::new(),
             switch_told: String::new(),
             by: "person".into(),
@@ -974,6 +993,9 @@ pub struct Engine {
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
     /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
+    /// How often a task was put into `flowing` or taken out of it, counted while `flowing` is held: a read that
+    /// finds it unchanged afterwards knows that `flowing` stood still meanwhile ([`Engine::with_acted_on`]).
+    flow_changes: AtomicUsize,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,
     /// Tasks whose made files are written again now, at an update or a finish (`made.rs`): each is in `flowing` and in
@@ -1054,7 +1076,59 @@ impl Seen {
     }
 }
 
+/// How often [`Engine::with_acted_on`] reads before it gives up on a moment in which no run of actions begins or
+/// ends.
+const STEADY_TRIES: usize = 3;
+
+/// The tasks a workflow was acting on at the moment some rows were read.
+pub(in crate::engine) struct ActedOn {
+    on: HashSet<i64>,
+    /// No such moment was found: every task counts.
+    unsteady: bool,
+}
+
+impl ActedOn {
+    /// Was a workflow acting on this task then?
+    pub(in crate::engine) fn has(&self, task: &Value) -> bool {
+        self.unsteady || self.on.contains(&task["id"].as_i64().unwrap_or(0))
+    }
+}
+
 impl Engine {
+    /// Read tasks' rows together with which of them a workflow is acting on, as one moment.
+    ///
+    /// A move writes a task's row more than once (the new step, then what that step does on entering), and the run of
+    /// actions that makes it holds the task in `flowing` from before the first of these writes until after the last.
+    /// Rows read first and `flowing` asked afterwards show a task read between two such writes as one at rest, in its
+    /// new step and not yet waiting for anyone. So the count of what went into `flowing` and out of it is read with
+    /// `flowing` before the rows, and again after: where it has not moved, no run began or ended while the rows were
+    /// read, and `flowing` as it was says which of them are in the middle of one. Where it has moved, the rows are
+    /// read again; where it moves at each of [`STEADY_TRIES`] reads, every task counts as acted on, for this answer.
+    ///
+    /// Not covered: a new task, whose row is there a moment before the run for its first step holds it.
+    fn with_acted_on<T>(&self, mut read: impl FnMut() -> R<T>) -> R<(T, ActedOn)> {
+        let mut tries = 0;
+        loop {
+            let (changes, on) = {
+                let flowing = lock(&self.flowing);
+                (self.flow_changes.load(Ordering::SeqCst), flowing.clone())
+            };
+            let rows = read()?;
+            tries += 1;
+            let steady = self.flow_changes.load(Ordering::SeqCst) == changes;
+            if steady || tries == STEADY_TRIES {
+                let on = if steady { on } else { HashSet::new() };
+                return Ok((
+                    rows,
+                    ActedOn {
+                        on,
+                        unsteady: !steady,
+                    },
+                ));
+            }
+        }
+    }
+
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
         match self.reads.take(f) {
             Ok(read) => read,

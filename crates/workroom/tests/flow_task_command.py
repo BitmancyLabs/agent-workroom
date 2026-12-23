@@ -143,9 +143,11 @@ def task_command(base, others):
     # Workroom starts again while the wait is on: the cut turn goes on, and so does the wait.
     waiting = begin("wait", slow, "--json")
     time.sleep(1)
-    h.ok("POST", "/api/restart", {"now": True})
+    run_before = h.ok("GET", "/api/restart")["run"]
+    h.restart_now({"now": True})
     out, err = waiting.communicate(timeout=90)
-    check(waiting.returncode == 0 and "slept" in json.loads(out)["last_reply"]["text"], "a wait outlives a restart of Workroom", out[:300] + err)
+    check(waiting.returncode == 0 and "slept" in json.loads(out)["last_reply"]["text"]
+          and h.ok("GET", "/api/restart")["run"] != run_before, "a wait outlives a restart of Workroom", out[:300] + err)
 
     # A workflow whose first step starts its agent itself: the command does not start it a second time.
     h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("own", "work", step_yaml("work", "Work", "active", on={"enter": ["start_agent"], "turn_end": ["move_to: end"]}),

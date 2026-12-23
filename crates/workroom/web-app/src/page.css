@@ -578,6 +578,9 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .ask-card .always-row label { display:inline-flex; align-items:center; gap:8px; flex-wrap:wrap; }
 .ask-card .always-row .row { align-items:center; gap:8px; }
 .ask-card .always-row .perm-prefix { flex:0 1 24ch; }
+.ask-card .always-row .perm-words { flex-wrap:nowrap; }
+.ask-card .always-row .perm-leave { flex:none; }
+.ask-card .always-row .perm-about { overflow-wrap:anywhere; }
 .ask-card .perm-prefix { width:16ch; min-width:10ch; }
 .allowed-row { align-items:center; gap:10px; padding:4px 0; border-bottom:1px solid var(--wb-hairline); }
 

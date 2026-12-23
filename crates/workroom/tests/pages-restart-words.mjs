@@ -10,7 +10,7 @@ import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-restart-words");
-const { b, ok, get, post } = w;
+const { b, ok, get, post, restartNow } = w;
 const start = async (title, prompt) => {
   const t = (await post("/api/tasks", { project_id: w.project.id, title, prompt })).id;
   await post(`/api/tasks/${t}/start`);
@@ -49,7 +49,7 @@ try {
 con = sqlite3.connect(sys.argv[1], timeout=20)
 con.execute("CREATE TRIGGER put_off AFTER INSERT ON resume_after_limit BEGIN UPDATE resume_after_limit SET at = at + 100000 WHERE session_id = NEW.session_id; END")
 con.commit()`, `${w.base}/data/workroom.db`]);
-  await post("/api/restart", { now: true });
+  await restartNow();
   await waitFor(async () => { try { return (await get("/api/restart")).run !== run && (await get(`/api/tasks/${long}`)).task.state === "idle"; } catch { return false; } }, "Workroom to have started again", 40000);
   await says(long, "Workroom was restarted for an update.", "a turn the update cut", "quiet");
 } catch (e) { await w.done(e); }

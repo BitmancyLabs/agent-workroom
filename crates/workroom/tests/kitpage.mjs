@@ -73,6 +73,9 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     return data;
   };
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
+  // Asks for a restart that waits for nothing. The program may be gone before its answer is out (a TypeError of fetch), so
+  // the caller must see by itself that it started again.
+  const restartNow = () => post("/api/restart", { now: true }).catch((e) => { if (!(e instanceof TypeError)) throw e; });
   // Sends a task a message, and waits for the turn it starts to end.
   const turn = async (id, text) => {
     const view = () => get(`/api/tasks/${id}`);
@@ -93,7 +96,7 @@ export async function bootWorkroom(name, { files = {}, accept = true, env: more 
     } catch (e) { leave(); throw e; }
   }
   return {
-    bin, url, base, repo, env, project, ok, get, post, turn, go, out: () => out,
+    bin, url, base, repo, env, project, ok, get, post, restartNow, turn, go, out: () => out,
     get server() { return server; },
     // Stops the program, runs `between` (on the stopped home: `${base}/data`), and starts it again at the same address;
     // `program`: another one in its place from now on, as an update puts it there.

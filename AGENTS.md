@@ -27,6 +27,10 @@ This repository is public from the first push, and it is being filled piece by p
   `flow_walk.py`), beside what they share in `flowlib.py`. To run one part:
   `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`; one page file:
   `node crates/workroom/tests/pages-NAME.mjs target/debug/workroom`.
+- In a container whose shell is root (a cloud workspace), the sandbox cannot start for root, so every flow and page
+  test ends at its first start. `scripts/as_user.sh COMMAND...` runs the command as an ordinary user in a copy that
+  user owns, for example `scripts/as_user.sh python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`
+  (with no command: the whole flow test). Build first; where the shell is not root it runs the command as it is.
 - A new flow part or page test is a new file and nothing else: no list names them. The part is the function
   `PART(base, others)` in `flow_PART.py`. When it takes more than a few seconds, a line `# seconds: N` right above that
   function (`// seconds: N` at the top of a page test) says so, and CI's shares are split by it. When no source file has

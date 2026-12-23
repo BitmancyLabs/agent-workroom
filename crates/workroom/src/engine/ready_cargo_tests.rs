@@ -119,6 +119,42 @@ impl Place {
     }
 }
 
+/// A run of a task that had no ready-made build, or of one after it, with the files as they are now but for the times.
+fn plain_run(p: &Place) -> (Fit, bool, String) {
+    p.lay_out(Some(OLD));
+    let mut kept = Kept::at(p.kept(), Some((OLD.0 - 1000, 0)));
+    if std::fs::create_dir(p.kept()).is_ok() {
+        kept.files = Some(Files::unknown(None));
+    }
+    let fit = kept.settle((&p.work(), &p.work()), &p.kept(), Ok(Vec::new()));
+    let _ = std::fs::rename(p.kept().join("target"), p.work().join("target"));
+    let (good, said) = p.cargo();
+    std::fs::rename(p.work().join("target"), p.kept().join("target")).unwrap();
+    kept.ended();
+    (fit, good, said)
+}
+
+/// The agent changes a file to see the test fail, and puts it back. All have the same old time, whatever is in them.
+#[test]
+fn a_file_put_back_with_an_old_time_is_built_again_in_a_task_with_no_ready_made_build() {
+    let mut p = Place::new("put-back");
+    let right = "pub fn n() -> u32 {\n1\n}\n";
+    let test = "#[test]\nfn one() {\nassert_eq!(own::part::n(), 1);\n}\n";
+    p.files.insert("own/tests/one.rs", test.into());
+    for (text, passes) in [
+        (right, true),
+        ("pub fn n() -> u32 {\n// broken\n2\n}\n", false),
+        (right, true),
+    ] {
+        p.files.insert("own/src/part.rs", text.into());
+        let (_, good, said) = plain_run(&p);
+        assert_eq!(good, passes, "{said}");
+    }
+    let (fit, good, said) = plain_run(&p);
+    assert!(fit == Fit::Whole && good, "{said}");
+    assert!(!said.contains("Compiling"), "{said}");
+}
+
 fn gone(fit: &Fit, name: &str) -> bool {
     matches!(fit, Fit::OnlyCargos(why, _) if why.contains(name))
 }
@@ -342,6 +378,18 @@ fn a_package_kept_in_the_project_is_built_again_when_a_file_of_it_is_gone_or_ano
         }
         let own = p.files.get_mut("own/Cargo.toml").unwrap();
         own.push_str("[dependencies]\ndep = \"0.1\"\n");
+        let (_, good, said) = plain_run(&p);
+        assert!(good, "{said}");
+        let before = p.files.clone();
+        match other {
+            Some(text) => p.files.insert("vendor/dep/src/part.rs", text.into()),
+            None => p.files.remove("vendor/dep/src/part.rs"),
+        };
+        let (fit, good, said) = plain_run(&p);
+        assert!(matches!(fit, Fit::Not(_)) && !good, "{said}");
+        p.files = before;
+        check::remove_tree(&p.kept());
+        std::fs::remove_file(list_of(&p.kept())).unwrap();
         p.build();
         match other {
             Some(text) => p.files.insert("vendor/dep/src/part.rs", text.into()),
