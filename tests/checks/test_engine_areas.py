@@ -27,17 +27,17 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", "mod org_files repeats said shell starting"),
-    ("Sandboxes", "git_view"),
+    ("Base", "mod org_files per_turn repeats said shell starting parts/"),
+    ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
         model_server probe program_runs rest runs_as serving task_agent who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "check check_ci check_fix check_line quick_check setup"),
+    ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities glance health news notices office reading"),
-    ("Finish", """after_finish base_remote big_copy made publish push_refused tasks tidy update_waits
-        versions"""),
-    ("Team", "chats leads mcp mcp_server new_task proposals requests session_reading wait_for messages/"),
+    ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish push_refused tasks tidy
+        update_waits versions"""),
+    ("Team", "chats leads mcp mcp_server new_task proposals reach requests session_reading wait_for messages/"),
     ("Workflow", "intake rooms workflows actions/"),
     ("Turns", "acp asking gate lapses recover referred restart session standing turn_line warm turn/ composer/"),
     ("Upkeep", "archive backups space"),
@@ -49,7 +49,7 @@ AREAS = [
 KNOWN = """
 account_keys settings_page::unusable
 account_users Engine::line_moved
-account_users Engine::stop
+account_users Engine::stop_running
 accounts Engine::change_setting_from
 accounts Engine::require_consent
 accounts Engine::save_settings
@@ -74,10 +74,8 @@ budgets settings_page::unusable
 check Engine::author_session
 check Engine::in_line
 check Engine::not_for_a_chat
-check Engine::remove_kept
 check Engine::task_view
 check actions::command_copy
-check big_copy::limits
 check big_copy::too_big
 check_ci publish::plain
 check_ci push_refused::explain
@@ -94,7 +92,11 @@ check_fix big_copy::too_big
 check_line Engine::line_changed
 check_line turn_line::memory
 check_line turn_line::place_words
+disk_room Engine::bringing_back
+disk_room Engine::in_line
+disk_room Engine::starts_no_turns
 examples Engine::add_workflow
+finish_line turn_line::place_words
 git_view Engine::is_chat
 goals Engine::is_chat
 guidance Engine::is_chat
@@ -129,6 +131,7 @@ mcp_server asking::ask_tool
 memory Engine::is_chat
 memory Engine::lead_project
 memory Engine::workroom_server_for
+memory_watch turn_line::memory
 messages/deliver Engine::begin_turn_with
 messages/deliver Engine::in_line
 messages/deliver Engine::not_while_flowing
@@ -146,6 +149,7 @@ mod Engine::bring_back
 mod Engine::bringing_back
 mod Engine::checks_after_restart
 mod Engine::child_ended
+mod Engine::clear_old_scratch
 mod Engine::cut_turns
 mod Engine::drop_base_check_leftovers
 mod Engine::drop_cut_copies
@@ -160,8 +164,10 @@ mod Engine::news_sync
 mod Engine::org_of_subject
 mod Engine::probe_agents
 mod Engine::read_settled_notices
+mod Engine::record_waiting
 mod Engine::rooms_after_restart
 mod Engine::settle_programs
+mod Engine::start_memory_watch
 mod Engine::start_schedules
 mod actions::acting_for
 mod web::WebTools::note
@@ -193,7 +199,7 @@ probe composer::offers::acp_offer
 probe composer::offers::claude_offer
 probe composer::offers::pin_models
 probe composer::offers::server_vision
-project_controls Engine::stop
+project_controls Engine::stop_running
 project_controls composer::valid_choice
 project_files Engine::running_session
 prompts Engine::version
@@ -210,6 +216,9 @@ reading Engine::restart_view
 reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in
+ready Engine::remove_kept
+ready Engine::starts_no_turns
+ready big_copy::disk_short
 requests Engine::task_summary
 rest Engine::asked_again_in
 rest Engine::begin_turn_with
@@ -239,6 +248,7 @@ runs_as Engine::not_while_flowing
 runs_as Engine::running_session
 runs_as Engine::task_view
 runs_as actions::own_agent_of
+scratch big_copy::free_now
 session_reading Engine::task_summary
 settings_page Engine::project_workflow_view
 settings_page Engine::require_consent
@@ -271,7 +281,6 @@ tasks Engine::stop_command
 tasks actions::Flow::of
 tasks actions::Flow::waiting_for_person
 tasks composer::Extra::stored_in
-tasks turn::keep_work::still_marked
 tasks warm::end_kept
 update_waits Engine::is_chat
 update_waits Engine::not_while_flowing
@@ -281,6 +290,7 @@ versions Engine::not_for_a_chat
 versions Engine::not_while_flowing
 web Engine::gate_permission
 web Engine::require_consent
+web Engine::running_turn
 web Engine::wait_for_person
 who_runs Engine::line_moved
 who_runs Engine::running_session
@@ -861,7 +871,7 @@ class Reader:
                 kind = "fn" if called else "out"
             else:
                 kind, called = engine.resolve(self.scope, "v", words)
-            if name in WRAPS and (kind != "fn" or name == "lock"):
+            if name in WRAPS and at - 1 > opened and (kind != "fn" or name == "lock"):
                 return self.type_before(at)
             if kind == "fn":
                 return True, engine.type_in(called.scope, called.gives, called.owner)
@@ -897,9 +907,11 @@ class Reader:
 
 
 def sources_in(folder: Path) -> dict[str, str]:
-    """The text of each of the engine's files that is not all tests, by its name in the folder without `.rs`."""
+    """The text of each of the engine's files that is not all tests, by its name in the folder without `.rs`. All tests
+    are a file or folder `tests` and a file `NAME_tests.rs`."""
     names = {f: f.relative_to(folder).with_suffix("") for f in folder.rglob("*.rs")}
-    return {n.as_posix(): f.read_text(encoding="utf-8") for f, n in names.items() if "tests" not in n.parts}
+    return {n.as_posix(): f.read_text(encoding="utf-8") for f, n in names.items()
+            if "tests" not in n.parts and not n.name.endswith("_tests")}
 
 
 def places_of(files, areas=AREAS) -> tuple[dict[str, int], list[str]]:
@@ -1068,6 +1080,12 @@ class EngineAreas(unittest.TestCase):
         for calls, up in ((code.split("\n")[0], []), (code, ["check queue::Lines::join"])):
             sources = {**FILES, "queue": queue, "check": FILES["check"] + calls}
             self.assertEqual(sorted(calls_up(sources, places_of(sources, SMALL)[0])), up)
+
+    def test_a_value_another_crates_type_makes_is_not_taken_for_the_engine(self):
+        for code, up in (("fn f() { let mut h = Hasher::new(); h.wait_in_line(); }", []),
+                         ("fn f(e: Engine) { let a = Arc::new(e); a.wait_in_line(); }",
+                          ["check Engine::wait_in_line"])):
+            self.assertEqual(self.up_from_check(code), up, code)
 
     def test_what_is_no_call_up_is_not_taken_for_one(self):
         for code in ("#[cfg(test)]\nmod tests { fn f() { super::turn::cut(\"\"); } }", "// turn::cut(a)\n",
