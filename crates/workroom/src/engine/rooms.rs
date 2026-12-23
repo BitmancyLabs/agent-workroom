@@ -917,14 +917,29 @@ impl Engine {
         self.room_next(id);
     }
 
+    /// The room whose turn was this task's last one and is waited for no more, with the task.
+    fn stopped_answer(&self, task_id: i64) -> Option<(i64, i64)> {
+        let id: i64 = self.task(task_id).ok()?.room.parse().ok()?;
+        let by = self
+            .db(|c| {
+                db::one(
+                    c,
+                    "SELECT t.by FROM turns t JOIN sessions s ON s.id = t.session_id WHERE s.task_id = ?1 ORDER BY t.id DESC LIMIT 1",
+                    params![task_id],
+                )
+            })
+            .ok()??;
+        let waited_for = self.room_row(id).ok()?["current"].as_i64() == Some(task_id);
+        (by["by"] == format!("room:{id}") && !waited_for).then_some((id, task_id))
+    }
+
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
     /// With `only`, after that task's cut turn is brought back: only a room it was answering in lost its answer.
     pub(super) fn rooms_after_restart(self: &Arc<Self>, only: Option<i64>) {
-        // What a turn wrote before it was cut is the team's, also when it was stopped just before.
-        let cut = only.and_then(|t| self.task(t).ok());
-        if let Some((room, t)) = cut.and_then(|t| Some((t.room.parse().ok()?, t.id))) {
+        // The answer of a turn that was stopped just before: the room waits for it no more, and its files are the team's.
+        if let Some((room, task_id)) = only.and_then(|t| self.stopped_answer(t)) {
             let _one = lock(&TURNING);
-            self.team_files_from(room, t, None);
+            self.team_files_from(room, task_id, None);
         }
         let rooms = self
             .db(|c| db::rows(c, "SELECT id, current FROM rooms WHERE current != 0", []))
@@ -944,6 +959,11 @@ impl Engine {
                 "Workroom started again while this agent was answering; its answer was lost.",
                 json!({"kind": "failed"}),
             );
+            // What it had written is the team's.
+            {
+                let _one = lock(&TURNING);
+                self.team_files_from(id, current, None);
+            }
             let _ = self.db(|c| {
                 db::exec(
                     c,

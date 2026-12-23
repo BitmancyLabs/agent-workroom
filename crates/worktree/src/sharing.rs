@@ -3,6 +3,7 @@
 
 use super::*;
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 /// A file of a commit: its path from the top, and its size in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +98,9 @@ pub fn is_passed_on(path: &str) -> bool {
     !path.split('/').any(|part| {
         let part = part.to_lowercase();
         part.starts_with('.')
+            // Antigravity's, where it is not hidden.
+            || part == "_agents"
+            || part == "_agent"
             || TAKEN_BY_PROGRAMS.contains(&part.as_str())
             // `vite.config.ts`, `mcp.config.json`.
             || part.contains(".config.")
@@ -122,17 +126,11 @@ fn held_back(dir: &Path, commit: &str) -> Result<BTreeMap<String, (String, Strin
         .collect())
 }
 
-/// Leave a merge that a hand-over began and did not end: nothing else begins one in an agent's folder of a team chat.
-pub fn drop_merge(worktree: &Path) {
-    if merge_head(worktree).is_some() {
-        let _ = run(worktree, &["merge", "--abort"]);
-    }
-}
-
 /// Bring what a teammate left at `theirs`, a commit of [`pass_on`] in the same repository, into this worktree. Gives the
 /// commit the worktree is at then. Where both changed the same lines, theirs has the file's name, since the others go on
 /// from it, and this worktree's is put beside it with `label` in its name ([`labelled`]). What is not passed on stays as
-/// this worktree has it. An error leaves the worktree as it was, but for what of theirs came in already.
+/// this worktree has it. The two are joined in a folder of their own, and the worktree moves once, at the end: an error,
+/// or an end of the program at any point, leaves it as it was.
 pub fn take_theirs(
     worktree: &Path,
     theirs: &str,
@@ -143,19 +141,11 @@ pub fn take_theirs(
     if here == theirs || is_ancestor(worktree, theirs, &here)? {
         return Ok(here);
     }
-    // Git writes over a file that a rule of the agent's own leaves out, and it may be the only one there is.
-    let unsaved = never_saved(worktree, &format!("HEAD...{theirs}"))?;
-    if !unsaved.is_empty() {
-        return Err(format!(
-            "its folder has files of the same names that a rule there leaves out of what is saved: {}",
-            unsaved.join(", ")
-        ));
-    }
-    // What is not passed on is set aside meanwhile, so that it is no side of the merge: it can neither take the name of
-    // a file of the team's nor find its way into one.
+    // What is not passed on is no side of the merge: it can neither take the name of a file of the team's nor find its
+    // way into one.
     let own = held_back(worktree, &here)?;
-    let plain = if own.is_empty() {
-        here.clone()
+    let joined = if is_ancestor(worktree, &here, theirs)? {
+        theirs.to_string()
     } else {
         let without: String = own.iter().map(|(p, (_, object))| gone(p, object)).collect();
         let plain = commit_of(
@@ -164,96 +154,99 @@ pub fn take_theirs(
             &without,
             "Without the agent's own settings",
         )?;
-        forward(worktree, &here, &plain)?;
-        plain
-    };
-    let joined = if is_ancestor(worktree, &plain, theirs)? {
-        forward(worktree, &plain, theirs).map(|()| theirs.to_string())
-    } else {
-        join_theirs(worktree, theirs, label, message)
-    };
-    let joined = match joined {
-        Ok(joined) => joined,
-        Err(why) => {
-            drop_merge(worktree);
-            let _ = forward(worktree, &plain, &here);
-            return Err(why);
+        let mut side = worktree.as_os_str().to_owned();
+        side.push(".joining");
+        let side = PathBuf::from(side);
+        // One that was cut short left its folder.
+        if side.exists() {
+            drop_join(worktree, &side);
         }
+        let joined = git(
+            worktree,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                &side.to_string_lossy(),
+                &plain,
+            ],
+        )
+        .and_then(|_| join_theirs(&side, theirs, label, message));
+        drop_join(worktree, &side);
+        joined?
     };
+    let taken = |path: &str| version_at(worktree, &joined, path);
     let mut entries = String::new();
     for (path, (mode, object)) in &own {
-        // The team may have a file, or a folder, of that name or in the way by now: then the team's stays.
-        let free = version_at(worktree, &joined, path).is_none()
-            && !Path::new(path)
-                .ancestors()
-                .skip(1)
-                .filter_map(|up| up.to_str())
-                .any(|up| version_at(worktree, &joined, up).is_some_and(|v| !v.is_folder()));
-        if free {
-            entries.push_str(&format!("{mode} {object}\t{path}\0"));
+        // The team may have a file by now where this one's folder is, or something of the same name: then this one's goes
+        // beside it, its folder or itself.
+        let mut place = String::new();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            let at = format!("{place}{part}");
+            let is_last = parts.peek().is_none();
+            let clash = taken(&at).is_some_and(|v| is_last || !v.is_folder());
+            place = if clash { labelled(&at, label) } else { at };
+            if !is_last {
+                place.push('/');
+            }
         }
+        entries.push_str(&format!("{mode} {object}\t{place}\0"));
     }
-    if entries.is_empty() {
-        return Ok(joined);
+    let to = if entries.is_empty() {
+        joined
+    } else {
+        commit_of(worktree, &joined, &entries, "The agent's own settings stay")?
+    };
+    // Git writes over a file that a rule of the agent's own leaves out, and it may be the only one there is.
+    let unsaved = never_saved(worktree, &format!("{here}..{to}"))?;
+    if !unsaved.is_empty() {
+        return Err(format!(
+            "its folder has files of the same names that a rule there leaves out of what is saved: {}",
+            unsaved.join(", ")
+        ));
     }
-    let kept = commit_of(worktree, &joined, &entries, "The agent's own settings stay")?;
-    forward(worktree, &joined, &kept)?;
-    Ok(kept)
+    forward(worktree, &here, &to)?;
+    Ok(to)
 }
 
-/// The merge of [`take_theirs`].
-fn join_theirs(
-    worktree: &Path,
-    theirs: &str,
-    label: &str,
-    message: &str,
-) -> Result<String, String> {
-    let files = match merge_commit_in(worktree, theirs, message)? {
-        Updated::UpToDate => return head(worktree),
-        Updated::Merged(to) => return in_plain_names(worktree, &to, theirs, label),
-        Updated::Conflicts(files) => files,
-    };
-    for file in &files {
-        settle_update(worktree, file, &Choice::Both(label.into()))?;
+/// The merge of [`take_theirs`], in the folder `side` made for it. Gives the commit it came to.
+fn join_theirs(side: &Path, theirs: &str, label: &str, message: &str) -> Result<String, String> {
+    match merge_commit_in(side, theirs, message)? {
+        Updated::UpToDate | Updated::Merged(_) => {}
+        Updated::Conflicts(files) => {
+            for file in &files {
+                settle_update(side, file, &Choice::Both(label.into()))?;
+            }
+            let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
+            let commit = ["commit", "-q", "--no-verify", "--no-edit"];
+            git(side, &[&["-c", &name, "-c", &mail][..], &commit].concat())?;
+        }
     }
-    let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
-    let commit = ["commit", "-q", "--no-verify", "--no-edit"];
-    git(
-        worktree,
-        &[&["-c", &name, "-c", &mail][..], &commit].concat(),
-    )?;
-    in_plain_names(worktree, &head(worktree)?, theirs, label)
+    in_plain_names(side, &head(side)?, theirs, label)
 }
 
 /// Where one side has a file and the other a folder of the same name, git calls the file `NAME~HEAD` or `NAME~COMMIT`.
-/// Here it gets a name a person can read. Gives the commit the worktree is at then.
-fn in_plain_names(
-    worktree: &Path,
-    joined: &str,
-    theirs: &str,
-    label: &str,
-) -> Result<String, String> {
+/// Here it gets a name a person can read. Gives the commit with those names.
+fn in_plain_names(side: &Path, joined: &str, theirs: &str, label: &str) -> Result<String, String> {
     let mut entries = String::new();
-    for path in git(
-        worktree,
-        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", joined],
-    )?
-    .split('\0')
-    {
+    let all = ["ls-tree", "-r", "-z", "--name-only", "--full-tree", joined];
+    for path in git(side, &all)?.split('\0') {
         let renamed = [("HEAD", label), (theirs, "the team's")]
             .iter()
-            .find_map(|(side, whose)| Some((path.strip_suffix(&format!("~{side}"))?, *whose)));
-        let Some((was, whose)) = renamed else {
+            .find_map(|(whose, words)| Some((path.strip_suffix(&format!("~{whose}"))?, *words)));
+        let Some((was, words)) = renamed else {
             continue;
         };
         if [theirs, &format!("{joined}^1")]
             .iter()
-            .any(|c| version_at(worktree, c, path).is_some())
+            .any(|c| version_at(side, c, path).is_some())
         {
             continue;
         }
-        if let Some(v) = version_at(worktree, joined, path) {
-            let to = beside(worktree, was, whose);
+        if let Some(v) = version_at(side, joined, path) {
+            let to = beside(side, was, words);
             entries.push_str(&gone(path, &v.object));
             entries.push_str(&format!("{} {}\t{to}\0", v.mode(), v.object));
         }
@@ -261,9 +254,7 @@ fn in_plain_names(
     if entries.is_empty() {
         return Ok(joined.to_string());
     }
-    let named = commit_of(worktree, joined, &entries, "Names a person can read")?;
-    forward(worktree, joined, &named)?;
-    Ok(named)
+    commit_of(side, joined, &entries, "Names a person can read")
 }
 
 /// The commit the team goes on from after this worktree's agent, whose folder is at `here`: its files without what is

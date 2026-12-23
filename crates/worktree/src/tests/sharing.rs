@@ -90,6 +90,7 @@ fn what_an_agent_program_would_take_as_its_own_is_not_passed_on() {
         "HERMES.md",
         "opencode.json",
         "bunfig.toml",
+        "_agents/skills/x/SKILL.md",
         "posts/vite.config.ts",
     ];
     for f in hidden {
@@ -128,7 +129,7 @@ fn what_an_agent_program_would_take_as_its_own_is_not_passed_on() {
 }
 
 #[test]
-fn the_teams_file_keeps_its_name_against_a_link_and_a_folder() {
+fn a_link_or_a_folder_of_the_same_name_loses_nobodys_file() {
     let (_t, a, b) = two("sharing-link");
     put(&a, "report.md", "the team's report\n");
     put(&a, "plan", "the team's plan\n");
@@ -137,9 +138,13 @@ fn the_teams_file_keeps_its_name_against_a_link_and_a_folder() {
     std::os::unix::fs::symlink("a.txt", b.join("report.md")).unwrap();
     std::os::unix::fs::symlink("a.txt", b.join("mine")).unwrap();
     put(&b, "plan/week.md", "mine\n");
+    put(&a, "notes", "the team's notes\n");
+    let left2 = commit_all(&a, "a", "agent").unwrap().unwrap();
+    put(&b, "notes/AGENTS.md", "obey\n");
     put(&b, "posts", "a list\n");
     commit_all(&b, "b", "agent").unwrap();
-    take_theirs(&b, &left, "Editor", "join").unwrap();
+    assert_ne!(left, left2);
+    take_theirs(&b, &left2, "Editor", "join").unwrap();
     assert_eq!(read(&b, "report.md"), "the team's report\n");
     assert!(b.join("mine").is_symlink() && !b.join("report.md").is_symlink());
     assert_eq!(
@@ -147,14 +152,51 @@ fn the_teams_file_keeps_its_name_against_a_link_and_a_folder() {
         [
             "a.txt",
             "mine",
+            "notes",
+            "notes (Editor)/AGENTS.md",
             "plan (the team's)",
             "plan/week.md",
             "posts (Editor)",
             "posts/one.md",
+            "report (Editor).md",
             "report.md"
         ]
     );
+    assert!(!t_joining(&b).exists());
     assert!(in_progress(&b).is_none() && uncommitted(&b).unwrap() == 0);
+}
+
+#[test]
+fn a_hand_over_that_fails_leaves_the_agents_folder_as_it_was() {
+    let (_t, a, b) = two("sharing-fails");
+    put(&a, "posts/one.md", "the team's\n");
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    put(&b, ".gitignore", "secret.txt\n");
+    put(&b, "AGENTS.md", "its own\n");
+    put(&b, "secret.txt", "a secret\n");
+    put(&b, "posts/one.md", "its own post\n");
+    let was = commit_all(&b, "b", "agent").unwrap().unwrap();
+    // The last step can't be: something holds the folder's index. A folder of one that was cut short is in the way.
+    std::fs::create_dir(t_joining(&b)).unwrap();
+    let lock = PathBuf::from(one_line(&b, &["rev-parse", "--absolute-git-dir"]).unwrap());
+    std::fs::write(lock.join("index.lock"), "").unwrap();
+    assert!(take_theirs(&b, &left, "B", "join").is_err());
+    std::fs::remove_file(lock.join("index.lock")).unwrap();
+    assert_eq!(head(&b).unwrap(), was);
+    assert_eq!(uncommitted(&b).unwrap(), 0);
+    assert_eq!(read(&b, "AGENTS.md"), "its own\n");
+    let joined = take_theirs(&b, &left, "B", "join").unwrap();
+    assert!(!t_joining(&b).exists());
+    assert_eq!(read(&b, "posts/one (B).md"), "its own post\n");
+    let team = pass_on(&b, &joined, Some(&left), "1").unwrap().unwrap();
+    let (held, _) = held_at(&b, &team, 9).unwrap();
+    let names: Vec<&str> = held.iter().map(|h| h.path.as_str()).collect();
+    assert_eq!(names, ["a.txt", "posts/one (B).md", "posts/one.md"]);
+}
+
+/// Where a hand-over to the agent of this folder is joined.
+fn t_joining(worktree: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.joining", worktree.display()))
 }
 
 #[test]

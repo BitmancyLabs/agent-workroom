@@ -80,7 +80,6 @@ impl Engine {
         if matches!(self.running_session(task_id), Ok(Some(_))) {
             return Err("it is at work in its own chat".into());
         }
-        worktree::drop_merge(wt);
         let before = room["head"].as_str().filter(|h| !h.is_empty());
         let here = match before {
             Some(theirs) => worktree::take_theirs(
