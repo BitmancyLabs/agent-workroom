@@ -538,33 +538,41 @@ mod tests {
     /// Stopped just then, the other never begins, and the first is never seen as stopped though it runs nothing.
     #[test]
     fn a_program_that_waits_for_one_it_starts_is_held_as_well() {
-        // Python starts programs with `vfork` too, and each of these files makes the time until it has begun longer.
-        let script = "import os, subprocess\n\
-            files = [os.open('/dev/null', os.O_RDONLY) for _ in range(900)][::2]\n\
-            while True: subprocess.run(['/bin/true'], pass_fds=files)";
+        // `posix_spawn` waits like that too, and the new one opens the file here before it begins: a pipe that nobody
+        // writes to yet.
+        let dir = std::env::temp_dir().join(format!("fence-vfork-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pipe = dir.join("pipe");
+        assert!(Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let script = "import os, sys\n\
+            first = [(os.POSIX_SPAWN_OPEN, 0, sys.argv[1], os.O_RDONLY, 0)]\n\
+            pid = os.posix_spawn('/bin/true', ['true'], {}, file_actions=first)\n\
+            sys.exit(os.waitpid(pid, 0)[1] + 7)";
         let mut child = Command::new("python3")
             .args(["-c", script])
+            .arg(&pipe)
             .stdin(Stdio::null())
             .spawn()
             .unwrap();
-        let (mut met, mut tries) = (0, 0);
-        while met < 3 && tries < 1000 {
-            tries += 1;
-            std::thread::sleep(Duration::from_millis(3));
-            let held = hold(child.id(), Duration::from_secs(2)).expect("held in time");
-            let waits = |p: Processes| p.0[&child.id()].state == 'D';
-            met += usize::from(held > 1 && waits(Processes::now()));
-            assert!(release(child.id()) >= 1);
+        let state = || stat_of(child.id()).unwrap().state;
+        let until = Instant::now() + Duration::from_secs(20);
+        while state() != 'D' || tree(child.id()).len() < 2 {
+            assert!(Instant::now() < until, "it waits for the one it starts");
+            std::thread::sleep(Duration::from_millis(10));
         }
-        assert!(met > 0, "it was never held just then");
-        let before = Processes::now().used(&[child.id()]);
-        let until = Instant::now() + Duration::from_secs(10);
-        while Processes::now().used(&[child.id()]) <= before {
-            assert!(Instant::now() < until, "it goes on");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        child.kill().unwrap();
-        child.wait().unwrap();
+        assert_eq!(hold(child.id(), Duration::from_secs(5)), Ok(2));
+        assert_eq!(state(), 'D', "it is held in the middle of its wait");
+        assert_eq!(release(child.id()), 2);
+        // Both go on: with somebody to write to the pipe the new one begins, and the first sees it end.
+        let writer = std::fs::OpenOptions::new().write(true).open(&pipe);
+        drop(writer.unwrap());
+        assert_eq!(child.wait().unwrap().code(), Some(7));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A shell with job control (agent programs run commands through one) puts each command in a group of its own and
