@@ -83,6 +83,9 @@ check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
 examples Engine::add_workflow
+finish_line Engine::after_making
+finish_line Engine::bringing_back
+finish_line Engine::not_while_flowing
 finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
@@ -143,6 +146,7 @@ project_controls Engine::check_waits_again
 project_controls Engine::stop_running
 project_controls composer::valid_choice
 quick_check Engine::remove_kept
+reading Engine::finish_view
 reading Engine::flow_view
 reading Engine::open_proposals
 reading Engine::requests_now
@@ -310,8 +314,13 @@ def without_tests(tokens: Tokens) -> Tokens:
         at += 7
         while tokens[at:at + 1] == ["#"]:
             at = past(tokens, at + 1)
-        at = until(tokens, at, {";", "{"})
-        at = past(tokens, at) if tokens[at:at + 1] == ["{"] else at + 1
+        # A marked field ends at its comma, or with the braces it stands in; a marked item at its `;` or its own braces.
+        item = {"enum", "fn", "impl", "let", "mod", "struct", "trait", "use"} & set(tokens[at:at + 8])
+        at = until(tokens, at, {";", "{"} if item else {";", "{", ",", "}"})
+        if tokens[at:at + 1] == ["{"]:
+            at = past(tokens, at)
+        elif tokens[at:at + 1] != ["}"]:
+            at += 1
     return Tokens(kept)
 
 
@@ -999,6 +1008,14 @@ class EngineAreas(unittest.TestCase):
                      "impl Engine { fn f(self: &Arc<Self>) { let me = Arc::clone(self); run(move || me.go()); } }",
                      "fn f(l: queue::Lines) { let e = Arc::new(Engine { lines: l }); e.go(); }"):
             self.assertEqual(self.up_from_check(code), ["check Engine::go"], code)
+
+    def test_code_after_something_marked_for_tests_is_still_read(self):
+        call = "impl Engine { fn f(&self) { self.wait_in_line(); } }"
+        for code in ("struct A { a: i64, #[cfg(test)] b: Mutex<&'static str>, }\n",
+                     "struct A { #[cfg(test)] b: (i64, i64) }\n", "#[cfg(test)]\nuse super::turn::cut;\n",
+                     "fn g() { #[cfg(test)] if a { turn::cut(\"\"); } }\n",
+                     "#[cfg(test)]\npub(super) fn g<A, B>(a: A) { turn::cut(\"\"); }\n"):
+            self.assertEqual(self.up_from_check(code + call), ["check Engine::wait_in_line"], code)
 
     def test_two_methods_with_one_name_are_not_mixed_up(self):
         self.assertEqual(self.up_from_check("fn f(e: &Engine) { e.lines.go(); }"), ["check queue::Lines::go"])
