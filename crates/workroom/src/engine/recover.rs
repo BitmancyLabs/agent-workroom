@@ -210,6 +210,7 @@ impl Engine {
         cut: Vec<(i64, Vec<CutTurn>)>,
         mut checks: Vec<(i64, String)>,
     ) {
+        self.own_words_after_restart(|task_id| self.bringing_back(task_id));
         let jobs: Vec<Job> = cut
             .into_iter()
             .map(|(task_id, turns)| {

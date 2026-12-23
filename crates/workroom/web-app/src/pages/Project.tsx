@@ -25,6 +25,7 @@ import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from 
 import { newTask } from "../lib/newTask";
 import { taskBody } from "../views/NewTask";
 import { openProjectSettings } from "../lib/openSettings";
+import { OWN_COMMAND } from "../lib/ownWords";
 
 // What happens when the project's check fails, in a line (`check_fix`, 2 when not set): said where the check is shown,
 // since each try is a turn of the agent's that uses its usage.
@@ -369,7 +370,8 @@ export default function ProjectPage() {
                 <code className="truncate font-mono text-xs" title={p.check_command}>{p.check_command}</code>
                 <p id="pp-check-fix" className="text-xs text-muted-foreground">{fixLine(p.check_fix)}</p>
               </> : <p className="text-xs text-muted-foreground">None, which is fine. If you like, add a command Workroom runs on the work after each turn, such as a project's tests.</p>}
-              {p.quick_check ? <p id="pp-quick-check" className="truncate text-xs text-muted-foreground" title={p.quick_check}>Quick check while it works: <code className="font-mono">{p.quick_check}</code></p> : null}
+              {p.quick_check === OWN_COMMAND ? <p id="pp-quick-check" className="text-xs text-muted-foreground">Quick check while it works: made from your own sentences</p>
+                : p.quick_check ? <p id="pp-quick-check" className="truncate text-xs text-muted-foreground" title={p.quick_check}>Quick check while it works: <code className="font-mono">{p.quick_check}</code></p> : null}
             </Side>
           </aside>
         </div>

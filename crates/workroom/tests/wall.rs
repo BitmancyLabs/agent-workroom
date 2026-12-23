@@ -44,3 +44,38 @@ fn the_check_named_in_the_settings_refuses_the_sign_in_and_passes_the_work() {
     assert_eq!(workroom(&words, "not a request").code, 2);
     assert_eq!(workroom(&["wall-hook"], "{}").code, 2);
 }
+
+/// Claude Code starts a tool program through this one (`agent::mcp::claude_config`): it becomes the tool, with its words,
+/// its streams and its end, and can make no namespace. Control: the same program started by itself can.
+#[test]
+fn a_tool_is_started_without_what_claude_codes_own_sandbox_needs() {
+    let tries =
+        "/usr/bin/unshare --user /usr/bin/true 2>/dev/null && echo made; cat; echo \"$1\"; exit 7";
+    let words = ["/bin/sh", "-c", tries, "sh", "a word"];
+    let started = workroom(
+        &[&["tool-start", "--"][..], &words].concat(),
+        "said to it\n",
+    );
+    assert_eq!(
+        (started.code, started.stdout.as_str()),
+        (7, "said to it\na word\n"),
+        "{}",
+        started.stderr
+    );
+    let alone = std::process::Command::new(words[0])
+        .args(&words[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("a shell");
+    assert_eq!(String::from_utf8_lossy(&alone.stdout), "made\na word\n");
+    // A bare name is looked for on the PATH, and one that is not there is said.
+    assert_eq!(workroom(&["tool-start", "--", "true"], "").code, 0);
+    let missing = workroom(&["tool-start", "--", "/nonexistent/tool"], "");
+    assert_eq!(missing.code, 127);
+    assert!(
+        missing.stderr.contains("could not be started"),
+        "{}",
+        missing.stderr
+    );
+    assert_eq!(workroom(&["tool-start", "true"], "").code, 2);
+}
