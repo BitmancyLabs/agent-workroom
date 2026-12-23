@@ -983,7 +983,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `GET /api/orgs/ORG/workflows` | every workflow of the organization, the built-in one first: each with `ok`, or `problem` and `problems` (line, step, text), its `warnings`, and which one new tasks get |
 | `GET /api/orgs/ORG/workflows/ID` | one workflow: the parsed form, the raw `text`, its `sha`, the `layout`, and `edges`, a list of `{from, to, word, kind, back}` so that a graph needs no logic of its own |
 | `POST /api/orgs/ORG/workflows` | make one from `{"text": "..."}`; its id is the `id` in the text |
-| `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in any project of the organization: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last. A move made after the answer has an `n` above its `last` |
+| `GET /api/orgs/ORG/workflows/ID/items` | the items under way in it, in the projects that are in the organization now: `{id, project, title, step, working, moves}`, with the last moves of each, oldest first, as `{n, from, to, word}`. The 200 that came to their step last. A move made after the answer has an `n` above its `last` |
 | `POST /api/orgs/ORG/workflows/ID` | replace its text. With `"base_sha"`, refused when the file is not that version any more |
 | `POST /api/orgs/ORG/workflows/ID/layout` | `{"positions": {...}}` |
 | `POST /api/orgs/ORG/workflows/ID/remove` | remove the file and its layout. Refused while a project names it |

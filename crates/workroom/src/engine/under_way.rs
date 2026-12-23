@@ -12,7 +12,8 @@ const MOVES: i64 = 8;
 
 impl Engine {
     /// `GET /api/orgs/ORG/workflows/ID/items`. Only items of this organization, in any of its projects, that are not
-    /// finished or discarded.
+    /// finished or discarded. An item goes on by the workflow of the organization it was made in, also once its project was
+    /// put in another: this one is told nothing of it any more.
     pub fn workflow_items(&self, org: &str, id: &str) -> R<Value> {
         usable(org)?;
         if !workflows::word_ok(id) {
@@ -32,8 +33,12 @@ impl Engine {
                 )
             })
         })?;
+        let here = self.projects_in(org)?;
         let mut items = Vec::new();
         for t in &rows {
+            if !here.iter().any(|p| p["id"] == t["project_id"]) {
+                continue;
+            }
             let task_id = t["id"].as_i64().unwrap_or(0);
             let status = self.flow_status(t, acted_on.has(t));
             items.push(json!({

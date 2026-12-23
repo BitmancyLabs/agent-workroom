@@ -192,6 +192,13 @@ try {
   ok(theirs.items.length === 0 && ours.items.length === 2 && ours.items.find((i) => i.id === item).moves.map((m) => m.word).join() === "start,ok",
     "an organization is told of its own items only, with the last moves of each", JSON.stringify([theirs, ours]));
 
+  // A project put in another organization takes its items out of this one's answer, and the other one, whose workflow they don't go by, is not told of them.
+  await post(`/api/projects/${pid}/settings`, { key: "org", value: org });
+  const left = [(await get("/api/orgs/default/workflows/relay/items")).items, (await get(`/api/orgs/${org}/workflows/relay/items`)).items];
+  await post(`/api/projects/${pid}/settings`, { key: "org", value: "default" });
+  ok(left.every((l) => l.length === 0) && (await get("/api/orgs/default/workflows/relay/items")).items.length === 2,
+    "a project moved to another organization takes its items out of this one's answer", JSON.stringify(left));
+
   // For a person who asked their device for less motion nothing goes along the arrows, and an arrow is at its new way at once.
   await b.media([{ name: "prefers-reduced-motion", value: "reduce" }]);
   await b.point(5, 5);
