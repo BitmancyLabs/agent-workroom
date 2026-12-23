@@ -80,6 +80,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            follows the ask does
   onclash PATH TEXT        later in this conversation, when Workroom has merged newer work in and asks to have the files
                            with conflicts combined, write TEXT to PATH, as an agent that combines the two does
+  oncombine LINE           later in this conversation, whenever Workroom has merged newer work in and asks for what is left of
+                           it, do LINE, one of these; each such line adds one. So it can combine one file and forget
+                           another, or remove a file the project removed too, as real agents do
   onversions LINE          later in this conversation, when Workroom asks to make one file of two versions that cannot be
                            marked (a document, a picture), do LINE, one of these; each such line adds one. Without any,
                            the agent leaves the files alone, as the real one does where no program here writes them
@@ -527,6 +530,8 @@ while True:
         ending = state["onask"]
     if "these files have conflicts: " in prompt and state.get("onclash"):
         prompt += "\nwritenow " + state["onclash"]
+    if "Workroom merged the branch " in prompt:
+        prompt += "".join("\n" + line for line in state.get("oncombine", []))
     if "which cannot be marked: " in prompt:
         prompt += "".join("\n" + line for line in state.get("onversions", []))
     for raw in prompt.split("\n"):
@@ -643,6 +648,8 @@ while True:
             state["onask"] = rest.strip(); save_state(state)
         elif verb == "onclash":
             state["onclash"] = rest.strip(); save_state(state)
+        elif verb == "oncombine":
+            state.setdefault("oncombine", []).append(rest.strip()); save_state(state)
         elif verb == "onversions":
             state.setdefault("onversions", []).append(rest.strip()); save_state(state)
         elif verb == "digest":

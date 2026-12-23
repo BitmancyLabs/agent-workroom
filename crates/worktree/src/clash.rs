@@ -6,9 +6,12 @@
 //! versions until it is settled there. So a file that cannot be marked is settled only when the index says so, and
 //! nothing but [`accept`] and [`settle`] says it: neither what the file looks like, nor that a turn ended. The index
 //! lies in git's own folder, so this holds over a restart. `git mergetool` works from the same three versions.
+//!
+//! A text the agent combined is taken with [`accept`] too, where the merge has to wait for another file: without that
+//! the index would still name it, and nothing would tell it from one nobody has looked at.
 
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How much of a file git looks at to tell whether it is text (`buffer_is_binary`).
 const LOOKED_AT: usize = 8000;
@@ -102,6 +105,63 @@ pub fn has_marks(path: &Path) -> bool {
     let text = String::from_utf8_lossy(&text[..text.len().min(8 << 20)]).into_owned();
     text.lines().any(|l| l.starts_with("<<<<<<< "))
         && text.lines().any(|l| l.starts_with(">>>>>>> "))
+}
+
+/// The lines of a text that look like the marks git puts in.
+fn mark_lines(text: &[u8]) -> BTreeSet<String> {
+    String::from_utf8_lossy(text)
+        .lines()
+        .filter(|l| {
+            *l == "======="
+                || ["<<<<<<< ", "||||||| ", ">>>>>>> "]
+                    .iter()
+                    .any(|m| l.starts_with(m))
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether the folder's file still has a mark of the merge: both sides marked, or a single line left of them. A single
+/// line that one of the two versions has itself (a heading underlined with seven `=`) is the file's own.
+fn holds_a_mark(dir: &Path, c: &Clash) -> Result<bool, String> {
+    let path = dir.join(&c.file);
+    if has_marks(&path) {
+        return Ok(true);
+    }
+    if !c.marks && !c.is_alone() {
+        return Ok(false);
+    }
+    let mut left = std::fs::read(&path).map_or_else(|_| BTreeSet::new(), |t| mark_lines(&t));
+    for v in [&c.here, &c.incoming].into_iter().flatten() {
+        if left.is_empty() {
+            break;
+        }
+        let own = mark_lines(&read(dir, v, 8 << 20)?.0);
+        left.retain(|l| !own.contains(l));
+    }
+    Ok(!left.is_empty())
+}
+
+/// While a merge is in progress in `dir`: the files not settled that still have a line of the marks git put in.
+pub fn still_marked(dir: &Path) -> Result<Vec<String>, String> {
+    if merge_head(dir).is_none() {
+        return Ok(Vec::new());
+    }
+    let mut out = Vec::new();
+    for c in clashes(dir)? {
+        if holds_a_mark(dir, &c)? {
+            out.push(c.file);
+        }
+    }
+    Ok(out)
+}
+
+/// The files not settled that git marked, so that a change in the folder is how they are combined: all that are not in
+/// [`unsettled`].
+pub fn marked_by_git(dir: &Path) -> Result<Vec<Clash>, String> {
+    let mut out = clashes(dir)?;
+    out.retain(|c| c.marks || c.is_alone());
+    Ok(out)
 }
 
 /// The files not settled in the merge in progress in `dir`, by name.
