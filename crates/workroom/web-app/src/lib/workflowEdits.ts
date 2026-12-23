@@ -202,15 +202,18 @@ function dropOutcomeInto(lines: string[], step: StepLines, id: string): boolean 
   return true;
 }
 
-// A line left blank between the `[` and the `]` of a list written over several lines.
-const isAloneInList = (lines: string[], i: number) =>
-  !lines[i].trim() && /\[\s*$/.test(withoutQuotes(lines[i - 1], true)) && /^\s*\]/.test(lines[i + 1] ?? "");
+// A line left blank with nothing else between the `[` and the `]` of a list written over several lines.
+function isAloneInList(lines: string[], i: number): boolean {
+  const above = lines.slice(0, i).reverse().find((l) => !isQuiet(l)) ?? "", below = lines.slice(i + 1).find((l) => !isQuiet(l)) ?? "";
+  return !lines[i].trim() && /\[\s*$/.test(withoutQuotes(above, true)) && /^\s*\]/.test(below);
+}
 
 function dropMoveInto(lines: string[], step: StepLines, id: string): boolean {
   for (const i of actionLines(lines, step)) {
     const move = movesOn(lines[i]).find((m) => m.to === id);
     if (!move) continue;
-    lines[i] = (lines[i].slice(0, move.at) + lines[i].slice(move.end).replace(/^\s*,?\s*/, "")).replace(/,\s*\]/, "]");
+    const before = lines[i].slice(0, move.at), after = lines[i].slice(move.end).replace(/^\s*,?\s*/, "");
+    lines[i] = (after.startsWith("]") ? before.replace(/,\s*$/, "") : before) + after;
     // An item (`- move_to: x`), or the only action of a trigger: the line has nothing left to say.
     if (/^\s*-\s*(#.*)?$/.test(lines[i]) || isEmptyForm(splitKey(lines[i], keyColumn(lines[i]))?.value ?? "")) removeAction(lines, i);
     else if (/\[\s*\]/.test(withoutQuotes(lines[i], true)) || isAloneInList(lines, i)) throw triggersOnOneLine();

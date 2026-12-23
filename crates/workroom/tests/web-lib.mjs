@@ -243,6 +243,8 @@ try {
     const said = ["  - id: a", "    prompt: \"Write {move_to: b} to go on\" # {move_to: b}", "    on:", "      enter: [{run_command: \"echo {move_to: b}\"}] # was {move_to: b}"];
     assert.deepEqual(edited([...said, "  - id: b"], { op: "remove", step: "b" }), said);
     assert.deepEqual(edited([...said, "  - id: b"], { op: "rename-step", step: "b", to: "c" }), [...said, "  - id: c"]);
+    const echo = (rest) => ["  - id: a", "    on:", `      enter: [{run_command: "echo [a, ]"}${rest}]`];
+    assert.deepEqual(edited([...echo(", {move_to: b}"), "  - id: b"], { op: "remove", step: "b" }), echo(""), "only the comma of the move goes with it");
     const on = (list) => ["  - id: a", "    on:", "      enter: [start_agent]", `      turn_end: ${list}`];
     assert.deepEqual(edited([...on("[ {\"move_to\": \"b\"} ]"), "  - id: b"], { op: "remove", step: "b" }), on("").slice(0, 3));
     assert.deepEqual(edited([...on("[{\"move_to\": \"b\"}, { move_to: b }]"), "  - id: b"], { op: "rename-step", step: "b", to: "c" }), [...on("[{\"move_to\": c}, { move_to: c }]"), "  - id: c"]);
@@ -263,7 +265,9 @@ try {
     assert.throws(() => wf.edit("start:\n  b\nsteps:\n  - id: b\n", gone), (e) => e.message === below("start"));
     assert.throws(() => wf.edit("steps:\n  [{id: b}]\n", { op: "add", step: "a", name: "A", category: "done" }), (e) => e.message === "steps written on one line are changed in the Text tab");
     for (const move of [["      -", "        move_to: b"], ["      - {move_to:", "          b}"]]) refused(["  - id: a", "    on:", "      enter:", ...move, "  - id: b"], gone, "a move_to written over several lines is changed in the Text tab");
-    refused(["  - id: a", "    on:", "      enter: [", "        {move_to: b}", "      ]", "  - id: b"], gone, "triggers written on one line are changed in the Text tab");
+    for (const moves of [["        {move_to: b}"], ["        {move_to: b},", "        # or", "        {move_to: b}"]]) {
+      refused(["  - id: a", "    on:", "      enter: [", ...moves, "      ]", "  - id: b"], gone, "triggers written on one line are changed in the Text tab");
+    }
     refused(["  - id: a", "    on: {enter: [{move_to: b}]}", "  - id: b"], gone, "triggers written on one line are changed in the Text tab");
     for (const text of [" steps:\n   - id: a\n", "{steps: [{id: a}]}\n"]) assert.throws(() => wf.edit(text, { op: "top", key: "name", value: "N" }), (e) => e instanceof wf.FlowForm && e.message.startsWith("a file that is indented as a whole"));
   });
