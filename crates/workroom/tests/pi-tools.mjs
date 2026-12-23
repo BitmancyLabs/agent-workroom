@@ -20,7 +20,9 @@ let answer = true;
 const ctx = { ui: { confirm: async (title, message) => { asked.push(`${title} | ${message}`); return answer; }, notify: (text) => notices.push(text) } };
 process.env.WORKROOM_MARKS_MESSAGES = "1";
 const { default: extension } = await import(pathToFileURL(join(dir, "workroom-tools.mjs")).href);
-await extension({ registerTool: (tool) => tools.set(tool.name, tool), on: (name, then) => { events[name] = then; } });
+// Every handler of an event is called, as Pi does.
+const on = (name, then) => { const was = events[name]; events[name] = was ? (...given) => { was(...given); then(...given); } : then; };
+await extension({ registerTool: (tool) => tools.set(tool.name, tool), on });
 const call = async (name, text, signal) => (await tools.get(name).execute("1", { text }, signal, undefined, ctx)).content[0].text;
 
 let checks = 0;
@@ -59,12 +61,32 @@ try {
     assert.deepEqual(notices, ["workroom: the model writes", "workroom: the model has written"]);
     assert.equal(process.env.WORKROOM_MARKS_MESSAGES, undefined, "the programs Pi starts are not told");
   });
+  await check("what each request to the model used is said once, and nothing where the server counts none", () => {
+    const usage = (input, output, cacheRead = 0) => ({ input, output, cacheRead, cacheWrite: 0, totalTokens: input + output + cacheRead });
+    const entries = [{ type: "usage", id: "old", usage: usage(9, 9) }];
+    const withEntries = { ...ctx, sessionManager: { getEntries: () => entries } };
+    events.session_start({}, withEntries);
+    notices.length = 0;
+    events.message_end({ message: { role: "assistant", usage: usage(26, 36, 675) } }, withEntries);
+    events.message_end({ message: { role: "assistant", usage: usage(0, 0) } }, withEntries);
+    events.message_end({ message: { role: "toolResult", usage: usage(5, 6) } }, withEntries);
+    events.message_end({ message: { role: "toolResult" } }, withEntries);
+    events.session_compact({ compactionEntry: { usage: usage(7, 8) } }, withEntries);
+    events.session_compact({ compactionEntry: {} }, withEntries);
+    entries.push({ type: "usage", id: "new", usage: usage(3, 4) }, { type: "message", id: "m" });
+    events.agent_end({}, withEntries);
+    entries.push({ type: "usage", id: "newer", usage: usage(1, 2) });
+    events.agent_settled({}, withEntries);
+    events.agent_end({}, withEntries);
+    const said = notices.filter((line) => line.startsWith("workroom: the model used ")).map((line) => JSON.parse(line.slice(25)));
+    assert.deepEqual(said.map((t) => [t.input, t.output, t.cacheRead, t.cacheWrite]), [[26, 36, 675, 0], [5, 6, 0, 0], [7, 8, 0, 0], [3, 4, 0, 0], [1, 2, 0, 0]]);
+  });
   await check("nothing is said where the adapter would show it as words", async () => {
     const heard = [];
     const { default: again } = await import(`${pathToFileURL(join(dir, "workroom-tools.mjs")).href}?old`);
     writeFileSync(join(dir, "servers.json"), "[]");
     await again({ registerTool: () => {}, on: (name) => heard.push(name) });
-    assert.ok(!heard.includes("message_start") && !heard.includes("message_end"), heard.join());
+    assert.ok(!["message_start", "message_end", "session_compact", "agent_end", "agent_settled"].some((name) => heard.includes(name)), heard.join());
   });
 } finally {
   events.session_shutdown?.();

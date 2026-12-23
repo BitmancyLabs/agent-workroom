@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "18:58",
+  "kind": "fixed",
+  "title": "The tokens of every agent are counted",
+  "body": "Usage and budgets left out the tokens of Antigravity, Copilot, Hermes and Pi. They are counted now, also when you stop a turn wherever the agent had said them, and a token limit counts them too. Below the table, the page says which turns are still not known, and why.",
+  "open": "usage",
+  "moved": []
+}
