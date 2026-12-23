@@ -18,8 +18,8 @@ const DAY: i64 = 24 * 3600;
 const T0: i64 = 1_000_000;
 const HERE: &str = "192.0.2.1";
 
-/// A password no one wrote down, made when the test runs: 32 letters and digits. No password stands in the source, not
-/// even a test's, so that a scan of it for passwords stays silent until there is a real one to find.
+/// A password no one wrote down, made when the test runs: 32 letters and digits. None stands in this
+/// crate's source, not even a test's, so what a scan of it for passwords finds is worth a look.
 pub(crate) fn made_up() -> String {
     hex(&random::<16>().unwrap())
 }

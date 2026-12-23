@@ -115,12 +115,14 @@ mod tests {
 
     #[test]
     fn a_hash_matches_its_own_password_and_no_other() {
-        let right = made_up();
-        let near = format!("{}x", &right[..31]);
+        let mut right = made_up();
+        right.push('y'); // a letter is always in it, so its capitals are another password
+        let near = format!("{}x", &right[..32]);
         let h = hash(&right).unwrap();
         assert!(h.starts_with("$argon2id$"), "{h}");
         assert!(verify(&right, &h));
         assert!(!verify(&near, &h));
+        assert!(!verify(&right.to_uppercase(), &h));
         assert!(!verify(&right, "not a hash"));
         // a fresh salt each time
         assert_ne!(h, hash(&right).unwrap());
