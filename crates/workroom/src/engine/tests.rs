@@ -737,7 +737,7 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         .ok()
         .unwrap();
     assert_eq!(reads, 1);
-    assert!(acted.on(&task(7)) && !acted.on(&task(8)));
+    assert!(acted.has(&task(7)) && !acted.has(&task(8)));
     // A run of actions ends while the rows are read, so they may be from its middle: they are read again, and
     // the task is at rest in what is read then.
     let (mut held, mut reads) = (Some(held), 0);
@@ -750,7 +750,24 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         .ok()
         .unwrap();
     assert_eq!(reads, 2);
-    assert!(!acted.on(&task(7)));
+    assert!(!acted.has(&task(7)));
+    // A run begins while the rows are read and goes on, so the rows may hold its first write: they are read again,
+    // and the task is acted on in what is read then. (Without this a task not held at the first look would be
+    // shown at rest with the row of its run's middle.)
+    let (mut kept, mut reads) = (None, 0);
+    let (_, acted) = e
+        .with_acted_on(|| {
+            reads += 1;
+            if reads == 1 {
+                kept = Some(e.flow_claim(5).ok().unwrap());
+            }
+            Ok(())
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(reads, 2);
+    assert!(acted.has(&task(5)) && !acted.has(&task(9)));
+    drop(kept);
     // One that begins and ends within the read is in `flowing` neither before nor after: read again all the same.
     let mut reads = 0;
     let (_, acted) = e
@@ -764,7 +781,7 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         .ok()
         .unwrap();
     assert_eq!(reads, 2);
-    assert!(!acted.on(&task(9)));
+    assert!(!acted.has(&task(9)));
     // Runs begin and end at every read: after the tries every task counts as acted on, rather than one of them
     // being shown at rest in the middle of its move.
     let mut reads = 0;
@@ -776,8 +793,8 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         })
         .ok()
         .unwrap();
-    assert_eq!(reads, STEADY_TRIES + 1);
-    assert!(acted.on(&task(9)) && acted.on(&task(1)));
+    assert_eq!(reads, STEADY_TRIES);
+    assert!(acted.has(&task(9)) && acted.has(&task(1)));
     // A read that fails is the answer, and is not tried again.
     let mut reads = 0;
     let failed = e.with_acted_on(|| -> R<()> {
@@ -797,5 +814,5 @@ fn rows_are_read_with_the_tasks_a_workflow_acts_on_as_one_moment() {
         .ok()
         .unwrap();
     assert_eq!(reads, 1);
-    assert!(acted.on(&task(3)));
+    assert!(acted.has(&task(3)));
 }

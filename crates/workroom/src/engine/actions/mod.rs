@@ -1314,9 +1314,9 @@ impl Engine {
             )
         })
         .map_err(|r| r.text)?;
-        // The task is in its new step and what that step does on entering has not happened yet: a test makes this
-        // moment long enough to read the task in it.
-        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_PAUSE_MS"));
+        // The task is in its new step and what that step does on entering has not happened yet: a test holds the
+        // move here to read the task in this moment.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_HOLD"));
         let how = if word.is_empty() || limit.is_some() {
             String::new()
         } else {

@@ -1057,8 +1057,8 @@ impl Seen {
     }
 }
 
-/// How often [`Engine::with_acted_on`] reads again before it gives up on a moment in which no run of actions begins
-/// or ends.
+/// How often [`Engine::with_acted_on`] reads before it gives up on a moment in which no run of actions begins or
+/// ends.
 const STEADY_TRIES: usize = 3;
 
 /// The tasks a workflow was acting on at the moment some rows were read.
@@ -1069,7 +1069,8 @@ pub(in crate::engine) struct ActedOn {
 }
 
 impl ActedOn {
-    pub(in crate::engine) fn on(&self, task: &Value) -> bool {
+    /// Was a workflow acting on this task then?
+    pub(in crate::engine) fn has(&self, task: &Value) -> bool {
         self.unsteady || self.on.contains(&task["id"].as_i64().unwrap_or(0))
     }
 }
@@ -1077,37 +1078,36 @@ impl ActedOn {
 impl Engine {
     /// Read tasks' rows together with which of them a workflow is acting on, as one moment.
     ///
-    /// A run of actions writes a task's row more than once (a move, then what the new step does on entering) and
-    /// holds the task in `flowing` from before its first write until after its last. Rows read first and `flowing`
-    /// asked afterwards show a task read between two such writes as one at rest, in its new step and not yet
-    /// waiting for anyone. So the count of what went into `flowing` and out of it is read with `flowing` before the
-    /// rows, and again after: where it has not moved, no run began or ended while the rows were read, and `flowing`
-    /// as it was says which of them are in the middle of one. Where it has moved, the rows are read again; after
-    /// [`STEADY_TRIES`] every task counts as acted on, which a reader shows as that for a moment and asks again.
+    /// A move writes a task's row more than once (the new step, then what that step does on entering), and the run of
+    /// actions that makes it holds the task in `flowing` from before the first of these writes until after the last.
+    /// Rows read first and `flowing` asked afterwards show a task read between two such writes as one at rest, in its
+    /// new step and not yet waiting for anyone. So the count of what went into `flowing` and out of it is read with
+    /// `flowing` before the rows, and again after: where it has not moved, no run began or ended while the rows were
+    /// read, and `flowing` as it was says which of them are in the middle of one. Where it has moved, the rows are
+    /// read again; where it moves at each of [`STEADY_TRIES`] reads, every task counts as acted on, for this answer.
+    ///
+    /// Not covered: a new task, whose row is there a moment before the run for its first step holds it.
     fn with_acted_on<T>(&self, mut read: impl FnMut() -> R<T>) -> R<(T, ActedOn)> {
-        for _ in 0..STEADY_TRIES {
+        let mut tries = 0;
+        loop {
             let (changes, on) = {
                 let flowing = lock(&self.flowing);
                 (self.flow_changes.load(Ordering::SeqCst), flowing.clone())
             };
             let rows = read()?;
-            if self.flow_changes.load(Ordering::SeqCst) == changes {
+            tries += 1;
+            let steady = self.flow_changes.load(Ordering::SeqCst) == changes;
+            if steady || tries == STEADY_TRIES {
+                let on = if steady { on } else { HashSet::new() };
                 return Ok((
                     rows,
                     ActedOn {
                         on,
-                        unsteady: false,
+                        unsteady: !steady,
                     },
                 ));
             }
         }
-        Ok((
-            read()?,
-            ActedOn {
-                on: HashSet::new(),
-                unsteady: true,
-            },
-        ))
     }
 
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {

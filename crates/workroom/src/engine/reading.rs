@@ -554,8 +554,8 @@ impl Engine {
                 )?,
             ))
         }))?;
-        // A test makes the time between this read and what is said of it long enough for a workflow's move to end in it.
-        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_VIEW_PAUSE_MS"));
+        // A test holds the view here, between this read and what is said of it, until a workflow's move has ended.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_VIEW_HOLD"));
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn that was cut or kept starts by itself; the page says that and what it waits for, not "failed".
         let all = waits::HoldsAll::default();
@@ -605,7 +605,7 @@ impl Engine {
         let agent = self.task_agent(task_id).ok();
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
-        let workflow = self.flow_view(&task, acted_on.on(&task));
+        let workflow = self.flow_view(&task, acted_on.has(&task));
         // The step that ended its workflow, as the state's list of tasks says it: the page reads it here too.
         task["ended_in"] = self.ended_in_flow(&task, &mut HashMap::new());
         // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).

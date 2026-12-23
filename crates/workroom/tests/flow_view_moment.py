@@ -1,71 +1,73 @@
 """The flow check's `view_moment` part, in a Workroom of its own: `flow.py WORKROOM --only view_moment` runs it alone.
 What the parts share is in flowlib.py."""
-import pathlib, shutil, threading, time
-from flowlib import check, new_repo, Workroom
-
-# A workflow's move is held this long between its write and what the new step does on entering, and a view this long
-# between reading the task and saying what it read. With four readers one behind the other, a task is read inside
-# every move.
-MOVED_MS, VIEW_MS, READERS = 400, 300, 4
+import threading
+from flowlib import check, new_repo, step_yaml, until, workflow_yaml, Workroom
 
 
-# fits: crates/workroom/src/engine/reading.rs crates/workroom/src/engine/actions/status.rs crates/workroom/src/engine/workflows.rs
-# seconds: 6
+# fits: crates/workroom/src/engine/mod.rs crates/workroom/src/engine/actions/mod.rs crates/workroom/src/engine/reading.rs crates/workroom/src/engine/actions/status.rs crates/workroom/src/engine/workflows.rs
+# seconds: 5
 def view_moment(base, others):
-    """What a task's view and the board's card say of a task is one moment's: a task read between a workflow's move
-    into a step and what that step does on entering is said to be acted on, not to be at rest in its new step
-    without waiting for anyone, though the move has ended by the time the answer is put together."""
+    """What a task's view and its card on the board say of a task is one moment's: a task read between a workflow's
+    move into a step and what that step does on entering is said to be acted on by its workflow, not to be at rest in
+    its new step and waiting for nobody, though the move has ended by the time the answer is put together."""
+    # While the first file is there a move stops after it has written the task's new step, and while the second is
+    # there a view or a board stops after it has read its rows; each writes `waits` into its file when it stops.
+    moved, viewed = base / "vm-moved", base / "vm-viewed"
     try:
-        example = pathlib.Path(__file__).resolve().parents[3] / "docs" / "examples" / "workflows"
         cfg = base / "vm-settings" / "config.toml"
         root = cfg.parent
-        for folder, names in (("agents", ("builder.md", "reviewer.md")), ("prompts", ("build.md", "review.md"))):
-            (root / folder).mkdir(parents=True)
-            for name in names:
-                shutil.copy(example / folder / name, root / folder / name)
-        (root / "workflows").mkdir()
-        shutil.copy(example / "build-and-review.yaml", root / "workflows" / "build-and-review.yaml")
-        (root / "prompts" / "build.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
-        (root / "prompts" / "review.md").write_text("read work.txt\nsay the reviewer read it\noutcome approve\n")
-        h = Workroom(base / "h-vm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MOVED_PAUSE_MS": str(MOVED_MS),
-                                     "WORKROOM_TEST_VIEW_PAUSE_MS": str(VIEW_MS)}).start(); others.append(h)
+        (root / "agents").mkdir(parents=True)
+        (root / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\n---\nbuild-rule\n")
+        (root / "prompts").mkdir()
+        (root / "prompts" / "build.md").write_text("waitfor go\noutcome done\n")
+        h = Workroom(base / "h-vm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MOVED_HOLD": str(moved),
+                                     "WORKROOM_TEST_VIEW_HOLD": str(viewed)}).start(); others.append(h)
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-vm"))})["id"]
-        a = h.new_task(pa, "Add the file.", title="Approved", workflow="build-and-review")
+        # An agent's turn ends with a word, the workflow moves the item on by itself, and the new step asks the person.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("ask", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("build", "Building", "active", agent="builder", prompt="prompts/build.md",
+                      on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "mine"}),
+            step_yaml("mine", "Waiting for me", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"go": "finished"}),
+            step_yaml("finished", "Finished", "done"))})
+        stops = lambda file: until(lambda: file.read_text() == "waits", f"the Workroom to stop at {file.name}", every=0.02)
 
-        # What each reader saw of the task: (where from, step, the workflow acts, the task works, it waits).
-        seen, stop = [], threading.Event()
+        def read_in_the_move(task, read):
+            """What `read` answers when it has read the task between the workflow's move to `mine` and that step's
+            asking, and says what it read only after the run of actions that moved it has ended."""
+            h.move(task, "build")
+            h.wait(task, lambda v: v["task"]["state"] == "working")
+            moved.write_text("")
+            h.go(task)         # the agent's turn ends with its word, and the workflow moves the item
+            stops(moved)       # the task is in its new step, and the step has asked nobody yet
+            viewed.write_text("")
+            got = []
+            reader = threading.Thread(target=lambda: got.append(read()), daemon=True)
+            reader.start()
+            stops(viewed)      # the read has the task's rows and has said nothing of them yet
+            moved.unlink()
+            # Where the task stands is asked of another reader, which nothing holds: it needs the person once the
+            # step has asked and the run of actions holds the task no longer.
+            ended = until(lambda: h.ok("GET", f"/api/tasks/{task}/status")["needs_you"], "the move to end", every=0.05)
+            viewed.unlink()
+            reader.join(60)
+            return got[0] if got else None, bool(ended)
 
-        def read(n, where):
-            time.sleep(n * VIEW_MS / 1000 / READERS)
-            while not stop.is_set():
-                if where == "view":
-                    v = h.task(a)
-                    w, state, step = v["workflow"], v["task"]["state"], v["task"]["step"]
-                else:
-                    cards = [c for s in h.ok("GET", f"/api/board?project={pa}&workflow=build-and-review")["steps"] for c in s["tasks"] if c["id"] == a]
-                    if not cards:
-                        continue
-                    w, state, step = cards[0]["status"], cards[0]["state"], cards[0]["step"]
-                seen.append((where, step, bool(w["busy"]), state == "working", bool(w["waiting"])))
-
-        readers = [threading.Thread(target=read, args=(n, where), daemon=True) for where in ("view", "board") for n in range(READERS)]
-        for r in readers:
-            r.start()
-        h.ok("POST", f"/api/tasks/{a}/move", {"step": "build"})
-        v = h.wait(a, lambda v: v["task"]["step"] == "approval" and v["workflow"]["waiting"] and not v["workflow"]["busy"], secs=120)
-        time.sleep(2 * VIEW_MS / 1000)  # the readers that began before it rested come back
-        stop.set()
-        for r in readers:
-            r.join(timeout=30)
-        for where in ("view", "board"):
-            mine = [s for s in seen if s[0] == where]
-            # In the step that asks the person, at rest, and not waiting: a task read in the middle of its move.
-            torn = [s for s in mine if s[1] == "approval" and not s[2] and not s[3] and not s[4]]
-            inside = [s for s in mine if s[1] == "approval" and s[2] and not s[4]]
-            check(not torn and inside,
-                  f"the {where} never says of a task read in the middle of a workflow's move that it is at rest in its new step: it says the workflow is acting on it",
-                  f"at rest and not waiting: {len(torn)}; read in the move and said so: {len(inside)}; reads: {len(mine)}; last {mine[-3:]}")
-        check(v["workflow"]["waiting"] and [o["word"] for o in v["workflow"]["offered"]] == ["approve", "changes"],
-              "and when the move has ended the item waits for the person with the step's words", str(v["workflow"]["offered"])[:300])
+        card = lambda task: [c for s in h.ok("GET", f"/api/board?project={pa}&workflow=ask")["steps"] for c in s["tasks"] if c["id"] == task][0]
+        for where, read in (("task's view", lambda t: (lambda v: (v["task"]["step"], v["workflow"]))(h.task(t))),
+                            ("board's card", lambda t: (lambda c: (c["step"], c["status"]))(card(t)))):
+            t = h.new_task(pa, "say hi", title=f"Read in a move by the {where}", workflow="ask")
+            got, ended = read_in_the_move(t, lambda: read(t))
+            step, w = got or ("", {})
+            check(ended and step == "mine" and w.get("busy") is True and not w.get("waiting"),
+                  f"the {where} of a task read in the middle of a workflow's move says the workflow is acting on it, not that it is at rest in its new step",
+                  f"the move ended: {ended}; step {step!r}, busy {w.get('busy')}, waiting {w.get('waiting')}")
+            step, w = read(t)
+            check(step == "mine" and w["busy"] is False and w["waiting"] and (where != "task's view" or [o["word"] for o in w["offered"]] == ["go"]),
+                  f"and read once the move has ended, the {where} says the item waits for the person", str(w)[:300])
     except Exception as e:
         check(False, "the view_moment part ran to its end", repr(e)[:600])
+    finally:
+        # Nothing of the Workroom stays stopped at a file, whatever went wrong above.
+        moved.unlink(missing_ok=True)
+        viewed.unlink(missing_ok=True)
