@@ -344,7 +344,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
    nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
    neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
-   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   or leads elsewhere, or that lack one the build saw, but for what Cargo
+   made of it (`engine/cargos.rs`), as Cargo notes itself what it built from which file; where a link leads is never looked up, or the sandbox could learn what this machine has. A
    file counts as the one the build saw only when its content is the same and the agent has not written it since its
    first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
    `engine/ready.rs`).

@@ -34,7 +34,7 @@ AREAS = [
         launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
+    ("Checks", "cargos check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy update_waits
         versions"""),
