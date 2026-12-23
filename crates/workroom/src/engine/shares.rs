@@ -247,7 +247,9 @@ impl Engine {
             let of_another = |folder: &str| {
                 projects.iter().any(|p| {
                     let at = placing.as_ref().and_then(|x| x.of_project(id(&p["id"])));
-                    at.is_some() && at != asking && Path::new(folder).starts_with(p.folder())
+                    let real =
+                        || real_folder(p.folder()).unwrap_or_else(|_| p.folder().to_string());
+                    at.is_some() && at != asking && Path::new(folder).starts_with(real())
                 })
             };
             let guessed = real_folder(guess).ok().filter(|f| !of_another(f));
