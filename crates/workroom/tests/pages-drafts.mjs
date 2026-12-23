@@ -20,6 +20,12 @@ const page = async (view) => {
 };
 // What the box holds once it holds these words, or after 3 s.
 const boxWith = async (words) => { await b.until(`(document.querySelector(${JSON.stringify(ED)})?.innerText ?? "").includes(${JSON.stringify(words)})`, words, 3000).catch(() => {}); return inBox(); };
+const attach = async () => {
+  const { root } = await b.send("DOM.getDocument", {});
+  const { nodeId } = await b.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#cm-file" });
+  await b.send("DOM.setFileInputFiles", { files: [`${w.base}/prices.txt`], nodeId });
+  await b.until(`!!document.querySelector("#cm-chips .cm-chip")`, "the file's chip", 5000);
+};
 
 try {
   const ids = [];
@@ -40,8 +46,8 @@ try {
   await page("agents"); await b.evaluate("history.back()"); await b.wait(ED, 5000);
   ok(await boxWith("hall") === "say Book the hall for May", "and after the browser's Back", await inBox());
 
-  // Written on from there, at its end, as a person goes on typing.
-  await b.tap(ED); await b.key("End", "End", 35); await b.send("Input.insertText", { text: ", or June" }); await b.settle();
+  // Written on from there with the keyboard: the cursor stands after the words.
+  await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).focus()`); await b.settle(); await b.send("Input.insertText", { text: ", or June" }); await b.settle();
   // Another task has its own box, and each keeps its own words.
   await page(`task-${thanks}`);
   ok(await inBox() === "", "another task's box does not show them", await inBox());
@@ -51,13 +57,12 @@ try {
 
   // A file added to the reply stays with it.
   fs.writeFileSync(`${w.base}/prices.txt`, "hall 40\n");
-  const { root } = await b.send("DOM.getDocument", {});
-  const { nodeId } = await b.send("DOM.querySelector", { nodeId: root.nodeId, selector: "#cm-file" });
-  await b.send("DOM.setFileInputFiles", { files: [`${w.base}/prices.txt`], nodeId });
-  await b.until(`!!document.querySelector("#cm-chips .cm-chip")`, "the file's chip", 5000);
+  await attach();
+  // Changed on the disk since: the reply holds it as it was when it was added.
+  fs.writeFileSync(`${w.base}/prices.txt`, "hall 400, and a deposit\n");
   await page("overview"); await page(`task-${fair}`);
   await b.until(`!!document.querySelector("#cm-chips .cm-chip")`, "the file's chip again", 3000).catch(() => {});
-  ok(await chips() === "prices.txt" && await inBox() === "say Book the hall for May, or June", "a file added to the reply is still on it, once", `${await chips()} | ${await inBox()}`);
+  ok(await chips() === "prices.txt" && await inBox() === "say Book the hall for May, or June", "a file added to the reply is still on it, once, also when it changed on the disk since", `${await chips()} | ${await inBox()}`);
   await w.shot("draft-kept.png");
 
   // The page loaded again: the words are there, in each task its own. The file is not, and no chip says it is.
@@ -86,19 +91,22 @@ try {
   const sent = (await get(`/api/tasks/${fair}`)).events.filter((e) => e.kind === "prompt").map((e) => e.data.text);
   ok(await inBox() === "" && sent.filter((t) => t === "say Book the hall for May, or June").length === 1, "a reply that was sent went once, and does not come back into the box", `${await inBox()} | ${JSON.stringify(sent)}`);
 
-  // Refused while another page is open: it waits in its task's box.
+  // Refused while another page is open, or once the task was opened again: words and file wait in its task's box.
   await page(`task-${thanks}`);
-  await b.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/tasks/${thanks}/prompt`, requestStage: "Request" }] });
-  const held = b.next("Fetch.requestPaused");
-  await b.write(ED, "say A cake it is"); await b.click("#followup-send");
-  const { requestId } = await held;
-  await page("usage");
-  await b.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: [{ name: "content-type", value: "application/json" }],
-    body: Buffer.from(JSON.stringify({ error: "made-up refusal for the test" })).toString("base64") });
-  await b.send("Fetch.disable");
-  await b.until(`/made-up refusal/.test(document.querySelector("#toast")?.innerText ?? "")`, "the refusal said", 5000);
-  await page(`task-${thanks}`);
-  ok(await boxWith("cake") === "say A cake it is", "a reply refused after its page was left waits in its task's box", await inBox());
+  for (const again of [false, true]) {
+    await b.write(ED, "say A cake it is"); if (!again) await attach();
+    await b.send("Fetch.enable", { patterns: [{ urlPattern: `*/api/tasks/${thanks}/prompt`, requestStage: "Request" }] });
+    const held = b.next("Fetch.requestPaused");
+    await b.click("#followup-send");
+    const { requestId } = await held;
+    await page("usage"); if (again) await page(`task-${thanks}`);
+    await b.send("Fetch.fulfillRequest", { requestId, responseCode: 409, responseHeaders: [{ name: "content-type", value: "application/json" }],
+      body: Buffer.from(JSON.stringify({ error: again ? "refused once more" : "made-up refusal" })).toString("base64") });
+    await b.send("Fetch.disable");
+    await b.until(`/${again ? "refused once more" : "made-up refusal"}/.test(document.querySelector("#toast")?.innerText ?? "")`, "the refusal said", 5000);
+    if (!again) await page(`task-${thanks}`);
+    ok(await boxWith("cake") === "say A cake it is" && await chips() === "prices.txt", `a reply refused after its page was left${again ? " and opened again" : ""} waits in its task's box, its file too`, `${await inBox()} | ${await chips()}`);
+  }
 
   // Sign out (offered to a browser that signed in with the page's password) leaves no words behind.
   await b.evaluate(`localStorage.setItem("workroom.signed-in", "1")`);
