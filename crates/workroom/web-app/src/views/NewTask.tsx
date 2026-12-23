@@ -207,6 +207,16 @@ export function NewTask({ el }: { el: HTMLElement }) {
     if (pending && agents.some((a) => a.id === pending)) { pickNamed(pending); setPending(""); }
   }, [pending, agents]); // eslint-disable-line react-hooks/exhaustive-deps
   const seen = useRef(-1);
+  // What the person had written when a task Workroom offers was put into the form, and the offer. An offer they left as it
+  // was and did not create is not there the next time the form opens: their own words are.
+  const now = useRef({ prompt: "", title: "" });
+  now.current = { prompt, title };
+  const offer = useRef<{ prompt: string; title: string; was: { prompt: string; title: string } } | null>(null);
+  const putBack = () => {
+    const o = offer.current;
+    offer.current = null;
+    if (o && now.current.prompt === o.prompt && now.current.title === o.title) { now.current = o.was; setPrompt(o.was.prompt); setTitle(o.was.title); }
+  };
   const rule = editsRuleOf(st, chosen);
   const edits = namedNow?.mode === "plan" && !chat ? [PLAN, ...editsOptions(rule)] : editsOptions(rule);
   // Opened afresh: the file-edits choice starts at the first; a project asked for is chosen.
@@ -215,8 +225,11 @@ export function NewTask({ el }: { el: HTMLElement }) {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
         setAskedFor(asked.project ?? "");
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry ?? null); setMissing(null); held.clear();
-        // A chat carried into a task keeps the agent it ran as, where the project offers it.
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); held.clear();
+        putBack();
+        if (asked.carry && !asked.carry.from) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
+        // A chat carried into a task keeps the agent it ran as, where the project offers it. A task Workroom offers is one
+        // like any other from here on.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
       }
       if (asked.agent) setPending(asked.agent);
@@ -244,7 +257,9 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
     if (!t) return;
-    setTitle(""); setPrompt(""); setCarry(null); held.clear(); hide("task-dialog");
+    const was = offer.current?.was;
+    offer.current = null;
+    setTitle(was?.title ?? ""); setPrompt(was?.prompt ?? ""); setCarry(null); held.clear(); hide("task-dialog");
     await loadState().catch(() => {});
     go(`task-${t.id}`);
   };

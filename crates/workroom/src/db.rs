@@ -175,6 +175,9 @@ CREATE INDEX IF NOT EXISTS links_from ON links (from_task);
 CREATE INDEX IF NOT EXISTS links_to ON links (to_task);
 CREATE TABLE IF NOT EXISTS same_files (task INTEGER NOT NULL, other INTEGER NOT NULL, path TEXT NOT NULL,
   told INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, PRIMARY KEY (task, other, path)) WITHOUT ROWID;
+-- the files the person does not want to hear of that finished tasks keep clashing in (`engine/clashing_files.rs`)
+CREATE TABLE IF NOT EXISTS clash_quiet (project_id INTEGER NOT NULL, path TEXT NOT NULL, ts INTEGER NOT NULL,
+  PRIMARY KEY (project_id, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
   from_goal TEXT NOT NULL DEFAULT '', to_goal TEXT NOT NULL, org TEXT NOT NULL, wait INTEGER NOT NULL DEFAULT 1,
   state TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,

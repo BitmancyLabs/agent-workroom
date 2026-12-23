@@ -63,6 +63,19 @@ limit: the task may change any file.
 The project's files that a command writes are left out. The project's settings turn it off under **Tasks that change
 the same file**; a new project has it on.
 
+## A file that tasks keep clashing in
+
+Some files are changed by nearly every task: a price list, a calendar, a list each task adds a line to. When the same
+file had to be combined in 3 or more of the project's last 10 finished tasks, the project's page says so in one line,
+for the worst such file (`engine/clashing_files.rs`). It is counted from the record: an update that met newer work names
+the files it met it in, and so does a choice between two versions. Files that a command writes don't count.
+
+**Make a task for it** opens New task, filled in; nothing starts until you create it. The agent looks at how the file is
+used and changes it so that two tasks don't meet in it, or says why it is better left. For a document, a spreadsheet or
+any file of a plain folder it only proposes. **Don't tell me again about this file** holds for that file in that project.
+Otherwise the line goes away by itself once fewer tasks clash there, or the file is gone. It waits for nothing from you,
+starts no agent and sends no message.
+
 ## Making and removing links
 
 On a task's page, Details has **Links**: each link from that task's side (Waits on, Starts after, Blocks, Related to,
@@ -82,6 +95,8 @@ on itself through others. **Starts after** is also refused on a task that has st
 | `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change |
 | `GET /api/tasks/N` | Its `task` has `same_files`, the open tasks that changed the same files (`task`, `title`, `files`, `count`), and `changes`, what it is to change |
 | `POST /api/projects/N/same-files` | `{"on": false}`: nothing is said of tasks that change the same file |
+| `GET /api/projects/N/clashes` | `clash`: the `file` the last finished tasks keep clashing in, in how many (`tasks`) `of` them, and the `title` and `prompt` of the task that is offered; null for none |
+| `POST /api/projects/N/clashes/quiet` | `{"file": NAME}`: nothing more is said of this file in this project |
 | `POST /api/links/ID/remove` | Take one away |
 
 `GET /api/state` has `links`: every link between tasks that are not discarded (`id`, `from`, `to`, `kind`), each
@@ -93,7 +108,8 @@ A task that waits to start after others has `line` in `/api/state` and in its ow
 
 ## The record
 
-`project.same_files` when you turn the word on tasks that change the same file on or off. `link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
+`project.same_files` when you turn the word on tasks that change the same file on or off, and `project.clash_quiet` when
+you don't want to hear of a file that tasks keep clashing in. `link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
 `task.start`, by whoever asked for the wait, with `principal` `links`; `task.after_gone` says why a task will not start by
 itself any more. A workflow's `unblocked` list is recorded as every
 workflow action is, with `principal` `links`.

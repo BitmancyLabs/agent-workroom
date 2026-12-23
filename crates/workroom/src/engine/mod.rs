@@ -70,6 +70,7 @@ mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod clashing_files;
 mod clock;
 mod composer;
 mod copilot_login;
