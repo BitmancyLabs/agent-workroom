@@ -145,7 +145,7 @@ def services(base, others):
         check("this is call 1" in said and "workroom said: " in said and said.count("docs.example find: hold it") == 1 and docs.calls().count(("find", {"text": "hold it"})) == 1,
               "a call that takes long is waited for with wait_for, and is sent once", said[-900:])
         docs.gate.clear()
-        t = h.new_task(project, "mcpcall docs find hold on\nwr wait_for {\"call\": 1, \"seconds\": 600}", title="Stopped", agent="both", start=True)
+        t = h.new_task(project, "mcpcall docs find hold on\nwr wait_for {\"call\": 1, \"seconds\": 300}", title="Stopped", agent="both", start=True)
         h.wait(t, lambda v: "this is call 1" in lines(v))
         h.ok("POST", f"/api/tasks/{t}/stop")
         h.wait(t, idle)
