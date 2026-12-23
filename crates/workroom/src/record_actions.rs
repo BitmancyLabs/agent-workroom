@@ -159,6 +159,10 @@ pub const ACTIONS: &[Action] = &[
         "turned {on} the word that two tasks changed the same file",
     ),
     a(
+        "project.clash_quiet",
+        "asked not to be told again that finished tasks clash in {file}",
+    ),
+    a(
         "project.packages",
         "downloaded the project's Python packages ({count} files)",
     ),
