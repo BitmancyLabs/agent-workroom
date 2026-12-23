@@ -24,6 +24,11 @@ try {
   await waitFor(async () => { const p = (await get("/api/state")).projects.find((x) => x.id === pid); return p?.quick_check === LOOK && !p?.check_command; }, "the quick check to be saved", 10000);
   ok(true, "a quick check is saved with no other check");
   await w.shot("quick-check-settings.png");
+  // Changed elsewhere (another window, a terminal) while the settings are open, the box shows the new one.
+  await post(`/api/projects/${pid}/check-command`, { command: "", quick: "true" });
+  await b.until("document.querySelector('#ps-check-quick').value === 'true'", "the box to follow a change made elsewhere", 10000);
+  ok(await b.evaluate("document.querySelector('#ps-check-save').disabled"), "a quick check changed elsewhere shows in the open settings, and nothing is left to save");
+  await post(`/api/projects/${pid}/check-command`, { command: "", quick: LOOK });
 
   const id = (await post("/api/tasks", { project_id: pid, title: "Letter", prompt: 'writenow letter.txt we guarantee it\nwr run_check {"quick": true}', mode: "accept-edits" })).id;
   await post(`/api/tasks/${id}/start`);
