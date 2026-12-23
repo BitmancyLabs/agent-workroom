@@ -945,8 +945,13 @@ it names every program, tool and account that is set up, whichever organization 
 Opening the address of a task, a project or a team chat of another organization, from a notification or a bookmark, opens
 that organization first. Only going there does: a turn that ends elsewhere never moves the page.
 
-This is what the page shows, for one person with several organizations. It does not keep people apart: whoever is signed
-in to the page is this computer's one person, and the server answers them about every organization. These requests give
+The server keeps to it for single things: the page names the open organization with every request, and a task, a project,
+a team chat, an answer to an ask or any other one thing of another organization is refused as if it did not exist
+([architecture.md](architecture.md#the-http-apis-answers)). The lists still hold every organization's things where nothing
+below says otherwise.
+
+This is for one person with several organizations. It does not keep people apart: whoever is signed in to the page is
+this computer's one person, and may open every organization. These requests give
 one organization's part when asked with `?org=ID`, with `elsewhere`, the number left out: `GET /api/notices` (and its
 `read` and `clear`, whose `all` is then that organization's alone), `GET /api/record`, `GET /api/budgets` and
 `GET /api/usage`. `GET /api/find`, the search of what was said, looks only at that organization's conversations then, so

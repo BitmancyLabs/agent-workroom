@@ -207,7 +207,7 @@ try {
   ok(/Choose a project/.test(await b.text("#hook-form button[aria-label^='Project:']")) && !!(await b.evaluate("!!document.querySelector('[data-hook-project-lost]')")),
     "editing it leaves the project to choose, and says why", await b.text("#hook-form"));
   await b.click("#hook-form-save");
-  ok(/Choose the project its items are made in/.test(await dialogText()), "Save says a project is missing, and sends nothing", await dialogText());
+  ok(/Its organization has no project now/.test(await dialogText()), "Save says that its organization has no project for it, and sends nothing", await dialogText());
   ok((await get("/api/hooks")).hooks.find((h) => h.id === "moved")?.org === "default", "the hook was not moved anywhere");
   await press("Cancel"); await noDialog();
   await post("/api/hooks/moved/remove");
