@@ -192,6 +192,9 @@ pub(super) enum FencedEnd {
     TimedOut,
     /// It was ended because a stop was asked for.
     Stopped,
+    /// It was ended because the disk was almost full and its scratch files took the most of it (`scratch.rs`); the
+    /// words say how much.
+    DiskFull(String),
     Ended(Outcome),
 }
 
@@ -607,6 +610,11 @@ impl Engine {
             return failed(e);
         }
         let mut start = Start::new(Backend::Bwrap, "check", &dir, &self.cfg.fence_bin);
+        start.scratch = match self.scratch_root() {
+            Ok(root) => root,
+            Err(why) => return failed(why),
+        };
+        start.home_on_disk = true;
         start.limits = super::big_copy::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -807,6 +815,14 @@ impl Engine {
                     why: "the check's end could not be read".into(),
                 }
             }
+            FencedEnd::DiskFull(why) => {
+                return CheckEnd {
+                    state: "error",
+                    exit_code: None,
+                    output,
+                    why: format!("Workroom stopped it: {why}"),
+                }
+            }
             FencedEnd::TimedOut => {
                 return CheckEnd {
                     state: "failed",
@@ -974,16 +990,24 @@ impl Engine {
             })
         })
         .collect();
+        let disk = self.watch_scratch(&run, None);
+        let asked = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
+        let full = || disk.as_ref().and_then(|w| w.ended());
         // It may be paused while memory is short, which is not a part of its time.
-        let watched = self.watch_command(child.id());
-        let paused = || watched.paused_for();
-        let waited = worktree::wait::wait_beside(&mut child, timeout, paused, stop, |child| {
-            kill_group(child);
-            if let Some(unit) = run.unit() {
-                kill_unit(unit);
-            }
-        });
-        drop(watched);
+        let memory = self.watch_command(child.id());
+        let waited = worktree::wait::wait_beside(
+            &mut child,
+            timeout,
+            || memory.paused_for(),
+            || asked() || full().is_some(),
+            |child| {
+                kill_group(child);
+                if let Some(unit) = run.unit() {
+                    kill_unit(unit);
+                }
+            },
+        );
+        drop(memory);
         if let Some(unit) = run.unit() {
             kill_unit(unit);
             forget_unit(unit);
@@ -999,12 +1023,16 @@ impl Engine {
         let end = match waited {
             Err(_) => FencedEnd::Unread,
             // A stop that a person asked for comes before the clock: it was their word that ended it.
-            Ok(worktree::wait::Waited::Stopped) => FencedEnd::Stopped,
+            Ok(worktree::wait::Waited::Stopped) => match full().filter(|_| !asked()) {
+                Some(why) => FencedEnd::DiskFull(why.to_string()),
+                None => FencedEnd::Stopped,
+            },
             Ok(worktree::wait::Waited::TimedOut) => FencedEnd::TimedOut,
             Ok(worktree::wait::Waited::Ended(status)) => {
                 FencedEnd::Ended(fence.outcome(&run, status))
             }
         };
+        scratch::clear_later(run, disk);
         Fenced { end, output }
     }
 

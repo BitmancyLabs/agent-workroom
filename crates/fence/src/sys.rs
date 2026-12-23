@@ -11,9 +11,9 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
 use rustix::fs::{
-    chmodat, fchmod, fstat, futimens, mkdirat, openat, openat2, readlinkat, renameat,
-    renameat_with, statat, symlinkat, unlinkat, AtFlags, Dir, FileType, Mode, OFlags, RenameFlags,
-    ResolveFlags, Stat, Timespec, Timestamps, CWD,
+    chmodat, fchmod, flock, fstat, futimens, mkdirat, openat, openat2, readlinkat, renameat,
+    renameat_with, statat, symlinkat, unlinkat, AtFlags, Dir, FileType, FlockOperation, Mode,
+    OFlags, RenameFlags, ResolveFlags, Stat, Timespec, Timestamps, CWD,
 };
 use rustix::io::{fcntl_getfd, fcntl_setfd, Errno, FdFlags};
 use rustix::pipe::{pipe_with, PipeFlags};
@@ -162,6 +162,8 @@ pub struct Meta {
     pub mode: u32,
     pub uid: u32,
     pub size: u64,
+    /// The bytes it takes on the disk (less than `size` for a file with holes).
+    pub on_disk: u64,
     /// Seconds and nanoseconds of the last change to the content.
     pub mtime: (i64, u32),
     pub dev: u64,
@@ -182,6 +184,9 @@ fn meta(st: &Stat) -> Meta {
         mode: (st.st_mode as u32) & 0o7777,
         uid: st.st_uid as u32,
         size: u64::try_from(st.st_size as i64).unwrap_or(0),
+        on_disk: u64::try_from(st.st_blocks as i64)
+            .unwrap_or(0)
+            .saturating_mul(512),
         mtime: (st.st_mtime as i64, st.st_mtime_nsec as u32),
         dev: st.st_dev as u64,
         ino: st.st_ino as u64,
@@ -372,6 +377,16 @@ pub fn create_at(dir: impl AsFd, name: &OsStr, mode: u32) -> io::Result<std::fs:
         ONE_STEP,
     )?;
     Ok(std::fs::File::from(fd))
+}
+
+/// Take the lock on the open file for this process alone (`flock`), without waiting. False when another holds it. It is
+/// held until every copy of this handle is closed, at the latest when the process ends.
+pub fn lock_now(file: impl AsFd) -> io::Result<bool> {
+    match flock(file, FlockOperation::NonBlockingLockExclusive) {
+        Ok(()) => Ok(true),
+        Err(Errno::WOULDBLOCK) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 /// Make the file `to` share the blocks of `from`, copy-on-write (`FICLONE`): its content becomes `from`'s whole, in

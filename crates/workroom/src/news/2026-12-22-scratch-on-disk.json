@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "22:37",
+  "kind": "improved",
+  "title": "Large scratch files no longer fill your computer's memory",
+  "body": "Large files that agents and their commands put in /tmp now go to your disk, not into memory, so other tasks wait less for room. They are deleted when the agent or command ends. If your disk is almost full, Workroom stops the one with the most of them and says so.",
+  "open": "",
+  "moved": []
+}

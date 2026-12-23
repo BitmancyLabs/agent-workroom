@@ -48,6 +48,7 @@ fn setup_end(ran: Fenced) -> SetupEnd {
         FencedEnd::NotStarted(why) => (false, None, why),
         FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
         FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
+        FencedEnd::DiskFull(why) => (false, None, format!("Workroom stopped it: {why}")),
         FencedEnd::TimedOut => (
             false,
             None,
@@ -260,6 +261,8 @@ impl Engine {
         }
         crate::fsutil::private_dir(dir)?;
         let mut start = Start::new(Backend::Bwrap, what, dir, &self.cfg.fence_bin);
+        start.scratch = self.scratch_root()?;
+        start.home_on_disk = true;
         start.limits.link_roots = agent::entry::LINK_ROOTS;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -705,6 +708,7 @@ mod tests {
             FencedEnd::TimedOut,
             FencedEnd::Stopped,
             FencedEnd::Unread,
+            FencedEnd::DiskFull("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Killed(9)),
         ] {

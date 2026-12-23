@@ -115,6 +115,38 @@ pub fn looks_like_credential(name: &str) -> bool {
     })
 }
 
+/// File names that usually hold a password, a key or a token. Their examples (`.env.example`) do not count.
+pub fn secret_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let example = [".example", ".sample", ".template", ".dist"]
+        .iter()
+        .any(|e| lower.ends_with(e));
+    (lower == ".env" || lower.starts_with(".env.")) && !example
+        || [".pem", ".key", ".p12", ".pfx", ".kdbx"]
+            .iter()
+            .any(|e| lower.ends_with(e))
+        || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].contains(&lower.as_str())
+        || [
+            ".netrc",
+            ".npmrc",
+            ".pypirc",
+            "credentials",
+            "credentials.json",
+        ]
+        .contains(&lower.as_str())
+}
+
+/// Does this variable hand a program a credential: by its name, or by a value that is an address with a password in it
+/// (`postgres://user:password@host`)?
+pub fn carries_credential(name: &str, value: &str) -> bool {
+    let in_address = value.split("://").skip(1).any(|rest| {
+        rest.split(['/', '?', '#'])
+            .next()
+            .is_some_and(|host| host.contains('@'))
+    });
+    looks_like_credential(name) || in_address
+}
+
 /// A plain variable name: a letter or `_`, then letters, digits and `_` (ASCII only).
 fn plain_name(name: &str) -> bool {
     let mut chars = name.chars();

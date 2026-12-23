@@ -616,6 +616,15 @@ impl Engine {
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.limits = super::big_copy::limits();
         start.login_dir = Some(login.clone());
+        // Its home folder stays in memory (`home_on_disk` is off): an agent has a sign-in.
+        start.scratch = self.scratch_root().map_err(|e| no(500, e))?;
+        if claude {
+            // Claude Code keeps the socket of its background program here, and what goes with it. Its own sandbox hides
+            // the folder from the commands it runs, so it may hold a key: it is not put on the disk.
+            start
+                .memory_dirs
+                .push(format!("/tmp/cc-daemon-{}", fence::sys::uid()));
+        }
         start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
         // agent's remote tools need one too: their places are held back from the list until the program says at
