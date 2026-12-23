@@ -51,7 +51,7 @@ build, and the task goes on from that. The same holds for the next ready-made bu
 - a link is new, or leads elsewhere than it did when the build was made (one inside a folder of installed packages that
   stays in there is fine);
 - a file that the build saw is gone, or was never there because the task began before it came;
-- a makefile is new or has changed, as `make` does not look at its own file;
+- a makefile is new or has changed, also one that the ignore rules leave out, as `make` does not look at its own file;
 - the task's own copy has something the ignore rules leave out that is older than the task and is no installed package; or
   a folder of the same name as one in the build that lacks something the build's has;
 - the task's ignore rules do not leave out what the build made.

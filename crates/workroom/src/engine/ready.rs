@@ -269,8 +269,8 @@ fn settle(
                         self.begun = self.begun.max(found.was);
                     }
                 }
-                _ if self.ignored.contains(&rel) => self.own.push((found.was, rel.clone(), false)),
                 _ if self.strict() && is_makefile(&rel) => self.usable = false,
+                _ if self.ignored.contains(&rel) => self.own.push((found.was, rel.clone(), false)),
                 _ => self.changed.entry(found.was).or_default().push(rel.clone()),
             }
             self.new.insert(rel, found);
@@ -317,7 +317,10 @@ fn settle(
                         {
                             found.given = o.given
                         }
-                        _ => self.own.push((found.was, rel.clone(), packages)),
+                        _ => {
+                            self.usable &= packages || !is_makefile(&rel);
+                            self.own.push((found.was, rel.clone(), packages));
+                        }
                     }
                     self.new.insert(rel, found);
                 } else if meta.is_symlink() {
@@ -332,6 +335,8 @@ fn settle(
             for entry in std::fs::read_dir(self.top.join(rel))? {
                 let entry = entry?;
                 let Ok(name) = entry.file_name().into_string() else {
+                    // It cannot be listed, so nobody could say that it changed.
+                    self.usable &= !self.strict();
                     continue;
                 };
                 let below = format!("{rel}{name}/");
@@ -461,7 +466,10 @@ fn holds_packages(folder: &Path) -> bool {
 /// Is this a file with `make`'s own rules, or one that such a file takes in?
 fn is_makefile(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    ["Makefile", "makefile", "GNUmakefile"].contains(&name) || name.ends_with(".mk")
+    ["Makefile", "makefile", "GNUmakefile"].iter().any(|m| {
+        name.strip_prefix(m)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    }) || name.ends_with(".mk")
 }
 
 /// Is this name at the top of a folder of installed packages a tool's own, and not a package or how to find one?
@@ -1432,13 +1440,13 @@ mod tests {
         for f in [&base, &task] {
             f.put("Makefile", "one", (10, 0));
             f.put("src/rules.mk", "one", (10, 0));
-            f.put("src/Makefile.md", "one", (10, 0));
+            f.put("src/Makefiles.md", "one", (10, 0));
         }
         let built = base.built(ENDED);
         for f in [&base, &task] {
             let touched = TOUCHED.filter(|_| std::ptr::eq(f, &task));
             let usable = || f.settle(&built, touched, &[]).1;
-            f.put("src/Makefile.md", "two", (3000, 0));
+            f.put("src/Makefiles.md", "two", (3000, 0));
             assert!(usable());
             for name in ["Makefile", "src/rules.mk"] {
                 f.put(name, "two", (3000, 0));
@@ -1446,9 +1454,36 @@ mod tests {
                 f.put(name, "one", (11, 0));
                 assert!(usable());
             }
-            f.put("src/GNUmakefile", "one", (3000, 0));
+            f.put("src/Makefile.inc", "one", (3000, 0));
             assert!(!usable());
+            std::fs::remove_file(f.work().join("src/Makefile.inc")).unwrap();
         }
+        // Also one that git leaves out, as `configure` writes it, but for a package's.
+        std::fs::create_dir_all(task.work().join("local/node_modules/a")).unwrap();
+        let usable = || {
+            let ignored = ["config.mk", "local/"];
+            task.settle(&built, TOUCHED, &ignored).1
+        };
+        task.put("local/node_modules/a/Makefile", "one", (3000, 0));
+        assert!(usable());
+        for name in ["config.mk", "local/Makefile"] {
+            task.put(name, "one", (3000, 0));
+            assert!(!usable(), "{name}");
+            std::fs::remove_file(task.work().join(name)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_listed_counts_as_changed() {
+        use std::os::unix::ffi::OsStrExt;
+        let (base, task) = (Folder::new("bytes"), Folder::new("bytes-task"));
+        let mut built = base.built(ENDED);
+        assert!(task.settle(&built, TOUCHED, &[]).1);
+        let name = std::ffi::OsStr::from_bytes(b"src/\xff");
+        std::fs::write(task.work().join(name), "x").unwrap();
+        assert!(!task.settle(&built, TOUCHED, &[]).1);
+        built.ready = false;
+        assert!(task.settle(&built, TOUCHED, &[]).1);
     }
 
     #[test]
