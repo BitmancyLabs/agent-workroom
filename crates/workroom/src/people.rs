@@ -68,9 +68,8 @@ pub fn own(conn: &Connection) -> Result<String, String> {
     if let Some(id) = find()? {
         return Ok(id);
     }
-    make(conn, None, true)?;
-    // Read again: another program may have made it in this very moment.
-    find()?.ok_or_else(|| "database: the person who runs this computer is not there".to_string())
+    // Read again when it says no: another program may have made it in this very moment.
+    make(conn, None, true).or_else(|why| find()?.ok_or(why))
 }
 
 /// [`own`], for a command that has no database open: the table is made when Workroom has not started yet.
@@ -92,7 +91,8 @@ pub fn of(row: &serde_json::Value) -> &str {
 }
 
 /// Make a person. `id` is for Workroom's own code alone, never from a request: it makes a person again whose row an older
-/// backup did not have. One who is there stays as they are.
+/// backup did not have. One who is there stays as they are, and one computer has one person who runs it (`computer`): where
+/// somebody already does, nobody is made.
 pub fn make(conn: &Connection, id: Option<&str>, computer: bool) -> Result<String, String> {
     let id = match id {
         Some(id) => id.to_string(),
@@ -103,7 +103,13 @@ pub fn make(conn: &Connection, id: Option<&str>, computer: bool) -> Result<Strin
         params![id, computer, ledger::record::now_ts() as i64],
     )
     .map_err(err)?;
-    Ok(id)
+    let there = conn
+        .query_row("SELECT 1 FROM people WHERE id = ?1", [&id], |_| Ok(()))
+        .optional()
+        .map_err(err)?;
+    there
+        .map(|()| id)
+        .ok_or_else(|| "database: somebody else already runs this computer".to_string())
 }
 
 /// A UUID of version 7 (RFC 9562): the time in milliseconds, then 74 random bits.
@@ -193,6 +199,10 @@ mod tests {
             .unwrap();
         make(&conn, Some(&other), false).unwrap();
         assert_eq!(name(&other).as_deref(), Some(""));
+        assert_eq!(own(&conn).unwrap(), own_id);
+        // Nobody becomes who runs the computer beside the one who does.
+        assert!(make(&conn, Some("another"), true).is_err());
+        assert_eq!(name("another"), None);
         assert_eq!(own(&conn).unwrap(), own_id);
     }
 
