@@ -1,7 +1,7 @@
 """The flow check's `no_sandbox` part, in Workrooms of its own: `flow.py WORKROOM --only no_sandbox` runs it alone.
 What the parts share is in flowlib.py."""
 import json, pathlib
-from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom, WORKROOM
 
 
 # fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/how_runs.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
@@ -207,6 +207,52 @@ def no_sandbox(base, others):
     c.ok("POST", f"/api/tasks/{t}/check")
     v = c.wait(t, lambda v: len(checks(v)) > before + 1)
     check(checks(v)[-1]["state"] == "failed" and checks(v)[-1]["no_sandbox"] is False, "and the next one runs in the sandbox, where the person's file is not there", json.dumps(checks(v)[-1])[:500])
+    no_sandbox_can_be_made(base, others, outside)
+
+
+def no_sandbox_can_be_made(base, others, outside):
+    """A computer with no bubblewrap (no_bubblewrap.py), where the person turned the sandbox off. What the choice covers
+    runs. What it does not cover is refused when it starts, and never runs without a sandbox instead: an account whose API
+    key is behind the sandbox, a project that keeps it, and work that began by itself."""
+    warned = base / "open-none-said.txt"
+    n = Workroom(base / "h-open-none", {"WORKROOM_CONFIG": str(base / "open-none-settings" / "config.toml"), "WORKROOM_SANDBOX_OFF": "attended",
+                                        "WORKROOM_AGENT_SANDBOX": "off", "FEW_NAMESPACES_OF": WORKROOM, "NO_BUBBLEWRAP_SAYS": str(warned)})
+    n.program = pathlib.Path(__file__).resolve().parent / "no_bubblewrap.py"
+    n.start(); others.append(n)
+    check("Whatever still needs one does not start" in warned.read_text(), "a computer that can make no sandbox starts where some work needs none, and warns", warned.read_text()[-900:])
+    n.ok("POST", "/api/accounts", {"id": "keyed", "kind": "claude", "base_url": "https://127.0.0.1:9", "key_header": "x-api-key", "model": "stand-in"})
+    n.ok("POST", "/api/accounts/keyed/key", {"key": "kk-" + "0123456789abcdef" * 2 + "-Zz9z"})
+    n.ok("POST", "/api/settings", {"key": "agent.kinds", "value": "claude,keyed"})
+    project = n.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-none"))})["id"]
+    fenced = n.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-open-fenced"))})["id"]
+    n.ok("POST", f"/api/projects/{fenced}/settings", {"key": "agent.sandbox", "value": "on"})
+    n.ok("POST", "/api/consent", {"hash": n.ok("GET", "/api/consent")["hash"]})
+    here = base / "open-none-ran"
+    here.mkdir()
+    ran = lambda name: f"bash cat {outside} > {here / name}"
+
+    t = n.new_task(project, ran("open"), title="Open here", start=True)
+    v = answer_all(n, t)
+    check((here / "open").read_text() == "a file of the person's\n", "the work it was turned off for runs", json.dumps(v["events"])[-900:])
+
+    def refused(name, title, project, **more):
+        t = n.new_task(project, ran(name), title=title, **more)
+        status, why = n.call("POST", f"/api/tasks/{t}/start")
+        v = n.wait(t, lambda v: "the start failed" in (v["task"]["note"] or "") or says(v))
+        said = json.dumps(why) + str(v["task"]["note"]) + json.dumps(v["events"])
+        check(not (here / name).exists() and says(v) == [] and "No sandbox, as you chose" not in said and "/usr/bin/bwrap" in said and "cannot be run" in said,
+              f"{title} is refused there, with the reason, and does not run without a sandbox instead", f"{status} {said}"[-900:])
+
+    refused("keyed", "work of an account with an API key", project, kind="keyed")
+    refused("fenced", "work of a project that keeps the sandbox", fenced)
+    # Another agent's message starts it: that is not the person, who is there for what they start.
+    other = n.new_task(project, "say here", title="Woken", start=True)
+    answer_all(n, other)
+    n.prompt(t, f'wr send_message {{"to": {other}, "text": "{ran("woken")}", "needs_reply": true}}')
+    told = "\n".join(says(answer_all(n, t)))
+    v = n.task(other)
+    check(not (here / "woken").exists() and len(v["turns"]) == 1 and "could not be started" in told and "cannot be run" in told and "your message waits" in told,
+          "so is what another agent's message starts, and its sender is told", told[-900:])
 
 
 def read(path):

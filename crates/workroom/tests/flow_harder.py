@@ -1081,7 +1081,7 @@ true
         w.ok("POST", f"/api/tasks/{to}/stop")
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["path"] == str(other) and len(rows) == 11 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+        check(v["path"] == str(other) and len(rows) == 12 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
               and "restart" not in v, "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.login_file", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
