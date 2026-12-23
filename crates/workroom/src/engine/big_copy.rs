@@ -70,20 +70,23 @@ pub(super) fn limits() -> Limits {
     limits
 }
 
-/// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
-/// again? One whose free space cannot be read counts as short. A flow check can say how much is free
+/// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
 /// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
-pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
-    #[allow(unused_mut)]
-    let mut free = crate::doctor::free_bytes(home);
+pub(super) fn free_now(home: &Path) -> Option<u64> {
     #[cfg(debug_assertions)]
     if let Some(said) = std::env::var("WORKROOM_TEST_FREE_BYTES")
         .ok()
         .and_then(|v| v.trim().parse().ok())
     {
-        free = Some(said);
+        return Some(said);
     }
-    free.is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
+    crate::doctor::free_bytes(home)
+}
+
+/// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
+/// again? One whose free space cannot be read counts as short.
+pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
+    free_now(home).is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
 }
 
 /// How much of a copy's limits something takes.

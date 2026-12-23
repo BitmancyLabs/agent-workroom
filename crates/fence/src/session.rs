@@ -17,7 +17,8 @@
 //! "not fenced" wherever it is described.
 //!
 //! The session's folder (`dir`) is made by the caller: empty, this user's alone. In it: `work/` (the work copy),
-//! `status/N` (one record file for each command started behind a fence), `sock/` (the folder for the relay's
+//! `status/N` (one record file for each command started behind a fence), `scratch/` (each command's `/tmp` and
+//! `/var/tmp` while it runs, unless the caller keeps them elsewhere: [`Start::scratch`]), `sock/` (the folder for the relay's
 //! socket, when a relay is asked for; the caller starts the relay there), and `hand-in.list`.
 
 use std::collections::BTreeMap;
@@ -29,6 +30,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 
 use crate::bwrap::{self, Caps, Relay, Scope, Spec};
+use crate::scratch::{self, Scratch};
 use crate::{copy, env, none, remove, sys, Backend};
 
 /// The program that stops a scope, by absolute path (never looked up).
@@ -102,6 +104,15 @@ pub struct Start {
     pub bwrap: Option<PathBuf>,
     /// Where `node` is, when the caller knows.
     pub node_bin: Option<PathBuf>,
+    /// Where the scratch folder of each command is made ([`crate::scratch`]): its `/tmp` and `/var/tmp`, on the disk
+    /// this folder is on. A folder of the caller's for nothing else, made when it is not there; `scratch` in `dir`
+    /// unless the caller names another.
+    pub scratch: PathBuf,
+    /// The home folder may be on the disk too (`bwrap::Spec::home_on_disk`): for a run that is given no key and no
+    /// sign-in. The fence keeps it in memory all the same when it is given one.
+    pub home_on_disk: bool,
+    /// Folders right below `/tmp` that stay in memory (`bwrap::Spec::memory_dirs`).
+    pub memory_dirs: Vec<String>,
     /// How much one copy in or out may carry.
     pub limits: copy::Limits,
     /// For [`Backend::None`] only: the allowance read from the event record, and the time now.
@@ -130,6 +141,9 @@ impl Start {
             scope: None,
             bwrap: None,
             node_bin: None,
+            scratch: dir.join("scratch"),
+            home_on_disk: false,
+            memory_dirs: Vec::new(),
             limits: copy::Limits::default(),
             allowance: None,
             now: 0,
@@ -147,12 +161,20 @@ pub struct Run {
     status_file: Option<PathBuf>,
     /// The systemd scope this one command runs in, when a bubblewrap session asked for one.
     unit: Option<String>,
+    /// This command's `/tmp` and `/var/tmp` (behind a fence), removed when this is dropped.
+    scratch: Option<Scratch>,
 }
 
 impl Run {
     /// The systemd scope this one command runs in: behind bubblewrap with a scope asked for, and nowhere else.
     pub fn unit(&self) -> Option<&str> {
         self.unit.as_deref()
+    }
+
+    /// The folder on this machine with the command's scratch files, behind a fence. It is removed, with all that is in
+    /// it, when this value is dropped: keep it until the command has ended, and drop it then.
+    pub fn scratch_dir(&self) -> Option<PathBuf> {
+        self.scratch.as_ref().map(Scratch::dir)
     }
 }
 
@@ -222,6 +244,7 @@ pub struct Session {
     work: PathBuf,
     fence_bin: PathBuf,
     spec: Spec,
+    scratch: PathBuf,
     limits: copy::Limits,
     caps: Option<Caps>,
     allowance: Option<none::Allowance>,
@@ -300,7 +323,14 @@ impl Session {
                         start.login_dir.as_deref().unwrap_or(Path::new("")).display()
                     ));
                 }
-                let mut writable = vec![start.dir.as_path()];
+                // The same holds for the scratch folder, which the fence program is given by name for every command.
+                if !bwrap::is_tidy_absolute(&start.scratch) {
+                    return refused(format!(
+                        "the folder for scratch files must be named by an absolute path with no `.`, no `..`, no doubled `/` and no `/` at its end (got {})",
+                        start.scratch.display()
+                    ));
+                }
+                let mut writable = vec![start.dir.as_path(), start.scratch.as_path()];
                 writable.extend(start.login_dir.as_deref());
                 bwrap::check_program_place("the fence program", &start.fence_bin, &writable)
                     .map_err(|e| Error::Refused(e.to_string()))?;
@@ -362,8 +392,12 @@ impl Session {
             node_bin: start.node_bin,
             bwrap: start.bwrap,
             status_file: None,
+            scratch: None,
+            home_on_disk: start.home_on_disk,
+            memory_dirs: start.memory_dirs,
         };
         Ok(Session {
+            scratch: start.scratch,
             backend: start.backend,
             agent: start.agent,
             dir: start.dir,
@@ -451,12 +485,21 @@ impl Session {
                     command,
                     status_file: None,
                     unit: None,
+                    scratch: None,
                 })
             }
             Backend::Bwrap => {
                 let status = self.new_record(n)?;
+                let scratch =
+                    scratch::make(&self.scratch, &format!("{}-{n}", self.id)).map_err(|e| {
+                        Error::Refused(format!(
+                            "the folder for scratch files could not be made in {}: {e}",
+                            self.scratch.display()
+                        ))
+                    })?;
                 let mut spec = self.spec.clone();
                 spec.status_file = Some(status.clone());
+                spec.scratch = Some(scratch.dir());
                 let unit = spec.scope.as_mut().map(|scope| {
                     let unit = format!("workroom-s-{}-{n}.scope", self.id);
                     scope.unit = Some(unit.clone());
@@ -485,6 +528,7 @@ impl Session {
                     command,
                     status_file: Some(status),
                     unit,
+                    scratch: Some(scratch),
                 })
             }
         }
@@ -591,12 +635,27 @@ impl Session {
         let lines = match self.backend {
             Backend::Bwrap => {
                 // The report runs the bubblewrap again: under the same rule, with the same folders, as the start.
-                let mut writable = vec![self.dir.as_path()];
+                let mut writable = vec![self.dir.as_path(), self.scratch.as_path()];
                 writable.extend(self.spec.login_dir.as_deref());
                 let mut lines =
                     bwrap::describe(&self.spec.bwrap_path(), &writable, Some(&self.spec))
                         .map_err(|e| Error::Refused(e.to_string()))?;
                 lines.remove(0);
+                // As the fence program will judge it: it is given a scratch folder for every command.
+                let in_memory = Spec {
+                    scratch: Some(self.scratch.clone()),
+                    ..self.spec.clone()
+                }
+                .home_in_memory();
+                lines.push(format!(
+                    "scratch files: /tmp and /var/tmp are new folders on the disk for each command, seen by no other sandbox and removed at its end; its home folder {} is {}",
+                    bwrap::SANDBOX_HOME,
+                    if in_memory {
+                        "kept in memory"
+                    } else {
+                        "with them on the disk, as nothing here is given a key or a sign-in"
+                    }
+                ));
                 lines.push(match &self.spec.relay {
                     Some(_) => "network: only through the relay socket of this session".to_string(),
                     None => "network: none".to_string(),

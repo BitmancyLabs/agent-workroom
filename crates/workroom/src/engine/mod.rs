@@ -119,6 +119,7 @@ pub mod restart;
 mod rooms;
 mod runs_as;
 mod said;
+mod scratch;
 mod serving;
 mod session;
 mod session_reading;
@@ -894,6 +895,8 @@ pub struct Engine {
     intake: Mutex<intake::Intake>,
     /// Held while a schedule or a hook makes an item: one at a time.
     firing: Mutex<()>,
+    /// The scratch folders of the sandboxes that run, for the look at the free space (`scratch.rs`).
+    scratches: scratch::Watch,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
     /// The calls of `send_message` that wait for the answer to their message (`messages/`): the answer goes to the
@@ -1054,6 +1057,7 @@ impl Engine {
             making: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
+            scratches: scratch::Watch::default(),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
             backup_next: Mutex::new(0),
@@ -1071,6 +1075,7 @@ impl Engine {
                 engine.emit_passing(0, "record_waiting", engine.record_waiting());
             }
         });
+        engine.clear_old_scratch();
         engine.rec(
             "workroom",
             "workroom.start",
