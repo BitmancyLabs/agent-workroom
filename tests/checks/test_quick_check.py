@@ -375,7 +375,7 @@ class Times(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.root = pathlib.Path(self.dir.name) / "work"
-        for name in ("crates/a/src/lib.rs", "crates/workroom/web/ui.js", "crates/workroom/src/news/one.json"):
+        for name in ("crates/a/src/lib.rs", "crates/workroom/web/signin.css", "crates/workroom/src/news/one.json"):
             (self.root / name).parent.mkdir(parents=True, exist_ok=True)
             (self.root / name).write_text("one")
             os.utime(self.root / name, (1000, 1000))
@@ -396,10 +396,10 @@ class Times(unittest.TestCase):
     def test_a_file_as_it_was_keeps_its_time_and_a_changed_one_is_new(self):
         os.utime(self.root / "crates/workroom/src/news")
         folder = qc.Kept(self.kept.dir).read("stamps.json", {})["crates/workroom/src/news"][1]
-        os.utime(self.root / "crates/workroom/web/ui.js")
+        os.utime(self.root / "crates/workroom/web/signin.css")
         self.write("crates/a/src/lib.rs", "two")
         qc.Stamps(self.kept, self.root).set(False)
-        self.assertEqual(self.at("crates/workroom/web/ui.js"), 1000)
+        self.assertEqual(self.at("crates/workroom/web/signin.css"), 1000)
         self.assertGreater(self.at("crates/a/src/lib.rs"), time.time() - 60)
         self.assertEqual((self.root / "crates/workroom/src/news").stat().st_mtime_ns, folder)
 
@@ -411,11 +411,11 @@ class Times(unittest.TestCase):
         self.assertGreater(self.at("crates/a/src/lib.rs"), time.time() - 60)
 
     def test_when_only_the_page_changed_the_programs_are_left_as_they_are(self):
-        self.write("crates/workroom/web/ui.js", "two")
+        self.write("crates/workroom/web/signin.css", "two")
         stamps = qc.Stamps(self.kept, self.root)
         self.assertTrue(stamps.only_page())
         stamps.set(True)
-        self.assertEqual(self.at("crates/workroom/web/ui.js"), 1000)
+        self.assertEqual(self.at("crates/workroom/web/signin.css"), 1000)
         self.write("crates/a/src/lib.rs", "two")
         self.assertFalse(qc.Stamps(self.kept, self.root).only_page())
 
@@ -429,10 +429,10 @@ class Times(unittest.TestCase):
             self.assertEqual(qc.build_ahead(self.root), 0)
         self.assertTrue((builds.dir / "target").is_dir())
         built = self.at("crates/a/src/lib.rs")
-        self.write("crates/workroom/web/ui.js", "two")
+        self.write("crates/workroom/web/signin.css", "two")
         os.utime(self.root / "crates/a/src/lib.rs")
         stamps = qc.Stamps(builds, self.root)
-        self.assertEqual(stamps.changed, ["crates/workroom/web/ui.js"])
+        self.assertEqual(stamps.changed, ["crates/workroom/web/signin.css"])
         stamps.set(False)
         self.assertEqual(self.at("crates/a/src/lib.rs"), built)
 

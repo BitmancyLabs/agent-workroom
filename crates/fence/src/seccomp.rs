@@ -16,6 +16,10 @@
 //! - stricter: no 32-bit program. Docker's list allows them. Their calls have other numbers, so the list below would say
 //!   nothing about them. A program that calls the kernel by another table than this machine's 64-bit one (32-bit x86,
 //!   32-bit ARM, x32) is ended by the kernel at that call, with signal 31, "Bad system call"
+//! - stricter: no SCTP socket ([`socket_rule`], [`socketpair_rule`]) and no reuseport BPF attach ([`setsockopt_rule`]).
+//!   Docker's list allows `socket`/`socketpair` by their family and `setsockopt` whatever its arguments; both reach
+//!   parts of the kernel that nothing here uses and that had a fault let a program out of its sandbox (CVE-2026-64564,
+//!   CVE-2026-52910). Ordinary sockets and socket options are untouched.
 //!
 //! **The openings** ([`Opening`]) are for the two sandboxes in which bubblewrap runs again. They add the calls that
 //! needs, and nothing else: all the rest of the list holds there too.
@@ -144,12 +148,17 @@ const EQUAL: u16 = 0x15;
 const ABOVE: u16 = 0x25;
 const AT_LEAST: u16 = 0x35;
 const HAS_ANY: u16 = 0x45;
+/// Keep only the bits of what was loaded that are set in `value` (`BPF_ALU | BPF_AND | BPF_K`), to read a field that
+/// shares its word with flags. It passes over no steps: the next one reads what is left.
+const MASK: u16 = 0x54;
 const ANSWER: u16 = 0x06;
 const NUMBER: u32 = 0;
 const TABLE: u32 = 4;
-/// The lower half of the first argument, on machines that put the lower half first, as both kinds here do. The kernel
-/// itself reads no more than that half of the arguments looked at here.
+/// The lower half of an argument, on machines that put the lower half first, as both kinds here do. The kernel itself
+/// reads no more than that half of the arguments looked at here. The three are eight bytes apart in `seccomp_data`.
 const FIRST_ARGUMENT: u32 = 16;
+const SECOND_ARGUMENT: u32 = 24;
+const THIRD_ARGUMENT: u32 = 32;
 
 const ALLOW: u32 = 0x7FFF_0000;
 const NOT_PERMITTED: u32 = 0x0005_0000 | 1;
@@ -179,6 +188,92 @@ fn only_with(number: u32, values: &[u32]) -> Vec<Step> {
     out.extend((0..n).map(|i| step(EQUAL, values[usize::from(i)], n - i, 0)));
     out.extend([answer(NOT_PERMITTED), answer(ALLOW)]);
     out
+}
+
+/// `socket(family, type, protocol)`, allowed when its family is one of `families` as [`only_with`] would have it, with
+/// two holes closed first. SCTP reaches an eighteen-year-old fault in a part of the kernel nothing here uses
+/// (CVE-2026-64564): it is refused by its protocol number (`IPPROTO_SCTP` = 132) and, because an SCTP socket is also
+/// made by asking for `SOCK_SEQPACKET` (5) on an internet family, by that pair too — a `SOCK_SEQPACKET` socket of any
+/// other family (a Unix one, which ordinary programs use) is left alone. The type carries flags in its high bits
+/// (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`), masked off before it is read.
+fn socket_rule(number: u32, families: &[u32]) -> Vec<Step> {
+    const AF_INET: u32 = 2;
+    const AF_INET6: u32 = 10;
+    const IPPROTO_SCTP: u32 = 132;
+    const SOCK_TYPE_MASK: u32 = 0xF;
+    const SOCK_SEQPACKET: u32 = 5;
+    let n = families.len() as u8;
+    let mut out = vec![
+        // Not socket: pass over the whole block (its last step is at 11 + n).
+        step(EQUAL, number, 0, 11 + n),
+        step(LOAD, THIRD_ARGUMENT, 0, 0),
+        // Its protocol is SCTP: refused (the NOT_PERMITTED is at 10 + n).
+        step(EQUAL, IPPROTO_SCTP, 7 + n, 0),
+        step(LOAD, FIRST_ARGUMENT, 0, 0),
+        // An internet family: look at the type; any other: go straight to the family list (at 9).
+        step(EQUAL, AF_INET, 1, 0),
+        step(EQUAL, AF_INET6, 0, 3),
+        step(LOAD, SECOND_ARGUMENT, 0, 0),
+        step(MASK, SOCK_TYPE_MASK, 0, 0),
+        step(EQUAL, SOCK_SEQPACKET, 1 + n, 0),
+        step(LOAD, FIRST_ARGUMENT, 0, 0),
+    ];
+    // The family allow-list: a match jumps to the ALLOW at the end (at 11 + n), the fall-through is the NOT_PERMITTED.
+    out.extend((0..n).map(|i| step(EQUAL, families[usize::from(i)], n - i, 0)));
+    out.extend([answer(NOT_PERMITTED), answer(ALLOW)]);
+    out
+}
+
+/// `socketpair(family, type, protocol, …)`, which asks the kernel for an SCTP socket too — long enough to load the
+/// module that holds the fault [`socket_rule`] guards against, though the call itself then hands the program no socket.
+/// It is refused in the same two ways, by protocol and by `SOCK_SEQPACKET` on an internet family; everything else, a
+/// Unix pair among it, is allowed. There is no family allow-list here, as Docker's list has none for `socketpair`.
+fn socketpair_rule(number: u32) -> Vec<Step> {
+    const AF_INET: u32 = 2;
+    const AF_INET6: u32 = 10;
+    const IPPROTO_SCTP: u32 = 132;
+    const SOCK_TYPE_MASK: u32 = 0xF;
+    const SOCK_SEQPACKET: u32 = 5;
+    vec![
+        // Not socketpair: pass over the whole block (its last step is at 10).
+        step(EQUAL, number, 0, 10),
+        step(LOAD, THIRD_ARGUMENT, 0, 0),
+        // Its protocol is SCTP: refused (the NOT_PERMITTED is at 10).
+        step(EQUAL, IPPROTO_SCTP, 7, 0),
+        step(LOAD, FIRST_ARGUMENT, 0, 0),
+        // An internet family: look at the type; any other: it is allowed (at 9).
+        step(EQUAL, AF_INET, 1, 0),
+        step(EQUAL, AF_INET6, 0, 3),
+        step(LOAD, SECOND_ARGUMENT, 0, 0),
+        step(MASK, SOCK_TYPE_MASK, 0, 0),
+        step(EQUAL, SOCK_SEQPACKET, 1, 0),
+        answer(ALLOW),
+        answer(NOT_PERMITTED),
+    ]
+}
+
+/// `setsockopt(fd, level, optname, …)`, allowed but for two options under `SOL_SOCKET` that attach a classic-BPF or
+/// eBPF program to a reuseport group. The classic-BPF one (`SO_ATTACH_REUSEPORT_CBPF` = 51) reaches a use-after-free
+/// exploited in the wild (CVE-2026-52910); its eBPF twin (52) is refused beside it, so the whole reuseport-attach
+/// surface is closed, which nothing here uses. (`SO_DETACH_REUSEPORT_BPF` reaches the same free but only once one is
+/// attached, which it no longer can be.) Every other option, `SO_REUSEPORT` and `SO_REUSEADDR` among them, and every
+/// other level, is allowed as before.
+fn setsockopt_rule(number: u32) -> Vec<Step> {
+    const SOL_SOCKET: u32 = 1;
+    const SO_ATTACH_REUSEPORT_CBPF: u32 = 51;
+    const SO_ATTACH_REUSEPORT_EBPF: u32 = 52;
+    vec![
+        // Not setsockopt: pass over the whole block (8 steps) to the rules after it.
+        step(EQUAL, number, 0, 7),
+        step(LOAD, SECOND_ARGUMENT, 0, 0),
+        // Under another level than SOL_SOCKET: allowed (the ALLOW is at 6).
+        step(EQUAL, SOL_SOCKET, 0, 3),
+        step(LOAD, THIRD_ARGUMENT, 0, 0),
+        step(EQUAL, SO_ATTACH_REUSEPORT_CBPF, 2, 0),
+        step(EQUAL, SO_ATTACH_REUSEPORT_EBPF, 1, 0),
+        answer(ALLOW),
+        answer(NOT_PERMITTED),
+    ]
 }
 
 /// The filter for one machine. Each block below ends with an answer or goes on to the next one.
@@ -212,8 +307,10 @@ fn steps(machine: Machine, opening: Opening, kernel: (u32, u32)) -> Vec<Step> {
     }
     const CLONE3: u32 = 435;
     out.extend([step(EQUAL, CLONE3, 0, 1), answer(NO_SUCH_CALL)]);
-    out.extend(only_with(machine.pick(41, 198), &SOCKETS));
+    out.extend(socket_rule(machine.pick(41, 198), &SOCKETS));
+    out.extend(socketpair_rule(machine.pick(53, 199)));
     out.extend(only_with(machine.pick(135, 92), &PERSONALITIES));
+    out.extend(setsockopt_rule(machine.pick(54, 208)));
 
     // The rest goes by number alone: runs of numbers that follow one another, from the lowest.
     let allowed = machine.allowed(opening, kernel);
@@ -281,8 +378,15 @@ mod tests {
     const MACHINES: [Machine; 2] = [Machine::X86_64, Machine::Arm64];
     const OPENINGS: [Opening; 3] = [Opening::None, Opening::ClaudeCommands, Opening::NestedCheck];
 
-    /// What the kernel does with a filter: go through its steps for one call.
+    /// What the kernel does with a filter: go through its steps for one call, whose first argument is `first` and the
+    /// rest nothing.
     fn ask(filter: &[Step], table: u32, number: u32, first: u32) -> u32 {
+        ask_args(filter, table, number, &[first])
+    }
+
+    /// The same, for a call whose arguments past the first are read too (`args[0]` is the first).
+    fn ask_args(filter: &[Step], table: u32, number: u32, args: &[u32]) -> u32 {
+        let arg = |i: usize| args.get(i).copied().unwrap_or(0);
         let (mut at, mut held) = (0, 0);
         loop {
             let s = filter[at];
@@ -292,9 +396,15 @@ mod tests {
                     held = match s.value {
                         NUMBER => number,
                         TABLE => table,
-                        FIRST_ARGUMENT => first,
+                        FIRST_ARGUMENT => arg(0),
+                        SECOND_ARGUMENT => arg(1),
+                        THIRD_ARGUMENT => arg(2),
                         other => panic!("loads from {other}"),
                     };
+                    continue;
+                }
+                MASK => {
+                    held &= s.value;
                     continue;
                 }
                 ANSWER => return s.value,
@@ -450,6 +560,94 @@ mod tests {
                     ask(&filter, machine.table(), personality, no),
                     NOT_PERMITTED
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn sctp_sockets_and_reuseport_bpf_attach_are_refused_while_ordinary_ones_hold() {
+        // socket/socketpair(family, type, protocol) and setsockopt(fd, level, optname), by machine and opening.
+        for machine in MACHINES {
+            for opening in OPENINGS {
+                let filter = steps(machine, opening, NOW);
+                let socket = machine.pick(41, 198);
+                let socketpair = machine.pick(53, 199);
+                let setsockopt = machine.pick(54, 208);
+                let told = |number, args: &[u32]| ask_args(&filter, machine.table(), number, args);
+                // AF_INET = 2, AF_INET6 = 10, AF_UNIX = 1; SOCK_STREAM = 1, SOCK_DGRAM = 2, SOCK_SEQPACKET = 5;
+                // SOCK_CLOEXEC = 0x80000, SOCK_NONBLOCK = 0x800; IPPROTO_SCTP = 132, IPPROTO_TCP = 6.
+                // SCTP, however it is asked for, is refused, by socket and socketpair alike.
+                let refused: &[&[u32]] = &[
+                    &[2, 1, 132],         // SCTP by protocol, over IPv4
+                    &[10, 1, 132],        // and over IPv6
+                    &[2, 5, 0],           // SOCK_SEQPACKET on IPv4 makes an SCTP socket
+                    &[10, 5, 0],          // and on IPv6
+                    &[2, 5 | 0x80000, 0], // the type's flags do not hide the kind
+                    &[2, 5 | 0x800, 0],
+                    &[10, 5 | 0x80800, 132],
+                ];
+                for &args in refused {
+                    assert_eq!(
+                        told(socket, args),
+                        NOT_PERMITTED,
+                        "socket {machine:?} {opening:?} {args:?}"
+                    );
+                    assert_eq!(
+                        told(socketpair, args),
+                        NOT_PERMITTED,
+                        "socketpair {machine:?} {opening:?} {args:?}"
+                    );
+                }
+                // Ordinary sockets go on, a Unix SOCK_SEQPACKET socket among them.
+                let socket_ok: &[&[u32]] = &[
+                    &[2, 1, 0],           // TCP
+                    &[2, 2, 0],           // UDP
+                    &[2, 1 | 0x80000, 6], // TCP, close-on-exec, by its protocol number
+                    &[10, 2, 0],          // UDP over IPv6
+                    &[1, 5, 0],           // a Unix SOCK_SEQPACKET socket
+                    &[1, 1, 0],           // a Unix stream socket
+                    &[16, 3, 9],          // a netlink socket (AF_NETLINK = 16)
+                ];
+                for &args in socket_ok {
+                    assert_eq!(
+                        told(socket, args),
+                        ALLOW,
+                        "socket {machine:?} {opening:?} {args:?}"
+                    );
+                }
+                // socketpair keeps its Unix pairs (what it is really for) and anything that is not SCTP.
+                for args in [&[1, 5, 0][..], &[1, 1, 0], &[1, 2, 0], &[2, 1, 0]] {
+                    assert_eq!(
+                        told(socketpair, args),
+                        ALLOW,
+                        "socketpair {machine:?} {opening:?} {args:?}"
+                    );
+                }
+                // setsockopt: the two reuseport-attach options under SOL_SOCKET (level 1) are refused.
+                for optname in [51, 52] {
+                    assert_eq!(
+                        told(setsockopt, &[3, 1, optname]),
+                        NOT_PERMITTED,
+                        "setsockopt {machine:?} {opening:?} {optname}"
+                    );
+                }
+                // Everything else setsockopt does is allowed: SO_REUSEPORT (15), SO_REUSEADDR (2),
+                // SO_ATTACH_FILTER (26), the same option numbers under another level (IPPROTO_TCP = 6), and a call
+                // with no arguments read.
+                for args in [
+                    &[3, 1, 15][..],
+                    &[3, 1, 2],
+                    &[3, 1, 26],
+                    &[3, 6, 51],
+                    &[3, 6, 52],
+                    &[0, 0, 0],
+                ] {
+                    assert_eq!(
+                        told(setsockopt, args),
+                        ALLOW,
+                        "setsockopt {machine:?} {opening:?} {args:?}"
+                    );
+                }
             }
         }
     }

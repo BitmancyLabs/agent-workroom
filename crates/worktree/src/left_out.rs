@@ -482,6 +482,10 @@ fn ask(
     options: &[&str],
 ) -> Option<Vec<String>> {
     const MOST: u64 = 128 << 20;
+    // With no time left it is not asked at all: on a busy machine it may have answered before it is looked at.
+    if Instant::now() >= until {
+        return None;
+    }
     let mut args = vec!["ls-files", "-z"];
     args.extend(options);
     let mut asked = command(folder, &args);

@@ -1,15 +1,15 @@
 # The release: a tag vX.Y.Z on main is built here, on GitHub's own machines, for Linux on x86-64 and ARM64, tested,
 # summed, attested (build provenance, and a CycloneDX SBOM of the Rust crates) and put in a *draft* release. A
 # maintainer installs from the draft on a clean machine, following only the README, and then publishes it
-# (docs/publishing.md). A pull request that changes this file or the Makefile runs the build half, so the workflow is
-# tried before a tag needs it.
+# (docs/publishing.md). A pull request that changes this file, the Makefile or how the page is built runs the build half,
+# so the workflow is tried before a tag needs it.
 name: Release
 
 on:
   push:
     tags: ["v*.*.*"]
   pull_request:
-    paths: [".github/workflows/release.yml", "Makefile"]
+    paths: [".github/workflows/release.yml", "Makefile", "scripts/build_page.sh", "crates/workroom/build.rs"]
 
 permissions:
   contents: read
@@ -49,6 +49,8 @@ jobs:
             || { echo "::error::CHANGELOG.md has no section '## $version'"; exit 1; }
       - name: Install the sandbox
         run: scripts/ci_install_sandbox.sh
+      - name: Build the page
+        run: scripts/build_page.sh
       - name: Test on the machine that builds the release
         env:
           CI: "true"

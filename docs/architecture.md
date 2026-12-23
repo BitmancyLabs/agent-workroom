@@ -632,6 +632,7 @@ What is refused, in every sandbox:
 | The kernel's key store (`keyctl`, `add_key`, `request_key`) | `keyctl` does not work |
 | New namespaces, mounts, `chroot` | A program cannot make a sandbox or a container, with the two exceptions [below](#claude-codes-sandbox-inside-workrooms) |
 | Rare ones: `bpf`, `userfaultfd`, `kcmp`, `fanotify_init`, `pidfd_getfd`, `process_madvise`, loading kernel modules, sockets of kinds such as `AF_ALG` and `AF_VSOCK` | Hardly anything |
+| SCTP sockets, and attaching a BPF program to a reuseport group | Nothing ordinary; both reach kernel parts nothing here uses (see below) |
 | 32-bit programs, x32 on x86-64 included | See below |
 
 A refused call answers "Operation not permitted" (`EPERM`), as in Docker, so a program can go on another way. `clone3`,
@@ -643,6 +644,15 @@ falls back.
 program is ended at its first call: a shell says "Bad system call" and gives 159 (128 and signal 31), and Workroom says
 in a check's result that the sandbox runs no 32-bit programs. Building one (`gcc -m32`) works; running it does not. Run
 it outside the sandbox, or build it for 64 bits.
+
+**Two kinds of socket are refused by their arguments**, stricter than Docker, because each reaches a part of the kernel
+nothing an agent does needs and where a fault has lately let a program out of its sandbox. An SCTP socket is refused —
+asked for by the protocol number `IPPROTO_SCTP`, or by `SOCK_SEQPACKET` on an internet family, which also makes one,
+through either `socket` or `socketpair` (CVE-2026-64564); a `SOCK_SEQPACKET` socket of any other family, the Unix ones
+ordinary programs use among them, is left alone, and the type's flags (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`) do not hide the
+kind. Attaching a classic-BPF or eBPF program to a reuseport group through `setsockopt` at `SOL_SOCKET`
+(`SO_ATTACH_REUSEPORT_CBPF` or its eBPF twin; CVE-2026-52910, a use-after-free exploited in the wild) is refused; every
+other socket option, `SO_REUSEPORT` among them, which servers use, and every other level, is allowed.
 
 One thing is open here that Docker refuses: a program may switch off the randomising of its own memory addresses
 (`personality`), which `gdb`, `setarch -R` and ThreadSanitizer do. Debuggers work on programs in the same sandbox, from
@@ -1660,9 +1670,15 @@ one. A budget is a limit the person set, not a boundary an agent is held behind:
 The page is React. Its program is in `crates/workroom/web-app` (React, TypeScript, Vite and Tailwind), built into
 `web/ui.js` and `web/ui.css`; the page's own styles are `web-app/src/page.css`, built into `ui.css` with the rest.
 `web/index.html` only holds the places the program draws into: the frame's parts and the dialogs, each shown by taking
-its `hidden` away. The built files are committed, so building Workroom still needs no Node; `make web` builds them
-again, and CI fails when the committed files are not what the source builds, or when they weigh more than the budget in
-the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
+its `hidden` away. git does not keep the built files, because any two changes to the page would clash in them:
+`scripts/build_page.sh` builds them, and `crates/workroom/build.rs` puts them into the program. The build writes down
+last what it read and what it wrote (`web/ui-source.txt`), so a release build stops when the page is missing, cut off or
+older than its source; a debug
+build goes on, without a page when there is none. The script uses the Node.js on `PATH`, 22.12 or newer. When there is
+none it downloads the version it names from nodejs.org over HTTPS, compares it with the sum written in the script before
+anything of it is unpacked, and keeps it in `~/.cache/workroom`. The page's packages are the ones `package-lock.json`
+pins, with their sums, and none of them runs a script of its own while it is installed. CI fails when the page weighs
+more than the budget in the Makefile. The program owns the page's one live connection (`/api/events`) and reads `/api/state` again after each
 event that changes it. The page and that answer each carry `page_build`, a short sum of the page's files: when they differ,
 Workroom was updated under an open tab, and a line under the top bar offers the reload. The page's shell (`web-app/src/shell`) is the top bar with the jump box and the record and
 sandbox buttons, the left column, a phone's tab bar and More sheet, the toast, the tab's title and notifications, and

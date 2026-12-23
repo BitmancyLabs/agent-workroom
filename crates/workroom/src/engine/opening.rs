@@ -153,7 +153,6 @@ impl Engine {
         engine.drop_open_grants();
         engine.news_sync();
         engine.load_offers();
-        engine.probe_agents();
         engine.start_schedules();
         engine.start_memory_watch();
         let (theirs, others) = cut_checks
