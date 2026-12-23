@@ -334,6 +334,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    main`, Finish, discard, a restart), when the turn that kept it failed after all, after the minutes set unused, and
    when more than four are kept (`engine/warm.rs`). A unit test in `fence/src/pause.rs` and
    `crates/workroom/tests/flow_warm_turns.py` hold that a held sandbox writes nothing.
+   The same signal holds single commands while the machine is short of memory (`machine.pause_below`,
+   `engine/memory_watch.rs`, [agents.md](agents.md#commands-pause-while-memory-is-short)): a sandbox of a command of
+   Workroom's own as a whole, or, in an agent's, the topmost shell below the agent program with all it started, never
+   the agent program. Each process is stopped after its parent and let go before it, or a shell with job control would
+   take its command for stopped by the person and leave it. Only processes in the tree of a sandbox Workroom started
+   are ever signalled, through a handle to the process. A pause ends nothing and allows nothing: the sandbox, its rules
+   and its end with Workroom are as before. `crates/workroom/tests/flow_memory_watch.py` holds it.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
@@ -1094,7 +1101,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
   a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
-  turn, since a folder bound by its path shows what was written into it since.
+  turn, since a folder bound by its path shows what was written into it since. The rules Hermes and Pi share are
+  written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `crates/workroom/tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
   written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:

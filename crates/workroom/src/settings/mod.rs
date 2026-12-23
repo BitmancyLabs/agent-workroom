@@ -158,6 +158,10 @@ pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
 pub const MACHINE_COMMANDS: &str = "machine.commands";
 pub const MACHINE_COMMAND_MEMORY: &str = "machine.command_memory";
 
+/// How little of this machine's memory may be free before commands are paused (`engine::memory_watch`). Worked out from
+/// the machine when nothing sets it; 0: none is ever paused.
+pub const MACHINE_PAUSE_BELOW: &str = "machine.pause_below";
+
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
@@ -503,6 +507,14 @@ impl Settings {
         self.get(MACHINE_COMMAND_MEMORY)
             .filter(|(v, _)| !v.is_empty())
             .map(|_| self.count(MACHINE_COMMAND_MEMORY))
+    }
+
+    /// Below how many GB of free memory commands are paused, 0 for never; none when nothing sets it, and the machine's
+    /// own memory says ([`MACHINE_PAUSE_BELOW`]).
+    pub fn machine_pause_below(&self) -> Option<u64> {
+        self.get(MACHINE_PAUSE_BELOW)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_PAUSE_BELOW))
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never

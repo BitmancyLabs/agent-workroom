@@ -106,6 +106,10 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used from now on: a command that waits and has room now starts at once. One that runs is not stopped.",
             "used from now on",
         ),
+        settings::MACHINE_PAUSE_BELOW => (
+            "It is used from now on.",
+            "used from now on",
+        ),
         settings::BASE_CHECK_REMOTE => (
             "It is used when the next task starts, and at the next Update from the base.",
             "used when the next task starts",

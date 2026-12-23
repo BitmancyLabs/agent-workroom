@@ -114,6 +114,8 @@ struct Heavy {
     what: &'static str,
     asked: i64,
     went: Option<Instant>,
+    /// The thread that asked, which runs the command.
+    by: std::thread::ThreadId,
 }
 
 /// What the machine has for heavy commands: the person's limits, 0 for none, and the memory that is free now, where
@@ -410,6 +412,7 @@ impl Lines {
                     what,
                     asked: now(),
                     went: None,
+                    by: std::thread::current().id(),
                 },
             );
             Place { lines: self, id }
@@ -438,6 +441,15 @@ impl Lines {
             }
             drop(self.freed.wait_timeout(heavy, LOOK));
         }
+    }
+
+    /// The heavy command that has its place through this thread: its task, and whose command it is.
+    pub(super) fn here(&self) -> Option<(i64, &'static str)> {
+        let me = std::thread::current().id();
+        lock(&self.heavy)
+            .iter()
+            .find(|h| h.by == me && h.went.is_some())
+            .map(|h| (h.task, h.what))
     }
 
     /// The heavy commands that wait, oldest first.
