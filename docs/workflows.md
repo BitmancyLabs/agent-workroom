@@ -645,8 +645,10 @@ that coming to a final step should merge the work, and Workroom does not guess i
 **What is left after a final step is said.** An item whose workflow ended in a `done` step with work on its branch
 that is not merged is not "ready for you" as before: its head, the task list and its card read "done: finish to
 merge", Needs you lists it as done in its workflow with Finish beside it, and the bell's notification of it says
-that Finish is left, and into which branch. With no change on its branch it reads "done in its workflow", with
-nothing to finish. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
+that Finish is left, and into which branch. With no change on its branch there is nothing to finish, and your workflow
+has said that it is done: Workroom closes the item there. It reads "closed, nothing to bring in", its answer stays
+readable, the record has a `task.done` by the workflow, and a follow-up opens it again. A `stopped` step closes
+nothing. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
 `changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
 the commit, the base branch, and how many commits and files it brings.
 
@@ -829,11 +831,12 @@ is something you do with the task, which has rules of its own:
 | new, not started | `todo` |
 | an agent is working; work waits for you | `doing` |
 | merged | `done` |
+| closed, with nothing to bring in | `done` |
 | discarded | `stopped` |
 
-So starting a task moves it to `doing`, merging it to `done`, discarding it to `stopped`, and a follow-up that reopens
-a merged or discarded task moves it back to `doing`. These moves are in the record as they always were
-(`task.start`, `task.merge`, `task.discard`, `task.reopen`); they write no `task.move`.
+So starting a task moves it to `doing`, merging or closing it to `done`, discarding it to `stopped`, and a follow-up that reopens
+a merged, closed or discarded task moves it back to `doing`. These moves are in the record as they always were
+(`task.start`, `task.merge`, `task.done`, `task.discard`, `task.reopen`); they write no `task.move`.
 
 No file may be named `simple.yaml`. To start from it, copy the text above into a file with another `id`.
 
@@ -875,12 +878,12 @@ Refused:
 - a step the task's workflow (in the task's version) does not have;
 - a step with `manual: false`, which is every step of `simple`;
 - while an agent's turn is running in the task, or its workflow is acting on it: stop it first;
-- out of a final step when the task itself is merged or discarded. Such a task is reopened as before, by a
-  follow-up, which brings its worktree back. A task that only stands in a `done` or `stopped` column, and was
-  neither merged nor discarded, can be moved back out;
+- out of a final step when the task itself is merged, closed or discarded. Such a task is reopened as before, by a
+  follow-up, which brings its worktree back. A task in a `done` step that changed no file is closed there. One that
+  only stands in a `done` or `stopped` column with its work not merged can be moved back out;
 - a quick chat.
 
-A follow-up to a merged or discarded task reopens it, and on a workflow of your own it also takes the task out of the
+A follow-up to a merged, closed or discarded task reopens it, and on a workflow of your own it also takes the task out of the
 final step it stands in, so the steps after the one where work is done run again on the new change (as an issue that
 is reopened goes back to an open state). It goes:
 

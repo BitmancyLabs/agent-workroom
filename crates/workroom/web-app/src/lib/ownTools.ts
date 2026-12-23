@@ -21,6 +21,7 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   task_summary: ["Read a task's summary", "reading a task's summary"],
   propose_task: ["Suggested a task", "suggesting a task"],
   start_task: ["Started a task", "starting a task"],
+  end_task: ["Closed a task that changed no file", "closing a task that changed no file"],
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],
   read_web_page: ["Read a web page", "reading a web page"],

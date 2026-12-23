@@ -26,7 +26,8 @@ import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute, type View } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
-import { plural, stageOf, waitsOnYou } from "../lib/words";
+import { isClosed, plural, stageOf } from "../lib/words";
+import { needsCount } from "../lib/move";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
@@ -326,10 +327,6 @@ function LiveChip() {
 
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
-function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter(waitsOnYou).length + (st?.held_messages?.length ?? 0) + (st?.proposals?.length ?? 0) + (st?.shares?.length ?? 0);
-}
-
 // A place in the side column. On a phone, going there also closes the column.
 type Count = { count?: number | string; countId?: string; warn?: boolean };
 function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: View; now: View; icon: Icon; words: string } & Count) {
@@ -370,7 +367,7 @@ function TaskLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// A project's tasks in the side column: those not archived, then the three newest merged ones, then a line that shows
+// A project's tasks in the side column: those not archived, then the three newest that have ended, then a line that shows
 // or hides the archived ones. Archiving the task that is open takes it out of the list at once too, as Claude Code does
 // and as the note says ("It left the list"); the task stays open where it is.
 function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: number; openId: number | null }) {
@@ -379,8 +376,8 @@ function ProjectTasks({ tasks, projectId, openId }: { tasks: Task[]; projectId: 
   const archived = tasks.filter((t) => !shown(t));
   return (
     <>
-      {tasks.filter((t) => t.state !== "merged" && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
-      {tasks.filter((t) => t.state === "merged" && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => !isClosed(t) && shown(t)).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
+      {tasks.filter((t) => isClosed(t) && shown(t)).slice(0, 3).map((t) => <TaskLink key={t.id} t={t} openId={openId} />)}
       {archived.length ? (
         <SidebarMenuItem>
           <SidebarMenuButton size="sm" className="archived-toggle pl-3 text-xs text-muted-foreground" data-project={projectId} aria-expanded={showArchived}
@@ -451,7 +448,7 @@ function OrgSwitcher({ here }: { here: Here | null }) {
 // project, with a dot for where each stands; Settings and the rest at the bottom left. On a phone it is a sheet.
 function Side({ st, here, view, openId }: { st: any; here: Here | null; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, isMobile } = useSidebar();
-  const needs = needsOf(st);
+  const needs = needsCount(st);
   // The open organization's. An archived project leaves the column with its tasks; the search and the Tasks list still
   // find it.
   const projects: any[] = (here?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -633,7 +630,7 @@ function Logo() {
 // A phone's tab bar: what needs you, the Overview, a new task, the tasks, and More, which opens the side column.
 function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, openMobile } = useSidebar();
-  const needs = needsOf(st);
+  const needs = needsCount(st);
   const tab = (v: View, Ic: Icon, words: string, extra?: ReactNode) =>
     <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(v); }}><Ic className="size-5" />{words}{extra}</button>;
   return (

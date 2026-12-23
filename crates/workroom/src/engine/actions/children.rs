@@ -215,6 +215,10 @@ impl Engine {
         if let Ok(t) = self.row("tasks", task_id) {
             let how = match t["state"].as_str() {
                 Some("merged") => "ended: finished (merged)".to_string(),
+                Some("done") => {
+                    "ended: closed, it changed nothing in the files, so there was nothing to bring in"
+                        .to_string()
+                }
                 Some("discarded") => "ended: discarded".to_string(),
                 _ => format!(
                     "ended: in the final step {:?} of its workflow",

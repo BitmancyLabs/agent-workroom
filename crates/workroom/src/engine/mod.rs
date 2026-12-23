@@ -79,6 +79,7 @@ mod composer;
 mod copilot_login;
 pub mod cuts;
 mod disk_room;
+mod done;
 mod examples;
 mod find_said;
 mod finish_combine;
@@ -100,6 +101,7 @@ mod leads;
 mod levels;
 mod links;
 mod made;
+mod maker;
 mod mcp;
 mod mcp_server;
 mod memory;
@@ -178,6 +180,7 @@ mod waits;
 mod warm;
 mod web;
 mod who_runs;
+pub mod whose_move;
 mod work_file;
 mod workflows;
 mod writer;
@@ -923,7 +926,8 @@ struct TurnEnd {
 /// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
 ///   acquire `starting` and all below, and nobody waits for a mark.
 /// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `changed_files`, `restarting`, `tidied`, those in `disk_room`, and the marks in `starting` are leaf locks.
+///   `backup_next`, `changed_files`, `restarting`, `tidied`, `lead_settling`, those in `disk_room` and in `moves`, and the
+///   marks in `starting` are leaf locks.
 /// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
@@ -1035,6 +1039,8 @@ pub struct Engine {
     disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
+    /// What is kept between two looks at whose move the tasks wait for (`whose_move.rs`).
+    moves: whose_move::Moves,
     /// Tasks whose wait for other tasks is being looked at or ended (`starts_after.rs`).
     after_looking: Mutex<HashSet<i64>>,
     /// The files each open task has changed, as last read (`same_files.rs`).

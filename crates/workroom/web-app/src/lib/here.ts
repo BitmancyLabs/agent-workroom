@@ -10,8 +10,9 @@ import { isArchived } from "./archive";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs } from "./org";
 import { queryClient } from "./query";
+import { yoursOf } from "./move";
 import { getRoute, go, useRoute, type Route } from "./route";
-import { waitsOnYou } from "./words";
+import { isClosed } from "./words";
 
 export type Elsewhere = { org: Org; open: number; waiting: number };
 export type Here = {
@@ -58,9 +59,9 @@ function hereOf(st: any, orgs: Org[], id: string): Here {
   const ofProject = (p: number | null | undefined) => orgOfProject(st, orgs, p), ofTask = (t: any) => orgOfTask(st, orgs, t);
   const tasks: any[] = st.tasks ?? [];
   const byId = new Map(tasks.map((t) => [t.id, t]));
-  const waiting = [...tasks.filter(waitsOnYou).map(ofTask), ...(st.held_messages ?? []).map((m: any) => ofTask(byId.get(m.to_task))),
+  const waiting = [...yoursOf(st).map(ofTask), ...(st.held_messages ?? []).map((m: any) => ofTask(byId.get(m.to_task))),
     ...(st.proposals ?? []).map((p: any) => ofTask(byId.get(p.from_task)) ?? ofProject(p.project_id)), ...(st.shares ?? []).map((s: any) => ofProject(s.project_id))];
-  const open = tasks.filter((t) => !t.chat && !["merged", "discarded"].includes(t.state) && !isArchived(t)).map(ofTask);
+  const open = tasks.filter((t) => !t.chat && !isClosed(t) && !isArchived(t)).map(ofTask);
   const other = (org: string | null) => {
     const o = org && org !== id ? orgs.find((x) => x.id === org) : undefined;
     return o ? orgName(o) : "";

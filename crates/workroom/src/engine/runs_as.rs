@@ -101,7 +101,7 @@ impl Engine {
             })?
             .to_string();
         let task = self.task(task_id)?;
-        if matches!(task.state.as_str(), "merged" | "discarded") {
+        if task.is_closed() {
             return Err(no(
                 409,
                 "this task is finished: start a new one to run it as another agent",

@@ -36,7 +36,7 @@
 //!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
-use super::acting::with_principal;
+use super::acting::{acting_for, with_principal};
 use super::check::{tail, Fenced, FencedEnd};
 use super::task_facts::step_of;
 use super::workflows::visits_of;
@@ -50,6 +50,7 @@ use crate::workflows::{
 mod agents;
 mod blocked;
 mod children;
+mod closing;
 mod command;
 mod limits;
 mod outcomes;
@@ -610,7 +611,7 @@ impl Engine {
         };
         if step["final"] == json!(true) {
             drop(claim);
-            self.child_ended(task_id);
+            self.came_to_its_end(task_id, &cause.principal);
         } else if step["on"]["enter"]
             .as_array()
             .is_some_and(|a| !a.is_empty())
@@ -658,6 +659,7 @@ impl Engine {
     fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
+        self.at_rest_now(task_id);
         self.let_go(task_id);
     }
 
@@ -1000,7 +1002,7 @@ impl Engine {
             if step["final"] == json!(true)
                 || TaskState::parse(&text("state")).is_some_and(TaskState::closed)
             {
-                self.child_ended(task_id);
+                self.came_to_its_end(task_id, &acting_for().unwrap_or_default());
                 return;
             }
             let at = At {

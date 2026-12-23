@@ -135,6 +135,7 @@ mod tests {
             "send_message",
             "read_messages",
             "start_task",
+            "end_task",
             "propose_task",
             "ask_for_folder",
             "bring_in_newest",

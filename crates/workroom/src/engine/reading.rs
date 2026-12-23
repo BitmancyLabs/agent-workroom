@@ -392,9 +392,9 @@ impl Engine {
         }
     }
 
-    /// Everything the page shows of all there is (`GET /api/state`). What it says of projects, tasks and requests is
+    /// Everything the page shows of all there is, but for whose move each task waits for ([`Engine::state`]). What it says of projects, tasks and requests is
     /// from rows read in one go ([`StateRows::read`]).
-    pub fn state(&self) -> R<Value> {
+    pub(super) fn state_read(&self) -> R<Value> {
         let agents = self.agents();
         let agent = &agents.every;
         let StateRows {
@@ -419,7 +419,10 @@ impl Engine {
         }
         let facts = TaskFacts::of(beside, &held);
         self.add_to_tasks(&mut tasks, &facts, chats_id.as_ref());
+        let (proposals, shares) = (self.open_proposals(), self.open_shares());
         Ok(json!({
+            // What waits for the person: how much, which tasks, and which wait for somebody else. `whose_move.rs` fills it.
+            "needs_you": null,
             "product": "Workroom",
             "version": env!("CARGO_PKG_VERSION"),
             "home": self.home.to_string_lossy(),
@@ -447,9 +450,9 @@ impl Engine {
             "waiting": waiting,
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
-            "proposals": self.open_proposals(),
+            "proposals": proposals,
             // Folders agents asked to read, waiting for the person to pick and allow, or say no (`shares.rs`).
-            "shares": self.open_shares(),
+            "shares": shares,
             // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
             "links": self.state_links(),
             // Requests between goals that are open, or were answered in the last day (`requests.rs`).
@@ -600,6 +603,8 @@ impl Engine {
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task, acted_on.has(&task));
+        // Handed on to whose move it is, which is said after this view is read (`whose_move.rs`, `with_move`).
+        task["acted_on"] = json!(acted_on.has(&task));
         // The step that ended its workflow, as the state's list of tasks says it: the page reads it here too.
         task["ended_in"] = self.ended_in_flow(&task, &mut HashMap::new());
         // Who speaks in it now, and what it runs as, in the person's words (an account's label, not its id).

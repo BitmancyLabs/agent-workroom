@@ -514,7 +514,8 @@ try {
     for (const far of [now + 5 * 86400, now - 60]) assert.equal(time.resetWords(iso(far), now), time.dateTime(far));
     assert.equal(time.resetWords("next week", now), "next week");
   });
-  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
+  await load("move", { "./time": 'export * from "./time.mjs";' });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';", "./move": 'export * from "./move.mjs";' });
   check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
     const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });
     assert.equal(words.stageOf({ state: "idle", flow: flagged }), "yours", "open and flagged, it waits on the person");
@@ -890,7 +891,7 @@ try {
     const ran = box({ state: "discarded" }), never = box({ state: "discarded", report: { context: { used: 10, size: 100 } } }, { turns: [] });
     assert.deepEqual([ran.closed, ran.disabled, ran.placeholder], [false, false, "Discarded. A message brings it back, with its work"]);
     assert.deepEqual([never.closed, never.disabled, never.placeholder, never.ctx], [true, true, "This task was discarded before it started", null]);
-    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Finished. Write to keep going from trunk");
+    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Its work is in the project. Write to keep going from trunk");
   });
   check("the reply box: a reply names the step's agent, else the task's own, and says when it only reads", () => {
     const to = (reply_to) => box({}, { workflow: { reply_to } }).placeholder;

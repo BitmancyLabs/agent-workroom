@@ -1,14 +1,19 @@
 import { useEffect } from "react";
 import { go } from "../lib/route";
-import { READY_STATE, finishLeft, waitsForCheck } from "../lib/words";
+import { READY_STATE, finishLeft } from "../lib/words";
+import { hasAnswer, isYours, moveOf, moveWords, needsCount } from "../lib/move";
 import { toast } from "../lib/toast";
 
-// The tab's title counts the requests and questions that wait on the person, so a page in another tab still says so.
-// With notifications on, each new one, and each task that becomes ready for the person, is a browser notification
-// too, unless that task is open in a page they are looking at. What was there when the page loaded is not announced.
+// The tab's title counts what waits on the person, the number Needs you says, so a page in another tab still says so.
+// With notifications on, each new request or question, and each task whose next move becomes the person's, is a browser
+// notification too, unless that task is open in a page they are looking at. What was there when the page loaded is not
+// announced, nor is a task that waits for whoever drives it.
 const TITLE = "Workroom";
 const NOTIFY_KEY = "workroom.notify";
-const seen: { asks: Set<number> | null; states: Map<number, string> | null } = { asks: null, states: null };
+const seen: { asks: Set<number> | null; ready: Map<number, boolean> | null } = { asks: null, ready: null };
+// At rest and the person's to look at. One they put away counts as seen, so bringing it back is not news; a quick chat
+// that answered waits on nothing, and is still told.
+const readyFor = (t: any) => t.state === READY_STATE && (!!t.chat || t.archived_ts > 0 || isYours(t)); // eslint-disable-line @typescript-eslint/no-explicit-any
 
 // The tab's icon: the logo, with an amber dot while something waits on the person, a green one while agents work. The
 // icon is a picture, which cannot read the page's colours, so they are read from the theme's roles when it is drawn.
@@ -48,27 +53,29 @@ export function useNoticeWaiting(st: any, openId: number | null) { // eslint-dis
     if (!st) return;
     const waiting: any[] = st.waiting ?? []; // eslint-disable-line @typescript-eslint/no-explicit-any
     const running = (st.tasks ?? []).filter((t: any) => t.state === "working").length; // eslint-disable-line @typescript-eslint/no-explicit-any
-    document.title = `${waiting.length ? `(${waiting.length}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
-    favicon(waiting.length ? "--wb-s-amber" : running ? "--wb-s-green" : null);
+    const needs = needsCount(st);
+    document.title = `${needs ? `(${needs}) ` : ""}${running ? `${running} running · ` : ""}${TITLE}`;
+    favicon(needs ? "--wb-s-amber" : running ? "--wb-s-green" : null);
     const asks = new Set<number>(waiting.map((w) => w.permission_id));
-    const states = new Map<number, string>((st.tasks ?? []).map((t: any) => [t.id, waitsForCheck(t) ? "checking" : t.state])); // eslint-disable-line @typescript-eslint/no-explicit-any
-    if (seen.asks && seen.states) {
+    const ready = new Map<number, boolean>((st.tasks ?? []).map((t: any) => [t.id, readyFor(t)])); // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (seen.asks && seen.ready) {
       for (const w of waiting) {
         if (seen.asks.has(w.permission_id)) continue;
         const what = w.tool === "AskUserQuestion" ? "asks you a question" : w.tool === "ExitPlanMode" ? "wants to start work on its plan" : `asks to use ${w.tool}`;
         notify(`${w.title} ${what}`, w.what, w.task_id, `ask-${w.permission_id}`, openId);
       }
-      for (const [id, state] of states) {
-        const was = seen.states.get(id);
-        if (was && was !== state && state === READY_STATE && !waiting.some((w) => w.task_id === id)) {
+      for (const [id, now] of ready) {
+        if (now && seen.ready.get(id) === false && !waiting.some((w) => w.task_id === id)) {
           const t = st.tasks.find((x: any) => x.id === id); // eslint-disable-line @typescript-eslint/no-explicit-any
           // Its workflow ended in a final step: what is left is the person's Finish, not another look at a turn.
           if (finishLeft(t)) notify(`${t.title} is done in its workflow`, "Finish it to merge its work.", id, `ready-${id}`, openId);
+          else if (moveOf(t).words) notify(`${t.title} waits for you`, moveWords(t), id, `ready-${id}`, openId);
+          else if (hasAnswer(t)) notify(`${t.title}: its answer is ready to read`, "It changed no file.", id, `ready-${id}`, openId);
           else notify(`${t?.title ?? "A task"} is ready for you`, "Open it to see what the agent did.", id, `ready-${id}`, openId);
         }
       }
       if (waiting.some((w) => !seen.asks!.has(w.permission_id))) offerNotify();
     }
-    seen.asks = asks; seen.states = states;
+    seen.asks = asks; seen.ready = ready;
   }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
 }

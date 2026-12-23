@@ -27,7 +27,7 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
+    ("Base", """acting glance maker mod named_files office org_files per_turn push_refused repeats said shell starting task_facts
         work_file parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page before_start budgets
@@ -36,13 +36,13 @@ AREAS = [
         office_files org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
     ("Checks", "cargos check check_ci check_fix check_line command_memory memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
-    ("Finish", """after_finish base_remote big_copy clashing_files disk_room finish_combine finish_command finish_line
+    ("Finish", """after_finish base_remote big_copy clashing_files disk_room done finish_combine finish_command finish_line
         made moved publish tasks tidy unkeep update_waits versions"""),
     ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
         find_said session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake room_project rooms starts_after under_way workflows writer actions/"),
     ("Turns", """acp asking cuts gate lapses own_lists recover restart session standing stopping turn_line warm waits
-        turn/ composer/"""),
+        whose_move turn/ composer/"""),
     ("Upkeep", "archive backups clock opening space"),
 ]
 

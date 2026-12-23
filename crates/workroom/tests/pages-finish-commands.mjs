@@ -55,7 +55,7 @@ try {
   const asked = await b.text("[data-slot=alert-dialog-content]");
   ok(asked.includes(each) && /And once for all that is finished together, it runs there: echo sent all/.test(asked), "Finish names both commands before anything goes in", asked);
   await w.answer("Add to main");
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the first to be in");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the first to be in");
 
   // The next waits for it, and can go on without it.
   await finish(photos);

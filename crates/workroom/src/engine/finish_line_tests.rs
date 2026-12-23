@@ -758,6 +758,10 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "engine.merge(",
         "self.merge(",
         "engine.set_after_combine(",
+        // Closing a task that changed nothing (`done.rs`).
+        "nothing_to_finish(",
+        "end_unchanged(",
+        "mark_done(",
     ];
     let mut callers = BTreeSet::new();
     let mut look = vec![src.clone()];
@@ -789,6 +793,7 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
     ];
     callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
     let want = [
+        "api/routes.rs end_unchanged(",
         "api/routes.rs engine.merge(",
         "api/routes.rs engine.set_after_combine(",
         "api/routes.rs finish_first(",
@@ -796,7 +801,126 @@ fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
         "api/routes.rs finish_out(",
         "api/routes.rs finish_run_again(",
         "api/routes.rs finish_take_back(",
+        "api/routes.rs nothing_to_finish(",
+        // Their workflow's last step, the person's request, and the coordinator's `end_task`. They close, and
+        // `closing_a_task_has_no_call_that_brings_work_in` holds that closing never brings work in.
+        "engine/actions/closing.rs mark_done(",
+        "engine/done.rs mark_done(",
+        "engine/leads.rs mark_done(",
         "engine/tasks.rs finish_or_wait(",
     ];
     assert_eq!(callers.iter().map(String::as_str).collect::<Vec<_>>(), want);
+}
+
+/// Closing a task that changed nothing is another act than finishing one: no line of it calls what brings work into the
+/// project, or has the line of finished work looked along, which would bring in the next one's.
+#[test]
+fn closing_a_task_has_no_call_that_brings_work_in() {
+    let read = |f: &str| {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/engine");
+        std::fs::read_to_string(src.join(f)).unwrap()
+    };
+    let part = |code: &str, from: &str| {
+        let at = code.find(from).unwrap_or_else(|| panic!("no {from}"));
+        let rest = &code[at..];
+        rest[..rest.find("\n    }\n").unwrap()].to_string()
+    };
+    let closing = [
+        read("done.rs"),
+        read("actions/closing.rs"),
+        part(&read("finish_line.rs"), "fn finish_closed("),
+        part(&read("leads.rs"), "fn lead_end("),
+    ]
+    .concat();
+    for call in [
+        ".merge(",
+        "worktree::merge(",
+        "keep_work(",
+        "merge_seen(",
+        "merge_repo(",
+        "went_in(",
+        "finish_or_wait(",
+        "finish_goes(",
+        "finish_walk(",
+        "finish_soon(",
+        "finish_let_go(",
+    ] {
+        let found = closing
+            .lines()
+            .find(|l| l.contains(call) && !l.trim_start().starts_with("//"));
+        assert_eq!(found, None, "closing a task calls {call}");
+    }
+}
+
+/// A coordinator may close a task it started that changed nothing. One that holds work it can neither close nor finish
+/// that way, whatever the task's row says of it, and nothing of any task goes into the project by it.
+#[test]
+fn a_coordinator_closes_its_unchanged_task_and_never_one_that_holds_work() {
+    in_both("fl-lead", |p| {
+        let lead = p.task("a.txt", "one\n");
+        p.set(
+            &format!("UPDATE tasks SET lead_of = {} WHERE id = ?1", p.project),
+            lead,
+        );
+        p.set(
+            &format!("UPDATE projects SET lead_on = 1, lead_task = {lead} WHERE id = ?1"),
+            p.project,
+        );
+        let its = |file: &str, text: &str| {
+            let t = p.task(file, text);
+            p.set(
+                &format!(
+                    "UPDATE tasks SET source = 'lead:{lead}', head_sha = base_sha WHERE id = ?1"
+                ),
+                t,
+            );
+            t
+        };
+        let end = |t: i64| p.e.lead_call(lead, 0, "end_task", &json!({"task": t}));
+        let before = git(&p, &["rev-parse", "main"]);
+
+        // Work in a commit, which the row does not know of; the same known to the row; a file in no commit.
+        let hidden = its("a.txt", "two\n");
+        let known = its("b.txt", "two\n");
+        let tip = worktree::head(&p.dir.join(format!("home/worktrees/t{known}"))).unwrap();
+        p.set(
+            &format!("UPDATE tasks SET head_sha = '{tip}' WHERE id = ?1"),
+            known,
+        );
+        let loose = its("c.txt", "one\n");
+        std::fs::write(
+            p.dir.join(format!("home/worktrees/t{loose}/c.txt")),
+            "two\n",
+        )
+        .unwrap();
+        for t in [hidden, known, loose] {
+            let no = end(t).unwrap_err();
+            assert_eq!(no.status, 409, "{}", no.text);
+            assert_eq!(p.state(t), "idle");
+        }
+
+        // One that waits in the line of finished work stays there, and closing another does not move it.
+        p.check(known, "running");
+        p.finish(known).unwrap();
+        assert_eq!(p.view(known)["state"], "waits");
+        let no = end(known).unwrap_err();
+        assert!(no.text.contains("take it out of the line"), "{}", no.text);
+        p.set(
+            "UPDATE checks SET state = 'passed' WHERE task_id = ?1",
+            known,
+        );
+        let unchanged = its("c.txt", "one\n");
+        // Not in the middle of a move of its workflow, when its row reads as at rest.
+        let moving = p.e.flow_claim(unchanged).ok().unwrap();
+        let no = end(unchanged).unwrap_err();
+        assert!(no.text.contains("workflow is acting on it"), "{}", no.text);
+        drop(moving);
+        end(unchanged).unwrap();
+        assert_eq!(p.state(unchanged), "done");
+        assert_eq!(p.view(known)["state"], "waits");
+        assert_eq!(git(&p, &["rev-parse", "main"]), before);
+        for t in [hidden, known, loose, unchanged] {
+            assert_eq!(p.went_in(t), 0);
+        }
+    });
 }

@@ -22,6 +22,7 @@ import { toast } from "../lib/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { addedHere, noProjectYet } from "../views/Projects";
 import { newTask } from "../lib/newTask";
+import { MakerBadge } from "../task/MoveLine";
 import { CardPanel, stateOf } from "./CardPanel";
 import { FinishBadge } from "../task/finish";
 import { Page } from "./Page";
@@ -365,7 +366,8 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       <div className="mt-2.5 flex items-center gap-2">
         {agent && <AgentAvatar name={agent} className="size-6 text-[10px]" />}
         {s === "discarded"
-          ? <span className="text-xs text-muted-foreground">Discarded</span>
+          ? <span className="text-xs text-muted-foreground">Thrown away</span>
+          : s === "maker" ? <MakerBadge />
           : s === "finish" ? <FinishBadge />
           : s && <StateBadge state={s} className="px-2 py-0.5" />}
         {app?.messages_held ? <a href={`#task-${card.id}`} data-no-drag data-held-messages={app.messages_held} title="Messages between agents held for you: open the item's Messages"

@@ -3,8 +3,8 @@
 //! It is no list of its own: a link of kind `blocks` (`links.rs`) carries `starts = 1` while the task it blocks is to
 //! start after its other end. A link made without asking for this has `starts = 0` and means what it always did.
 //!
-//! - **Finished** means that the other task's work is in the project: it was merged, or it ended as done in its workflow
-//!   with nothing on its branch to merge. One that ended with work still to be merged is waited for, as is one that was
+//! - **Finished** means that the other task's work is in the project: it was merged, or it was closed, or ended as done in
+//!   its workflow, with nothing on its branch to merge. One that ended with work still to be merged is waited for, as is one that was
 //!   sent back.
 //! - The task takes nothing while it waits: no session, no copy of the project, no place in the line for room
 //!   (`turn_line.rs`). Its copy is made when it starts, from the project as it is then, and from then on it is a start
@@ -130,7 +130,7 @@ impl Engine {
         let mut out: HashMap<i64, Vec<Awaited>> = HashMap::new();
         for r in rows {
             let how = match TaskState::of(&r) {
-                Some(TaskState::Merged) => Other::Finished,
+                Some(TaskState::Merged | TaskState::Done) => Other::Finished,
                 Some(TaskState::Discarded) => Other::Gone("was discarded"),
                 _ => {
                     let ended = self.ended_in_flow(&r, &mut versions);

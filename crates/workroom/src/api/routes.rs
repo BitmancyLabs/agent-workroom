@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::engine::whose_move::Driver;
 use crate::page_reads::reading;
 
 fn id_of(text: &str) -> R<i64> {
@@ -35,6 +36,12 @@ pub(super) fn carried_out(method: &str, mut answer: Value) -> Value {
     answer
 }
 
+/// Who asks, as `workroom task` says with each request (`engine::whose_move`); the page says nothing.
+fn driver_of(req: &Request) -> R<Driver> {
+    let said = req.headers.get("workroom-driver");
+    Driver::read(&http::percent_decode(said.map_or("", |s| s.trim()))).map_err(|e| no(400, e))
+}
+
 pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     let body: Value = if req.method == "POST" && !req.body.is_empty() {
         serde_json::from_slice(&req.body)
@@ -49,6 +56,14 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ));
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    let driver = driver_of(req)?;
+    engine.heard_from(
+        &driver,
+        match parts.as_slice() {
+            ["api", "tasks", id, ..] => id.parse().ok(),
+            _ => None,
+        },
+    );
     match (req.method.as_str(), parts.as_slice()) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.
         ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
@@ -108,7 +123,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
-        ("POST", ["api", "tasks"]) => engine.create_task(&body),
+        ("POST", ["api", "tasks"]) => {
+            let made = engine.create_task(&body)?;
+            engine.driven_by(made["id"].as_i64().unwrap_or(0), &driver);
+            Ok(made)
+        }
         ("POST", ["api", "tasks", id, "rules", rule, "remove"]) => {
             engine.remove_task_rule(id_of(id)?, id_of(rule)?)
         }
@@ -200,7 +219,15 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
-        ("POST", ["api", "tasks", id, "prompt"]) => engine.prompt_from_person(id_of(id)?, &body),
+        ("POST", ["api", "tasks", id, "prompt"]) => {
+            let sent = engine.prompt_from_person(id_of(id)?, &body)?;
+            engine.driven_by(id_of(id)?, &driver);
+            Ok(sent)
+        }
+        ("POST", ["api", "tasks", id, "hand-over"]) => {
+            engine.hand_over(id_of(id)?, &driver, body["why"].as_str().unwrap_or(""))
+        }
+        ("POST", ["api", "tasks", id, "done"]) => engine.end_unchanged(id_of(id)?, &driver),
         ("POST", ["api", "tasks", id, "config"]) => engine.set_config(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "runs-as"]) => engine.set_runs_as(id_of(id)?, &body),
         ("GET", ["api", "tasks", id, "levels"]) => engine.task_levels(id_of(id)?),
@@ -268,7 +295,18 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => {
-            engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
+            let (id, head) = (id_of(id)?, body["head"].as_str());
+            // It changed no file: closed at once, and never in the line of finished work.
+            if engine.nothing_to_finish(id, head.unwrap_or(""))? {
+                engine.end_unchanged(id, &driver)?;
+                return Ok(json!({"ok": true, "closed": true}));
+            }
+            let done = engine.merge(id, head, body.get("choices"))?;
+            // Sent back out of the line, it is for whoever finished it.
+            if done["in_line"] == true {
+                engine.driven_by(id, &driver);
+            }
+            Ok(done)
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),

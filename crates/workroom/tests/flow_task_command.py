@@ -53,7 +53,7 @@ def task_command(base, others):
     with urllib.request.urlopen(bare, timeout=30) as r:
         started = r.status
     code, out, _ = run("wait", made["id"])
-    check(started == 200 and code == 0 and "ready for you to finish" in out, "a start sent as it says is carried out", out)
+    check(started == 200 and code == 0 and "its answer is ready to read" in out and "finish" not in out, "a start sent as it says is carried out", out)
 
     # A request to allow: the wait ends with 3 and says what would run and how to answer it.
     code, one = js("start", "writenow a.txt one\nbash echo ran > ran.txt\nsay all done", "--agent", "Claude Code", "--model", "opus")
@@ -133,7 +133,7 @@ def task_command(base, others):
     code, f = js("start", "fail")
     code, out, _ = run("wait", f["id"])
     shown = js("show", f["id"])[1]
-    check(code == 1 and shown["standing"] == "failed" and shown["needs_you"] and "code 3" in shown["errors"][-1]["text"],
+    check(code == 1 and shown["standing"] == "failed" and shown["move"]["who"] == "maker" and not shown["needs_you"] and "code 3" in shown["errors"][-1]["text"],
           "a failed turn ends a wait with 1, and show has the error", out + json.dumps(shown["errors"]))
     slow = js("start", "sleepfirst 6\nsay slept")[1]["id"]
     began = time.time()

@@ -194,8 +194,7 @@ impl Engine {
         task: &Value,
         versions: &mut HashMap<String, Option<Value>>,
     ) -> Value {
-        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
-        if !open || !Self::on_own_workflow(task) {
+        if TaskState::is_closed(task) || !Self::on_own_workflow(task) {
             return Value::Null;
         }
         let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();

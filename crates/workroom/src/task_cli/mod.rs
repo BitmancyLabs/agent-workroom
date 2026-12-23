@@ -5,12 +5,14 @@
 //! Words for a person by default (`said.rs`); with `--json`, one JSON value on standard output, and a refusal as
 //! `{"error": WORDS}` on standard error.
 
-use std::io::Read;
+use std::io::{IsTerminal, Read};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+
+use crate::engine::whose_move::{self, Driver};
 
 pub(crate) mod client;
 mod said;
@@ -116,7 +118,41 @@ const COMMANDS: &[Command] = &[
         switches: &["--anyway"],
         run: finish,
     },
+    Command {
+        name: "done",
+        usage: "TASK",
+        valued: &[],
+        switches: &[],
+        run: done,
+    },
+    Command {
+        name: "hand-over",
+        usage: "TASK [--why TEXT]",
+        valued: &["--why"],
+        switches: &[],
+        run: hand_over,
+    },
 ];
+
+/// The name of whoever calls, for a script that sets it once for all its calls.
+const DRIVER_VAR: &str = "WORKROOM_DRIVER";
+
+/// Who calls: the name given with `--as` or in `WORKROOM_DRIVER`; without one, a person where a terminal is, else a
+/// script. Nothing else is guessed.
+fn driver(named: Option<&str>) -> Result<Driver, String> {
+    let var = std::env::var(DRIVER_VAR).ok();
+    let var = var.as_deref().filter(|n| !n.trim().is_empty());
+    match named.or(var) {
+        Some(name) => whose_move::named(name),
+        None if std::io::stdin().is_terminal()
+            || std::io::stdout().is_terminal()
+            || std::io::stderr().is_terminal() =>
+        {
+            Ok(Driver::Person)
+        }
+        None => Ok(Driver::Script),
+    }
+}
 
 fn usage() -> String {
     let lines: Vec<String> = COMMANDS
@@ -125,7 +161,8 @@ fn usage() -> String {
         .collect();
     format!(
         "usage: {}\n\
-         Each also takes --json (print JSON) and --port N (the page's port, when it is not the settings' one).\n\
+         Each also takes --json (print JSON), --port N (the page's port, when it is not the settings' one) and\n\
+         --as NAME (who calls, or {DRIVER_VAR}: what a script starts waits for NAME, not for you, while NAME calls).\n\
          TEXT of - is read from standard input. `wait` ends with 0 when the work is there, 3 when it needs an\n\
          answer, 4 when the time is up, 1 when it went wrong. More: docs/task-command.md",
         lines.join("\n       ")
@@ -144,12 +181,15 @@ pub fn main(args: &[String]) -> ExitCode {
     else {
         return crate::cmdline::usage(&usage());
     };
-    let valued = [command.valued, &["--port"]].concat();
+    let valued = [command.valued, &["--port", "--as"]].concat();
     let switches = [command.switches, &["--json"]].concat();
     let done = Given::read(&args[1..], &valued, &switches)
         .map_err(Fault::Wrong)
         .and_then(|given| {
-            let client = Client::new(given.value("--port")).map_err(Fault::Failed)?;
+            let driver = driver(given.value("--as")).map_err(Fault::Wrong)?;
+            let client = Client::new(given.value("--port"))
+                .map_err(Fault::Failed)?
+                .driven_by(&driver);
             (command.run)(&client, &given)
         });
     let (why, code) = match done {
@@ -619,12 +659,14 @@ fn finish(client: &Client, given: &Given) -> Done {
     let checks = text(&now, "state") == "idle"
         && now["check"]["state"] == "running"
         && now["last_turn"]["state"] == "done";
-    let ready =
-        checks || ["ready", "sent_back", "line_to_finish"].contains(&text(&now, "standing"));
+    // One that changed no file has nothing to bring in: its Finish closes it.
+    let ready = checks
+        || ["ready", "answer", "ended", "sent_back", "line_to_finish"]
+            .contains(&text(&now, "standing"));
     if !ready && !given.on("--anyway") {
         return Err(Fault::Failed(format!(
             "not finished: task {id} is not ready ({}). See `workroom task show {id}`; --anyway finishes it as it is",
-            said::standing(&now)
+            said::stands(&now)
         )));
     }
     let diff = client.get(&format!("/api/tasks/{id}/diff"))?;
@@ -647,6 +689,28 @@ fn finish(client: &Client, given: &Given) -> Done {
         }
         out
     });
+    Ok(0)
+}
+
+/// End a task that changed nothing: its answer was its work.
+fn done(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    client.post(&format!("/api/tasks/{id}/done"), &json!({}))?;
+    let status = status(client, id)?;
+    print(given, &status, || said::line(&status));
+    Ok(0)
+}
+
+/// Give the next move on a task to the person: whoever drove it is through with it.
+fn hand_over(client: &Client, given: &Given) -> Done {
+    let id = only_task(given)?;
+    let why = given.value("--why").unwrap_or("");
+    client.post(
+        &format!("/api/tasks/{id}/hand-over"),
+        &json!({ "why": why }),
+    )?;
+    let status = status(client, id)?;
+    print(given, &status, || said::line(&status));
     Ok(0)
 }
 

@@ -209,7 +209,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT DISTINCT l.to_task AS id FROM links l JOIN tasks t ON t.id = l.to_task \
-                     WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'discarded')",
+                     WHERE l.kind = 'blocks' AND t.state NOT IN ('merged', 'done', 'discarded')",
                     [],
                 )
             })

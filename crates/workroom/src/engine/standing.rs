@@ -17,9 +17,8 @@ const LOOK_EVERY: Duration = Duration::from_millis(250);
 /// How much of a failed check's output is told.
 const CHECK_END: usize = 4000;
 
-/// The words for where a task stands, each with whether it goes on by itself (`true`: a wait goes on too).
-/// Those that wait on the person are [`NEEDS_YOU`]; `not_started`, `ended`, `answered`, `finished` and `discarded` wait
-/// on nobody.
+/// The words for a task that goes on by itself: a wait for it goes on too. Whose move the others wait for is said in
+/// `whose_move.rs`.
 const GOES_ON: &[&str] = &[
     "working",
     "resting",
@@ -31,19 +30,6 @@ const GOES_ON: &[&str] = &[
     "line_to_finish",
     "finishing",
 ];
-const NEEDS_YOU: &[&str] = &[
-    "asks",
-    "before_you_start",
-    "held",
-    "decide",
-    "failed",
-    "stopped",
-    "interrupted",
-    "check_failed",
-    "check_unsure",
-    "sent_back",
-    "ready",
-];
 
 /// Held by a turn's thread from its start until what follows the turn has begun.
 pub(super) struct Following {
@@ -54,11 +40,17 @@ pub(super) struct Following {
 impl Drop for Following {
     fn drop(&mut self) {
         let mut following = lock(&self.engine.following);
+        let mut over = false;
         if let Some(n) = following.get_mut(&self.task_id) {
             *n -= 1;
             if *n == 0 {
                 following.remove(&self.task_id);
+                over = true;
             }
+        }
+        drop(following);
+        if over {
+            self.engine.at_rest_now(self.task_id);
         }
     }
 }
@@ -97,7 +89,7 @@ impl Engine {
                 c,
                 "SELECT t.id FROM tasks t JOIN projects p ON p.id = t.project_id WHERE p.kind != ?1 \
                  AND (?2 = 0 OR t.project_id = ?2) \
-                 AND (?3 OR (t.state NOT IN ('merged', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
+                 AND (?3 OR (t.state NOT IN ('merged', 'done', 'discarded') AND t.archived_ts = 0)) ORDER BY t.id DESC",
                 params![chats::CHATS, project.unwrap_or(0), all],
             )
         })?;
@@ -111,7 +103,7 @@ impl Engine {
     }
 
     /// The task's row, with what its next turn waits for (`waits`, or `line`), and the word for where it stands.
-    fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
+    pub(super) fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
         // Asked before the row is read: what goes on now and ends meanwhile leaves its mark in the row.
         let busy = lock(&self.following).contains_key(&task_id)
             || lock(&self.checking).contains_key(&task_id);
@@ -135,7 +127,8 @@ impl Engine {
             .1
     }
 
-    fn word_for(
+    /// `standing`'s second part: the word for a row that is read. `busy`: something held the task as it was read.
+    pub(super) fn word_for(
         &self,
         task_id: i64,
         task: &mut Value,
@@ -144,6 +137,7 @@ impl Engine {
     ) -> R<&'static str> {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
+            Some(TaskState::Done) => return Ok("done"),
             Some(TaskState::Merged) if !busy => {
                 // Its work is in, and the start of the project's command after Finish is not written yet. Asked first:
                 // what goes on now and ends meanwhile has said it.
@@ -236,7 +230,7 @@ impl Engine {
         if self.is_chat(task_id) {
             return Ok("answered");
         }
-        let check = self.last_check(task_id);
+        let check = self.check_that_failed(task_id);
         if check["current"] == json!(true) {
             match check["state"].as_str() {
                 Some("failed" | "error") => return Ok("check_failed"),
@@ -254,7 +248,7 @@ impl Engine {
         if ended["category"] == "done" && ended["changed"] == json!(false) {
             return Ok("ended");
         }
-        Ok("ready")
+        Ok(self.word_at_rest(task))
     }
 
     /// Whether a row of `table` in `state` is the task's.
@@ -270,13 +264,14 @@ impl Engine {
     }
 
     fn in_short(&self, mut task: Value, standing: &str) -> Value {
+        let next = self.whose_move(&task, standing);
         self.say_runs_as(&mut task);
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
         json!({
             "id": task["id"], "title": task["title"], "project": project["name"], "project_id": task["project_id"],
-            "state": task["state"], "standing": standing, "needs_you": NEEDS_YOU.contains(&standing),
+            "state": task["state"], "standing": standing, "needs_you": next["who"] == "you", "move": next,
             "runs_as": task["runs_as"], "runs_as_name": task["runs_as_name"], "agent": actions::own_agent_of(&task)["agent_name"],
             "model": task["model"], "created_ts": task["created_ts"], "waits": task["waits"], "line": task["line"],
         })
@@ -508,6 +503,7 @@ mod tests {
             ("idle", "stopped", "stopped"),
             ("idle", "interrupted", "interrupted"),
             ("merged", "done", "finished"),
+            ("done", "done", "done"),
             ("discarded", "done", "discarded"),
         ] {
             assert_eq!(word(task(&e, state, turn)), want, "{state} {turn}");

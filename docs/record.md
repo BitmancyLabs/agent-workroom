@@ -171,6 +171,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.made_files` | ran the command that writes {files} again: {command} | Workroom |
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
+| `task.done` | ended it: nothing had changed, so there was nothing to bring in | Workroom |
+| `task.hand_over` | gave the next move to the person: {why} | Workroom |
 | `task.discard` | discarded | Workroom |
 | `task.archive` | archived (it left the sidebar's list) | Workroom |
 | `task.unarchive` | brought back from the archive | Workroom |

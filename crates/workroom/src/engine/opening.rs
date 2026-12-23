@@ -115,6 +115,7 @@ impl Engine {
             lead_settling: Mutex::new(HashSet::new()),
             after_looking: Mutex::new(HashSet::new()),
             changed_files: Mutex::new(HashMap::new()),
+            moves: whose_move::Moves::default(),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         let me = Arc::downgrade(&engine);

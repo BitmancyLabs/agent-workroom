@@ -17,7 +17,9 @@ import { useLiveReread } from "../lib/soon";
 import { readTask } from "../lib/queries";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, lineOf, turnFailed } from "../lib/words";
+import { agentName, combinesOf, doneNothingLeft, finishBack, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isClosed, lineOf, turnFailed } from "../lib/words";
+import { isMakers, isYours, moveOf } from "../lib/move";
+import { MakerBadge } from "../task/MoveLine";
 import { cost, NOT_KNOWN, taskCost } from "../lib/figures";
 import { CATEGORY_DOT, checkAwaited } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
@@ -41,7 +43,8 @@ type PanelCard = {
 };
 // Where a card stands, as its badge says it. `finish`: its workflow ended in a final step of the done kind and its work
 // is not merged; what is left is the person's Finish.
-export type CardState = RunState | "discarded" | "finish";
+// `maker`: at rest, and whoever drives it has the next move, not the person.
+export type CardState = RunState | "discarded" | "finish" | "maker";
 type Step = { id: string; name: string; category: string; manual: boolean | null; final: boolean | null };
 type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -52,18 +55,21 @@ const ACTIVITY = 6;
 export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
   const state = app?.state ?? card.state;
   if (state === "discarded") return "discarded";
-  if (state === "merged") return "done";
+  if (state === "merged" || state === "done") return "done";
   // It waits in line for room, also where its workflow waits for the turn's end already.
   if (lineOf(app) && !(app.pending > 0)) return "queued";
   if (card.status.busy || state === "working") return "running";
   // Finished, and in the line of finished work: it goes in by itself, unless the line stands still for the person.
   if (finishWaits(app) && !(app.pending > 0)) return finishPlace(app)!.still ? "review" : "queued";
+  if (app && isMakers(app)) return "maker";
   if (app && turnFailed(app)) return "failed";
   if (app && finishBack(app)) return "review";
   // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
   if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
   if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
-  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || state === "idle") return "review";
+  // At rest, "needs you" is the server's to say (lib/move.ts); its check may still be at it.
+  if (state === "idle" && moveOf(app).why === "working") return "running";
+  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || (state === "idle" && (!app?.move || isYours(app)))) return "review";
   if (state === "new") return "queued";
   return null;
 }
@@ -124,7 +130,7 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
   const [finishDialog, finish] = useFinish();
   const base: string = v?.project?.base_branch ?? "";
   // The step's words are offered while nothing runs on the item, as on the item's page.
-  const idle = v?.task?.state !== "working" && !card?.status.busy && !["merged", "discarded", "new"].includes(v?.task?.state ?? "");
+  const idle = v?.task?.state !== "working" && !card?.status.busy && !isClosed(v?.task) && v?.task?.state !== "new";
   const offered = idle && !card?.status.held ? card?.status.offered ?? [] : [];
   const stepName = (id: string) => steps.find((s) => s.id === id)?.name || id;
   const reread = () => void queryClient.invalidateQueries({ queryKey: ["board"] });
@@ -138,8 +144,9 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
             <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5 pr-12">
               <div className="flex flex-wrap items-center gap-2">
                 {/* A merged item's step is often called Done too: its badge says merged, so "Done" is not said twice. */}
-                {state === "discarded" ? <span className="text-xs text-muted-foreground">Discarded</span>
-                  : state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to merge"}</span>
+                {state === "discarded" ? <span className="text-xs text-muted-foreground">Thrown away</span>
+                  : state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to bring in"}</span>
+                  : state === "maker" ? <MakerBadge />
                   : state === "finish" ? <FinishBadge />
                   : state && <StateBadge state={state} className="px-2 py-0.5" />}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium" id="cp-step">
@@ -229,7 +236,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const lines = useMemo(() => activity(events), [events]);
   const running = (card.status.busy && !checkAwaited(card.status)) || v.task?.state === "working";
   const fresh = v.task?.state === "new";
-  const ended = ["merged", "discarded"].includes(v.task?.state);
+  const ended = isClosed(v.task);
   const queued: { id: number; text: string }[] = v.queued ?? [];
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);

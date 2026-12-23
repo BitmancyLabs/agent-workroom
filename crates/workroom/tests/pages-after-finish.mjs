@@ -38,7 +38,7 @@ try {
     "Finish's confirm names the command it runs after the merge, before anything is merged", asked);
   await w.shot("after-finish-confirm.png");
   await w.answer("Add to main");
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the finish");
   await b.until("/ended well/.test(document.querySelector('#stream')?.textContent ?? '')", "the conversation to say the command ended");
   const said = await b.text("#stream");
   ok(/Running this project's own step after Finish/.test(said) && /set it in the project's settings/.test(said) && /ended well \(0\)/.test(said)

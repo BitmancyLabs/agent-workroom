@@ -6,6 +6,7 @@ import { loadState } from "../../lib/appState";
 import { openTask } from "../../lib/openTask";
 import { hide } from "../../lib/overlay";
 import { ownWordsOf, ownWordsUsed, READS } from "../../lib/ownWords";
+import { isClosed } from "../../lib/words";
 import { CardFoot } from "./cards";
 
 // A quick check for somebody who writes no command: what must always be true of the work, one sentence a line. Asked for
@@ -13,7 +14,7 @@ import { CardFoot } from "./cards";
 export function ProjectOwnWords({ p, st }: { p: any; st: any }) {
   const own = ownWordsOf(p);
   const task = own ? st?.tasks?.find((t: any) => t.id === own.task) : null;
-  const over = task?.state === "merged", open = !!task && !over && task.state !== "discarded";
+  const over = task?.state === "merged", open = !!task && !isClosed(task);
   const used = ownWordsUsed(p, own, over);
   // One asked for and then discarded: the sentences are those of the check that is in use.
   const [text, setText] = useState(((task?.state === "discarded" ? own?.used?.sentences : null) ?? own?.sentences ?? []).join("\n"));

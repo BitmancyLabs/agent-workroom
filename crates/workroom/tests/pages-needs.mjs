@@ -99,7 +99,7 @@ try {
   const lefts = (l) => new Set(l.boxes.map((x) => x.left)).size;
   await b.viewport(2300, 1300, false);
   const wide = await look();
-  ok(wide.groups === "answer 3/3, turn 3/3, suggested 2/2", "the cards are in three groups, in order, each with its count", wide.groups);
+  ok(wide.groups === "answer 3/3, suggested 2/2, read 3/3", "the cards are in three groups, in order, each with its count", wide.groups);
   ok(lefts(wide) >= 3 && wide.running.left > Math.max(...wide.boxes.map((x) => x.right)) && wide.edge - wide.running.right < 60 && wide.running.left - Math.max(...wide.boxes.map((x) => x.right)) < 60,
     "at 2300 px the cards fill the page in columns, with Running now at the right", JSON.stringify(wide));
   await w.shot("needs-2300.png");

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
+use crate::engine::whose_move::Driver;
 use crate::settings::{self, Settings};
 
 /// Longer than any request takes: a start makes a sandbox, a finish merges and runs the repository's hooks.
@@ -23,6 +24,20 @@ pub struct Client {
     at: SocketAddr,
     /// How long an answer may take.
     wait: Duration,
+    /// Who asks, when that is said (`engine::whose_move::Driver`), as the header's value.
+    driver: Option<String>,
+}
+
+/// Letters, digits and a few marks as they are, all else as `%XX`: a name in any alphabet fits in a header.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|b| match b {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b':' => {
+                char::from(b).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// Why a request was not carried out.
@@ -51,7 +66,16 @@ impl Client {
         Ok(Client {
             at: SocketAddr::new(host, port),
             wait: ANSWER_WAIT,
+            driver: None,
         })
+    }
+
+    /// Say with each request who asks.
+    pub fn driven_by(self, driver: &Driver) -> Client {
+        Client {
+            driver: Some(encoded(&driver.kept())),
+            ..self
+        }
     }
 
     /// For questions that are answered at once: one that takes longer than `wait` is given up.
@@ -84,6 +108,7 @@ impl Client {
         let asks = Client {
             at: self.at,
             wait: NO_END,
+            driver: self.driver.clone(),
         };
         let (path, body) = (path.to_string(), body.clone());
         std::thread::spawn(move || tell.send(asks.post(&path, &body)));
@@ -112,9 +137,13 @@ impl Client {
         let mut conn = TcpStream::connect_timeout(&at, Duration::from_secs(5))
             .map_err(|e| none(e.to_string()))?;
         let body = body.unwrap_or_default();
+        let who = self
+            .driver
+            .as_ref()
+            .map_or(String::new(), |d| format!("Workroom-Driver: {d}\r\n"));
         let head = format!(
             "{method} {path} HTTP/1.1\r\nHost: {at}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-             Connection: close\r\n\r\n",
+             {who}Connection: close\r\n\r\n",
             body.len()
         );
         let mut got = Vec::new();
@@ -174,6 +203,7 @@ mod tests {
         let client = Client {
             at: server.local_addr().unwrap(),
             wait: Duration::from_millis(1500),
+            driver: None,
         };
         let seen = Arc::clone(&looks);
         std::thread::spawn(move || {

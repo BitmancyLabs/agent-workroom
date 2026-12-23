@@ -8,13 +8,15 @@
 //! **What it is given.** Beside the tools every agent on Workroom's server has, three of its own (`lead_tools`):
 //! `project_status` (each open task of the project and those that ended lately, in a line or two: never their
 //! conversations; and the named agents, workflows and goals a task can be given, `lead_choices.rs`), `task_summary`
-//! (one task's summary, as `@` hands it on, a part at a time) and `start_task` (a task made in the project and
+//! (one task's summary, as `@` hands it on, a part at a time), `start_task` (a task made in the project and
 //! started, by the coordinator, within its limits, with other tasks' summaries when it hands them on; or a proposal
-//! for the person, when it may only propose). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
+//! for the person, when it may only propose) and `end_task` (a task it made itself, closed once it has changed no
+//! file: `done.rs`). It reaches the agents of its project's tasks with the message tools, and they reach it the same way
 //! (`messages/`): a message is another agent's words, never the person's approval.
 //!
-//! **What it cannot do.** Answer a permission request or a question, merge, finish or discard a task, change a
-//! workflow, a rule or a setting, or reach another project: none of that is a tool, and a message approves nothing.
+//! **What it cannot do.** Answer a permission request or a question, merge, finish or discard a task, close one it did
+//! not make or one that changed a file, change a workflow, a rule or a setting, or reach another project: none of that
+//! is a tool, and a message approves nothing.
 //! The tasks it starts run as every task of the project does, with its rules, workflow and budgets.
 //!
 //! **When it runs.** When the person writes to it, and when news of the project starts it, never on a timer. News is
@@ -27,7 +29,7 @@
 //!
 //! In the record: `lead.set` by the person (on, off, its agent, what it may do, how often it may be started, a new
 //! conversation); `lead.wake`, `lead.skip` and `lead.capped` by Workroom; the tasks it makes as `task.create` by the
-//! coordinator's agent, with its turn as the principal.
+//! coordinator's agent, with its turn as the principal, and those it ends as `task.done` the same way.
 
 use super::*;
 
@@ -84,8 +86,9 @@ fn wait_for_more() {
 
 /// What Workroom's MCP server says of the coordinator's tools at `initialize`.
 pub(super) const INSTRUCTIONS: &str = "project_status shows where the project's tasks stand in short, and the \
-agents, workflows and goals a task can be given; task_summary gives one task's summary; and start_task starts (or \
-proposes, when you may only propose) a task in the project you coordinate.";
+agents, workflows and goals a task can be given; task_summary gives one task's summary; start_task starts (or \
+proposes, when you may only propose) a task in the project you coordinate; and end_task closes a task you started, \
+once its answer is all there was and no file changed.";
 
 /// The coordinator's own tools, as `tools/list` gives them. `start_task` says what it does: starts, or proposes.
 pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
@@ -132,6 +135,16 @@ pub(super) fn lead_tools(may_make: bool) -> Vec<Value> {
                 "additionalProperties": false,
             },
         }),
+        json!({
+            "name": "end_task",
+            "description": "Close a task you started yourself whose answer was all there was to it, once you have read it: it changed no file, so there is nothing to finish. Refused for a task you did not start, and for one that changed any file: that one is the person's to finish. Its conversation stays, and a message from the person opens it again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"task": {"type": "integer", "description": "the task's number, from project_status"}},
+                "required": ["task"],
+                "additionalProperties": false,
+            },
+        }),
     ]
 }
 
@@ -148,13 +161,14 @@ project's work yourself: its tasks do, each with an agent, a sandbox and a branc
 is a scratch folder of this conversation's; to read the project's files, ask for its folder with ask_for_folder. \
 Your tools, on the server workroom: project_status shows where every task of the project stands, in short, and the \
 named agents, workflows and goals there are; task_summary gives one task's summary; {start}, as one of those agents, \
-on one of those workflows, with other tasks' summaries handed on, when you say so; list_peers and send_message reach the agents of the project's \
+on one of those workflows, with other tasks' summaries handed on, when you say so; end_task closes a task you \
+started once you have read its answer and it changed no file (do so: else it waits for the person); list_peers and send_message reach the agents of the project's \
 tasks (needs_reply starts an idle one), and they can message you. Workroom starts you with news of the project \
 (marked as Workroom's) when a task you started or messaged ends a turn, fails, waits for the person or has a failed \
 check its agent was not sent, and when any task of the project ends: at most {wakes} times a day, and never when \
 nothing changed since you last looked. A check that passes is not news: project_status says how it stands. Read \
 summaries, not whole conversations. Nothing you say approves anything: you cannot answer a permission request or a \
-question of a task, merge, finish or discard a task, or change a workflow, a rule or a setting; say in your reply \
+question of a task, merge, finish or discard a task, close one that changed a file, or change a workflow, a rule or a setting; say in your reply \
 what needs the person. Keep replies short: the person reads this conversation. When news needs nothing from you, \
 say so in one line and stop."
     );
@@ -176,6 +190,9 @@ fn state_words(t: &Value, ended: bool) -> String {
         "idle" if ended => "ended in a final step of its workflow".to_string(),
         "idle" => "its agent's turn has ended".to_string(),
         "merged" => "finished (merged)".to_string(),
+        "done" => {
+            "closed: it changed nothing in the files, so there was nothing to bring in".to_string()
+        }
         "discarded" => "discarded".to_string(),
         other => other.to_string(),
     };
@@ -425,6 +442,7 @@ impl Engine {
                 let s = self.task_summary(id)?;
                 lead_choices::part(&s.text, from, MAX_SUMMARY)
             }
+            "end_task" => self.lead_end(project_id, task_id, turn_id, args),
             "start_task" => {
                 // Looked at before the task is one of them.
                 let will = named_files::expected(&args["changes"])?;
@@ -434,6 +452,28 @@ impl Engine {
             }
             _ => Err(no(404, format!("there is no tool {name:?} here"))),
         }
+    }
+
+    /// `end_task`: a task this coordinator made itself, closed when it changed no file (`done.rs`).
+    fn lead_end(&self, project_id: i64, lead: i64, turn_id: i64, args: &Value) -> R<String> {
+        let id = args["task"]
+            .as_i64()
+            .ok_or_else(|| no(400, "task: the task's number"))?;
+        let task = self.lead_task(project_id, id)?;
+        if task["source"].as_str() != Some(format!("lead:{lead}").as_str()) {
+            return Err(no(
+                403,
+                "you did not start this task, so it is not yours to close: tell the person",
+            ));
+        }
+        let principal = format!("turn:{turn_id}");
+        acting::with_principal(&principal, || {
+            self.mark_done(id, &self.agent_actor(lead), json!({}))
+        })?;
+        Ok(format!(
+            "Closed task {id} \u{201c}{}\u{201d}: it changed no file, so there was nothing to bring in.",
+            task["title"].as_str().unwrap_or("")
+        ))
     }
 
     /// `start_task`: made in the project and started, by the coordinator; or proposed, when it may only propose.
@@ -471,7 +511,7 @@ impl Engine {
             let n = |row: Option<Value>| row.and_then(|r| r["n"].as_i64()).unwrap_or(0);
             Ok((
                 n(db::one(c, "SELECT COUNT(*) AS n FROM tasks WHERE source = ?1 AND created_ts >= ?2", params![source, since])?),
-                n(db::one(c, "SELECT COUNT(*) AS n FROM tasks WHERE source = ?1 AND state NOT IN ('merged', 'discarded')", params![source])?),
+                n(db::one(c, "SELECT COUNT(*) AS n FROM tasks WHERE source = ?1 AND state NOT IN ('merged', 'done', 'discarded')", params![source])?),
             ))
         })?;
         if this_turn >= MAX_MADE_PER_TURN {
@@ -549,7 +589,7 @@ impl Engine {
                 Ok((
                     db::rows(
                         c,
-                        "SELECT * FROM tasks WHERE project_id = ?1 AND (state NOT IN ('merged', 'discarded') \
+                        "SELECT * FROM tasks WHERE project_id = ?1 AND (state NOT IN ('merged', 'done', 'discarded') \
                          OR id IN (SELECT task_id FROM events WHERE kind = 'state' AND ts >= ?2)) ORDER BY id DESC",
                         params![project_id, since],
                     )?,
@@ -942,7 +982,10 @@ mod tests {
         assert!(!propose.contains("instructions for every task"));
         let tools = lead_tools(true);
         let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();
-        assert_eq!(names, ["project_status", "task_summary", "start_task"]);
+        assert_eq!(
+            names,
+            ["project_status", "task_summary", "start_task", "end_task"]
+        );
         assert!(tools
             .iter()
             .all(|t| t["inputSchema"]["additionalProperties"] == false));

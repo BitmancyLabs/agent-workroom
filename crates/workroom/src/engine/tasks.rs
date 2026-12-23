@@ -1145,7 +1145,9 @@ impl Engine {
             })?;
         }
         let short = |s: &str| s[..s.len().min(10)].to_string();
-        let (note, preface, base_sha, conflicts) = if state == TaskState::Merged {
+        // One ended with nothing to bring in starts again from the newest base too: it had no work of its own.
+        let was_merged = state == TaskState::Merged;
+        let (note, preface, base_sha, conflicts) = if was_merged || state == TaskState::Done {
             let base_tip = worktree::head_of(&repo, &base).map_err(|e| no(409, e))?;
             let outcome = worktree::restart_from_base(
                 &wt,
@@ -1157,12 +1159,20 @@ impl Engine {
                 worktree::Updated::Conflicts(files) => files,
                 _ => Vec::new(),
             };
-            let mut preface = format!(
-                "Your earlier work in this task was merged into {base}. The task's branch now starts again from {base} \
-                 at {}, which holds that work and anything else merged since: what you change now is a new change on top \
-                 of it.",
-                short(&base_tip)
-            );
+            let mut preface = if was_merged {
+                format!(
+                    "Your earlier work in this task was merged into {base}. The task's branch now starts again from {base} \
+                     at {}, which holds that work and anything else merged since: what you change now is a new change on top \
+                     of it.",
+                    short(&base_tip)
+                )
+            } else {
+                format!(
+                    "This task was closed, for it had changed no file, and is now taken up again. Its branch starts from \
+                     {base} at {}, which holds what was merged since: files you read before may have changed.",
+                    short(&base_tip)
+                )
+            };
             let open = self
                 .open_versions(&task, &project)
                 .map_err(|e| no(500, e))?;
@@ -1182,8 +1192,9 @@ impl Engine {
             }
             (
                 format!(
-                    "Reopened. The branch starts again from {base} at {}, which has the earlier work; what the agent does now is a new change.",
-                    short(&base_tip)
+                    "Reopened. The branch starts again from {base} at {}{}; what the agent does now is a new change.",
+                    short(&base_tip),
+                    if was_merged { ", which has the earlier work" } else { "" }
                 ),
                 preface,
                 base_tip,
@@ -1216,7 +1227,7 @@ impl Engine {
         }
         self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
-        if state == TaskState::Merged {
+        if was_merged {
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
             self.flow_keep(
                 task_id,
@@ -1261,6 +1272,10 @@ impl Engine {
                     "this task is merged; it stays as the account of that merge",
                 ))
             }
+            Some(TaskState::Done) => return Err(no(
+                409,
+                "this task is closed already: it changed nothing, so there is nothing to discard",
+            )),
             Some(TaskState::Discarded) => return Err(no(409, "this task is discarded already")),
             _ => {}
         }

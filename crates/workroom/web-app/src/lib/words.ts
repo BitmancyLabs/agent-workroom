@@ -2,6 +2,7 @@
 // figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
+import { hasAnswer, isMakers, moveOf } from "./move";
 import { restEnds } from "./time";
 
 export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.toUpperCase());
@@ -35,10 +36,13 @@ export const CHAT_IDLE: [string, string] = ["answered", ""];
 export const STOPPED: [string, string] = ["stopped", "warn"];
 // The states Workroom keeps for a task, as the server stores and sends them (TaskState in task_state.rs, whose test
 // reads this line), and each in the page's words. A task is ready for the person when its turn has ended (idle).
-export const TASK_STATES = ["new", "working", "idle", "merged", "discarded"] as const;
+export const TASK_STATES = ["new", "working", "idle", "merged", "done", "discarded"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
 export const READY_STATE: TaskState = "idle";
-export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["finished", "ok"], discarded: ["discarded", ""] };
+// Each ending says what became of the work: it is in the project, there was nothing to bring in, or it was thrown away.
+export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not started", ""], working: ["agent working", "info"], idle: ["ready for you", "warn"], merged: ["in the project", "ok"], done: ["closed, nothing to bring in", ""], discarded: ["thrown away", ""] };
+export const CLOSE_WORDS = "Close: nothing to bring in";
+export const isClosed = (t: any) => ["merged", "done", "discarded"].includes(t?.state);
 // What a task's next turn waits for, which then starts by itself (the server's waits.rs): its account's usage limit
 // (`limit`), "Before you start" to be accepted (`consent`), a restart of Workroom (`restart`), or the next try after a
 // start that was refused (`refused`). In a few words and in whole sentences; `at` is when it starts, if that is known.
@@ -135,11 +139,13 @@ export function stageOf(t: any) {
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).
-  if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
+  if (t.state !== "working" && !isClosed(t) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (isResting(t)) return "resting";
   if (waitsForCheck(t)) return "checking";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
+  // Whose move it is, and why, the server says (lib/move.ts): somebody else's comes before what the turn left.
+  if (isMakers(t)) return "maker";
   if (turnFailed(t)) return "failed";
   if (finishBack(t)) return "yours";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
@@ -147,20 +153,15 @@ export function stageOf(t: any) {
   if (finishLeft(t)) return "finish";
   // Done in its workflow with nothing on its branch: nothing waits on the person.
   if (doneNothingLeft(t)) return "ended";
-  if (t.state === "idle") return "yours";
+  // Its turn has ended and its check or its workflow is still at it.
+  if (t.state === "idle" && moveOf(t).why === "working") return "busy";
+  if (t.state === "idle") return hasAnswer(t) ? "answer" : "yours";
   if (t.state === "merged") return "finished";
+  if (t.state === "done") return "closed";
   return "other";
 }
 // Whether a task stands with those not started: also one whose first turn starts by itself later, and says why beside it.
 export const notStarted = (t: any) => stageOf(t) === "new" || (t.state === "new" && stageOf(t) === "resting");
-// The stages in which a task waits on the person: an ask, an item to let in, a failed turn, their turn, a Finish.
-const WAITING = ["asks", "held", "failed", "yours", "finish"];
-// Whether a task waits on the person now: what Needs you lists and every count of it counts. A task they archived is
-// put away and does not, unless its agent asks for something or something happened on it since (its turn ended, say).
-export function waitsOnYou(t: any): boolean {
-  const seen = t.archived_ts > 0 && !(t.pending > 0) && (t.state_ts ?? 0) <= t.archived_ts;
-  return !seen && WAITING.includes(stageOf(t));
-}
 export function failWords(turn: any) {
   const why = String(turn?.outcome ?? "").split("; ")[0];
   return why ? `The agent's last turn failed: ${why}.` : "The agent's last turn failed.";

@@ -1,9 +1,10 @@
 //! The state Workroom keeps for a task (the `state` column of `tasks`), as one type.
 //!
 //! A task is `new` until its first turn starts, `working` while an agent's turn runs, `idle` when the turn has ended
-//! and the work waits for the person, and `merged` or `discarded` once it is closed. These words are what the
-//! database stores and the API sends; they do not change. The page says them in its own words (`STATE_WORDS` in
-//! web-app/src/lib/words.ts), for these five and no others: a test below holds the two together.
+//! and the work waits for the next move (whose that is: `engine/whose_move.rs`), and `merged`, `done` or `discarded`
+//! once it is closed: its work went into the project, there was nothing to bring in, or its work was given up. These
+//! words are what the database stores and the API sends; they do not change. The page says them in its own words
+//! (`STATE_WORDS` in web-app/src/lib/words.ts), for these six and no others: a test below holds the two together.
 
 use serde_json::Value;
 
@@ -13,15 +14,18 @@ pub enum TaskState {
     Working,
     Idle,
     Merged,
+    /// Ended by whoever drives it, with nothing changed in the project's files (`engine/done.rs`).
+    Done,
     Discarded,
 }
 
 impl TaskState {
-    pub const ALL: [TaskState; 5] = [
+    pub const ALL: [TaskState; 6] = [
         TaskState::New,
         TaskState::Working,
         TaskState::Idle,
         TaskState::Merged,
+        TaskState::Done,
         TaskState::Discarded,
     ];
 
@@ -32,6 +36,7 @@ impl TaskState {
             TaskState::Working => "working",
             TaskState::Idle => "idle",
             TaskState::Merged => "merged",
+            TaskState::Done => "done",
             TaskState::Discarded => "discarded",
         }
     }
@@ -45,23 +50,26 @@ impl TaskState {
         task["state"].as_str().and_then(Self::parse)
     }
 
-    /// Merged or discarded: nothing more runs on it until it is reopened.
+    /// Merged, done or discarded: nothing more runs on it until it is reopened.
     pub fn closed(self) -> bool {
-        matches!(self, TaskState::Merged | TaskState::Discarded)
+        matches!(
+            self,
+            TaskState::Merged | TaskState::Done | TaskState::Discarded
+        )
     }
 
-    /// Whether a task row is closed (merged or discarded).
+    /// Whether a task row is closed (merged, done or discarded).
     pub fn is_closed(task: &Value) -> bool {
         Self::of(task).is_some_and(Self::closed)
     }
 
-    /// The step of the built-in workflow a task in this state is in: one never started is to do, a merged one is
-    /// done, a discarded one is stopped, and everything between (an agent at work, work that waits for the person)
+    /// The step of the built-in workflow a task in this state is in: one never started is to do, a merged one and one
+    /// ended with nothing to merge are done, a discarded one is stopped, and everything between (an agent at work, work that waits for the person)
     /// is doing. The database's move of tasks from before workflows (db.rs) says the same, and is tested against this.
     pub const fn step(self) -> &'static str {
         match self {
             TaskState::New => "todo",
-            TaskState::Merged => "done",
+            TaskState::Merged | TaskState::Done => "done",
             TaskState::Discarded => "stopped",
             TaskState::Working | TaskState::Idle => "doing",
         }
@@ -103,6 +111,7 @@ mod tests {
         }
         assert!(
             TaskState::is_closed(&json!({"state": "merged"}))
+                && TaskState::is_closed(&json!({"state": "done"}))
                 && TaskState::is_closed(&json!({"state": "discarded"}))
         );
         assert!(
@@ -110,7 +119,7 @@ mod tests {
         );
     }
 
-    /// The page names each state in words, and names these five alone.
+    /// The page names each state in words, and names these six alone.
     #[test]
     fn the_page_has_words_for_each_state_and_no_other() {
         let words = std::fs::read_to_string(

@@ -33,7 +33,7 @@ fn state_of(req: &Value, task: Option<&Value>) -> &'static str {
         Some(TaskState::New) => "open",
         Some(TaskState::Working) => "working",
         Some(TaskState::Discarded) => "declined",
-        Some(TaskState::Merged) => "done",
+        Some(TaskState::Merged | TaskState::Done) => "done",
         _ => "needs_input",
     }
 }

@@ -17,6 +17,7 @@
 //! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
 //! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
+use super::maker::{maker_of, Maker, ANSWER};
 use super::*;
 
 const MAX_KEPT: i64 = 500;
@@ -34,10 +35,9 @@ pub(super) struct Notice<'a> {
 }
 
 impl Engine {
-    /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
-    /// record and on the item already.
-    pub(super) fn notice(&self, n: Notice) {
-        let made = self.db(|c| {
+    /// Put a notice into the table, once for its key: its number, or 0 when it is there already.
+    fn keep_notice(&self, n: &Notice) -> R<i64> {
+        self.db(|c| {
             let written = db::exec(
                 c,
                 "INSERT OR IGNORE INTO notices (key, kind, task_id, room_id, title, body, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -53,7 +53,13 @@ impl Engine {
                 params![MAX_KEPT],
             )?;
             Ok(id)
-        });
+        })
+    }
+
+    /// Write a notice, once for its key. A failure to write one is not the caller's: what it tells of is in the
+    /// record and on the item already.
+    pub(super) fn notice(&self, n: Notice) {
+        let made = self.keep_notice(&n);
         // Told already.
         if matches!(made, Ok(0)) {
             return;
@@ -67,9 +73,73 @@ impl Engine {
                 format!("{} ({})", n.title, clip(n.body.trim(), 300))
             };
             self.lead_news(n.task_id, n.kind, &what);
+            // Whose move a task is that somebody else drives is seen when all that follows its turn is known: the clock's
+            // next look, some seconds from now, tells the person of it, or leaves it to its maker
+            // (`tell_what_is_theirs`). Until then what was written stays out of the bell and has no time, so it is not
+            // taken for a notice the person had, and keeps the same from being news to the coordinator twice.
+            let driven = || {
+                self.row("tasks", n.task_id)
+                    .is_ok_and(|t| maker_of(&t) != Maker::Person)
+            };
+            if matches!(n.kind, "ready" | "failed" | "interrupted") && driven() {
+                if let Ok(id) = made {
+                    self.mark_notice(id, "ts = 0, cleared_ts = ?1");
+                }
+                return;
+            }
         }
-        if let Ok(id) = made {
-            self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
+        self.tell_of_notice(made, n.kind);
+    }
+
+    fn mark_notice(&self, id: i64, set: &str) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                &format!("UPDATE notices SET {set} WHERE id = ?2"),
+                params![now(), id],
+            )
+        });
+    }
+
+    /// The notices put aside by [`Engine::notice`] that nothing was decided of yet: number, task and kind.
+    pub(super) fn notices_put_aside(&self) -> Vec<(i64, i64, String)> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT id, task_id, kind FROM notices WHERE ts = 0 AND read_ts = 0 ORDER BY id",
+                [],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|r| {
+            let kind = r["kind"].as_str()?.to_string();
+            Some((r["id"].as_i64()?, r["task_id"].as_i64()?, kind))
+        })
+        .collect()
+    }
+
+    /// Its task's maker has the next move, or nothing waits any more: the person is not told.
+    pub(super) fn put_aside_for_good(&self, id: i64) {
+        self.mark_notice(id, "read_ts = ?1");
+    }
+
+    /// Its task waits for the person: it is in the bell from now on.
+    pub(super) fn tell_after_all(&self, id: i64, kind: &str) {
+        self.mark_notice(id, "ts = ?1, cleared_ts = 0");
+        self.tell_of_notice(Ok(id), kind);
+    }
+
+    /// Write a notice that is news to nobody but the person.
+    pub(super) fn write_notice(&self, n: Notice) {
+        let made = self.keep_notice(&n);
+        self.tell_of_notice(made, n.kind);
+    }
+
+    /// The pages read the notices again when one was written.
+    fn tell_of_notice(&self, made: R<i64>, kind: &str) {
+        if let Some(id) = made.ok().filter(|id| *id > 0) {
+            self.emit(0, 0, "notice", json!({"id": id, "kind": kind}));
         }
     }
 
@@ -86,7 +156,7 @@ impl Engine {
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
                    (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE p.task_id = ?2 AND p.state = 'pending' AND notices.key = 'ask-' || p.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
-                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND (t.state IN ('merged', 'done', 'discarded', 'working') OR t.archived_ts >= notices.ts))))",
                 params![at, task_id],
             )
         });
@@ -182,6 +252,8 @@ impl Engine {
                 format!("{title}: the agent answered")
             } else if ended.is_some() {
                 format!("{title} is done in its workflow")
+            } else if self.word_at_rest(task) == ANSWER {
+                format!("{title}: its answer is ready to read")
             } else {
                 format!("{title} is ready for you")
             },
@@ -330,7 +402,7 @@ impl Engine {
                 if n["kind"] == "ready" && task != 0 {
                     if let Ok(t) = self.row("tasks", task) {
                         match t["state"].as_str() {
-                            Some(s @ ("merged" | "discarded")) => n["now"] = json!(s),
+                            Some(s @ ("merged" | "done" | "discarded")) => n["now"] = json!(s),
                             _ => {
                                 if let Some((base, true)) = self.finish_left(&t) {
                                     n["now"] = json!("finish");
@@ -355,10 +427,11 @@ impl Engine {
         };
         let at = now();
         if body["all"] == json!(true) {
+            // Not those put aside (`ts = 0`): the person has not seen them, and may yet be told.
             self.db(|c| {
                 db::exec(
                     c,
-                    &format!("UPDATE notices SET {column} = ?1 WHERE {column} = 0"),
+                    &format!("UPDATE notices SET {column} = ?1 WHERE {column} = 0 AND ts > 0"),
                     params![at],
                 )
             })?;

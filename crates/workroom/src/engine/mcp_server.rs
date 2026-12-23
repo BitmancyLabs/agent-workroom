@@ -309,7 +309,7 @@ impl Engine {
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }
             }
-            "project_status" | "task_summary" | "start_task" => {
+            "project_status" | "task_summary" | "start_task" | "end_task" => {
                 let done = self
                     .running_turn(sid)
                     .and_then(|turn_id| self.lead_call(task_id, turn_id, name, args));

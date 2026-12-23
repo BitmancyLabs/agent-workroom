@@ -27,7 +27,7 @@ const ED = "#followup [contenteditable]";
 try {
   const url = w.url;
   b = await openBrowser(`${base}/chrome`);
-  const ready = () => b.until("document.querySelector('#t-state').textContent === 'ready for you'", "the turn to end", 40000);
+  const ready = () => b.until("['ready for you', 'answer ready to read'].includes(document.querySelector('#t-state').textContent)","the turn to end", 40000);
   const shot = (name) => (pictures ? b.shot(path.join(pictures, name)) : null);
   const mode = () => b.evaluate("document.querySelector('#task-mode').dataset.value");
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
@@ -299,7 +299,9 @@ try {
   // The Overview shows what the agent asks, and answers it without opening the task.
   await b.evaluate("location.hash = 'overview'");
   await b.wait(".need[data-task='2'] .need-always", 30000);
-  await b.until("document.title.startsWith('(1) ')", "the title to count the request");
+  // The title says the number Needs you says.
+  const counted = "document.title.startsWith(`(${document.querySelector('#needs-count').textContent}) `)";
+  await b.until(counted, "the title to count the request");
   await b.until("window.__notes.length > 0", "the notification");
   const notes = await b.evaluate("window.__notes");
   ok(/^Two asks to use Write$/.test(notes[0][0]) && /a\.txt/.test(notes[0][1]), "a request that waits is counted in the tab's title, and is a notification while the page is not in view", JSON.stringify(notes));
@@ -353,8 +355,8 @@ try {
   await b.wait(".q-own", 20000); await b.type(".q-own", "gamma"); await shot("question.png"); await b.click(".q-send"); await ready();
   await b.until("/the answer was: gamma/.test(document.querySelector('#stream').textContent)", "the answer to reach the agent");
   ok(true, "a question can be answered in the person's own words");
-  await b.until("document.title === 'Workroom'", "the title to have nothing waiting");
-  ok(true, "with nothing waiting the title is plain again");
+  await b.until(`${counted} && !/running/.test(document.title)`, "the title to follow");
+  ok(true, "the turn over, the title counts what is left for the person, as Needs you does");
   await b.until("/Goes ahead[\\s\\S]*Write/.test(document.querySelector('#d-facts').textContent)", "the details to follow");
   // The chip and the note in the conversation come from separate updates: both are waited for, not the chip alone.
   await b.until("/check passed/.test(document.querySelector('#t-check').textContent) && /test -f a\\.txt/.test(document.querySelector('#t-check .pill')?.title ?? '') && /The check passed/.test(document.querySelector('#stream').innerText)", "the check after the turn", 30000).catch(() => {});
@@ -413,7 +415,7 @@ try {
   await shot("finish-confirm.png");
   await confirmWith("Not yet");
   ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
-  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");

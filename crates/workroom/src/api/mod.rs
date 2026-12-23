@@ -495,7 +495,7 @@ fn answer(
         return respond_json(stream, status, &health);
     }
     if req.path.starts_with("/api/") {
-        return match route(engine, req) {
+        return match route(engine, req).map(|v| engine.with_move(v)) {
             Ok(v) => respond_json_to(stream, req, 200, &carried_out(&req.method, v)),
             Err(Refusal { status, text, api }) => {
                 let mut answer = json!({"error": text});

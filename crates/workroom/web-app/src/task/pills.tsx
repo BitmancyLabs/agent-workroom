@@ -1,5 +1,6 @@
 // Where a task stands and how its check went, as the short pills its head, the details and the lists show.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { hasAnswer, isMakers, moveOf } from "../lib/move";
 import { CHAT_IDLE, CHECK_WAIT, CHECK_WORDS, choiceWaits, choiceWords, finishBack, finishPlace, finishWaits, INTERRUPTED, STOPPED, isHeld, isResting, lineOf, restWhy, restWords, STATE_WORDS, turnCut, turnFailed, type TaskState, waitsForCheck, finishCombined } from "../lib/words";
 
 export function StatePill({ task, id }: { task: any; id?: string }) {
@@ -17,8 +18,14 @@ export function StatePill({ task, id }: { task: any; id?: string }) {
   if (isHeld(task)) return <span id={id} className="pill warn">waits to be let in</span>;
   // A turn the person stopped, or one a restart of Workroom cut, did not answer: it was cut off, and says so.
   const cut = turnCut(task);
+  // At rest: whose move it is, as the server says; "ready for you" only where it is the person's.
+  const move = moveOf(task);
   const [word, cls] = cut === "stopped" ? STOPPED : cut === "interrupted" ? INTERRUPTED
-    : task.chat && task.state === "idle" ? CHAT_IDLE : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
+    : task.chat && task.state === "idle" ? CHAT_IDLE
+    : task.state === "idle" && isMakers(task) ? ["waiting for someone else", ""]
+    : task.state === "idle" && move.why === "working" ? ["finishing up", "info"]
+    : hasAnswer(task) ? ["answer ready to read", "info"]
+    : STATE_WORDS[task.state as TaskState] ?? [task.state, ""];
   return <span id={id} className={`pill ${cls} ${task.state === "working" ? "live" : ""}`}>{word}</span>;
 }
 export function CheckPill({ c, title, waits }: { c: any; title?: string; waits?: boolean }) {

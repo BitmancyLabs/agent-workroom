@@ -25,7 +25,8 @@ def restart_words(base, others):
 
         def says_restart(t, words, what):
             shown, listed = run("show", t)[1], run("list", "--project", p)[1]
-            row = next((l for l in listed.splitlines() if l.split()[0] == str(t)), "")
+            # An empty line stands between the list's groups.
+            row = next((l for l in listed.splitlines() if l.split()[:1] == [str(t)]), "")
             check(all(words in x and "goes on by itself" in x and "limit" not in x and "resting" not in x for x in (shown.splitlines()[0], row)),
                   what, shown[:400] + row)
 
@@ -67,6 +68,6 @@ def restart_words(base, others):
         in_db("DROP TRIGGER put_off")
         in_db("UPDATE resume_after_limit SET at = 0")
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
-        check("went on" in says(v) and "ready for you to finish" in run("show", slow)[1], "then it goes on by itself", str(says(v)))
+        check("went on" in says(v) and "its answer is ready to read" in run("show", slow)[1], "then it goes on by itself", str(says(v)))
     except Exception as e:
         check(False, "the restart_words part ran to its end", repr(e)[:600])

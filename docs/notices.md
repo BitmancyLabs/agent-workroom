@@ -21,6 +21,11 @@ one changes nothing else.
 | What's new | Workroom was updated and has changes you will notice (see below). | The What's new window |
 | Team chat | A team chat's round ended by itself: settled, stopped at its limit of answers, or an agent could not answer ([team-chats.md](team-chats.md)). Its agents' own chats tell nothing of their own. | The team chat |
 
+An item that changed no file is told as an answer that is ready to read. An item that a script, a coordinator or
+another item drives tells you nothing when its turn ends or fails, for they look at it next
+([task-command.md](task-command.md#whose-move-it-is)). It tells you once when it becomes yours: they gave it to you, or
+have been quiet for too long. An ask always reaches you.
+
 Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
 counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, and an item told ready,
 failed, interrupted or made that has since been merged, discarded or set to work again. A turn you stopped yourself tells you
@@ -54,7 +59,7 @@ open in a tab you are not looking at.
 
 | Call | What it does |
 |---|---|
-| `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
+| `GET /api/notices` | The notifications not cleared, newest first (at most 100): `kind`, `title`, `body`, `ts`, `read`, `open` (the page address it opens), `waiting` (for an ask or a held message: whether it still waits; otherwise null), `now` (for a ready item: `merged`, `done` (closed with nothing to bring in), `discarded`, or `finish` with `into`, the base branch, when its workflow ended with Finish left; otherwise null); and `unread`, the count |
 | `POST /api/notices/read` | Mark read: `{"ids": [N, ...]}` or `{"all": true}` |
 | `POST /api/notices/clear` | Clear: the same body |
 | `GET /api/news` | What's new: `entries`, newest first, each with `id`, `date`, `time` (UTC), `title`, `body`, `open` (a page address, or empty), `moved` (`was`, `now`), `kind` (`new`, `improved` or `fixed`), `highlight` (whether it is one of the few big ones), `version` (empty when it is in none yet) and `unseen` (whether a What's new notification that you have neither read nor cleared tells of it); and `versions`, newest first by number, each with `version`, `date` and `time` (UTC) |

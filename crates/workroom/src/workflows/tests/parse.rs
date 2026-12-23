@@ -428,6 +428,7 @@ fn the_built_in_workflow_reads_as_a_file_and_follows_the_task() {
         (TaskState::Working, "doing"),
         (TaskState::Idle, "doing"),
         (TaskState::Merged, "done"),
+        (TaskState::Done, "done"),
         (TaskState::Discarded, "stopped"),
     ] {
         assert_eq!(state.step(), step);

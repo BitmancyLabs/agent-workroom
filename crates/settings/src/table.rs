@@ -349,7 +349,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 6] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 43] = [
+pub const SETTINGS: [Setting; 44] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -474,6 +474,23 @@ pub const SETTINGS: [Setting; 43] = [
         "general",
         "It waits longer for a turn already cut",
         "How many minutes a restart waits at most, in all, for a turn that an earlier restart already cut, so that updates close together do not cut the same long turn again and again. New turns start as usual until the last minutes, those of the setting above. 0: it waits no longer than for any other turn.",
+    )
+    .empty_is_default(),
+    Setting::new(
+        MAKER_QUIET_HOURS,
+        "WORKROOM_MAKER_QUIET_HOURS",
+        Shape::Count {
+            most: 30 * 24,
+            unit: "hours",
+            zero: "it stays with them",
+        },
+        "how many hours a task that a script, a coordinator or another task drives waits for them to look at it before it is said to wait for you (default 4; 0: it stays with them)",
+    )
+    .default("4")
+    .page(
+        "general",
+        "A task goes to you when its maker is quiet",
+        "Some tasks are looked after by a script, a coordinator or another task. How many hours such a task waits for them before Workroom says it waits for you. 0: it stays with them.",
     )
     .empty_is_default(),
     Setting::new(
@@ -1024,7 +1041,7 @@ pub const PROJECT_KEYS: [&str; 11] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 30] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 31] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

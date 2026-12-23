@@ -16,6 +16,7 @@ import { useAllGoals } from "../lib/goals";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
+import { isClosed } from "../lib/words";
 import { Markdown } from "../lib/Markdown";
 
 // Where a request stands, in the page's words.
@@ -41,7 +42,7 @@ export function Requests({ task, st }: { task: any; st: any }) {
   useLiveReread([key(task.id)], (e) => e.kind === "state", { ms: 400, mode: "throttle" });
   const [asking, setAsking] = useState(false);
   const list = q.data?.requests ?? [];
-  const ended = ["merged", "discarded"].includes(task.state);
+  const ended = isClosed(task);
   return (
     <>
       <h4 className="sec">{`Requests${list.length ? ` · ${list.length}` : ""}`}</h4>

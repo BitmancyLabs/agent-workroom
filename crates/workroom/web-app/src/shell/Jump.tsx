@@ -19,7 +19,7 @@ import { openPlace } from "../lib/openTask";
 import { go, place } from "../lib/route";
 import { otherTheme, setTheme, useDark } from "../lib/theme";
 import { dateTime, rel } from "../lib/time";
-import { agentName, plural, stageOf } from "../lib/words";
+import { agentName, isClosed, plural, stageOf } from "../lib/words";
 import { StatePill } from "../task/pills";
 import { openProjectDialog } from "../views/AddProject";
 import { openSetup } from "../views/Setup";
@@ -80,8 +80,8 @@ function matchTasks(st: any, raw: string, projectName: (id: number) => string, o
   const filtered = q
     ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
     // With nothing typed, the open tasks not archived; typed words find archived ones too.
-    : openOnly ? all.filter((t) => !["merged", "discarded"].includes(t.state) && !isArchived(t)) : [];
-  return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id);
+    : openOnly ? all.filter((t) => !isClosed(t) && !isArchived(t)) : [];
+  return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(isClosed(a)) - Number(isClosed(b)) || b.id - a.id);
 }
 type Item = { task?: Task; cmd?: Cmd; hit?: Hit };
 function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: number) => string, dark: boolean): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any

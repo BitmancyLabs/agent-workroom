@@ -6,7 +6,8 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
 import { useLiveReread } from "./soon";
-import { goesOn, waitsOnYou } from "./words";
+import { isYours } from "./move";
+import { goesOn, isClosed } from "./words";
 
 export type Goal = {
   id: string; ok: boolean; problem?: string; file?: string;
@@ -49,10 +50,10 @@ export function rollUp(tasks: any[]) {
   const projects = new Set<number>();
   for (const t of tasks) {
     projects.add(t.project_id);
-    if (t.state === "merged") { finished++; continue; }
+    if (isClosed(t)) { finished++; continue; }
     open++;
     if (goesOn(t)) running++;
-    else if (waitsOnYou(t)) needs++;
+    else if (isYours(t)) needs++;
   }
   return { needs, running, open, finished, projects: projects.size };
 }

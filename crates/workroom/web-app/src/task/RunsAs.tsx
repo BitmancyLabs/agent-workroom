@@ -9,6 +9,7 @@ import { Choose, type Option } from "@/lib/Choose";
 import { send } from "@/lib/api";
 import { go } from "@/lib/route";
 import { hm } from "@/lib/time";
+import { isClosed } from "@/lib/words";
 import { CHAT } from "@/lib/newTask";
 import { newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
 import type { View } from "../chat/Composer";
@@ -30,7 +31,7 @@ export function agentMenu(st: any, v: any): View["agent"] {
   const { task } = v;
   const step = v.step_agent;
   const why = task.state === "working" ? "The agent is working. Stop it, or wait for it to end, then switch."
-    : ["merged", "discarded"].includes(task.state) ? "This task is finished. A new task can run as another agent."
+    : isClosed(task) ? "This task has ended. A new task can run as another agent."
     : step ? `This step's own agent, ${step.name || step.id}, is on it. The Agents page has what it runs as.` : "";
   const now = wordNow(st, task);
   const options = offered(st, task);

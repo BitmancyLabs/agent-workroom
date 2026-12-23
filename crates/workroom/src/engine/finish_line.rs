@@ -222,6 +222,12 @@ impl Engine {
             .is_some_and(|r| ["waits", "going"].contains(&text(&r, "state")))
     }
 
+    /// Whether the line stands still on this task for something only the person can put right.
+    pub(super) fn finish_stands_on(&self, task_id: i64) -> bool {
+        self.finish_row(task_id)
+            .is_some_and(|r| text(&r, "state") == "waits" && !text(&r, "still").is_empty())
+    }
+
     /// Whether the task's work goes into the project now, or is in and what follows that is still to be done.
     pub(super) fn finish_goes_on(&self, task_id: i64) -> bool {
         self.finish_row(task_id)
@@ -1072,6 +1078,18 @@ impl Engine {
     /// The person wrote to the task's agent: what they finished is not what they want any more.
     pub(super) fn finish_written_to(&self, task_id: i64) {
         self.finish_let_go(task_id, "you wrote to it");
+    }
+
+    /// The task is closed with nothing to bring in: what is kept of its being sent back goes. One that waits in the line
+    /// is never closed (`done.rs`), and nothing here has the line looked along: closing brings no work in, of any task.
+    pub(super) fn finish_closed(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'left'",
+                params![task_id],
+            )
+        });
     }
 
     /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is

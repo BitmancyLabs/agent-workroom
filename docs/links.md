@@ -30,7 +30,7 @@ builds on other work, or that changes the same files: the price list first, then
 - While it waits, the task says so ("Starts when “Price list” is finished"). It runs no agent, has no copy of the
   project yet, and takes no place among the agents at work. The wait goes on after a restart of Workroom.
 - **Finished** means that the other task's work is in the project: you finished it, or it ended as done in its workflow
-  with nothing to merge. Work that is done and waits for its Finish is still waited for.
+  with nothing to merge, or it was closed with nothing changed. Work that is done and waits for its Finish is still waited for.
 - When the last one is finished, the task starts, and its copy of the project has their work in it. From then on it
   starts like any other task: it may have to wait for [room](agents.md#how-many-turns-run-at-once), and a paused project,
   an account that rests or "Before you start" holds it back until that has passed. On a workflow of your own, nothing of

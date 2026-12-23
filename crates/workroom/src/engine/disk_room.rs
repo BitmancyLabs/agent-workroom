@@ -580,7 +580,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, worktree FROM tasks WHERE state = 'merged' AND worktree != '' ORDER BY id",
+                    "SELECT id, worktree FROM tasks WHERE state IN ('merged', 'done') AND worktree != '' ORDER BY id",
                     [],
                 )
             })
@@ -595,10 +595,10 @@ impl Engine {
                 continue;
             }
             let held = self.starting.of(task_id);
-            let merged = self
+            let finished = self
                 .row("tasks", task_id)
-                .is_ok_and(|t| t["state"] == TaskState::Merged);
-            if !merged || !self.nothing_goes_on(task_id) || worktree::merge_head(wt).is_some() {
+                .is_ok_and(|t| t["state"] == TaskState::Merged || t["state"] == TaskState::Done);
+            if !finished || !self.nothing_goes_on(task_id) || worktree::merge_head(wt).is_some() {
                 continue;
             }
             // What the person put back stays.
@@ -695,7 +695,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id, title, worktree FROM tasks WHERE state IN ('new', 'idle', 'merged') ORDER BY id",
+                    "SELECT id, title, worktree FROM tasks WHERE state IN ('new', 'idle', 'merged', 'done') ORDER BY id",
                     [],
                 )
             })

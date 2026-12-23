@@ -96,7 +96,7 @@ try {
   await b.until("!document.querySelector('.ask-versions .choose-version')", "the choice to be over");
   await w.shot("versions-kept.png");
   await finish();
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the task to be finished");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the task to be finished");
   ok(same(`${w.repo}/offer.docx`, PRICE), "finished, the project has the version that was kept");
   await w.restart();
   await b.goto(`${w.url}#task-${two}`);
@@ -125,7 +125,7 @@ try {
     "in a plain folder Finish names the task too, not the person, and offers the agent", plain);
   await w.shot("versions-plain-folder.png");
   await w.answer("Keep the work");
-  await b.until("document.querySelector('#t-state').textContent === 'finished'", "the folder's task to be finished");
+  await b.until("document.querySelector('#t-state').textContent === 'in the project'", "the folder's task to be finished");
   ok(same(`${folder}/offer.docx`, PRICE) && same(`${folder}/offer (from Winter offer).docx`, DATE), "both versions are in the folder, the second beside the first",
     fs.readdirSync(folder).join(", "));
   await w.done();

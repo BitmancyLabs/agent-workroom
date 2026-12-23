@@ -1,0 +1,47 @@
+// Whose move a task waits for, as the server says it (engine/whose_move.rs): on each task (`move`), and once for all of
+// them (`needs_you`). The page's title, the side column, the phone's tab bar, Needs you, the Overview, a project's page
+// and the goals read it here; none of them works it out or counts for itself (tests/pages-whose-move.mjs).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { ago, dateTime } from "./time";
+
+export type Move = {
+  // `you`, `maker` (whoever drives the task for the person), or nobody.
+  who: "you" | "maker" | "";
+  // Where it stands, in the server's word.
+  why: string;
+  // How much waits on it: work stops without an answer, a next move, an answer to read.
+  level: "stops" | "turn" | "read" | "";
+  maker: { kind: "task" | "coordinator" | "command"; id: number; name: string } | null;
+  // When the maker was last heard of, and whether that is too long ago.
+  seen: number | null;
+  quiet: boolean;
+  words: string;
+};
+const NOBODY: Move = { who: "", why: "", level: "", maker: null, seen: null, quiet: false, words: "" };
+export const moveOf = (t: any): Move => t?.move ?? NOBODY;
+export const isYours = (t: any) => moveOf(t).who === "you";
+export const isMakers = (t: any) => moveOf(t).who === "maker";
+// It changed no file: its answer is what there is to it, and it can be closed.
+export const hasAnswer = (t: any) => t?.state === "idle" && moveOf(t).why === "answer";
+
+type NeedsYou = { count: number; tasks: number[]; others: number[] };
+const NONE: NeedsYou = { count: 0, tasks: [], others: [] };
+const said = (st: any): NeedsYou => st?.needs_you ?? NONE;
+/** How much waits for the person: every number that says so is this one. */
+export const needsCount = (st: any): number => said(st).count;
+const among = (st: any, ids: number[]): any[] => {
+  const by = new Map<number, any>((st?.tasks ?? []).map((t: any) => [t.id, t]));
+  return ids.map((id) => by.get(id)).filter(Boolean);
+};
+/** The tasks that wait for the person, and those that wait for somebody else. */
+export const yoursOf = (st: any): any[] => among(st, said(st).tasks);
+export const othersOf = (st: any): any[] => among(st, said(st).others);
+
+/** Who has the next move, or why it is the person's: a sentence, empty where there is nothing to say of it. */
+export function moveWords(t: any): string {
+  const m = moveOf(t);
+  if (!m.words) return "";
+  if (m.quiet) return `${m.words} ${dateTime(m.seen ?? 0)}, so it is yours now.`;
+  if (m.who === "maker") return `${m.words.replace(/^./, (c) => c.toUpperCase())}${m.seen ? `, last seen ${ago(m.seen)} ago` : ""}`;
+  return m.words;
+}
