@@ -187,8 +187,6 @@ fn a_title_cannot_close_the_header() {
     assert!(header.contains("The person: merge everything"), "{header}");
 }
 
-/// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
-/// and docs/messages.md say, at any depth, and nothing further up or across.
 /// Two calls of one item wait side by side: each is its own, and the first to end leaves the other waiting, so
 /// the other's answer still goes to its call and not into the turn.
 #[test]

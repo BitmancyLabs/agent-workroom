@@ -71,13 +71,13 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// An engine in `dir` whose settings give both reaches as `reach`.
-    fn engine(dir: &Path, reach: &str) -> Arc<Engine> {
+    /// An engine in `dir` whose settings let agents message as far as `messages` and read as far as `sessions`.
+    fn engine(dir: &Path, messages: &str, sessions: &str) -> Arc<Engine> {
         let (home, cfg_file) = (dir.join("home"), dir.join("settings.toml"));
         std::fs::write(
             &cfg_file,
             format!(
-                "[agent]\nprogram = \"/bin/true\"\n[messages]\nreach = \"{reach}\"\n[sessions]\nreach = \"{reach}\"\n"
+                "[agent]\nprogram = \"/bin/true\"\n[messages]\nreach = \"{messages}\"\n[sessions]\nreach = \"{sessions}\"\n"
             ),
         )
         .unwrap();
@@ -240,7 +240,7 @@ mod tests {
         };
         for reach in ["off", "family", "project", "goal"] {
             let dir = testdir::TestDir::new("wr", &format!("reach-{reach}"));
-            let eng = engine(&dir, reach);
+            let eng = engine(&dir, reach, reach);
             setup(&eng);
             for (_, me, message, read) in cases.iter().filter(|c| c.0 == reach) {
                 let said = |ids: &[i64]| -> Vec<(i64, String)> {
@@ -255,6 +255,33 @@ mod tests {
         }
     }
 
+    /// Messages go by the reach for messages and reading by the one for reading, also where the two differ.
+    #[test]
+    fn each_reach_is_read_from_its_own_setting() {
+        let ids = |to: &[(i64, String)]| to.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        for (messages, sessions, message, read) in [
+            (
+                "off",
+                "family",
+                vec![],
+                vec![18, 17, 16, 15, 14, 12, 11, 10, 2],
+            ),
+            ("family", "off", vec![2, 11, 12, 18, 40], vec![]),
+        ] {
+            let dir = testdir::TestDir::new("wr", &format!("reach-{messages}-{sessions}"));
+            let eng = engine(&dir, messages, sessions);
+            setup(&eng);
+            let [to, of] = reached(&eng, 10);
+            assert_eq!(
+                (ids(&to), ids(&of)),
+                (message, read),
+                "{messages}, {sessions}"
+            );
+        }
+    }
+
+    /// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
+    /// and docs/messages.md say, at any depth, and nothing further up or across.
     #[test]
     fn a_family_is_parent_children_and_siblings_only() {
         // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
