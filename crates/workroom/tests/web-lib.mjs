@@ -764,6 +764,44 @@ try {
     for (const plain of ["# Steps\n\n---\nname: x\n---\n", "---\nJust a line between rules\n---\n", "---\n\n---\nText", "---\nname: never closed\n", ""])
       assert.deepEqual(splitHead(plain), { head: [], body: plain }, plain);
   });
+  const { writtenBy } = await load("commandWrites");
+  check("a card says a command writes a file only when the command shows it", () => {
+    const wrote = (line) => { const w = writtenBy(line); return w && `${w.files.join(",")}${w.more ? "+" : ""}`; };
+    // Reading, with signs of a write that is none: a program's own `>`, a quoted one, a file for the moment, an error thrown away.
+    for (const line of [
+      "ls -la > /dev/null 2>&1; cat notes.txt",
+      "python3 - <<'EOF'\nimport zipfile\nz = zipfile.ZipFile('brief.docx')\nx = z.read('word/document.xml')\nif len(x) > 3: print('a -> b')\nEOF",
+      "python3 -c \"print(open('prices.csv').read())\"",
+      "grep -n 'a > b.txt' notes.md | head -3",
+      "unzip -p plan.xlsx xl/sharedStrings.xml | sed 's/<[^>]*>/ /g'",
+      "python3 read.py > /tmp/out.txt && cat /tmp/out.txt",
+      "awk '$3 > 5' costs.csv 2>/dev/null",
+      "cat <<< 'x > y.txt'",
+      "python3 -c \"import sys; sys.stdout.write(open('a.txt').read())\"",
+      "bash -c 'cat notes.txt | head'",
+    ]) assert.equal(wrote(line), null, line);
+    for (const [line, files] of [
+      ["echo hi > notes.txt", "notes.txt"],
+      ["echo hi >> \"my notes.txt\"", "my notes.txt"],
+      ["cat > plan.md <<'EOF'\nsee old.md > new.md\nEOF\nls", "plan.md"],
+      ["make 2> errors.log &> all.log", "errors.log,all.log"],
+      ["date | tee -a log.txt other.txt", "log.txt,other.txt"],
+      ["sed -i 's/a/b/' one.css two.css", "one.css,two.css"],
+      ["sed -i -e 's/a/b/' one.css", "one.css"],
+      ["python3 - <<EOF\nopen('out.csv', 'w').write('x')\nEOF", "out.csv"],
+      ["python3 -c \"from pathlib import Path; Path('a.txt').write_text('x')\"", "a.txt"],
+      ["node -e \"fs.writeFileSync('a.json', '{}')\"", "a.json"],
+      ["python3 - <<'EOF'\nbook.save(name)\nEOF", "+"],
+      ["echo hi > \"$DIR/a.txt\"", "+"],
+      ["python3 - <<'EOF'\nf = open(os.path.join(a, b), mode)\nf.write('x')\nEOF", "+"],
+      ["bash -lc 'echo hi > a.txt'", "a.txt"],
+      ["for f in one.css; do sed -i 's/a/b/' two.css; done", "two.css"],
+      ["cd out && timeout 60 uv run python3 -c \"open('a.csv', 'w')\"", "a.csv"],
+    ]) assert.equal(wrote(line), files, line);
+    const long = performance.now();
+    for (const odd of ["<<A\n".repeat(20000), "'".repeat(50001), "a > ".repeat(20000), `python3 -c "${"open(".repeat(20000)}"`]) writtenBy(odd);
+    assert.ok(performance.now() - long < 1500, "a long command is read at once");
+  });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
     const got = cmp.lineDiff(["Title", "It rained.", "The end."], ["Title", "It rained.", "Then it snowed.", "Fin."]);

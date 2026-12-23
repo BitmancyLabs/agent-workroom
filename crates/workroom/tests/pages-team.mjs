@@ -120,7 +120,7 @@ try {
   const pv = await get(`/api/tasks/${planner}`);
   ok(JSON.stringify(pv.network) === JSON.stringify(["127.0.0.1:8019"]) && JSON.stringify(pv.commands_network) === "[]",
     "the planner's chat runs as the local server and reaches it alone; its commands reach nothing", JSON.stringify([pv.network, pv.commands_network]));
-  ok(/in its own scratch folder in this team chat, not in a project/.test(asks) && /with no network \(only the agent itself reaches 127\.0\.0\.1:8019\)/.test(asks)
+  ok(/in its own folder of this team chat, not in a project's folder/.test(asks) && /with no network \(only the agent itself reaches 127\.0\.0\.1:8019\)/.test(asks)
     && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/this chat's own/.test(asks),
     "the request says the command runs in the agent's scratch folder in the team chat with no network, and what the agent itself reaches", asks);
   ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
