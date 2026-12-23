@@ -1248,12 +1248,14 @@ such a tool, add it on the Tools page, or open its place to commands.
 **What this does not stop:**
 
 - A command that has the agent program make a request for it. Workroom looks at which program connects, not at who had it
-  connect. Antigravity CLI opens a small web server on `localhost` while it runs, which a command might use so. A
-  program written with Node opens a debugger on `127.0.0.1:9229` when it gets the signal SIGUSR1, and any program of the
-  same person may send that: a command could so have the agent program itself make a connection, whatever
-  `kernel.yama.ptrace_scope` says. Copilot CLI 1.0.129 opens it; Claude Code 2.1.356 ends at that signal instead;
-  Antigravity CLI was not looked at. Where the system lets a program look into another's memory
-  (`kernel.yama.ptrace_scope` is 0; Ubuntu sets 1), a command could take over the agent program.
+  connect. Antigravity CLI opens a small web server on `localhost` while it runs, which a command might use so. One such
+  way is now closed: a program written with Node opens a debugger on `127.0.0.1:9229` when it gets the signal SIGUSR1,
+  which any program of the same person may send, so a command could once have the agent program itself make a connection
+  with its sign-in. For an agent with a way out, Workroom now binds that port inside the sandbox before the agent begins,
+  so the debugger cannot open there and a command cannot free it. (Copilot CLI 1.0.129 opened it; Claude Code 2.1.356
+  ends at the signal instead; Antigravity CLI was not looked at.) Where the system lets a program look into another's
+  memory (`kernel.yama.ptrace_scope` is 0; Ubuntu sets 1), a command could still take over the agent program, whatever
+  the debugger does.
 - Your own sign-in used where others can read: an agent can still send what it reads to a public place of your own account.
 - Copilot files not looked at: a plugin the project turns on (`enabledPlugins`), whose own files may name an address; and
   a file that changes while Copilot works on a prompt. The same for project files by which another agent program

@@ -28,7 +28,7 @@
 //!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge  --nested
 //!                --node-bin PATH
 //!                --claude-commands  --bwrap PATH
-//!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR
+//!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
 //! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --seccomp-fd N (needed)  --work-fd N  --login-fd N  --status-fd N
 //!                --assume-caps LIST    (bind-fd, disable-userns, json-status-fd; without it the bubblewrap is asked)
@@ -139,7 +139,8 @@ fn values_after(option: &OsStr) -> Option<usize> {
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
         | "--scope-prop" | "--etc-fds" | "--seccomp-fd" | "--work-fd" | "--login-fd"
-        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir" => 1,
+        | "--status-fd" | "--assume-caps" | "--scratch" | "--memory-dir"
+        | "--hold-inspector" => 1,
         _ => return None,
     })
 }
@@ -209,6 +210,10 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
                 .spec
                 .memory_dirs
                 .push(text(&take(&mut i, &name)?[0], "a folder")?),
+            "--hold-inspector" => {
+                out.spec.hold_inspector =
+                    Some(text(&take(&mut i, &name)?[0], "the port holder's path")?)
+            }
             "--scope" => {
                 scope.get_or_insert_with(Scope::default);
             }
@@ -774,7 +779,7 @@ fn dispatch(args: &[OsString]) -> Result<u8, Fail> {
             println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --say-bridge");
             println!("  --node-bin PATH  --bwrap PATH");
             println!("  --status-file FILE  --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N");
-            println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR");
+            println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR  --hold-inspector PATH");
             println!("argv only: --etc-fds A,B,C,D  --seccomp-fd N  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
             println!("exit 2 = called wrongly, 70 = refused, 71 = launcher not started; else the fenced command's");
             println!("workroom-fence copy-in --from HOST-DIR --to WORK-COPY --list FILE [--max-files N] [--max-bytes N]");
@@ -899,6 +904,7 @@ mod tests {
             scratch: Some(PathBuf::from("/w/scratch/1")),
             home_on_disk: true,
             memory_dirs: vec!["/tmp/a".into(), "/tmp/b c".into()],
+            hold_inspector: Some("/opt/workroom/wall/workroom".into()),
         };
         let least = Spec {
             work_copy: PathBuf::from("/w/work"),
@@ -1137,6 +1143,7 @@ mod tests {
             "--login-fd",
             "--status-fd",
             "--assume-caps",
+            "--hold-inspector",
         ] {
             let n = values_after(OsStr::new(option))
                 .unwrap_or_else(|| panic!("{option} is not in the table"));
