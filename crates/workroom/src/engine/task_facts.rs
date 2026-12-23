@@ -82,6 +82,66 @@ impl Engine {
         .is_some()
     }
 
+    /// Does the step the task is in give an agent the work to read only (`access: read`)? A task on the built-in
+    /// workflow, and a step that does not say, lets its agent change the work. When the task's own workflow
+    /// cannot be read the question has no answer, and no turn starts on a guess.
+    pub(super) fn step_reads(&self, task: &Value) -> R<bool> {
+        if matches!(task["workflow"].as_str(), None | Some("") | Some(BUILTIN)) {
+            return Ok(false);
+        }
+        let parsed = self.version(task["workflow_sha"].as_str().unwrap_or(""))?;
+        Ok(step_of(&parsed, task["step"].as_str().unwrap_or(""))
+            .is_some_and(|s| s["access"] == crate::workflows::ACCESS_READ))
+    }
+
+    /// Whether a turn of the item is kept until Workroom has restarted.
+    pub(super) fn turn_held(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
+                params![task_id],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
+    /// Whether the task's agent combines it for the line of finished work, or did and it is not known yet how that went
+    /// (`finish_combine.rs`).
+    pub(super) fn finish_combining(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT 1 FROM finish_line WHERE task_id = ?1 AND state = 'combines'",
+                params![task_id],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
+    /// Whether something of the task waits for the person's answer: a permission or a question, a folder it asked for,
+    /// or a step of its workflow. Also where that cannot be read.
+    pub(super) fn asks_the_person(&self, task_id: i64) -> bool {
+        let asked = self.db(|c| {
+            db::one(
+                c,
+                "SELECT t.state, t.flow, \
+                   EXISTS (SELECT 1 FROM permissions WHERE task_id = t.id AND state = 'pending') \
+                   OR EXISTS (SELECT 1 FROM shares WHERE task_id = t.id AND state = 'asked') AS asks \
+                 FROM tasks t WHERE t.id = ?1",
+                params![task_id],
+            )
+        });
+        let Ok(Some(task)) = asked else {
+            return true;
+        };
+        let flow = task["flow"].as_str().unwrap_or("");
+        let flow: Value = serde_json::from_str(flow).unwrap_or_default();
+        let in_flow =
+            !TaskState::is_closed(&task) && !flow["waiting"].as_str().unwrap_or("").is_empty();
+        task["asks"] != 0 || in_flow
+    }
+
     /// The workflow a task was made with, as it was then, by its hash.
     pub(super) fn version(&self, sha: &str) -> R<Value> {
         let row = self

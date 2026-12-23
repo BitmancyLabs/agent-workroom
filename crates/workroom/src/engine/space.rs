@@ -173,7 +173,10 @@ pub(super) fn give_back(file: &Path, worth_it: u64) -> Result<Option<Given>, Not
 
 impl Engine {
     /// The page takes connections from now on (`api::serve`). Without it nothing here ever begins.
-    pub fn page_opened(&self) {
+    /// From now on, too, a stop is written down before it happens (`stopping.rs`): tests, which open an engine and no
+    /// page, keep their signals.
+    pub fn page_opened(self: &Arc<Self>) {
+        stopping::listen(self);
         self.space.page_open.store(now(), Ordering::Relaxed);
     }
 

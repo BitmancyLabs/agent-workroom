@@ -126,7 +126,7 @@ fn a_turn_a_restart_cut_or_held_back_says_so_and_no_usage_limit() {
     task(&e, 4, "idle", "failed", "");
     message(&e, 4, 1, now() + 5);
     task(&e, 5, "idle", "done", "");
-    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
         .unwrap();
     for id in 1..5 {
         is_restart(
@@ -182,9 +182,70 @@ fn a_message_that_goes_by_itself_is_told_behind_one_that_is_held_back() {
     assert_eq!(said(&e, 1).1, "failed");
     sql(&e, "UPDATE queued SET held = 0");
     // While a restart waits too.
-    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
         .unwrap();
     goes("Workroom is restarting. This task goes on by itself afterwards.");
+}
+
+/// The words kept with a cut turn say that it goes on by itself only while it does.
+#[test]
+fn a_cut_turn_says_it_goes_on_by_itself_only_while_it_does() {
+    // "Before you start" is not accepted here, which refuses every start.
+    let (_dir, e) = engine("waits-given-up");
+    let goes = "A restart of Workroom cut this turn; it goes on by itself";
+    let stays = "A restart of Workroom cut this turn; it did not go on by itself";
+    let cut = |id: i64| {
+        task(&e, id, "idle", "interrupted", "");
+        sql(
+            &e,
+            &format!("UPDATE turns SET outcome = '{goes}' WHERE id = {id}"),
+        );
+    };
+    let says = |id: i64| {
+        let status = e.task_status(id, 0).unwrap();
+        let view = e.task_view(id).unwrap();
+        assert_eq!(
+            view["task"]["last_turn"]["outcome"],
+            status["last_turn"]["outcome"]
+        );
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        (
+            text(&status["standing"]),
+            text(&status["last_turn"]["outcome"]),
+        )
+    };
+    let needs_you = ("interrupted".to_string(), stays.to_string());
+    // Refused once more, it is tried again; refused for the last time, it is given up.
+    cut(1);
+    kept(&e, 1, "restart", 0, 1);
+    sql(&e, "UPDATE resume_after_limit SET tries = 4");
+    e.resume_tick(now());
+    assert_eq!(says(1).1, goes);
+    sql(&e, "UPDATE resume_after_limit SET at = 1");
+    e.resume_tick(now());
+    assert_eq!(says(1), needs_you);
+    // Its task was closed before the start came.
+    cut(2);
+    kept(&e, 2, "restart", 0, 1);
+    sql(&e, "UPDATE tasks SET state = 'discarded' WHERE id = 2");
+    e.resume_tick(now());
+    assert_eq!(says(2).1, stays);
+    // It waited in line for room, and the person took it out.
+    let line = |id: i64| {
+        sql(&e, &format!("INSERT INTO turn_line (task_id, session_id, pos, since, how, account, read_only, prompt, preface, request, by, principal, extra, again, chain, hop)
+             VALUES ({id}, {id}, 1, 1, 'turn', 'claude', 0, 'p', '', '', 'person', '', '{{}}', 'restart', 0, 0)"));
+    };
+    cut(3);
+    line(3);
+    assert_eq!(says(3).1, goes);
+    e.line_out(3).unwrap();
+    assert_eq!(says(3), needs_you);
+    // What Workroom asked for in between was taken out of the line: the cut turn itself still starts again.
+    cut(4);
+    kept(&e, 4, "restart", 0, now() + 3600);
+    line(4);
+    e.line_out(4).unwrap();
+    assert_eq!(says(4).1, goes);
 }
 
 #[test]
@@ -205,7 +266,7 @@ fn a_real_limit_says_so_whatever_cut_the_turn() {
     task(&e, 3, "new", "", "");
     kept(&e, 3, "restart", 1, 1);
     rests(&e, 1, until);
-    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
         .unwrap();
     for id in 1..4 {
         limit(id);
@@ -261,7 +322,7 @@ fn before_you_start_is_named_and_needs_a_person() {
     sql(&e, "UPDATE projects SET paused_ts = 0 WHERE id = 2");
     accept(&e);
     assert_eq!(line(2).2, "in_line");
-    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
         .unwrap();
     let (what, why, standing) = line(2);
     assert_eq!(
@@ -314,7 +375,7 @@ fn a_refused_start_names_what_refused_it_and_when_it_is_tried_again() {
     sql(&e, "DELETE FROM events");
     assert!(refused().starts_with("Its next turn could not start at the last try."));
     // While a restart waits nothing is tried again, so that is what it waits for.
-    e.restart_ask(false, Some(15), restart::How::InPlace, 0)
+    e.restart_ask(restart::Ask::default(), restart::How::InPlace, 0)
         .unwrap();
     is_restart(
         said(&e, 1),

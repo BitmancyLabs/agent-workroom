@@ -35,6 +35,9 @@ pub const COLUMNS: &[&str] = &[
     "made_files",
     "made_command",
     "after_finish",
+    "after_finish_waits",
+    "after_group",
+    "after_group_wait",
 ];
 
 const RULES: &str = "

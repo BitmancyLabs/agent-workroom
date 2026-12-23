@@ -3,7 +3,7 @@
 //! for and again right before it, and the start itself, in this process or by systemd.
 
 use super::*;
-use crate::engine::restart::{Due, How};
+use crate::engine::restart::{Ask, Due, How};
 
 /// How this program was started: the words after `start`, and the port it listens on. A restart starts it again with
 /// them.
@@ -52,9 +52,8 @@ fn ready() -> R<Ready> {
             )
         })?;
     }
-    let exe = std::env::current_exe().map_err(|e| no(500, format!("Not restarted: {e}")))?;
-    // A program replaced on disk while it ran is named "PATH (deleted)": the new one at PATH is started.
-    let exe = PathBuf::from(exe.to_string_lossy().trim_end_matches(" (deleted)"));
+    // Where a new one was installed meanwhile, that one is started.
+    let exe = agent::entry::this_program().map_err(|e| no(500, format!("Not restarted: {e}")))?;
     if !exe.is_file() {
         return Err(no(
             409,
@@ -64,17 +63,22 @@ fn ready() -> R<Ready> {
     Ok(Ready { exe, words, port })
 }
 
-/// `POST /api/restart`: `{"now": true}` does not wait for running work; `{"wait_minutes": N}` waits N minutes at most,
-/// in place of `restart.wait_minutes`; `{"service": NAME}` has systemd restart the user service of that name, which
+/// `POST /api/restart`: `{"now": true}` does not wait for running work; `{"wait_minutes": N}` is how long no new turn
+/// starts before it, in place of `restart.wait_minutes`; `{"at_most_minutes": N}` is the most it takes in all, also
+/// where a turn that was cut before is waited for longer; `{"service": NAME}` has systemd restart the user service of that name, which
 /// must be what runs this program. Answers first: `restarting` says that it happens right after the answer.
 pub(super) fn ask(engine: &Arc<Engine>, body: &Value) -> R<Value> {
-    let now_ = body["now"].as_bool().unwrap_or(false);
-    let minutes = match &body["wait_minutes"] {
-        Value::Null => None,
-        v => Some(v.as_u64().filter(|m| *m <= 24 * 60).ok_or(no(
+    let minutes = |key: &str| match &body[key] {
+        Value::Null => Ok(None),
+        v => v.as_u64().filter(|m| *m <= 24 * 60).map(Some).ok_or(no(
             400,
-            "wait_minutes is a whole number of minutes, at most 1440",
-        ))?),
+            format!("{key} is a whole number of minutes, at most 1440"),
+        )),
+    };
+    let wait = Ask {
+        now: body["now"].as_bool().unwrap_or(false),
+        wait: minutes("wait_minutes")?,
+        at_most: minutes("at_most_minutes")?,
     };
     let how = match body["service"].as_str() {
         None => How::InPlace,
@@ -87,7 +91,7 @@ pub(super) fn ask(engine: &Arc<Engine>, body: &Value) -> R<Value> {
         }
     };
     let port = ready()?.port;
-    if engine.restart_ask(now_, minutes, how, port)? {
+    if engine.restart_ask(wait, how, port)? {
         let me = engine.clone();
         let started = std::thread::Builder::new()
             .name("restart".into())

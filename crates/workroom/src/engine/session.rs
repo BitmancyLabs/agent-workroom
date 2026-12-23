@@ -52,8 +52,8 @@ impl Engine {
                 return Err(no(
                     409,
                     format!(
-                        "the tool {id} was changed since this was asked, so it is not allowed always for what it is \
-                         now: allow it once, or deny it"
+                        "the tool {id}, or who may use it, was changed since this was asked, so it is not allowed \
+                         always for what it is now: allow it once, or deny it"
                     ),
                 ));
             }
@@ -450,7 +450,7 @@ impl Engine {
     pub(super) fn live_for(&self, sid: i64, task: &Value, read_only: bool) -> R<Arc<Live>> {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
-        let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
+        let agent = self.task_agent_for(task["id"].as_i64().unwrap_or(0), read_only)?;
         // Workroom's own server (`messages/`): its message tools, and `ask_user` for an agent with no question tool
         // of its own (`asking.rs`). Reached through the sandbox's proxy, so the sandbox has the proxy when it is
         // given, with no place on its list if the agent has none.
@@ -636,6 +636,12 @@ impl Engine {
         let net = tunnels || agent.server.is_some() || messages;
         start.relay = net;
         start.socat_bridge = net;
+        // With a way out, hold the Node debugger's port inside the fence before the agent begins, so that a command
+        // cannot open the inspector (`SIGUSR1` on a Node runtime) and drive the agent out with its sign-in. The holder is
+        // the `workroom` binary shown at `wall::FENCED_WORKROOM`, bound just below for every agent with egress. Without a
+        // way out the door leads nowhere, so it is not held. Harmless for an agent that is not Node and for Claude Code,
+        // which ends at the signal rather than opening the port.
+        start.hold_inspector = net.then(|| wall::FENCED_WORKROOM.to_string());
         // Where a place is for the agent program itself alone, the session's proxy must know which process that is.
         let open = agent.open_places();
         let agent_alone = !held.is_empty() || agent.egress.iter().any(|p| !open.contains(p));
@@ -643,7 +649,15 @@ impl Engine {
         // The bridge's second port only for the message tools, which are reached on it: without them a program of
         // the agent's own may listen on 127.0.0.1:8081.
         start.workroom_port = messages;
-        start.ro_binds.extend(agent.program_binds());
+        // Where the sandbox is shown Workroom itself, it is this start's own copy (`programs.rs`): the installed file
+        // may be the next version's by now. For Model only that is the agent program too.
+        let this_program = crate::programs::own(&self.cfg.program_bin.to_string_lossy());
+        start.ro_binds.extend(
+            agent
+                .program_binds()
+                .into_iter()
+                .map(|(from, to)| (crate::programs::own(&from), to)),
+        );
         // The sign-in is shown through a folder of Workroom's (`entry::SignInShown`). An agent other than Claude Code
         // has no wall of its own, so for it the file is there only until its conversation is open. Claude Code's stays
         // for the turn, behind its wall, and a renewed sign-in replaces it while the turn runs. Where a folder cannot
@@ -676,13 +690,19 @@ impl Engine {
                 self.home.join("wall").to_string_lossy().into_owned(),
                 wall::FENCED_SETTINGS_DIR.to_string(),
             ));
+            start
+                .ro_binds
+                .push((this_program.clone(), wall::FENCED_WORKROOM.to_string()));
+            // Behind the wall Claude Code starts a sandbox of its own for every command, inside this one. No other
+            // agent's sandbox may make one.
+            start.claude_commands = true;
+        } else if net {
+            // For every other agent with a way out, show the `workroom` binary at the same place, so the port holder
+            // (`hold_inspector`) can run it inside the fence. It is bound read-only and otherwise unused by the agent.
             start.ro_binds.push((
                 self.cfg.program_bin.to_string_lossy().into_owned(),
                 wall::FENCED_WORKROOM.to_string(),
             ));
-            // Behind the wall Claude Code starts a sandbox of its own for every command, inside this one. No other
-            // agent's sandbox may make one.
-            start.claude_commands = true;
         }
         // A real folder only: a link there would show whatever it leads to.
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
@@ -701,10 +721,10 @@ impl Engine {
         // this program, read-only, under the one name it answers to there, first on the PATH. Not for Claude Code,
         // which has the tool, and whose commands run with no network; nor when the program is not there to show.
         let run_check_cmd =
-            !claude && self.check_tool_for(task_id) && self.cfg.program_bin.is_file();
+            !claude && self.check_tool_for(task_id) && Path::new(&this_program).is_file();
         if run_check_cmd {
             start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
+                this_program.clone(),
                 crate::run_check_cli::FENCED_RUN_CHECK.to_string(),
             ));
         }
@@ -712,7 +732,7 @@ impl Engine {
         // remote tools is known only once it runs.
         if !claude && messages {
             start.ro_binds.push((
-                self.cfg.program_bin.to_string_lossy().into_owned(),
+                this_program.clone(),
                 agent::mcp::WORKROOM_BRIDGE.to_string(),
             ));
         }
@@ -1206,6 +1226,7 @@ impl Engine {
             sign_in,
             built_for,
             held: agent.held_places(),
+            given: agent.mcp.iter().map(|m| m.server.id.clone()).collect(),
             handed_from: Mutex::new(handed_from),
             remake: AtomicBool::new(false),
             warm: Mutex::new(None),

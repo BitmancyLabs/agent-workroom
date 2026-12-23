@@ -598,7 +598,8 @@ fn start(words: &[String]) -> Result<(), String> {
     let host = settings::host(args.host.clone(), &settings)?;
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find this program's own path: {e}"))?;
-    let fence_bin = exe.with_file_name("workroom-fence");
+    // This start's own copy of the sandbox program, which the check below tries out.
+    let fence_bin = crate::programs::keep(&home, &exe);
     // What every agent needs from this machine. A task would fail without it, later and with less to go on.
     let machine = machine_checks::machine(&fence_bin, &machine_checks::Places::system());
     if checks::blocking(&machine) > 0 {

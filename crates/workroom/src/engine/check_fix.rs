@@ -356,7 +356,7 @@ pub(super) fn failures_list(f: &Failures, output: &str) -> String {
 }
 
 /// How [`fix_prompt`] begins, by which a turn that was sent a failed check is known ([`Engine::fix_rounds_used`]).
-const FIX_OPENING: &str =
+pub(super) const FIX_OPENING: &str =
     "Workroom ran the project's check on your last commit, in a sandbox of its own as it does \
                            after each of your turns, and it failed: `";
 
@@ -889,7 +889,7 @@ impl Engine {
         self.check_line.stop_quick(task_id);
     }
 
-    /// A person stopped the agent, or gave the task up: nobody waits for what its runs say any more, so the one that
+    /// A person stopped the agent, or finished the task or gave it up: nobody waits for what its runs say any more, so the one that
     /// goes ends too, and with it its hold on the machine.
     pub(super) fn stop_runs(&self, task_id: i64) {
         self.end_runs(task_id);

@@ -301,6 +301,17 @@ pub fn parent(worktree: &Path, commit: &str) -> Option<String> {
     .filter(|sha| !sha.is_empty())
 }
 
+/// Whether a commit left every file as it was in the one it was made on (its first parent). False where that cannot be told.
+pub fn changed_nothing(repo: &Path, commit: &str) -> bool {
+    let tree = |of: String| {
+        one_line(repo, &["rev-parse", "--verify", "--quiet", &of])
+            .ok()
+            .filter(|t| !t.is_empty())
+    };
+    let now = tree(format!("{commit}^{{tree}}"));
+    now.is_some() && now == tree(format!("{commit}^1^{{tree}}"))
+}
+
 /// The commit a branch is at.
 pub fn head_of(repo: &Path, branch: &str) -> Result<String, String> {
     one_line(

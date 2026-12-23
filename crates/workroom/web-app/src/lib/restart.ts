@@ -3,16 +3,28 @@
 // happens right after the answer, the page waits here for the new start and loads again.
 import { api } from "./api";
 
-export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean };
-export type Restart = {
-  run: string;
-  waiting: { since: number; until: number; update: boolean; port: number; at_work: AtWork[] } | null;
-  failed: string;
-};
+// `cuts`: how often in a row a restart cut its turn before. `longer`: the restart waits longer for it, for that reason.
+export type AtWork = { task: number; title: string; what: "turn" | "check" | "workflow"; since: number; asks: boolean; cuts: number; longer: boolean };
+// `closing`: no new turn starts any more. Before that part new turns start as usual, until `closes` at the latest.
+export type Waiting = { since: number; until: number; closing: boolean; closes: number; update: boolean; port: number; at_work: AtWork[] };
+export type Restart = { run: string; waiting: Waiting | null; failed: string };
+
+export const timesWords = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 
 /** What holds the restart up in one task, beside its title. */
 export const workWords = (w: AtWork) => (w.what === "check" ? "its check runs" : w.what === "workflow" ? "its workflow runs"
-  : w.asks ? "waits for your answer" : "its agent works");
+  : w.asks ? "waits for your answer" : "its agent works") + (w.cuts ? `; cut ${timesWords(w.cuts)} before` : "");
+
+/** The tasks the line under the top bar names: before the closing part, those that make the restart wait longer. */
+export const waitedFor = (w: Waiting) => (w.closing ? w.at_work : w.at_work.filter((x) => x.longer));
+
+/** What a restart that waits means for one task that it would cut; "" for any other. `at` writes a time. */
+export function mayBeCut(w: Waiting | null | undefined, task: number, at: (ts: number) => string): string {
+  const own = w?.at_work.find((x) => x.task === task);
+  if (!w || !own) return "";
+  const cut = own.cuts ? ` It was cut ${timesWords(own.cuts)} before${own.longer ? ", so Workroom waits longer for it" : ""}.` : "";
+  return `Workroom is about to restart. If this still runs at ${at(w.until)} it is cut, and goes on by itself after the restart.${cut}`;
+}
 
 /** The page's address after the restart, when it is not this one. */
 export function movedTo(port: number | undefined, here: { href: string; port: string; protocol: string } = location): string | null {

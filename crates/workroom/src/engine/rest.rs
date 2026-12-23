@@ -35,6 +35,10 @@ pub const AFTER_RESET_SECS: i64 = 15;
 /// the person.
 const RETRY_SECS: i64 = 600;
 const MOST_TRIES: i64 = 6;
+/// How the outcome of a turn that a restart cut ends while it is to start again by itself (`recover.rs`), and what
+/// takes its place when that start is not to come any more. Kept in the database, so `database/put_back.rs` has both.
+pub(super) const GOES_ON: &str = "; it goes on by itself";
+const DID_NOT_GO_ON: &str = "; it did not go on by itself";
 
 /// A turn that Workroom starts again by itself after its account's usage limit cut it: the chain of messages
 /// between agents the cut turn was on (0 when none), so that a message the new turn sends goes one hop further
@@ -317,6 +321,22 @@ impl Engine {
         });
     }
 
+    /// The task's cut turn is not to start again any more: its outcome stops saying that it goes on by itself. Nothing
+    /// changes when another turn has begun since, when the last one's outcome does not say so, or while a start is kept
+    /// still: a turn of the step waits behind what Workroom asks for in between (`writer.rs`).
+    pub(super) fn does_not_go_on(&self, task_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turns SET outcome = replace(outcome, ?2, ?3) WHERE state = 'interrupted' AND id = \
+                 (SELECT MAX(u.id) FROM turns u JOIN sessions s ON s.id = u.session_id \
+                  WHERE s.task_id = ?1 AND s.role = 'author') \
+                 AND NOT EXISTS (SELECT 1 FROM resume_after_limit WHERE task_id = ?1)",
+                params![task_id, GOES_ON, DID_NOT_GO_ON],
+            )
+        });
+    }
+
     /// Before a turn starts: an account that rests refuses it, with until when.
     pub(super) fn rest_gate(&self, task_id: i64, account: &str) -> R<()> {
         let Some((until, kind)) = self.resting(account) else {
@@ -525,6 +545,9 @@ impl Engine {
                     .is_some_and(|l| lock(&l.turn).is_some())
             {
                 drop_row();
+                if !waits {
+                    self.does_not_go_on(task_id);
+                }
                 return;
             }
             // The account rests again, until later: the turn waits for that reset, unless `agent.fallback` moves it.
@@ -604,6 +627,7 @@ impl Engine {
                         } else {
                             drop_row();
                         }
+                        self.does_not_go_on(task_id);
                         self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", why_again(restart), e.text));
                     } else {
                         let _ = self.db(|c| {

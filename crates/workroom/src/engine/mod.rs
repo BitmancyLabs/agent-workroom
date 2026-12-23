@@ -71,11 +71,15 @@ mod check;
 mod check_ci;
 mod check_fix;
 mod check_line;
+mod clashing_files;
 mod clock;
 mod composer;
 mod copilot_login;
+pub mod cuts;
 mod disk_room;
 mod examples;
+mod finish_combine;
+mod finish_command;
 mod finish_line;
 mod gate;
 mod git_view;
@@ -99,6 +103,7 @@ mod memory;
 mod memory_watch;
 mod messages;
 mod model_server;
+mod moved;
 mod named_files;
 mod new_task;
 mod news;
@@ -132,7 +137,7 @@ mod recover;
 mod referred;
 mod repeats;
 mod requests;
-mod rest;
+pub mod rest;
 pub mod restart;
 mod rooms;
 mod runs_as;
@@ -150,6 +155,7 @@ mod space;
 mod standing;
 mod starting;
 mod starts_after;
+mod stopping;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -702,6 +708,9 @@ pub struct Live {
     /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
     /// settings may name others by then; those are never opened in this sandbox.
     held: Vec<(String, u16)>,
+    /// The tools (MCP servers) the sandbox was made with, by their ids: what the turns in it have, whoever they are
+    /// given to in the settings by then ([`Engine::agent_in_turn`]).
+    given: Vec<String>,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -1167,6 +1176,19 @@ impl Engine {
             "note",
             json!({"text": text, "error": true}),
         );
+    }
+
+    /// Whether a restart is in its closing part, so that no turn starts (`restart.rs`).
+    fn starts_no_turns(&self) -> bool {
+        lock(&self.restarting)
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.closing)
+    }
+
+    /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.
+    fn line_changed(&self) {
+        self.emit(0, 0, "state", json!({"line": true}));
     }
 
     /// Tells the open pages what is under way now, without keeping it: no number, nothing in the store, nothing

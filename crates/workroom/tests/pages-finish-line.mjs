@@ -93,6 +93,8 @@ try {
   await b.until("location.href === 'about:blank'", "the page to be closed");
   await post(`/api/projects/${pid}/pause`, { paused: false });
   await waitFor(async () => (await view(photos)).state === "merged", "the last to be in", 30000);
+  // Its agent is asked to combine it first (pages-finish-combine.mjs); this one does not.
+  await waitFor(async () => (await view(reply)).finish_line?.state === "left", "the one that clashes to leave", 30000);
   ok((await view(letter)).state === "merged" && (await view(reply)).state === "idle" && fs.readFileSync(`${w.repo}/a.txt`, "utf8").trim() === "letter",
     "with the page closed the line goes on, and passes the one that clashes");
   await b.goto(w.url);
@@ -111,7 +113,7 @@ try {
     "beside the conversation it says that it left the line, and combining is the main button, with Finish still there", `${await b.text("#d-standing")} ${JSON.stringify(main)}`);
   await b.click("#act-combine");
   await b.gone(LINE, 15000);
-  await waitFor(async () => (await get(`/api/tasks/${reply}`)).turns.length === 2, "the agent to combine them", 20000);
+  await waitFor(async () => (await get(`/api/tasks/${reply}`)).turns.length === 3, "the agent to combine them", 20000);
   ok(true, "one press has the agent combine them");
   await w.done();
 } catch (e) { await w.done(e); }

@@ -14,9 +14,14 @@ import type { Block } from "./conversation";
 
 export type Pick = "mine" | "agent" | "both";
 type Side = { who: string; removed: boolean; changes: string[] | null };
-type Version = { file: string; says: string; you: boolean; theirs: Side; ours: Side; second: string | null };
-/** `under_way`: the choice is for the task's own copy, before a Finish. `agent`: its agent can be asked to make one file. */
-export type Versions = { versions: Version[]; under_way: boolean; agent: boolean };
+/** `went`: where the text of the file is, when one side took it apart. `came`: new files that came when it was removed,
+ *  where it has no text to look for. */
+type Version = { file: string; says: string; you: boolean; theirs: Side; ours: Side; second: string | null; went: string[] | null; came: string[] };
+/** `under_way`: the choice is for the task's own copy, before a Finish. `agent`: its agent can be asked to make one file,
+ *  or to bring a change over. `look`: it can be asked to look where the change to a removed file belongs. */
+export type Versions = { versions: Version[]; under_way: boolean; agent: boolean; look: boolean };
+/** What the person has the task's agent do instead of choosing. */
+export type Agent = "agent" | "look";
 
 // The choices for one file. Where one side removed it there is no second version to keep beside it.
 function picksOf(v: Version): [Pick, string][] {
@@ -45,8 +50,30 @@ function Changes({ v }: { v: Version }) {
   );
 }
 
+// Files by name, as a person has them in a folder: chapter 2 before chapter 10.
+const listed = (files: string[]) => {
+  const names = [...files].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+};
+
+// What a choice about a file that one side removed or took apart means for the other side's change.
+function What({ v, pick }: { v: Version; pick: Pick }) {
+  const removed = v.theirs.removed || v.ours.removed;
+  if (!removed) return v.went ? <Note>{`Part of its text is in ${listed(v.went)} now.`}</Note> : null;
+  const kept = !(pick === "mine" ? v.theirs : v.ours).removed;
+  return <>
+    {v.came.length ? <Note>{`New since then: ${listed(v.came)}. Workroom can't look into this file to see whether it is in one of them.`}</Note> : null}
+    <Note>{!kept ? `${v.went ? `Its text is now in ${listed(v.went)}, without this change.` : "The change is then in no file."} It can still be had from the conversation.`
+      : v.went ? `Its text is then there twice: here, and in ${listed(v.went)}.` : "The file is then back, with the change in it."}</Note>
+  </>;
+}
+const Note = ({ children }: { children: ReactNode }) => <span className="text-xs text-muted-foreground break-words">{children}</span>;
+
 function wordsOf(ask: Versions): [string, string] {
   const one = ask.versions.length === 1 ? "this file" : "these files";
+  if (ask.versions.every((v) => v.second === null && v.went)) {
+    return [`One side took ${one} apart, and the other changed ${one === "this file" ? "it" : "them"}`, "The agent can bring the change over to where the text is now. Or choose what to do with it."];
+  }
   if (ask.versions.every((v) => v.second === null)) {
     return [`One version of ${one} was removed, and the other changed`, "Choose which to keep. The other can still be had from the conversation."];
   }
@@ -56,16 +83,23 @@ function wordsOf(ask: Versions): [string, string] {
   return [`There are two versions of ${one}`, "Choose which to keep. Both keeps the one from the project where it is and saves this task's beside it."];
 }
 
-/** `[dialog, choose]`: render the dialog; `choose(ask)` gives the choice for each file, "agent" when its agent is to make
- *  one file of the two, or null for not now. */
-export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Record<string, Pick> | "agent" | null>] {
+// What its agent can do about them, on the button that has it do that.
+function agentWords(ask: Versions): [Agent, string] | null {
+  if (ask.agent) return ["agent", ask.versions.every((v) => v.went) ? "Let the agent bring the change over" : "Let the agent combine them"];
+  return ask.look ? ["look", "Let the agent look where it belongs"] : null;
+}
+
+/** `[dialog, choose]`: render the dialog; `choose(ask)` gives the choice for each file, what its agent is to do about
+ *  them, or null for not now. */
+export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Record<string, Pick> | Agent | null>] {
   const [ask, setAsk] = useState<Versions | null>(null);
   const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const done = useRef<(p: Record<string, Pick> | "agent" | null) => void>(() => undefined);
-  const choose = useCallback((a: Versions) => new Promise<Record<string, Pick> | "agent" | null>((r) => {
+  const done = useRef<(p: Record<string, Pick> | Agent | null) => void>(() => undefined);
+  const choose = useCallback((a: Versions) => new Promise<Record<string, Pick> | Agent | null>((r) => {
     done.current = r; setPicks(Object.fromEntries(a.versions.map((v) => [v.file, firstPick(v)]))); setAsk(a);
   }), []);
-  const end = (p: Record<string, Pick> | "agent" | null) => { setAsk(null); done.current(p); };
+  const end = (p: Record<string, Pick> | Agent | null) => { setAsk(null); done.current(p); };
+  const agent = ask && agentWords(ask);
   const [title, body] = ask ? wordsOf(ask) : ["", ""];
   const dialog = (
     <AlertDialog open={ask !== null} onOpenChange={(open: boolean) => { if (!open && ask) end(null); }}>
@@ -85,12 +119,13 @@ export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Reco
               ))}
             </div>
             {picks[v.file] === "both" && v.second ? <span className="text-xs text-muted-foreground break-words">{`Saved beside it as ${v.second}`}</span> : null}
+            <What v={v} pick={picks[v.file]} />
             <Changes v={v} />
           </div>
         ))}
         <AlertDialogFooter className="sm:flex-wrap">
           <Button variant="outline" onClick={() => end(null)}>Not yet</Button>
-          {ask?.agent ? <Button variant="outline" data-ask-agent onClick={() => end("agent")}>Let the agent combine them</Button> : null}
+          {agent ? <Button variant="outline" data-ask-agent={agent[0]} onClick={() => end(agent[0])}>{agent[1]}</Button> : null}
           <Button onClick={() => end(picks)}>{ask?.under_way ? "Keep my choice" : "Keep the work"}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -99,12 +134,13 @@ export function useChooseVersions(): [ReactNode, (ask: Versions) => Promise<Reco
   return [dialog, choose];
 }
 
-/** Has the task's agent make one of the two versions: it takes a turn, and the person finishes after it. */
-export async function letAgentCombine(task: number, name?: string | null) {
+/** Has the task's agent, or the one called `name`, make one of the two versions, or bring a change over: it takes a turn,
+ *  and the person finishes after it. */
+export async function letAgentCombine(task: number, name?: string | null, look = false) {
   const who = name || "The agent";
-  const v: any = await act(() => api("POST", `/api/tasks/${task}/update`, {}), null);
-  if (v) toast(v.task?.state === "working" ? `${who} is combining the two versions. Finish again when it is done.`
-    : lineOf(v.task) || v.task?.starts_after_restart ? `${who} combines the two versions when its turn comes. Finish again when it is done.`
+  const v: any = await act(() => api("POST", `/api/tasks/${task}/update`, look ? { look } : {}), null);
+  if (v) toast(v.task?.state === "working" ? `${who} is ${look ? "looking where the change belongs" : "bringing the two together"}. Finish again when it is done.`
+    : lineOf(v.task) || v.task?.starts_after_restart ? `${who} ${look ? "looks where the change belongs" : "brings the two together"} when its turn comes. Finish again when it is done.`
     : "The task has the newest version now. You can finish it.");
 }
 
@@ -124,7 +160,7 @@ export function AskVersions({ b }: { b: Block & { t: "askVersions" } }) {
     if (!ask) return;
     if (!ask.versions.length) { toast("This was settled already."); return; }
     const picks = await choose(ask);
-    if (picks === "agent") await letAgentCombine(b.task);
+    if (picks === "agent" || picks === "look") await letAgentCombine(b.task, null, picks === "look");
     else if (picks) await keepChoice(b.task, picks);
   };
   return <div className="event warn ask-versions" data-kind="note">

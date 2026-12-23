@@ -208,7 +208,7 @@ fn tools_are_tables_of_the_file_each_checked() {
         ("mcp = \"docs\"\n", "is a table of tools"),
         (
             "[mcp]\ndocs = \"x\"\n",
-            "must be a table with command, args, env, url",
+            "must be a table with name, command, args, env, url, agents",
         ),
         ("[mcp.Docs]\ncommand = \"/opt/x\"\n", "not a tool's id"),
         (
@@ -317,13 +317,58 @@ fn tools_are_tables_of_the_file_each_checked() {
 }
 
 #[test]
+fn a_tool_has_a_name_and_is_every_agents_only_by_its_one_word() {
+    let mut s = from("[mcp.docs]\ncommand = \"docs\"\n").unwrap();
+    assert!(s.mcp_every().is_empty() && s.mcp_names().is_empty());
+    let docs = McpText {
+        name: "Our \"own\" papers".into(),
+        every: true,
+        ..s.mcp_text("docs").unwrap()
+    };
+    s.put_mcp("docs", Some(&docs));
+    let text = s.doc.to_string();
+    assert!(text.contains("agents = \"every\"\n"), "{text}");
+    check_doc(&s.doc, Path::new("x")).unwrap();
+    assert_eq!(s.mcp_text("docs"), Some(docs.clone()));
+    assert_eq!(s.mcp_every(), ["docs"]);
+    assert_eq!(s.mcp_names()["docs"], docs.name);
+    // Taken back: the word goes, and the rest stays.
+    let back = McpText {
+        every: false,
+        ..docs
+    };
+    s.put_mcp("docs", Some(&back));
+    assert!(!s.doc.to_string().contains("agents") && s.mcp_every().is_empty());
+    // Any other word, or a list, is refused: nothing is read as "every agent" by a slip, nor passed over.
+    for bad in ["\"all\"", "\"\"", "true", "[\"ada\"]"] {
+        let err = from(&format!("[mcp.docs]\ncommand = \"docs\"\nagents = {bad}\n")).unwrap_err();
+        assert!(
+            err.contains("agents in [mcp.docs] must be \"every\""),
+            "{err}"
+        );
+    }
+    let home = std::env::temp_dir();
+    for (name, why) in [
+        ("n".repeat(61), "longer than 60"),
+        ("two\\nlines".into(), "one line"),
+    ] {
+        let s = from(&format!(
+            "[mcp.docs]\ncommand = \"docs\"\nname = \"{name}\"\n"
+        ))
+        .unwrap();
+        let err = mcp_of(&s, None, &home, &[]).unwrap_err();
+        assert!(err.contains(why), "{err}");
+    }
+}
+
+#[test]
 fn a_tool_is_written_as_its_own_table_and_taken_out_with_the_rest_kept() {
     let mut s = from("# mine\nport = 7500\n\n[agent]\nkinds = \"copilot\"  # more\n").unwrap();
     let docs = McpText {
         command: "/opt/mcp/docs-server".into(),
         args: vec!["--root".into(), "/srv/docs".into()],
         env: vec![("DOCS_LANG".into(), "en".into())],
-        url: String::new(),
+        ..McpText::default()
     };
     s.put_mcp("docs", Some(&docs));
     let text = s.doc.to_string();

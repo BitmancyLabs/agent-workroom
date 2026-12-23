@@ -82,8 +82,15 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.set_after_finish(id_of(id)?, &body)
         }
         ("POST", ["api", "projects", id, "setup"]) => engine.set_task_setup(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "after-combine"]) => {
+            engine.set_after_combine(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "made-files"]) => engine.set_made_files(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "same-files"]) => engine.set_same_files(id_of(id)?, &body),
+        ("GET", ["api", "projects", id, "clashes"]) => engine.clashes_view(id_of(id)?),
+        ("POST", ["api", "projects", id, "clashes", "quiet"]) => {
+            engine.quiet_clash(id_of(id)?, &body)
+        }
         ("GET", ["api", "projects", id, "packages"]) => engine.project_packages(id_of(id)?),
         ("POST", ["api", "projects", id, "packages"]) => engine.download_packages(id_of(id)?),
         // Move the project's base forward to the remote branch it follows (a fast-forward only), and the task named.
@@ -208,6 +215,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // The line of finished work, which goes into its project one after the other: the person's acts on it.
         ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
+        // What the line waits for, a command after Finish: go on without it, or run one that did not end well again.
+        ("POST", ["api", "tasks", id, "finish-line", "go-on"]) => {
+            engine.finish_go_on(id_of(id)?, &body)
+        }
+        ("POST", ["api", "tasks", id, "finish-line", "run-again"]) => {
+            engine.finish_run_again(id_of(id)?, &body)
+        }
         ("POST", ["api", "tasks", id, "finish-line", "take-back"]) => {
             engine.finish_take_back(id_of(id)?)
         }
@@ -241,7 +255,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.merge(id_of(id)?, body["head"].as_str(), body.get("choices"))
         }
         ("POST", ["api", "tasks", id, "unkeep"]) => engine.unkeep(id_of(id)?),
-        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?, body["look"] == true),
         // Files with two versions the person chooses from, their choice, and a version that was not kept
         // (`engine::versions`).
         ("GET", ["api", "tasks", id, "versions"]) => engine.versions_view(id_of(id)?),
@@ -260,7 +274,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         // Put a build folder that Workroom moved out of the copy back, while it is kept.
         ("POST", ["api", "tasks", id, "put-back"]) => engine.put_back(id_of(id)?, &body),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
-        ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),
+        ("POST", ["api", "tasks", id, "after-finish"]) => {
+            engine.after_finish_again(id_of(id)?, &body)
+        }
         // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.
         ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
@@ -418,6 +434,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
         ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
+        ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id),
         // A key account's key: kept outside every sandbox, and in no answer.
         ("POST", ["api", "accounts", id, "key"]) => engine.set_account_key(id, &body),

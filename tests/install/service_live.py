@@ -33,8 +33,20 @@ def manager_answers():
     return r.stdout.strip() in ("running", "degraded", "starting")
 
 
+def seen(name, before, after):
+    """What a failed line about the process saw, so that one failure says why: both numbers, how systemd has the
+    service, and the end of its journal."""
+    def out(*words):
+        r = subprocess.run(words, capture_output=True, text=True, timeout=30)
+        return (r.stdout + r.stderr).strip()
+    unit = f"{name}.service"
+    state = out("systemctl", "--user", "show", "-p", "ActiveState,SubState,Result,NRestarts", unit).replace("\n", ", ")
+    return (f"  MainPID was {before!r}, is {after!r}; {state}\n  its journal, the last 40 lines:\n"
+            + out("journalctl", "--user", "-u", unit, "-n", "40", "--no-pager"))
+
+
 def main():
-    program = pathlib.Path(sys.argv[1]).resolve()
+    program =pathlib.Path(sys.argv[1]).resolve()
     if not manager_answers():
         print("service_live: NOT RUN, there is no systemd user manager here")
         if os.environ.get("WORKROOM_SERVICE_TEST") == "required":
@@ -100,8 +112,9 @@ def main():
         deadline = time.time() + 20
         while time.time() < deadline and not (main_pid() not in ("", "0", before) and page_answers()):
             time.sleep(0.3)
-        if main_pid() in ("", "0", before) or not page_answers():
-            failures.append(f"after a kill the service did not come back (pid was {before}, is {main_pid()})")
+        after, answers = main_pid(), page_answers()
+        if after in ("", "0", before) or not answers:
+            failures.append(f"after a kill the service did not come back (the page answers: {answers})\n{seen(name, before, after)}")
         # Installed again, it keeps the same unit and restarts.
         again = run("install")
         if "Kept" not in again.stdout:
@@ -140,8 +153,9 @@ def main():
             time.sleep(2)  # its agent has begun
             before = main_pid()
             r = run("restart", *words)
-            if ("Waiting for #" in r.stdout) != (not words) or main_pid() in ("", "0", before):
-                failures.append(f"service restart {words} says what it waits for, and systemd has started the program anew:\n{r.stdout}{r.stderr}")
+            after = main_pid()
+            if ("Waiting for #" in r.stdout) != (not words) or after in ("", "0", before):
+                failures.append(f"service restart {words} says what it waits for, and systemd has started the program anew:\n{r.stdout}{r.stderr}{seen(name, before, after)}")
             got = turns(task, ends)
             if got != ends:
                 failures.append(f"after service restart {words} the turns are {ends}: {got}")

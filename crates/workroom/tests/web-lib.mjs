@@ -459,11 +459,11 @@ try {
     assert.equal(words.stageOf({ state: "idle", waits: null, last_turn: { state: "failed" } }), "failed");
     assert.deepEqual(["held", "consent", "restart", "turns", "memory"].map((f) => words.notForRoom({ for: f })), [true, true, true, false, false]);
   });
-  check("a turn cut on purpose says why", () => {
-    const cut = (cut_why) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", cut_why } });
-    assert.equal(cut("Workroom was restarted to update it, after it had waited 15 minutes for running turns to end"),
-      "Workroom was restarted to update it, after it had waited 15 minutes for running turns to end, and the turn was cut: send a follow-up to go on.");
-    assert.equal(cut(null), "Interrupted by a restart of Workroom: send a follow-up to go on.");
+  check("a turn that stays cut says why it needs the person", () => {
+    const cut = (outcome) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", outcome } });
+    assert.equal(cut("Workroom stopped 3 times while this work ran. It does not go on by itself"),
+      "Workroom stopped 3 times while this work ran. It does not go on by itself. Send a follow-up to go on.");
+    assert.equal(cut(null), "Workroom was stopped while this turn ran. Send a follow-up to go on.");
   });
   const restart = await load("restart", { "./api": "export const api = async () => ({});" });
   check("a restart that moves the page to another port says where it is then", () => {
@@ -472,6 +472,17 @@ try {
     assert.equal(restart.movedTo(443, here("https://lan.test/")), null);
     assert.equal(restart.movedTo(7481, here("http://127.0.0.1:7480/#task-3")), "http://127.0.0.1:7481/#task-3");
     assert.equal(restart.workWords({ what: "turn", asks: true }), "waits for your answer");
+  });
+  check("a restart that waits longer names the turns cut before, and tells each task it may cut until when it waits", () => {
+    const at_work = [{ task: 7, what: "turn", cuts: 1, longer: true }, { task: 8, what: "turn", cuts: 0, longer: false }];
+    const open = { until: 60, closes: 45, closing: false, at_work };
+    assert.deepEqual(restart.waitedFor(open).map((x) => x.task), [7]);
+    assert.deepEqual(restart.waitedFor({ ...open, closing: true }).map((x) => x.task), [7, 8]);
+    assert.equal(restart.workWords(at_work[0]), "its agent works; cut once before");
+    const may = (task) => restart.mayBeCut(open, task, (ts) => `T${ts}`);
+    assert.match(may(7), /still runs at T60 it is cut, and goes on by itself after the restart\. It was cut once before, so Workroom waits longer for it\.$/);
+    assert.match(may(8), /goes on by itself after the restart\.$/);
+    assert.equal(may(9) + restart.mayBeCut(null, 7, String), "");
   });
   // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
   // status pill with no fill) and nothing else says so.
@@ -602,6 +613,13 @@ try {
     const called = convo.stepWords("mcp__workroom__run_check", { quick: true }, null);
     assert.equal(called.doing, "running the project's quick check");
     assert.ok(!/test/.test(called.doing + called.done));
+  });
+  check("a new run of the step for all that was finished together leaves the task's own failed step its button, and the other way round", () => {
+    const step = (id, state, group) => ({ id, kind: "note", ts: id, data: { after_finish: state, ...(state === "started" ? { text: "Running" } : { summary: "It stopped" }), ...(group ? { group: [7, 8] } : {}) } });
+    const over = (...events) => convo.buildConversation(events, {}, undefined, { task: 7, project: 1 }).filter((b) => b.t === "afterEnd").map((b) => [b.group, b.done]);
+    assert.deepEqual(over(step(1, "failed"), step(2, "started", true), step(3, "failed", true)), [[false, false], [true, false]]);
+    assert.deepEqual(over(step(1, "failed"), step(2, "failed", true), step(3, "started")), [[false, true], [true, false]]);
+    assert.deepEqual(over(step(1, "failed", true), step(2, "started", true)), [[true, true]]);
   });
   check("a failed check in CI soon after a failed step after Finish is said in that step's block, with who has it", () => {
     const where = { task: 7, project: 1 };
@@ -748,6 +766,13 @@ try {
     assert.deepEqual(kindsOf([["note", { get: [], ask_versions: [] }]]), ["askVersions"]);
     assert.deepEqual(kindsOf([["note", { get: [], made: "wrote" }]]), ["versions"]);
     assert.deepEqual(kindsOf([["note", { warn: true, made: "failed" }], ["note", { made: "failed" }]]), ["event", "setup"]);
+  });
+  check("the conversation: what came of the agent's files is said in plain words, with the whole note under it", () => {
+    const line = (text) => { const [b] = build([["note", { text, lines: ["wrote a.txt"] }]]).blocks; assert.equal(b.rows[0].text, text); return b.sum; };
+    assert.equal(line("Out of the sandbox: 0 files written, 0 removed, 1 left out."), "The agent's work: 1 file not taken over");
+    assert.equal(line("Out of the sandbox: 12 files written, 1 removed, 0 left out."), "The agent's work: 12 files saved, 1 file removed");
+    assert.equal(line("Sandbox ready (process fence (bubblewrap)). 3 files handed in. Network: none."), "Workroom set up the sandbox");
+    assert.equal(line("Anything else stays as it is."), "Anything else stays as it is.");
   });
   check("the conversation: a failure in the project's CI joins the step after Finish that failed up to 20 minutes before it", () => {
     const step = ["note", { after_finish: "failed", summary: "It stopped" }, 1000];

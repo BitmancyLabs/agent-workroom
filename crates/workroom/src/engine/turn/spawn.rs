@@ -100,7 +100,7 @@ impl Engine {
             ..TurnEnd::default()
         };
         // The project's agent: a project can run another program than the rest.
-        let agent = match self.task_agent(ctx.task_id) {
+        let agent = match self.agent_in_turn(ctx.task_id, live) {
             Ok(agent) => agent,
             Err(e) => {
                 end.error = Some(format!(

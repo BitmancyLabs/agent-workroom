@@ -248,8 +248,9 @@ def flow(h, home, repo):
     # The bell tells of it, once, as a turn cut by the restart (not as one that ended and waits for the person); the
     # state's list says the same of the item's last turn, which the page words as interrupted.
     cut = [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == k]
-    check([(n["kind"], n["key"]) for n in cut] == [("interrupted", f"interrupted-{v['turns'][-1]['id']}")] and "interrupted by a restart" in cut[0]["title"]
-          and "follow-up" in cut[0]["body"], "the bell tells that the restart cut the turn", json.dumps(cut)[:400])
+    check([(n["kind"], n["key"]) for n in cut] == [("interrupted", f"interrupted-{v['turns'][-1]['id']}")] and "needs you: it does not go on by itself" in cut[0]["title"]
+          and "follow-up" in cut[0]["body"], "the bell says that the turn needs the person", json.dumps(cut)[:400])
+    check("Workroom stopped 3 times while this work ran, and nobody had asked it to" in v["turns"][-1]["outcome"], "and the turn says why it does not go on", str(v["turns"][-1])[:400])
     state = h.ok("GET", "/api/state")
     check(next(t for t in state["tasks"] if t["id"] == k)["last_turn"]["state"] == "interrupted", "the state's list says the item's last turn was interrupted")
     check(not [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == st], "a turn the person stopped tells the bell nothing")

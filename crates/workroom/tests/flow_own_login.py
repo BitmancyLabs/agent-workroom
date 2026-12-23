@@ -37,13 +37,14 @@ class Service:
                 pass
 
 
-# fits: crates/proxy/src/opener.rs crates/workroom/src/engine/launchers.rs crates/workroom/src/engine/own_lists.rs
-# seconds: 40
+# fits: crates/proxy/src/opener.rs crates/workroom/src/engine/launchers.rs crates/workroom/src/engine/own_lists.rs crates/workroom/src/engine/session.rs
+# seconds: 42
 def own_login(base, others):
     """At a place on an agent's network list only the login the person gave the task works: the agent program itself
     gets there; a command it runs, or a tool that is a program, that sends the files there with somebody else's key
     does not, unless the person opened the place to them. An agent program that is only a launcher is named with the
-    program that really connects, and Copilot's own lists of the project do not name such a place."""
+    program that really connects, and Copilot's own lists of the project do not name such a place. For an agent with a
+    way out, the sandbox also holds the Node debugger's port before the agent begins, so the agent finds it taken."""
     service = Service()
     place = f"127.0.0.1:{service.port}"
     try:
@@ -103,6 +104,15 @@ def commands(base, others, service, place):
     check("sent: HTTP/1.1 201" in printed(v) and len(service.got) == 1 and KEY in service.got[0],
           "with the place opened to commands, the same command gets there", str(service.got) + printed(v)[-600:])
     service.got.clear()
+
+    # Because this agent has a way out, its sandbox holds the Node debugger's port (9229) before the agent begins, so a
+    # Node runtime's inspector cannot open it. The agent here is not Claude Code; it finds the port already taken. Were
+    # the hold not wired into the sandbox for an agent with egress, the agent would bind it (`free`).
+    t = h.new_task(project, "bindport 9229", title="Debugger port", start=True)
+    held = "\n".join(says(answer_all(h, t)))
+    check("port 9229: held" in held,
+          "an agent with a way out finds the Node debugger's port already held inside its sandbox",
+          held)
     h.kill(signal.SIGTERM)
 
 

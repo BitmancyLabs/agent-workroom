@@ -274,3 +274,58 @@ fn a_file_made_runnable_online_is_something_new() {
     p.here(&[("a.sh", "three\n")]);
     assert_eq!(p.asked(), Online::Something);
 }
+
+/// Each file that both sides changed costs git a few starts: past a number of them it is not told any more, and never
+/// taken for nothing.
+#[test]
+fn more_files_than_are_merged_are_something() {
+    for (files, said) in [(20, Online::Nothing), (120, Online::Something)] {
+        let p = Both::new(&format!("online-many-{files}"));
+        // The first line of every file is another one here all along, so each has to be merged to tell.
+        for (online, first, last) in [
+            (false, "a", "b"),
+            (true, "a", "b"),
+            (false, "mine", "b"),
+            (false, "mine", "b2"),
+            (true, "a", "b2"),
+            (false, "mine", "b3"),
+        ] {
+            let text = format!("{first}\n1\n2\n3\n4\n5\n6\n{last}\n");
+            let names: Vec<String> = (0..files).map(|n| format!("{n}.txt")).collect();
+            let all: Vec<(&str, &str)> = names.iter().map(|n| (&n[..], &text[..])).collect();
+            if online {
+                p.online(&all);
+            } else {
+                p.here(&all);
+            }
+        }
+        assert_eq!(p.asked(), said);
+    }
+}
+
+/// A change that was here and was taken back is new again, also among more files than are merged.
+#[test]
+fn one_taken_back_among_more_files_than_are_merged_is_new() {
+    let p = Both::new("online-back-many");
+    let text = |first: &str, last: &str| format!("{first}\n1\n2\n3\n4\n5\n6\n{last}\n");
+    let names: Vec<String> = (0..300).map(|n| format!("{n}.txt")).collect();
+    let all = |t: &str, g: &str, online: bool| {
+        let mut v: Vec<(&str, &str)> = names.iter().map(|n| (&n[..], t)).collect();
+        v.push(("g.txt", g));
+        if online {
+            p.online(&v);
+        } else {
+            p.here(&v);
+        }
+    };
+    let (start, taken) = (text("a", "b"), text("a", "b2"));
+    all(&start, &start, false);
+    all(&start, &start, true);
+    all(&taken, &taken, false);
+    all(&taken, &taken, true);
+    // The other files get work of their own here; in g.txt the change is taken back, and it gets work of its own too.
+    let own = text("mine", "b2");
+    let back = text("mine", "b");
+    all(&own, &back, false);
+    assert_ne!(p.asked(), Online::Nothing);
+}

@@ -341,7 +341,7 @@ impl Engine {
         let read_only = ask.is_none() && self.step_reads(&task)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
         write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.task_agent(task_id)?;
+        let agent = self.task_agent_for(task_id, read_only)?;
         agent.check_tools(&self.home).map_err(|e| no(409, e))?;
         Ok(Chosen {
             session,
