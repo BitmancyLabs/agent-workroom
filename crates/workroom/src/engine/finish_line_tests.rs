@@ -415,6 +415,7 @@ fn a_check_that_runs_is_waited_for_and_others_pass() {
         assert_eq!(p.view(t)["words"], "In line to finish: waits for its check");
     }
     // Nobody who could go is ahead of it.
+    p.walk();
     assert!(p.finish(other).unwrap()["merge_commit"].is_string());
     p.set(ends, passes);
     p.wait("it passed", || p.state(passes) == "merged");
@@ -426,6 +427,7 @@ fn a_check_that_runs_is_waited_for_and_others_pass() {
     );
     assert_eq!(p.e.standing_word(bad), "check_failed");
     // Known to have failed, it is the person's to finish all the same.
+    p.walk();
     assert!(p.finish(bad).unwrap()["merge_commit"].is_string());
 }
 
@@ -563,6 +565,8 @@ fn stop_at(p: &mut Place, t: i64, at: &'static str) {
         "{at}"
     );
     assert_eq!(p.e.finish_row(t).unwrap()["state"], "going", "{at}");
+    // What still runs of it, such as who watches the command after Finish, moves nothing any more.
+    lock(&p.e.finish_line.going).insert(p.project, false);
 }
 
 #[test]
