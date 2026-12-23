@@ -1,6 +1,6 @@
 """The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
 What the parts share is in flowlib.py."""
-import json, re, shutil, sqlite3, time
+import contextlib, json, re, shutil, sqlite3, time
 from flowlib import check, idle, says, until, Workroom
 
 
@@ -79,10 +79,21 @@ def team_chat(base, others):
     check(all(e["data"]["by"] == f"room:{rid}" for e in beta["events"] if e["kind"] == "prompt"),
           "the room's turns are started by the room, not by the person", "")
 
-    # A message that @mentions one agent goes to that one; an agent that @mentions a teammate asks it next.
+    # A message that @mentions one agent goes to that one; an agent that @mentions a teammate asks it next. Each answer
+    # is kept with who wrote the message, not with who made the team chat: the test says that somebody else made it.
+    def people(sql, *args):
+        with contextlib.closing(sqlite3.connect(home / "workroom.db", timeout=20)) as conn, conn:
+            return conn.execute(sql, args).fetchall()
+
+    [(me,)] = people("SELECT id FROM people WHERE computer = 1")
+    [(before,)] = people("SELECT max(id) FROM turns")
+    people("UPDATE tasks SET person_id = 'ben'")
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@beta\nsay over to @alpha to check"})
     n = len(v["lines"])
     v = room_wait(rid, lambda v: len(v["lines"]) > n + 3 and settled(v))
+    whose = people("SELECT person_id FROM turns WHERE id > ?", before)
+    people("UPDATE tasks SET person_id = ?", me)
+    check(whose == [(me,), (me,)], "each answer in a team chat is kept with who wrote the message, whoever made the chat", str(whose))
     new = said(v)[n:]
     check(new[:3] == [("person", None, "@beta\nsay over to @alpha to check"), ("agent", "Beta", "over to @alpha to check"),
                       ("agent", "Alpha", "over to @alpha to check")]

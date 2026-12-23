@@ -57,7 +57,7 @@ RULES = [
     (ENGINE + "allowed.rs", "flow:office_files flow:same_tools flow:search_stalls"),
     (ENGINE + "git_view.rs", "flow:walk"),
     (ENGINE + "task_facts.rs", "flow:walk flow:model_chat flow:turn_line flow:workflow_actions flow:task_command"),
-    (ENGINE + "acting.rs", "flow:workflow_actions flow:messages flow:turn_line"),
+    (ENGINE + "acting.rs", "flow:people flow:workflow_actions flow:messages flow:turn_line"),
     (ENGINE + "tests.rs", "unit:workroom"),
     (ENGINE + "ready_cargo_tests.rs", "unit:workroom"),
     # Checks, setup and what follows a finish.
@@ -145,6 +145,7 @@ RULES = [
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
     (SRC + "db/folders.rs", "flow:walk flow:project_controls flow:database_copy flow:check_fix checks:project_folder"),
     (SRC + "rows.rs", "flow:walk"),
+    (SRC + "people.rs", "flow:people flow:walk flow:database_copy checks:people"),
     (SRC + "project_folder.rs", "flow:walk flow:project_controls flow:tidy flow:agent_switch"),
     (SRC + "record*.rs", "flow:walk page:words"),
     (SRC + "task_state.rs", "flow:walk flow:archive"),

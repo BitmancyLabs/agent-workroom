@@ -42,6 +42,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     } else {
         json!({})
     };
+    if body.get(crate::people::FIELD).is_some() {
+        return Err(no(
+            400,
+            "person_id cannot be sent: Workroom says itself which person a request is from",
+        ));
+    }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     // An answer about one organization's things and this computer's own (`engine::placing`): the page asks for the open one.
     let org = req.query.get("org").map(String::as_str);

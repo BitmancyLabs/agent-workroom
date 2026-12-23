@@ -102,7 +102,7 @@ fn text<'a>(v: &'a Value, key: &str) -> &'a str {
 }
 
 /// The columns of `resume_after_limit`: all of a turn that is to start again.
-const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra";
+const AGAIN: &str = "session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra, person_id";
 
 /// Where the row of a turn Workroom asked for keeps the one of the step's that waited before it.
 const BEHIND: &str = "behind";

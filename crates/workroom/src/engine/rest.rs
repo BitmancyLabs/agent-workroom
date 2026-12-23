@@ -385,10 +385,10 @@ impl Engine {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12)",
+                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, extra, person_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11, ?12, ?13)",
                     params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
-                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra],
+                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id, extra, ctx.person],
                 )
             });
         }
@@ -508,7 +508,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
-                   r.held, r.extra, r.cut_turn, r.since AS began, t.state AS task_state,
+                   r.held, r.extra, r.person_id, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
@@ -607,11 +607,10 @@ impl Engine {
             };
             let start = || self.begin_turn_with(sid, &prompt, &by, extra);
             let principal = text("principal");
-            let started = if principal.is_empty() {
-                start()
-            } else {
-                acting::with_principal(&principal, start)
-            };
+            let started = people::by(people::of(&r), || match principal.as_str() {
+                "" => start(),
+                p => acting::with_principal(p, start),
+            });
             match started {
                 // It waits in line for room, which the task says, and goes on from there.
                 Ok(turn_line::IN_LINE) => {}

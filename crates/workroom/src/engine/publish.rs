@@ -232,10 +232,10 @@ impl Engine {
         };
         self.tell(task_id, 0, &what);
         let action = action.to_string();
-        std::thread::spawn(move || {
+        std::thread::spawn(people::carried(move || {
             me.publish_now(task_id, &action, &p, &commands);
             lock(busy()).remove(&task_id);
-        });
+        }));
         Ok(json!({"started": true, "commands": lines}))
     }
 

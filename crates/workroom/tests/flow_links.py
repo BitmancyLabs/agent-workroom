@@ -60,7 +60,7 @@ def links(base, others):
     refused.append((link(a, d, "blocked_by"), 409, "wait on the other"))  # d waits on c, which waits on a
     bad = [(s, said) for (s, said), want, words in refused if s != want or words not in said.get("error", "")]
     check(not bad, "a task linked to itself, a link made twice, a loop through other tasks, a quick chat and a word that is no kind are refused", str(bad))
-    check([{k: v for k, v in x["detail"].items() if k != "org"} for x in h.entries("link.add")] == [{"link": l1["id"], "from": a, "to": c, "kind": "blocks"},
+    check([{k: v for k, v in x["detail"].items() if k not in ("org", "person_id")} for x in h.entries("link.add")] == [{"link": l1["id"], "from": a, "to": c, "kind": "blocks"},
                                                            {"link": l2["id"], "from": b, "to": c, "kind": "blocks"},
                                                            {"link": l2["id"] + 1, "from": c, "to": d, "kind": "blocks"}]
           and {e["actor"] for e in h.entries("link.add")} == {"person"},

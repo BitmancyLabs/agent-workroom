@@ -23,7 +23,7 @@ sys.path.insert(1, str(HERE.parents[2] / "scripts"))
 import flowlib
 from flowparts import flow_parts
 from side_by_side import parse_shard, split
-from flowlib import at_most, check, failed, new_repo, part_limit, processes_of, report, TookTooLong, Workroom, WORKROOM
+from flowlib import at_most, check, failed, new_repo, part_limit, persons_kept, processes_of, report, TookTooLong, Workroom, WORKROOM
 from flow_walk import flow
 from flow_adding import adding
 
@@ -90,6 +90,7 @@ def main():
         else:
             for part in parts:
                 run(part, base, others)
+        persons_kept(base)
     finally:
         for one in [h] + others:
             if one.proc and one.proc.poll() is None:
