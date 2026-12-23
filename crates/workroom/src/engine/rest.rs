@@ -433,6 +433,23 @@ impl Engine {
         });
     }
 
+    /// Why the last start of the task's kept turn was refused: `resume_tick` leaves it in the note that says so.
+    pub(super) fn start_refused(&self, task_id: i64, since: Option<i64>) -> String {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT json_extract(data, '$.start_refused') AS why FROM events WHERE task_id = ?1 AND kind = 'note' \
+                 AND ts >= ?2 AND json_valid(data) AND json_extract(data, '$.start_refused') IS NOT NULL \
+                 ORDER BY id DESC LIMIT 1",
+                params![task_id, since.unwrap_or(0)],
+            )
+        })
+        .ok()
+        .flatten()
+        .and_then(|r| r["why"].as_str().map(str::to_string))
+        .unwrap_or_default()
+    }
+
     /// Start again each turn that its account's limit cut, once the limit has reset. A session a person has gone on
     /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
     /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;

@@ -17,24 +17,6 @@ use std::cell::OnceCell;
 
 use super::*;
 
-/// What of an open task that is not at work may start by itself, one row a task (`?1`: that task alone, 0 for all): the
-/// turn kept in `resume_after_limit`, the one message of the person's that `send_waiting` would take, picked as it does
-/// (those behind it start nothing), and whether another agent's waits.
-const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
-     q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
-     t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
-   FROM tasks t \
-   LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
-     MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
-   LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
-     ORDER BY w.now DESC, w.pos, w.id LIMIT 1) \
-   WHERE t.state IN ('new', 'idle') AND (?1 = 0 OR t.id = ?1) \
-     AND (r.at IS NOT NULL OR q.id IS NOT NULL OR t.id IN (SELECT to_task FROM messages WHERE state = 'waiting'))";
-
-pub(super) fn to_start(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
-    db::rows(c, TO_START, params![task_id])
-}
-
 /// What holds every task's turns now, each asked once for one reading, and only when a task waits.
 #[derive(Default)]
 pub(super) struct HoldsAll {
@@ -138,8 +120,8 @@ fn refused(reason: &str, at: i64) -> Value {
 }
 
 impl Engine {
-    /// What the task's next turn waits for, from its row of [`to_start`]; null when none starts by itself, or the task
-    /// is in the line for room.
+    /// What the task's next turn waits for, from its row of [`reading::to_start`]; null when none starts by itself, or
+    /// the task is in the line for room.
     pub(super) fn waits_for(&self, task: &Value, row: Option<&Value>, all: &HoldsAll) -> Value {
         let id = task["id"].as_i64().unwrap_or(0);
         let Some(row) = row.filter(|_| !self.in_line(id)) else {
@@ -193,7 +175,7 @@ impl Engine {
     /// The same, for one task, its row read now.
     pub(super) fn waits_now(&self, task: &Value, all: &HoldsAll) -> R<Value> {
         let id = task["id"].as_i64().unwrap_or(0);
-        let rows = self.db(|c| to_start(c, id))?;
+        let rows = self.db(|c| reading::to_start(c, id))?;
         Ok(self.waits_for(task, rows.first(), all))
     }
 
@@ -251,23 +233,6 @@ impl Engine {
             return true;
         }
         row["told"] == 1 && all.restart(self).is_some() && self.message_wakes(id)
-    }
-
-    /// Why the last start of the task's kept turn was refused: `resume_tick` leaves it in the note that says so.
-    pub(super) fn start_refused(&self, task_id: i64, since: Option<i64>) -> String {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT json_extract(data, '$.start_refused') AS why FROM events WHERE task_id = ?1 AND kind = 'note' \
-                 AND ts >= ?2 AND json_valid(data) AND json_extract(data, '$.start_refused') IS NOT NULL \
-                 ORDER BY id DESC LIMIT 1",
-                params![task_id, since.unwrap_or(0)],
-            )
-        })
-        .ok()
-        .flatten()
-        .and_then(|r| r["why"].as_str().map(str::to_string))
-        .unwrap_or_default()
     }
 }
 

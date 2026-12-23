@@ -14,6 +14,25 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
     task["starts_after_restart"] = json!(kept);
 }
 
+/// What of an open task that is not at work may start by itself, one row a task (`?1`: that task alone, 0 for all): the
+/// turn kept in `resume_after_limit`, the one message of the person's that `send_waiting` would take, picked as it does
+/// (those behind it start nothing), and whether another agent's waits.
+const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
+     q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
+     t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
+   FROM tasks t \
+   LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
+     MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
+   LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
+     ORDER BY w.now DESC, w.pos, w.id LIMIT 1) \
+   WHERE t.state IN ('new', 'idle') AND (?1 = 0 OR t.id = ?1) \
+     AND (r.at IS NOT NULL OR q.id IS NOT NULL OR t.id IN (SELECT to_task FROM messages WHERE state = 'waiting'))";
+
+/// What a task's next turn waits for is made of it in `waits.rs`.
+pub(super) fn to_start(c: &Connection, task_id: i64) -> Result<Vec<Value>, String> {
+    db::rows(c, TO_START, params![task_id])
+}
+
 /// The rows of the state's projects, tasks, requests and held messages. They are read in one go
 /// ([`StateRows::read`]), so that these fit each other: what they need of a new table is read there too, not by a
 /// query of its own later.
@@ -107,7 +126,7 @@ impl StateRows {
              LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
             [],
         )?;
-        let to_start = waits::to_start(c, 0)?;
+        let to_start = to_start(c, 0)?;
         Ok(StateRows {
             projects,
             tasks,
@@ -516,7 +535,7 @@ impl Engine {
                     )?
                 },
                 composer::queued_in(c, task_id)?,
-                waits::to_start(c, task_id)?,
+                to_start(c, task_id)?,
                 db::one(
                     c,
                     "SELECT extra FROM task_attachments WHERE task_id = ?1",
