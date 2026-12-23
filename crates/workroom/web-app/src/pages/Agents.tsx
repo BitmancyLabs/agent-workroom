@@ -3,7 +3,7 @@
 // folder; this page and a text editor change the same file. Below them, the agent programs of this machine with their
 // sign-in, which stays each program's own: the page shows the command to run in a terminal on this machine.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
@@ -191,11 +191,15 @@ function fileOf(name: string, taken: string[]): string {
   return `${id}.md`;
 }
 
-// What the person wrote and has not saved, by organization and agent ("" for a new one). Looking something up on another
-// page (Accounts, say, to see what a choice is) takes the panel away, and what was written waits here until it is saved
-// or the person closes it. A reload forgets it.
-const unsaved = new Map<string, Draft>();
+// What the person changed and has not saved, by organization and agent ("" for a new one). Looking something up on another
+// page (Accounts, say, to see what a choice is) takes the panel away, and what was changed waits here until it is saved
+// or the person closes it. A reload forgets it. Only what they changed is kept: the rest is the agent's file as it is
+// when the panel opens again, so an old copy never stands in for a newer file.
+const unsaved = new Map<string, Partial<Draft>>();
 const placeOf = (org: string, id: string) => `${org}/${id}`;
+const sorted = (v: unknown) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v);
+const changes = (from: Draft, to: Draft): Partial<Draft> =>
+  Object.fromEntries(Object.entries(to).filter(([k, v]) => sorted(v) !== sorted(from[k as keyof Draft])));
 
 function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
@@ -216,10 +220,10 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const asNewWork = (x: Draft): Draft => (newWork ? { ...x, kind: newWork.kind, account: newWork.default ? "" : newWork.id } : x);
   const first: Draft = start ? draftOf(start) : newWork ? asNewWork(BLANK) : { ...BLANK, kind: defaultKind ?? BLANK.kind };
   const mine = placeOf(org, start?.id ?? "");
-  const [d, setD] = useState<Draft>(() => unsaved.get(mine) ?? first);
+  const [d, setD] = useState<Draft>(() => ({ ...first, ...unsaved.get(mine) }));
   // A new agent opened before the accounts have answered starts on this machine's default program. Once they answer it
   // takes the login above, unless the person has already chosen how it thinks.
-  const [chose, setChose] = useState(() => unsaved.has(mine));
+  const [chose, setChose] = useState(() => { const was = unsaved.get(mine); return !!was && ("kind" in was || "account" in was); });
   useEffect(() => {
     if (start || chose) return;
     if (newWork) { setD((x) => (x.model || x.effort ? x : asNewWork(x))); return; }
@@ -233,7 +237,23 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const [confirmDialog, confirm] = useConfirm();
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }));
   const dirty = !same(d, first);
-  useEffect(() => { if (dirty) unsaved.set(mine, d); else unsaved.delete(mine); }, [mine, d, dirty]);
+  // The file as the draft last stood on it. When the file changes meanwhile (saved here, or in a text editor), the
+  // person's own changes are put on the new one.
+  const stoodOn = useRef(first);
+  const file = JSON.stringify(first);
+  useEffect(() => {
+    if (start && file !== JSON.stringify(stoodOn.current)) return;
+    const mineOnly = changes(first, d);
+    // What a new agent runs as follows the accounts as they answer until the person picks it.
+    if (!start && !chose) { delete mineOnly.kind; delete mineOnly.account; }
+    if (Object.keys(mineOnly).length) unsaved.set(mine, mineOnly); else unsaved.delete(mine);
+  }, [mine, d, file, chose]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const was = stoodOn.current;
+    if (!start || file === JSON.stringify(was)) return;
+    stoodOn.current = first;
+    setD((x) => ({ ...first, ...changes(was, x) }));
+  }, [file]); // eslint-disable-line react-hooks/exhaustive-deps
   const close = () => { unsaved.delete(mine); onClose(); };
 
   if (start && !start.ok) {
@@ -251,7 +271,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
     };
     return (
       <div className="flex flex-col gap-4">
-        <PanelHead name={start.name || start.id} sub="This agent’s file can’t be used" onClose={onClose} broken />
+        <PanelHead name={start.name || start.id} sub="This agent’s file can’t be used" onClose={close} broken />
         {start.account_gone ? (
           <div id="ag-mend" className="grid gap-3 rounded-2xl border p-4 text-sm">
             <p><span className="font-semibold">It runs as “{start.account}”, which this machine no longer has.</span> Pick the login it runs as now; everything else in it stays as it is.</p>
@@ -272,7 +292,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           </div>
         )}
         <div className="flex justify-end">
-          <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={onClose} />
+          <RemoveButton org={org} id={start.id} name={start.id} confirm={confirm} onGone={close} />
         </div>
         {confirmDialog}
       </div>
@@ -616,7 +636,7 @@ export default function AgentsPage() {
         {panel && !isMobile ? <div id="ag-panel" className="wb-enter min-w-0 rounded-2xl border bg-card p-5 wb-lift">{panel}</div> : null}
       </div>
       {isMobile ? (
-        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) setOpen(null); }}>
+        <Sheet open={panelOpen} onOpenChange={(o: boolean) => { if (!o) { unsaved.delete(placeOf(org, open ?? "")); setOpen(null); } }}>
           <SheetContent side="right" className="kit w-full overflow-y-auto p-4 pt-12 data-[side=right]:w-full data-[side=right]:sm:max-w-none">
             <SheetTitle className="sr-only">{shown?.name ?? "New agent"}</SheetTitle>
             <SheetDescription className="sr-only">Who it is, how it thinks, what it can use, and how it works on its own.</SheetDescription>

@@ -49,6 +49,34 @@ try {
   await b.evaluate(`location.hash = 'agents'`); await b.wait("#ag-new", 10000);
   ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "Cancel lets what was written go: it does not come back");
 
+  // An agent that is there: looked at with nothing typed, the panel shows its file as it is when it opens again; with one
+  // line changed, that line waits and stands on the newer file.
+  const [writer] = (await get(`/api/orgs/${org}/agents`)).agents;
+  const fields = { name: writer.name, about: writer.about, kind: writer.kind, account: writer.account ?? "", model: "", effort: "", mode: writer.mode ?? "", tools: [], instructions: "Second version" };
+  const away = async (meanwhile) => { await b.evaluate("location.hash = 'accounts'"); await b.wait("#account-list", 15000); await meanwhile(); await b.evaluate(`location.hash = 'agents/${org}/${writer.id}'`); await b.wait("#ag-form #ag-name", 10000); };
+  const now = () => b.evaluate("[document.querySelector('#ag-about').value, document.querySelector('#ag-instructions').value, /Not saved yet/.test(document.querySelector('#ag-form').textContent)].join('|')");
+  await b.evaluate(`location.hash = 'agents/${org}/${writer.id}'`); await b.wait("#ag-form #ag-name", 10000);
+  await away(() => post(`/api/orgs/${org}/agents/${writer.id}`, fields));
+  await b.until("document.querySelector('#ag-instructions').value === 'Second version'", "the newer file to show").catch(() => {});
+  ok(await now() === `${writer.about}|Second version|false`, "an agent only looked at shows its file as it is now, with nothing to save", await now());
+  await b.type("#ag-about", "Writes the shop's emails");
+  await away(() => post(`/api/orgs/${org}/agents/${writer.id}`, { ...fields, instructions: "Third version" }));
+  await b.until("document.querySelector('#ag-instructions').value === 'Third version'", "the newest file to show").catch(() => {});
+  ok(await now() === "Writes the shop's emails|Third version|true", "a line changed and not saved waits, on the newest file", await now());
+  await b.click("#ag-form .ag-close"); await b.until("!document.querySelector('#ag-form')", "the panel to close");
+
+  // On a phone the panel is a sheet: closing it lets what was written go, as Cancel does.
+  await b.viewport(390, 844);
+  await b.evaluate("location.hash = 'agents'"); await b.wait("#ag-new", 10000);
+  await b.click("#ag-new"); await b.wait("[data-slot=sheet-content] #ag-name", 10000);
+  await b.type("#ag-name", "Half an agent");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=sheet-content] button')].filter((x) => /^close$/i.test(x.getAttribute('aria-label') ?? x.textContent.trim())).pop().click()");
+  await b.until("!document.querySelector('#ag-form')", "the sheet to close");
+  await b.evaluate("location.hash = 'accounts'"); await b.wait("#account-list", 15000);
+  await b.evaluate("location.hash = 'agents'"); await b.wait("#ag-new", 10000);
+  ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "on a phone, a closed new agent does not come back over the page");
+  await b.viewport(0);
+
   // A project for the shop: the dialog starts on a new folder, the code repositories one press away.
   await b.evaluate("document.querySelector('#main').scrollTop = 400");
   await b.click("#project-new"); await b.wait("#project-picker [data-pick=new][aria-selected=true]", 5000);

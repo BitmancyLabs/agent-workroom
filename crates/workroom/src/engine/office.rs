@@ -15,6 +15,11 @@ const PARAGRAPHS: usize = 3000;
 const SHEETS: usize = 20;
 const ROWS: usize = 500;
 const COLUMNS: usize = 60;
+/// The most text one file is read as, in bytes: a small file can name one long string in every cell.
+const TEXT: usize = 4 << 20;
+/// The most a workbook's sheets may unzip to together, and the most strings its cells share.
+const SHEET_PARTS: usize = 2 * PART;
+const STRINGS: usize = 1 << 20;
 
 /// Which kind of office file a path is, by its name.
 pub(super) fn kind_of(path: &str) -> Option<&'static str> {
@@ -74,6 +79,7 @@ fn document(bytes: &[u8]) -> Option<Vec<String>> {
     let xml = String::from_utf8_lossy(&xml);
     let mut out = Vec::new();
     let mut para = String::new();
+    let mut room = TEXT;
     let mut in_text = false;
     for t in Tokens::new(&xml) {
         match t {
@@ -88,19 +94,22 @@ fn document(bytes: &[u8]) -> Option<Vec<String>> {
                 "w:p" => {
                     let p = std::mem::take(&mut para);
                     if !p.trim().is_empty() {
+                        room = room.saturating_sub(p.len());
                         out.push(p);
-                        if out.len() >= PARAGRAPHS {
+                        if out.len() >= PARAGRAPHS || room == 0 {
                             break;
                         }
                     }
                 }
                 _ => {}
             },
-            Token::Text(s) if in_text => para.push_str(&unescape(s)),
+            Token::Text(s) if in_text && para.len() < room => {
+                para.push_str(clip(&unescape(s), room))
+            }
             Token::Text(_) => {}
         }
     }
-    if !para.trim().is_empty() && out.len() < PARAGRAPHS {
+    if !para.trim().is_empty() && out.len() < PARAGRAPHS && room > 0 {
         out.push(para);
     }
     Some(out)
@@ -127,16 +136,15 @@ fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
         })
         .unwrap_or_default();
     let mut sheets = Vec::new();
+    let (mut room, mut parts) = (TEXT, SHEET_PARTS);
     for (i, t) in Tokens::new(&book)
         .filter_map(|t| match t {
             Token::Open("sheet", a, _) => Some(a),
             _ => None,
         })
+        .take(SHEETS)
         .enumerate()
     {
-        if sheets.len() >= SHEETS {
-            break;
-        }
         let name = attr(t, "name").unwrap_or_else(|| format!("Sheet {}", i + 1));
         let id = attr(t, "r:id");
         let part = id
@@ -154,7 +162,11 @@ fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
         let Some(xml) = unzip(bytes, &part) else {
             continue;
         };
-        let (rows, more) = sheet(&String::from_utf8_lossy(&xml), &strings);
+        if xml.len() > parts {
+            break;
+        }
+        parts -= xml.len();
+        let (rows, more) = sheet(&String::from_utf8_lossy(&xml), &strings, &mut room);
         sheets.push(json!({"name": name, "rows": rows, "more_rows": more}));
     }
     Some(sheets)
@@ -166,6 +178,9 @@ fn shared_strings(xml: &str) -> Vec<String> {
     let mut cur = String::new();
     let (mut in_t, mut in_ph) = (false, false);
     for t in Tokens::new(xml) {
+        if out.len() >= STRINGS {
+            break;
+        }
         match t {
             Token::Open("t", _, false) => in_t = true,
             Token::Open("rPh", _, false) => in_ph = true,
@@ -182,7 +197,7 @@ fn shared_strings(xml: &str) -> Vec<String> {
 
 /// A sheet's rows of cell text, by each cell's place (`r="C4"`), up to [`ROWS`] rows and [`COLUMNS`] columns, with
 /// how many rows more it has. Trailing empty cells are left off each row.
-fn sheet(xml: &str, strings: &[String]) -> (Vec<Vec<String>>, usize) {
+fn sheet(xml: &str, strings: &[String], room: &mut usize) -> (Vec<Vec<String>>, usize) {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut more = 0usize;
     let (mut row_no, mut col_no) = (0usize, 0usize);
@@ -221,16 +236,11 @@ fn sheet(xml: &str, strings: &[String]) -> (Vec<Vec<String>>, usize) {
                         .trim()
                         .parse::<usize>()
                         .ok()
-                        .and_then(|i| strings.get(i).cloned())
-                        .unwrap_or_default(),
-                    "b" => {
-                        if value.trim() == "1" {
-                            "TRUE".into()
-                        } else {
-                            "FALSE".into()
-                        }
-                    }
-                    _ => value.clone(),
+                        .and_then(|i| strings.get(i))
+                        .map_or("", String::as_str),
+                    "b" if value.trim() == "1" => "TRUE",
+                    "b" => "FALSE",
+                    _ => value.as_str(),
                 };
                 if text.is_empty() || row_no == 0 || col_no == 0 || col_no > COLUMNS {
                     continue;
@@ -239,6 +249,11 @@ fn sheet(xml: &str, strings: &[String]) -> (Vec<Vec<String>>, usize) {
                     more = more.max(row_no - ROWS);
                     continue;
                 }
+                if text.len() > *room {
+                    more = more.max(1);
+                    continue;
+                }
+                *room -= text.len();
                 if rows.len() < row_no {
                     rows.resize(row_no, Vec::new());
                 }
@@ -246,7 +261,7 @@ fn sheet(xml: &str, strings: &[String]) -> (Vec<Vec<String>>, usize) {
                 if row.len() < col_no {
                     row.resize(col_no, String::new());
                 }
-                row[col_no - 1] = text;
+                row[col_no - 1] = text.to_string();
             }
             _ => {}
         }
@@ -394,6 +409,15 @@ fn attr(attrs: &str, name: &str) -> Option<String> {
     }
 }
 
+/// The start of a text, at most `most` bytes and never the middle of a character.
+fn clip(s: &str, most: usize) -> &str {
+    let mut end = most.min(s.len());
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
 /// XML's five named entities and numbered characters, as text.
 fn unescape(s: &str) -> String {
     if !s.contains('&') {
@@ -404,7 +428,8 @@ fn unescape(s: &str) -> String {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let Some(end) = rest.find(';').filter(|&e| e <= 10) else {
+        // An entity is short: looked for only near its `&`, so a text of nothing but `&` is read in one pass.
+        let Some(end) = rest.bytes().take(11).position(|b| b == b';') else {
             out.push('&');
             rest = &rest[1..];
             continue;
@@ -567,6 +592,53 @@ pub(super) mod tests {
         );
         assert_eq!(text("prices.xlsx", b"not a zip"), None);
         assert_eq!(text("notes.md", b"notes"), None);
+    }
+
+    /// A few KB can say hundreds of MB (one long string named by every cell) or be slow to read (nothing but `&`): what
+    /// is read of a file is bounded, and it is read in one pass.
+    #[test]
+    fn a_small_file_that_says_very_much_is_read_only_so_far() {
+        let cell = |i: usize| {
+            format!(
+                r#"<c r="{}{}" t="s"><v>0</v></c>"#,
+                (b'A' + (i % 26) as u8) as char,
+                i / 26 + 1
+            )
+        };
+        let cells: String = (0..26 * 100)
+            .map(|i| {
+                let open = if i % 26 == 0 { "<row>" } else { "" };
+                let close = if i % 26 == 25 { "</row>" } else { "" };
+                format!("{open}{}{close}", cell(i))
+            })
+            .collect();
+        let sheets: String = (0..40)
+            .map(|i| format!(r#"<sheet name="S{i}"/>"#))
+            .collect();
+        let long = "x".repeat(100_000);
+        let part = format!("<worksheet><sheetData>{cells}</sheetData></worksheet>");
+        let names: Vec<String> = (1..=40)
+            .map(|i| format!("xl/worksheets/sheet{i}.xml"))
+            .collect();
+        let book = format!("<workbook><sheets>{sheets}</sheets></workbook>");
+        let strings = format!("<sst><si><t>{long}</t></si></sst>");
+        let mut files = vec![
+            ("xl/workbook.xml", book.as_str()),
+            ("xl/sharedStrings.xml", strings.as_str()),
+        ];
+        files.extend(names.iter().map(|n| (n.as_str(), part.as_str())));
+        let said = text("big.xlsx", &zip_of(&files)).unwrap();
+        assert!(said.len() < TEXT + (1 << 20), "{}", said.len());
+        assert!(said.contains("more rows"), "what is left out is said");
+
+        let amps = format!(
+            "<w:document><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:document>",
+            "&".repeat(TEXT + 100_000)
+        );
+        let doc = zip_of(&[("word/document.xml", &amps)]);
+        let began = std::time::Instant::now();
+        assert_eq!(text("amps.docx", &doc).unwrap().len(), TEXT);
+        assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
     }
 
     #[test]
