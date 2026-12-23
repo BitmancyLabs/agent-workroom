@@ -24,6 +24,9 @@ pub(super) struct KeptWork {
 struct Taken {
     /// The files written in the worktree.
     brought: Vec<String>,
+    /// The files removed there because the agent removed them. Empty where Workroom had to clear old builds out of the
+    /// copy first: what is gone from it is then not surely the agent's doing.
+    removed: Vec<String>,
     /// How many files the take-back left out.
     left_out: usize,
     /// Why the work could not be brought out.
@@ -50,6 +53,7 @@ impl Engine {
         }
         let Taken {
             brought,
+            removed,
             left_out,
             mut problem,
         } = self.take_back(live, ctx);
@@ -67,15 +71,15 @@ impl Engine {
             Err(e) => unchecked = Some(e),
         }
         // A merge of the base branch that is in progress here (an update with conflicts) is concluded by this
-        // commit, unless a file still has both sides marked, or has no marks and is not settled.
+        // commit, unless a file still has a line of the marks in it, or has no marks and is not settled.
         let merging = worktree::merge_head(&ctx.worktree);
-        let marked = still_marked(&ctx.worktree).unwrap_or_else(|e| {
+        let marked = worktree::still_marked(&ctx.worktree).unwrap_or_else(|e| {
             unchecked.get_or_insert(e);
             Vec::new()
         });
         let mut left = Vec::new();
         if merging.is_some() && unchecked.is_none() {
-            match self.agent_settled(task_id, sid, ended_well && problem.is_none()) {
+            match self.agent_settled(task_id, sid, ended_well && problem.is_none(), &removed) {
                 Ok(open) => left = open,
                 Err(e) => unchecked = Some(e),
             }
@@ -94,6 +98,12 @@ impl Engine {
             let mut files = marked.clone();
             files.extend(left.iter().map(|t| t.file.clone()));
             self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "two versions not combined", "files": files}));
+            // The update waits, and what this turn combined does not have to be done again.
+            if ended_well && problem.is_none() {
+                if let Err(e) = self.take_combined(task_id, sid, &brought, &removed) {
+                    self.note(task_id, "workroom", "work.problem", json!({"session": sid, "turn": ctx.turn_id, "what": "keep what was combined", "why": clip(&e, 1000)}));
+                }
+            }
             // A person is asked once the agent is done with it: for its own text files it goes on first.
             let text = if marked.is_empty() && ended_well && problem.is_none() {
                 self.ask_which_version(task_id, sid, &left)
@@ -161,6 +171,7 @@ impl Engine {
             copy: Some(&work),
         };
         let first = fence.take_back();
+        let whole = first.is_ok();
         let task = self.row("tasks", task_id).unwrap_or(Value::Null);
         let taken = self.copy_or_clear(&task, sid, tree, first, || fence.take_back());
         drop(fence);
@@ -212,6 +223,11 @@ impl Engine {
                 }
                 Taken {
                     brought: rep.written.clone(),
+                    removed: if whole {
+                        rep.removed.clone()
+                    } else {
+                        Vec::new()
+                    },
                     left_out: rep.left_out.len(),
                     problem: None,
                 }
@@ -469,7 +485,7 @@ impl Engine {
         what: &str,
     ) -> Result<Option<String>, String> {
         self.drop_tokens(task_id, sid, wt, &[])?;
-        let marked = still_marked(wt)?;
+        let marked = worktree::still_marked(wt)?;
         if !marked.is_empty() {
             return Err(format!(
                 "the two versions of these files are not combined yet: {}",
@@ -571,17 +587,6 @@ fn commit_message(
 /// The first line of an item's title, whole.
 fn title_whole(title: &str) -> String {
     title.lines().next().unwrap_or("").trim().to_string()
-}
-
-/// While a merge is in progress: the files that still have both sides marked.
-pub(in crate::engine) fn still_marked(wt: &Path) -> Result<Vec<String>, String> {
-    if worktree::merge_head(wt).is_none() {
-        return Ok(Vec::new());
-    }
-    Ok(worktree::unmerged(wt)?
-        .into_iter()
-        .filter(|f| worktree::has_marks(&wt.join(f)))
-        .collect())
 }
 
 /// The lines of a take-back's note, most needed first: each file left out with why, then each file of the work

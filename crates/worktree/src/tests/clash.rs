@@ -197,6 +197,35 @@ fn text_and_a_document_clash_in_one_update() {
     assert!(clashes(&t.wt).unwrap()[0].marks);
 }
 
+/// An agent may take out most of the marks and forget one line.
+#[test]
+fn one_line_of_the_marks_left_is_seen_and_a_files_own_line_is_not_one() {
+    let own = |s: &str| format!("Heading\n=======\n{s}\n").into_bytes();
+    let (start, task, project) = (own("start"), own("task"), own("project"));
+    let (t, _) = updated(
+        "clash-one-mark",
+        &[("a.txt", Some(b"start\n")), ("b.md", Some(&start))],
+        &[("a.txt", Some(b"task\n")), ("b.md", Some(&task))],
+        &[("a.txt", Some(b"project\n")), ("b.md", Some(&project))],
+    );
+    assert_eq!(still_marked(&t.wt).unwrap(), ["a.txt", "b.md"]);
+    put(&t.wt, &[("b.md", Some(&own("task and project")))]);
+    for line in ["<<<<<<< HEAD", "=======", ">>>>>>> main"] {
+        put(
+            &t.wt,
+            &[("a.txt", Some(format!("both\n{line}\n").as_bytes()))],
+        );
+        assert_eq!(still_marked(&t.wt).unwrap(), ["a.txt"], "{line}");
+    }
+    put(&t.wt, &[("a.txt", Some(b"both\n"))]);
+    assert!(still_marked(&t.wt).unwrap().is_empty());
+    // Taken, it is not among the open ones any more, and the merge goes on for the other.
+    accept(&t.wt, "a.txt").unwrap();
+    let left = marked_by_git(&t.wt).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].file, "b.md");
+}
+
 /// The project may say a text file is not joined by its lines.
 #[test]
 fn text_the_project_does_not_let_git_join_counts_as_a_document() {

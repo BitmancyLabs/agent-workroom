@@ -15,7 +15,6 @@ mod spawn;
 mod stream;
 
 pub(super) use count::Asking;
-pub(super) use keep_work::still_marked;
 
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
