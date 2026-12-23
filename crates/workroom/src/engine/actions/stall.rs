@@ -48,8 +48,11 @@ impl Engine {
         }
         let flow = Flow::of(&task);
         // An item from outside that waits to be let in has run nothing of its step: it is the person's to let in. Nor
-        // has one that starts once other tasks are finished.
-        if flow.waiting_for_person() == "held" || flow.starts_after() {
+        // has one that starts once other tasks are finished. One that waits for room is done here, or has not begun.
+        if flow.waiting_for_person() == "held"
+            || flow.starts_after()
+            || task_facts::waits_for_room(&task)
+        {
             return None;
         }
         if (!claimed && lock(&self.flowing).contains(&task_id))
@@ -153,7 +156,7 @@ impl Engine {
         );
         let mut chain = Chain::new(Cause::event("clock".into(), "stall_after"));
         match self.flow_enter(&at, &to, "", &mut chain) {
-            Ok(()) => {
+            Ok(true) => {
                 let said = format!(
                     "The item stayed in {} for {after} with nothing running, the most its step allows, so the workflow moved it to {}.",
                     at.step_name(),
@@ -167,6 +170,8 @@ impl Engine {
                 ));
                 self.flow_go_with(claim, "enter", chain);
             }
+            // The step it is to go to is full: it goes there by itself.
+            Ok(false) => self.flow_done(claim),
             Err(why) => self.flow_flag(&at, &chain, &why),
         }
     }

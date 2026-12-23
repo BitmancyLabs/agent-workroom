@@ -955,13 +955,13 @@ fn what_is_wrong_on_one_line_is_said_in_the_order_it_is_looked_at() {
         said,
         [
             // The file's own keys, in a fixed order whatever the file's is.
-            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, steps, schedules)"),
+            ("", "\"more\" is not a key a workflow has (schema, id, name, about, start, stop_new_when_waiting, steps, schedules)"),
             ("", "schema must be 1: this Workroom reads no other"),
             ("", "id is \"other\" and the file is plain.yaml: they must be the same"),
             ("", "name must be text, not a number: put it in quotes"),
             ("", "about must be text, not a number: put it in quotes"),
             // Each step: its keys in the file's order, then the keys it lacks.
-            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
+            ("a", "\"more\" is not a key a step has (id, name, about, category, agent, prompt, access, show, independent_of, max_items, max_visits, on_cap, stall_after, on_stall, ask_again, manual, on, outcomes)"),
             ("a", "the outcome word \"No\" must be a lower-case letter, then lower-case letters, digits and dashes"),
             ("a", "\"push\" is not a trigger (enter, turn_end, comment, children_done, unblocked)"),
             ("a", "\"merge\" is not an action (start_agent, use_outcome, wait_for_person, run_check, move_to, run_command, create_items)"),
@@ -1210,6 +1210,15 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
         step["properties"]["max_visits"]["default"],
         DEFAULT_MAX_VISITS
     );
+    for limit in [
+        &step["properties"]["max_items"],
+        &schema["properties"]["stop_new_when_waiting"],
+    ] {
+        assert_eq!(limit["type"], "integer");
+        assert_eq!(limit["minimum"], 1);
+        assert_eq!(limit["maximum"], MAX_ITEMS_LIMIT);
+        assert!(limit.get("default").is_none(), "no limit when not said");
+    }
     let schedule = &schema["$defs"]["schedule"];
     assert_eq!(keys(&schedule["properties"]), sorted(&SCHEDULE_KEYS));
     assert_eq!(schedule["additionalProperties"], false);
@@ -1241,6 +1250,71 @@ fn the_published_schema_names_the_same_words_as_the_reader() {
     assert!(
         doc.contains(BUILTIN_TEXT.trim_end()),
         "docs/workflows.md prints the built-in workflow as it is"
+    );
+}
+
+#[test]
+fn a_step_and_a_workflow_may_have_a_limit_on_their_items() {
+    // PLAIN with `top` before its steps (they begin on line 5, or one later), and `step` in the step doing.
+    let with = |top: &str, step: &str| {
+        PLAIN
+            .replacen("steps:\n", &format!("{top}steps:\n"), 1)
+            .replacen(
+                "    category: active\n",
+                &format!("    category: active\n{step}"),
+                1,
+            )
+    };
+    let (top, step) = ("stop_new_when_waiting: 5\n", "    max_items: 3\n");
+    for (top, step, waiting, items) in [
+        ("", "", 0, 0),
+        (top, "", 5, 0),
+        ("", step, 0, 3),
+        (top, step, 5, 3),
+    ] {
+        let p = parse("plain", &with(top, step)).unwrap();
+        assert_eq!(p.warnings, []);
+        assert_eq!(p.workflow.stop_new_when_waiting, waiting);
+        assert_eq!(p.workflow.step("doing").unwrap().max_items, items);
+        // A workflow without one says nothing of it, so an item keeps the version it always had.
+        let said = |n: i64| (n > 0).then(|| json!(n));
+        let v = p.workflow.json();
+        assert_eq!(v.get("stop_new_when_waiting").cloned(), said(waiting));
+        assert_eq!(v["steps"][1].get("max_items").cloned(), said(items));
+        assert_eq!(v["steps"][0].get("max_items"), None);
+    }
+    for n in ["1", "100"] {
+        let (top, step) = (
+            format!("stop_new_when_waiting: {n}\n"),
+            format!("    max_items: {n}\n"),
+        );
+        assert!(parse("plain", &with(&top, &step)).is_ok(), "{n}");
+    }
+    for n in ["0", "101", "-1", "2.5", "three", "\"3\""] {
+        let wrong = parse("plain", &with("", &format!("    max_items: {n}\n"))).unwrap_err();
+        assert_eq!(
+            super::first(&wrong),
+            "line 12, step doing: max_items must be a whole number from 1 to 100",
+            "{n}"
+        );
+        let wrong =
+            parse("plain", &with(&format!("stop_new_when_waiting: {n}\n"), "")).unwrap_err();
+        assert_eq!(
+            super::first(&wrong),
+            "line 5: stop_new_when_waiting must be a whole number from 1 to 100",
+            "{n}"
+        );
+    }
+    let last = PLAIN.replacen(
+        "    category: done\n",
+        "    category: done\n    max_items: 3\n",
+        1,
+    );
+    let wrong = parse("plain", &last).unwrap_err();
+    assert!(
+        super::first(&wrong)
+            .starts_with("line 12, step done: a final step has no limit on its items"),
+        "{wrong:?}"
     );
 }
 

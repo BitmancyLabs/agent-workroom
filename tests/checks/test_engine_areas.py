@@ -79,13 +79,11 @@ check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
 check_line turn_line::memory
-check_line turn_line::place_words
 disk_room Engine::bringing_back
 examples Engine::add_workflow
 finish_line Engine::after_making
 finish_line Engine::bringing_back
 finish_line Engine::not_while_flowing
-finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
 lead_choices Engine::after_of_new_task

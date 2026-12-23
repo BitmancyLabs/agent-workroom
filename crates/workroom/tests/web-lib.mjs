@@ -308,6 +308,18 @@ try {
     assert.deepEqual(edited(["  - id: a", "    name: A", "", "    show: [x]"], agent("new")), ["  - id: a", "    name: A", "    agent: new", "", "    show: [x]"], "a new key goes under the name");
     assert.deepEqual(edited(["  - id: a", "    agent: old", "    show: [x]"], agent("")), ["  - id: a", "    show: [x]"]);
   });
+  check("the two limits are written as numbers, changed where they stand, and gone when they are emptied", () => {
+    const file = "id: w\nname: W\nstart: a # here\nsteps:\n  - id: a\n    category: active # now\n";
+    const both = (step, top) => [{ op: "key", step: "a", key: "max_items", value: step }, { op: "top", key: "stop_new_when_waiting", value: top }];
+    const change = (text, ops) => ops.reduce((t, o) => wf.edit(t, o), text);
+    const set = change(file, both(3, 5));
+    assert.equal(set, file.replace("name: W\n", "name: W\nstop_new_when_waiting: 5\n") + "    max_items: 3\n");
+    assert.equal(change(set, both(4, 6)), set.replace(": 5", ": 6").replace(": 3", ": 4"));
+    assert.equal(change(set, both("", "")), file);
+    const model = both("", "").reduce((m, o) => wf.apply(m, o), both(3, 5).reduce((m, o) => wf.apply(m, o), { name: "W", about: "", start: "a", steps: [{ id: "a", name: "A", category: "active" }] }));
+    assert.equal(model.stop_new_when_waiting, undefined);
+    assert.equal(model.steps[0].max_items, undefined);
+  });
   check("a step added goes under the last one, above the comments at the end, at the depth the file has", () => {
     const b = { op: "add", step: "b", name: "B: two", category: "active" };
     assert.deepEqual(edited(["- id: a", "", "# the end"], b), ["- id: a", "", "- id: b", "  name: \"B: two\"", "  category: active", "", "# the end"]);

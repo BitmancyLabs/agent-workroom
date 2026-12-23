@@ -41,6 +41,8 @@ enum Other {
 struct Awaited {
     title: String,
     how: Other,
+    /// Its workflow waits for room (`actions/room.rs`).
+    for_room: bool,
     /// Who asked for the wait, as the record names them, and when.
     by: String,
     since: i64,
@@ -82,7 +84,19 @@ fn words(on: &[Awaited], held: impl FnOnce() -> Option<String>) -> (String, Stri
         if left.len() == 1 { "is" } else { "are" }
     );
     let unmerged = titles(&|h| *h == Other::Unmerged);
-    let why = if unmerged.is_empty() {
+    let for_room: Vec<&str> = on
+        .iter()
+        .filter(|a| a.for_room && a.how == Other::Open)
+        .map(|a| a.title.as_str())
+        .collect();
+    let why = if unmerged.is_empty() && !for_room.is_empty() {
+        format!(
+            "{} {} for room in {} workflow first",
+            named(&for_room),
+            if for_room.len() == 1 { "waits" } else { "wait" },
+            if for_room.len() == 1 { "its" } else { "their" }
+        )
+    } else if unmerged.is_empty() {
         "it starts by itself, with that work in its copy of the project".to_string()
     } else {
         format!(
@@ -120,7 +134,7 @@ impl Engine {
                 db::rows(
                     c,
                     "SELECT l.to_task, l.by, l.ts, l.person_id, t.title, t.state, t.step, t.workflow, t.workflow_sha, t.base_sha, \
-                     t.head_sha FROM links l JOIN tasks w ON w.id = l.to_task JOIN tasks t ON t.id = l.from_task \
+                     t.head_sha, t.flow FROM links l JOIN tasks w ON w.id = l.to_task JOIN tasks t ON t.id = l.from_task \
                      WHERE l.starts = 1 AND w.state = 'new' AND (?1 = 0 OR l.to_task = ?1) ORDER BY l.id",
                     params![only.unwrap_or(0)],
                 )
@@ -150,6 +164,7 @@ impl Engine {
                 .push(Awaited {
                     title: r["title"].as_str().unwrap_or("").to_string(),
                     how,
+                    for_room: task_facts::waits_for_room(&r),
                     by: r["by"].as_str().unwrap_or("person").to_string(),
                     since: r["ts"].as_i64().unwrap_or(0),
                     person: people::of(&r).to_string(),
@@ -163,8 +178,8 @@ impl Engine {
         self.awaited(Some(task_id)).contains_key(&task_id)
     }
 
-    /// Every task that waits, for room (`turn_line.rs`) or for other tasks, as a task shows it (`line`). One that
-    /// waits for others has `for` of `after`.
+    /// Every task that waits, for room (`turn_line.rs`), for room in its workflow (`actions/room.rs`: `for` is `step` or
+    /// `start`) or for other tasks (`after`), as a task shows it (`line`).
     pub(super) fn waits_view(&self) -> HashMap<i64, Value> {
         let mut out: HashMap<i64, Value> = self
             .awaited(None)
@@ -178,6 +193,8 @@ impl Engine {
                 )
             })
             .collect();
+        // One reason at a time: what a task waits for first.
+        out.extend(self.room_waits_view());
         out.extend(self.line_view());
         out
     }
@@ -329,16 +346,23 @@ impl Engine {
 
     /// The task starts, as a press of Start does; one whose workflow has not begun begins it.
     fn after_start(self: &Arc<Self>, task_id: i64, by: &str, cause: actions::Cause) -> R<()> {
-        if !self.flow_begins_after(task_id, cause)? {
-            self.start_task_as(task_id, by)?;
+        if !self.flow_begins_after(task_id, by, cause)? {
+            self.begin_task_as(task_id, by)?;
         }
         self.after_over(task_id);
         Ok(())
     }
 
-    /// The person starts a task that waits for others, or whose workflow has not begun since it was to. None: it is
-    /// neither, and starts as any other.
-    pub(super) fn start_before(self: &Arc<Self>, task_id: i64) -> Option<R<Value>> {
+    /// The person (`by`) starts a task that waits for others, or whose workflow has not begun since it was to; or anyone
+    /// starts one that has to wait for room in its workflow (`actions/room.rs`). None: it is neither, and starts as any
+    /// other.
+    pub(super) fn start_before(self: &Arc<Self>, task_id: i64, by: &str) -> Option<R<Value>> {
+        if let Some(done) = self.room_before_start(task_id, by) {
+            return Some(done.and_then(|()| self.task_view(task_id)));
+        }
+        if by != "person" {
+            return None;
+        }
         let begun = self
             .row("tasks", task_id)
             .is_ok_and(|t| !actions::Flow::of(&t).starts_after());
@@ -406,6 +430,7 @@ mod tests {
         Awaited {
             title: title.into(),
             how,
+            for_room: false,
             by: "person".into(),
             since: 1,
             person: String::new(),

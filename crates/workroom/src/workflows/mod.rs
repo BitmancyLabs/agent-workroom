@@ -57,12 +57,13 @@ pub const ORG_DEFAULT: &str = "default";
 /// The five kinds of step, in the order a board shows them (`category_rank`; inside one, the file's order). `done` and `stopped` are final.
 pub const CATEGORIES: [&str; 5] = ["backlog", "active", "waiting", "done", "stopped"];
 /// The keys a workflow file may have.
-pub const KEYS: [&str; 7] = [
+pub const KEYS: [&str; 8] = [
     "schema",
     "id",
     "name",
     "about",
     "start",
+    "stop_new_when_waiting",
     "steps",
     "schedules",
 ];
@@ -74,7 +75,7 @@ pub const SCHEDULE_KEYS: [&str; 9] = [
 pub const OVERLAPS: [&str; 2] = ["skip", "allow"];
 pub const MAX_SCHEDULES: usize = 20;
 /// The keys a step may have.
-pub const STEP_KEYS: [&str; 17] = [
+pub const STEP_KEYS: [&str; 18] = [
     "id",
     "name",
     "about",
@@ -84,6 +85,7 @@ pub const STEP_KEYS: [&str; 17] = [
     "access",
     "show",
     "independent_of",
+    "max_items",
     "max_visits",
     "on_cap",
     "stall_after",
@@ -107,6 +109,9 @@ pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done"
 pub const PLAIN_ACTIONS: [&str; 4] = ["start_agent", "use_outcome", "wait_for_person", "run_check"];
 /// The actions that take a value.
 pub const VALUE_ACTIONS: [&str; 3] = ["move_to", "run_command", "create_items"];
+/// The highest `max_items` of a step and `stop_new_when_waiting` of a workflow. Neither has a default: a file that
+/// does not say one has no such limit (`engine/actions/room.rs`).
+pub const MAX_ITEMS_LIMIT: i64 = 100;
 /// How often an item may come into a step, where the step does not say.
 pub const DEFAULT_MAX_VISITS: i64 = 3;
 pub const MAX_VISITS: i64 = 50;
@@ -283,6 +288,8 @@ pub struct Step {
     /// agent than the one whose turn last ended in each of them, on another model where both models are known
     /// (`engine/actions/agents.rs`, `put_step_agent`). Empty: any agent may.
     pub independent_of: Vec<String>,
+    /// How many items may be in this step at once, by the workflow's own moves. 0: not said, no limit.
+    pub max_items: i64,
     pub max_visits: i64,
     /// Where an item goes when it has been here `max_visits` times. Empty: not said.
     pub on_cap: String,
@@ -396,6 +403,8 @@ pub struct Workflow {
     pub name: String,
     pub about: String,
     pub start: String,
+    /// With this many items or more waiting for a person, the workflow starts nothing new. 0: not said, no limit.
+    pub stop_new_when_waiting: i64,
     pub steps: Vec<Step>,
     pub schedules: Vec<Schedule>,
 }
@@ -449,6 +458,9 @@ impl Workflow {
                 if s.stall_secs > 0 {
                     v["stall_secs"] = json!(s.stall_secs);
                 }
+                if s.max_items > 0 {
+                    v["max_items"] = json!(s.max_items);
+                }
                 v["on"] = Value::Object(on);
                 v["outcomes"] = Value::Object(
                     s.outcomes
@@ -460,6 +472,9 @@ impl Workflow {
             })
             .collect();
         let mut v = json!({"schema": SCHEMA, "id": self.id, "name": self.name, "about": self.about, "start": self.start, "steps": steps});
+        if self.stop_new_when_waiting > 0 {
+            v["stop_new_when_waiting"] = json!(self.stop_new_when_waiting);
+        }
         // A workflow with none reads as it did before there were schedules.
         if !self.schedules.is_empty() {
             v["schedules"] = self.schedules.iter().map(Schedule::json).collect();

@@ -34,6 +34,9 @@
 //!   person. An agent's turn the workflow started is not run again either: it goes on, in its own conversation, as
 //!   every turn a restart cuts does (`recover.rs`), and the workflow carries out what follows its end.
 //!
+//! - **Where the file says how much may be under way, no more is** (`room.rs`): a move the workflow makes, and work that
+//!   would begin by itself, wait for room, in the item's own row, and go on by themselves.
+//!
 //! What it does not promise: that a workflow is a good one. A command is the person's, and so is a prompt.
 
 use super::acting::with_principal;
@@ -54,6 +57,7 @@ mod command;
 mod limits;
 mod outcomes;
 mod project_check;
+mod room;
 mod stall;
 pub(super) mod status;
 
@@ -86,6 +90,10 @@ pub(super) fn person_message(body: &Value, with: &str, shape: &str) -> R<String>
 }
 /// How many of a task's last actions its row keeps for showing.
 const MAX_LAST: usize = 12;
+/// Who looked at the commit an outcome is about ([`Chain::about`]): the agent, a command, or the project's check.
+const BY_AGENT: &str = "the agent";
+const BY_COMMAND: &str = "the command";
+const BY_CHECK: &str = "the project's check";
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
 const CLAIM_WAIT: Duration = Duration::from_secs(60);
 
@@ -138,7 +146,7 @@ pub(super) struct Chain {
     moves: usize,
     /// An outcome that was reported and is not used yet, or why there is none.
     reported: Option<Result<Reported, String>>,
-    /// The commit that outcome is about, and who looked at it (`the agent`, `the command`): the outcome is
+    /// The commit that outcome is about, and who looked at it ([`BY_AGENT`] and the others): the outcome is
     /// followed only while the task's branch is still at this commit.
     about: Option<(String, &'static str)>,
     /// Why the reported outcome is about no commit that can be named: the branch was moved under the turn.
@@ -159,6 +167,8 @@ pub(super) struct Chain {
     told_check: bool,
     /// The next move is no try of the step it leads to: the project's check could not run, which is not the work's doing.
     no_try: bool,
+    /// The next move goes into a full step all the same (`room.rs`).
+    over: bool,
 }
 
 impl Chain {
@@ -176,6 +186,7 @@ impl Chain {
             command: None,
             told_check: false,
             no_try: false,
+            over: false,
         }
     }
 }
@@ -216,6 +227,7 @@ impl Flow {
         self.0["running"] = Value::Null;
         self.0["limit"] = json!(false);
         self.0["after"] = Value::Null;
+        no_room_wait(&mut self.0);
         self
     }
 
@@ -248,6 +260,13 @@ impl Flow {
 
     fn moves(&self) -> i64 {
         self.0["moves"].as_i64().unwrap_or(0)
+    }
+}
+
+/// The item waits for room no more (`room.rs`): it went on, or something else was decided about it.
+fn no_room_wait(flow: &mut Value) {
+    if let Some(f) = flow.as_object_mut() {
+        f.remove("room");
     }
 }
 
@@ -584,7 +603,13 @@ impl Engine {
             return;
         }
         if let Some(claim) = self.flow_try_claim(task_id) {
-            if trigger == "enter" {
+            // New work, which may have to wait for room; it is let go by itself.
+            let goes = trigger != "enter"
+                || self.room_to_begin(task_id, trigger, &cause, "workroom", false);
+            if !goes {
+                drop(claim);
+                self.room_soon();
+            } else if trigger == "enter" {
                 self.flow_arrived(claim, cause);
             } else {
                 self.flow_go(claim, trigger, cause);
@@ -673,6 +698,7 @@ impl Engine {
         self.unblocked_check(task_id);
         self.send_queued(task_id);
         self.messages_after_turn(task_id);
+        self.room_soon();
     }
 
     /// The same after the project's made files were written again (`made.rs`).
@@ -824,6 +850,7 @@ impl Engine {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
             f["running"] = Value::Null;
+            no_room_wait(f);
         });
         self.note(
             at.task_id,
@@ -868,6 +895,7 @@ impl Engine {
             f["waiting"] = json!("flagged");
             f["why"] = json!(why);
             f["running"] = Value::Null;
+            no_room_wait(f);
         });
         self.note(
             task_id,
@@ -1049,15 +1077,20 @@ impl Engine {
             }
             // A word is for the step it was reported in, and for the commit it was reported of.
             chain.reported = None;
-            chain.about = None;
             chain.stale = None;
             let Some((to, word)) = next else {
                 return;
             };
-            if let Err(why) = self.flow_enter(&at, &to, &word, &mut chain) {
-                self.flow_flag(&at, &chain, &why);
-                return;
+            match self.flow_enter(&at, &to, &word, &mut chain) {
+                Ok(true) => {}
+                // It waits for room there, and goes by itself.
+                Ok(false) => return,
+                Err(why) => {
+                    self.flow_flag(&at, &chain, &why);
+                    return;
+                }
             }
+            chain.about = None;
             trigger = "enter".into();
         }
     }
@@ -1179,6 +1212,7 @@ impl Engine {
                     f["waiting"] = json!("asked");
                     f["why"] = json!(told);
                     f["running"] = Value::Null;
+                    no_room_wait(f);
                 });
                 self.flow_log(at, chain, name, "waiting", &why, json!({"offered": words}));
                 self.flow_state(at.task_id);
@@ -1226,13 +1260,15 @@ impl Engine {
 
     /// The workflow moves the task into a step: unless a limit is reached. A step that has taken the task as often
     /// as its `max_visits` allows, since the person last decided how it goes on (`limits.rs`), sends it to its `on_cap`
-    /// step instead. The move is in the record before it is made.
-    fn flow_enter(&self, at: &At, to: &str, word: &str, chain: &mut Chain) -> Result<(), String> {
+    /// step instead. The move is in the record before it is made. False: the step is full, and the move waits for room
+    /// (`room.rs`), which is no try of it.
+    fn flow_enter(&self, at: &At, to: &str, word: &str, chain: &mut Chain) -> Result<bool, String> {
         // The same lock a turn starts under: no turn of this task starts while it is being moved.
         let _one_at_a_time = self.starting.of(at.task_id);
         let task = self.row("tasks", at.task_id).map_err(|r| r.text)?;
         let mut flow = Flow::of(&task);
-        if std::mem::take(&mut chain.no_try) {
+        let (wanted, no_try) = (to, std::mem::take(&mut chain.no_try));
+        if no_try {
             flow = flow.no_try(to);
         }
         if flow.moves() >= MAX_AUTO_MOVES {
@@ -1285,20 +1321,33 @@ impl Engine {
             limit = Some(said);
             (to, target) = (cap, cap_step);
         }
+        // Decided and moved under one lock: of two that want the last place, one gets it. What the person's own message
+        // sets off is by their hand, as a move of theirs is, and is not held.
+        let over = std::mem::take(&mut chain.over);
+        let limited = !over
+            && !(chain.cause.by == "comment" && chain.moves == 0)
+            && self.has_item_limit(&task, &to);
+        let one_decides = limited.then(|| lock(&self.step_room));
+        if limited && !self.room_to_enter(at, &task, (&to, wanted, word), no_try, chain) {
+            return Ok(false);
+        }
         let from = at.step_id().to_string();
         let count = been(&visits, &to) + 1;
         visits[to.as_str()] = json!(count);
+        let mut detail = json!({"from": from, "to": to, "workflow": at.workflow, "workflow_sha": at.sha, "visits": count,
+            "head": self.head_now(at.task_id),
+            "category": target["category"], "word": word, "capped": capped, "trigger": at.trigger,
+            "principal": chain.cause.principal, "by": chain.cause.by, "moves": flow.moves() + 1});
+        if over {
+            detail["over_limit"] = json!(true);
+        }
         // The record first: a move that is not in it does not happen.
-        self.rec(
-            &at.actor,
-            "task.move",
-            &subject(at.task_id),
-            json!({"from": from, "to": to, "workflow": at.workflow, "workflow_sha": at.sha, "visits": count,
-                "head": self.head_now(at.task_id),
-                "category": target["category"], "word": word, "capped": capped, "trigger": at.trigger,
-                "principal": chain.cause.principal, "by": chain.cause.by, "moves": flow.moves() + 1}),
-        )
-        .map_err(|e| format!("the move could not be written to the record ({e}), so the item was not moved"))?;
+        self.rec(&at.actor, "task.move", &subject(at.task_id), detail)
+            .map_err(|e| {
+                format!(
+                    "the move could not be written to the record ({e}), so the item was not moved"
+                )
+            })?;
         let moves = flow.moves() + 1;
         let mut flow = flow.rested();
         flow.0["moves"] = json!(moves);
@@ -1320,6 +1369,7 @@ impl Engine {
             )
         })
         .map_err(|r| r.text)?;
+        drop(one_decides);
         // The task is in its new step and what that step does on entering has not happened yet: a test holds the
         // move here to read the task in this moment.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_MOVED_HOLD"));
@@ -1353,7 +1403,7 @@ impl Engine {
             came.push_str(&format!(" {}", limit.limit));
         }
         chain.capped = limit.map(|l| l.whole());
-        Ok(())
+        Ok(true)
     }
 
     // ------------------------------------------------------------------ whose turn it is
