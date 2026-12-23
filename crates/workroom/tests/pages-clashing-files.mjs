@@ -58,17 +58,16 @@ try {
   // What the person had written comes back when the offer is not taken, and no other project's form holds it.
   const words = () => b.evaluate("document.querySelector('#task-title').value + '|' + document.querySelector('#task-prompt').value.slice(0, 40)");
   const opened = async (button) => { await b.click(button); await b.wait("#task-dialog:not([hidden]) #task-prompt", 10000); await b.settle(); };
-  const write = (box, text) => b.evaluate(`(() => { const t = document.querySelector('${box}'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ${JSON.stringify(text)}); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
   await b.goto(`${w.url}#project/${pid}`);
   await b.wait("#pp-clash-task", 20000);
   await opened("#pp-new");
   const empty = await words();
-  await write("#task-prompt", "my own draft"); await b.settle();
+  await b.type("#task-prompt", "my own draft"); await b.settle();
   await b.click("#task-cancel"); await opened("#pp-clash-task");
   const offered = await words();
   await b.click("#task-cancel"); await opened("#pp-new");
   ok(empty === "|" && offered.startsWith("Keep tasks from clashing") && (await words()) === "|my own draft", "an offer that is not taken leaves the form, and a draft comes back", JSON.stringify([empty, offered, await words()]));
-  await write("#task-prompt", ""); await b.settle(); await b.click("#task-cancel");
+  await b.type("#task-prompt", ""); await b.settle(); await b.click("#task-cancel");
   await opened("#pp-clash-task"); await b.click("#task-cancel");
   const repo2 = `${w.base}/repo2`; fs.mkdirSync(repo2); git(repo2, "init", "-q", "-b", "main");
   fs.writeFileSync(`${repo2}/a.txt`, "a\n"); git(repo2, "add", "-A"); git(repo2, "commit", "-qm", "a");
