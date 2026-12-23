@@ -259,7 +259,7 @@ RULES = [
     (APP + "task/RunsAs.tsx", "page:switch-agent"),
     (APP + "task/WaitCard.tsx", "page:needs page:shares"),
     (APP + "task/Proposals.tsx", "page:requests page:leads"),
-    (APP + "task/chatView.ts", "page:local-models page:switch-agent"),
+    (APP + "task/chatView.ts", "page:local-models page:switch-agent page:send page:task page:words"),
     (APP + "task/finish.tsx", "page:after-finish page:needs"),
     (APP + "views/settings/controls.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
     (APP + "views/settings/ProjectSettingsDialog.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
@@ -305,6 +305,7 @@ RULES = [
     (TESTS + "common/*", "unit:workroom"),
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
+    (TESTS + "workflow_files.mjs", "web-lib.mjs"),
     (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
     (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
     # Everything else in the repository.
