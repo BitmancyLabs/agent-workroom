@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./call";
 import { getConsent, loadConsent } from "./consent";
+import { newest } from "./newest";
 import { later } from "./soon";
 
 // /api/state: the projects, the tasks, the agent and its rules. Read when the page opens, again soon after each live
@@ -13,9 +14,11 @@ export const getAppState = () => state;
 export function useAppState(): AppState {
   return useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => state);
 }
+// Two reads overlap often (after a restart, the one for the connection that came back and the one for the next event).
+const reads = newest();
 export async function loadState(): Promise<AppState> {
-  const st = await api("GET", "/api/state");
-  setAppState(st);
+  if (!await reads.read(() => api("GET", "/api/state"), setAppState)) return state;
+  const st = state;
   // "Before you start" asks again after a change made anywhere (an account added, a setting, the terminal), or was read
   // in another tab: the banner follows at once, without a reload. The dialog itself opens when an agent is to start.
   const c = getConsent();

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "23:15",
+  "kind": "fixed",
+  "title": "New tasks show after Workroom starts again",
+  "body": "The lists no longer miss a new task after Workroom starts again.",
+  "open": "tasks",
+  "moved": []
+}
