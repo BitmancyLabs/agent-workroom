@@ -57,6 +57,7 @@ import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
 import { SettingsDialog } from "../views/settings/SettingsDialog";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
+import { forgetDrafts } from "../chat/drafts";
 import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -704,6 +705,7 @@ const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; }
 async function signOut() {
   try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
   try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
+  forgetDrafts();
   location.reload();
 }
 

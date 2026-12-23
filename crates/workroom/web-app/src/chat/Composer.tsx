@@ -20,6 +20,7 @@ import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
 import { Thumb } from "./AttachChips";
 import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
+import { keepFiles, keepWords, readDraft } from "./drafts";
 import { joinSpoken, stopDictation } from "./dictation";
 import { MicButton } from "./MicButton";
 
@@ -240,9 +241,10 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
 // How many tasks a bare @ shows above the files: the newest, of every project.
 const RECENT_TASKS = 5;
 
-function Pop({ kind, head, children }: { kind: string; head?: ReactNode; children: ReactNode }) {
+// `on` is false until the person is in the box: words put back in it that end in a / or @ open no list by themselves.
+function Pop({ kind, on, head, children }: { kind: string; on: boolean; head?: ReactNode; children: ReactNode }) {
   const { open } = usePopover();
-  return open ? <PopList kind={kind} head={head}>{children}</PopList> : null;
+  return open && on ? <PopList kind={kind} head={head}>{children}</PopList> : null;
 }
 function PopList({ kind, head, children }: { kind: string; head?: ReactNode; children: ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
@@ -256,6 +258,23 @@ function PopList({ kind, head, children }: { kind: string; head?: ReactNode; chi
 function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { current: ((t: string) => void) | null } }) {
   const aui = useAui();
   restore.current = (t) => { if (aui.composer().getState().isEmpty) aui.composer().setText(t); };
+  // What was not sent is kept for this task as it changes, and put back when its page opens again (drafts.ts). The two
+  // effects that keep it stand before the one that puts it back: the empty box of the first drawing is not kept.
+  const task = v.taskId;
+  const text = useAuiState((s) => s.composer.text);
+  const held = useAuiState((s) => s.composer.attachments);
+  const back = useRef({ words: false, files: false });
+  const [used, setUsed] = useState(false);
+  useEffect(() => { if (back.current.words) keepWords(task, text); }, [task, text]);
+  useEffect(() => { if (back.current.files) keepFiles(task, held.flatMap((a) => (a.file ? [a.file] : []))); }, [task, held]);
+  useEffect(() => {
+    const was = readDraft(task);
+    if (was.text) aui.composer().setText(was.text);
+    back.current.words = true;
+    void Promise.allSettled(was.files.map((f) => aui.composer().addAttachment(f))).then(() => { back.current.files = true; });
+  }, [task, aui]);
+  // A message refused after its page was left waits there too, unless something newer does.
+  useEffect(() => () => { restore.current = (t) => { if (!readDraft(task).text) keepWords(task, t); }; }, [task, restore]);
   const backed = useRef(0);
   useEffect(() => {
     if (!v.textBack || v.textBack.n === backed.current) return;
@@ -374,7 +393,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted}>
+    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted} onFocusCapture={() => setUsed(true)}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
@@ -401,11 +420,11 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
           <ComposerPrimitive.TriggerPopover char="/" adapter={cmdAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Action formatter={formatter} removeOnExecute={false}
               onExecute={(it) => { if (it.type === "ours") { aui.composer().setText(""); bridge.ours(it.id); } }} />
-            <Pop kind="slash"><ComposerPrimitive.TriggerPopoverItems>{(list) => (list.length ? groups(list) : <div className="empty">No command matches.</div>)}</ComposerPrimitive.TriggerPopoverItems></Pop>
+            <Pop kind="slash" on={used}><ComposerPrimitive.TriggerPopoverItems>{(list) => (list.length ? groups(list) : <div className="empty">No command matches.</div>)}</ComposerPrimitive.TriggerPopoverItems></Pop>
           </ComposerPrimitive.TriggerPopover>
           <ComposerPrimitive.TriggerPopover char="@" adapter={fileAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Directive formatter={formatter} onInserted={(it) => { if (it.type === "task") void pickTask(it); }} />
-            <Pop kind="at">
+            <Pop kind="at" on={used}>
               <ComposerPrimitive.TriggerPopoverItems>
                 {(list) => (list.length ? atList(list) : <>{files.why ? <div className="g">{files.why}</div> : null}<div className="empty">No file or task matches.</div></>)}
               </ComposerPrimitive.TriggerPopoverItems>
