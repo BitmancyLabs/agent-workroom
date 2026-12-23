@@ -86,10 +86,10 @@ const What = ({ children }: { children: ReactNode }) => <Fold><div className="wh
 type Icon = ComponentType<{ className?: string }>;
 function askWhat(p: any): [Icon, string, ReactNode] {
   const i = p.input ?? {};
-  if (p.tool === "AskUserQuestion") return [MessageCircleQuestion, "Has a question", <What>{(i.questions?.length ? i.questions : [{}]).map((q: any) => `“${q.question ?? "a question"}”`).join("\n")}</What>];
+  if (p.tool === "AskUserQuestion") return [MessageCircleQuestion, "Has a question", <Fold><div className="what"><Markdown answered className={MD_IN_CARD} text={(i.questions?.length ? i.questions : [{}]).map((q: any) => q.question ?? "A question").join("\n\n")} /></div></Fold>];
   if (p.tool === PLAN_TOOL) {
     const plan = planOf(p);
-    return [ListChecks, "Wants to start on its plan", plan ? <Fold><div className="what plan-what"><Markdown className={MD_IN_CARD} text={plan} /></div></Fold> : <What>No plan text was sent with this request.</What>];
+    return [ListChecks, "Wants to start on its plan", plan ? <Fold><div className="what plan-what"><Markdown answered className={MD_IN_CARD} text={plan} /></div></Fold> : <What>No plan text was sent with this request.</What>];
   }
   const kind = p.tool === "Read" ? "Asks to read a file" : capital(askTitle(p)[0].replace(/^wants/, "asks"));
   const command = COMMAND_TOOLS.includes(p.tool) ? commandOf(p) : "";

@@ -57,6 +57,7 @@ import { ProjectSettingsDialog } from "../views/settings/ProjectSettingsDialog";
 import { SettingsDialog } from "../views/settings/SettingsDialog";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
+import { forgetDrafts } from "../chat/drafts";
 import { useRooms } from "../pages/Team";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -189,7 +190,9 @@ export function Shell() {
 
 function Top({ st, here, projectName }: { st: any; here: Here | null; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
-    <header id="top" className="kit @container/top flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
+    // The blur makes the bar a layer of its own, so the Ctrl K list is only as high as the bar: while the list is open the
+    // bar stands over the page, or a conversation is drawn over the list.
+    <header id="top" className="kit @container/top relative flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md has-[#jump[aria-expanded=true]]:z-50 max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
       <MenuButton />
       <SideButton />
       <Jump st={st} here={here} projectName={projectName} />
@@ -704,6 +707,7 @@ const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; }
 async function signOut() {
   try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
   try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
+  forgetDrafts();
   location.reload();
 }
 

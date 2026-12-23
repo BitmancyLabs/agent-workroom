@@ -651,6 +651,22 @@ try {
     assert.equal(convo.nowDoing([prompt, compact]).words, "summarising the conversation");
     assert.equal(convo.nowDoing([prompt, kept, { kind: "think", ts: 200, data: {} }], 113_400, 300).words, "thinking", "the model's first word ends the wait");
   });
+  const { splitHead } = await load("frontMatter");
+  check("a Markdown file's head is taken off as names and values, and nothing that is not a head is", () => {
+    assert.deepEqual(splitHead('---\nname: Release steps\ndescription: "How a release: goes"\n---\n\n# Steps\n'),
+      { head: [["name", "Release steps"], ["description", "How a release: goes"]], body: "\n# Steps\n" });
+    assert.deepEqual(splitHead("---\r\ntags:\r\n  - one\r\n  - two\r\n---\r\nText"), { head: [["tags", "- one\n- two"]], body: "Text" });
+    const values = (h) => splitHead(`---\n${h}\n---\n`).head;
+    assert.deepEqual(values('globs: src/**/*.ts, test/**/*.ts\nfiles: "a" and "b"\nat: 10:30\nurl: https://example.com/x'),
+      [["globs", "src/**/*.ts, test/**/*.ts"], ["files", '"a" and "b"'], ["at", "10:30"], ["url", "https://example.com/x"]]);
+    assert.deepEqual(values("description: >-\n  How a release\n  goes: well\nsteps: |\n  one\n  two"), [["description", "How a release goes: well"], ["steps", "one\ntwo"]]);
+    assert.deepEqual(values("\n# who\n\"größe\": 3\nempty:"), [["", "# who"], ["größe", "3"], ["empty", ""]]);
+    const long = performance.now();
+    for (const odd of [`k:${" ".repeat(16000)}\u2028`, "a ".repeat(8000), "-\n".repeat(8000)]) splitHead(`---\n${odd}\n---\n`);
+    assert.ok(performance.now() - long < 200, "a head of 16 KB is read at once");
+    for (const plain of ["# Steps\n\n---\nname: x\n---\n", "---\nJust a line between rules\n---\n", "---\n\n---\nText", "---\nname: never closed\n", ""])
+      assert.deepEqual(splitHead(plain), { head: [], body: plain }, plain);
+  });
   const cmp = await load("compare");
   check("a document's paragraphs: one added in the middle and one taken out are the only ones marked", () => {
     const got = cmp.lineDiff(["Title", "It rained.", "The end."], ["Title", "It rained.", "Then it snowed.", "Fin."]);

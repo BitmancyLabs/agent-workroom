@@ -16,6 +16,7 @@ import { useAllGoals } from "../lib/goals";
 import { queryClient } from "../lib/query";
 import { go } from "../lib/route";
 import { useLiveReread } from "../lib/soon";
+import { Markdown } from "../lib/Markdown";
 
 // Where a request stands, in the page's words.
 export const REQUEST_WORDS: Record<string, [string, Tone]> = {
@@ -61,7 +62,7 @@ export function Requests({ task, st }: { task: any; st: any }) {
               {mine && r.answer ? (
                 <details className="request-answer">
                   <summary className="cursor-pointer text-muted-foreground">The answer</summary>
-                  <pre className="msg-text">{r.answer}</pre>
+                  <Markdown className="mt-1" text={r.answer} />
                 </details>
               ) : null}
             </div>

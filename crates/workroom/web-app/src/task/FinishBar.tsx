@@ -1,0 +1,93 @@
+// The bar of Review & finish: what finishing does, on which commit, and the buttons for it. Its words differ for code
+// (branches and commits), for a plain folder Workroom keeps the history of (neither), and for a quick chat (nothing to finish).
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import type { ReactNode } from "react";
+import { CUT_FINISH, short } from "../lib/words";
+import { filesWord, type Size } from "./Diff";
+import { HandOn } from "./HandOn";
+
+/** What the task offers now, by the name of the action: is it shown, its words, and what it does. */
+export type Offered = { show: Record<string, boolean>; words: Record<string, string>; actions: Record<string, () => unknown> };
+
+export function FinishBar({ id, v, diff, diffError, size, looked, cut, offered }: {
+  id: number; v: any; diff: any; diffError: Error | null; size: Size; looked: string | null; cut: boolean; offered: Offered;
+}) {
+  const { show, words } = offered;
+  if (v.chat) return <ChatBar offered={offered} />;
+  // A plain folder Workroom keeps the history of: said without branches, commits or merges.
+  const kept = !!v.project.history;
+  const head = short(looked ?? "").slice(0, 7);
+  return (
+    <div className="box finish-bar">
+      <div className="fb-text">
+        {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
+        {kept ? <FolderWords diff={diff} diffError={diffError} size={size} words={words} />
+          : <CodeWords diff={diff} diffError={diffError} size={size} words={words} branch={v.project.base_branch} />}
+      </div>
+      <div className="row">
+        <ActionButton name="update" offered={offered}>{words.update}</ActionButton>
+        <ActionButton name="merge" main={!cut} offered={offered}>{head && show.merge && !kept ? `Finish ${head}` : words.merge}</ActionButton>
+      </div>
+      <HandOn id={id} task={v.task} />
+    </div>
+  );
+}
+
+function ChatBar({ offered }: { offered: Offered }) {
+  return (
+    <div className="box finish-bar">
+      <div className="fb-text"><div>The files the chat's agent left in its scratch folder. A chat has nothing to finish: carry it into a task on a project to work on one.</div></div>
+      <div className="row"><ActionButton name="carry" main offered={offered}>{offered.words.carry}</ActionButton></div>
+    </div>
+  );
+}
+
+function ActionButton({ name, main = false, offered, children }: { name: string; main?: boolean; offered: Offered; children: ReactNode }) {
+  return <button id={`fin-${name}`} className={main ? "primary" : undefined} type="button" hidden={!offered.show[name]} onClick={() => void offered.actions[name]()}>{children}</button>;
+}
+
+type WordsOf = { diff: any; diffError: Error | null; size: Size; words: Record<string, string> };
+
+function FolderWords({ diff, diffError, size, words }: WordsOf) {
+  return (
+    <>
+      <div>Keeping takes <b>the version you read</b>.</div>
+      <div id="fin-what" className="small dim">
+        <div><b>{words.update}</b>: gives the task your folder's newest files.</div>
+        <div><b>{words.merge}</b>: puts the agent's work into your folder. Files you changed meanwhile stay as you left them.</div>
+      </div>
+      <div id="diff-head" className="small dim">{headLine(diff, diffError, () => `${filesWord(size.files)} changed`, "The task has not started yet.")}</div>
+    </>
+  );
+}
+
+function CodeWords({ diff, diffError, size, words, branch }: WordsOf & { branch: string }) {
+  return (
+    <>
+      <div>Finishing takes <b>the version you read</b> (its commit), not whatever comes after it.</div>
+      <div id="fin-what" className="small dim">
+        <div><b>{words.update}</b>{`: brings what changed in ${branch} since this task started into the task's work copy. Your project folder is not changed.`}</div>
+        <div><b>Finish</b>{`: puts the task's work into ${branch} in your project folder (a git merge), and the task is done.`}</div>
+      </div>
+      <div id="diff-head" className="mono small dim">{headLine(diff, diffError,
+        () => `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, branch)} · ${filesWord(size.files)} +${size.add} −${size.del}`,
+        "The task has no worktree yet.")}</div>
+    </>
+  );
+}
+
+/** What is said of the change read here: why it can't be read, nothing while it is on its way, or the change itself
+ *  when the task has one. */
+function headLine(diff: any, error: Error | null, change: () => string, none: string): string {
+  if (error) return error.message;
+  if (!diff) return "";
+  return diff.head ? change() : none;
+}
+
+/** Where a finish puts the work: the base branch as it is now. When it has moved on since the task started, the
+ *  commit the task started from is said too, since the change shown is against that one. */
+function baseNow(diff: { base?: string; base_tip?: string }, branch: string): string {
+  const from = short(diff.base ?? "").slice(0, 7);
+  const tip = short(diff.base_tip ?? "").slice(0, 7);
+  return tip && diff.base_tip !== diff.base ? `${branch} @ ${tip}, where it is now (the task started from ${from})` : `${branch} @ ${from}`;
+}
