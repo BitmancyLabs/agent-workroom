@@ -24,6 +24,7 @@ def team_project(base, others):
     spring, autumn = projects["Spring launch"], projects["Autumn launch"]
     notes = base / "price-list"; notes.mkdir(); (notes / "prices.txt").write_text("a candle is 24\n")
     made = h.ok("POST", "/api/rooms", {"agents": ["alpha", "beta"], "name": "Launch", "project": spring})
+    listed = lambda: next(r["project"] for r in h.ok("GET", "/api/rooms")["rooms"] if r["id"] == made["room"]["id"])
     rid, chats = made["room"]["id"], {a["id"]: a["task"] for a in made["agents"]}
 
     def over(n):
@@ -60,12 +61,15 @@ def team_project(base, others):
     # Another project, and none: the folder of the one before is not shown any more, and what the person shared stays.
     h.ok("POST", "/api/shares", {"task_id": chats["beta"], "folder": str(notes)})
     now = h.ok("POST", f"/api/rooms/{rid}/project", {"project": autumn})
+    in_list = [listed()]
     said = ask(f"@alpha\ncat {at}/brief.md")
     none = h.ok("POST", f"/api/rooms/{rid}/project", {"project": None})
+    in_list.append(listed())
     left = [shares("alpha"), shares("beta")]
     recorded = [e["detail"]["name"] for e in h.entries("room.project")]
     check(now["room"]["project"]["id"] == autumn and "the brief of Spring" not in said["alpha"] and "the brief of Autumn launch" in said["alpha"]
-          and none["room"]["project"] is None and left == [[], [("/opt/ref/price-list", "person")]] and recorded == ["Autumn launch", "no project"],
+          and none["room"]["project"] is None and left == [[], [("/opt/ref/price-list", "person")]] and recorded == ["Autumn launch", "no project"]
+          and in_list == [{"id": autumn, "name": "Autumn launch"}, None],
           "another project takes the place of the first, none leaves only what the person shared, and the record says each", json.dumps([now["room"], said, left, recorded])[:900])
     ask("say done")
     check("No folder of the person's is shared with you now" in told("alpha") and "- /opt/ref/price-list" in told("beta") and f"- {at}:" not in told("alpha") + told("beta"),

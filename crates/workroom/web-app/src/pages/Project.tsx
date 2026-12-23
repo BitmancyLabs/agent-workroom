@@ -7,7 +7,7 @@
 import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles,
+  ArrowUp, Archive, Cpu, Pause, Pencil, Play, Bot, CircleCheck, CircleDot, Clock, FileText, FolderGit2, FolderMinus, FolderOpen, Hand, Inbox, Loader2, Plus, Search, Settings2, Sparkles, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -19,7 +19,9 @@ import { act, api } from "../lib/api";
 import { isArchived } from "../lib/archive";
 import { loadState, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
+import { useRooms } from "../lib/rooms";
 import { go, place, useRoute } from "../lib/route";
+import { useLiveReread } from "../lib/soon";
 import { ago } from "../lib/time";
 import { finishPlace, isResting, notStarted, restWhy, restWords, stageOf } from "../lib/words";
 import { newTask } from "../lib/newTask";
@@ -252,6 +254,34 @@ function Side({ id, icon: Icon, title, edit, editWords = "Edit", children }: { i
   );
 }
 
+// The team chats that are about this project, newest first, and the way to a new one with the project chosen.
+const CHATS_SHOWN = 5;
+function TeamChatsCard({ p }: { p: any }) {
+  useLiveReread([["rooms"]], (e) => e.kind === "room", { ms: 300, mode: "debounce" });
+  const q = useRooms();
+  const [all, setAll] = useState(false);
+  const list = (q.data?.rooms ?? []).filter((r) => r.project?.id === p.id);
+  const shown = all ? list : list.slice(0, CHATS_SHOWN);
+  const make = p.archived_ts ? undefined : () => { logAction("project.team", { id: p.id }); go(place("team", [], { new: "1", project: String(p.id) })); };
+  return (
+    <Side id="pp-team-chats" icon={Users} title="Team chats" edit={make} editWords="New">
+      {q.error ? <p className="text-xs text-destructive">{(q.error as Error).message}</p> : q.isPending ? <p className="text-xs text-muted-foreground" aria-busy>…</p>
+        : list.length ? <ul className="-mx-2 flex flex-col">{shown.map((r) => (
+          <li key={r.id}>
+            <button type="button" data-room={r.id} title={r.agents.map((a) => a.name).join(", ")} onClick={() => go(place("team", [String(r.id)]))}
+              className="wb-press flex min-h-9 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <span className="min-w-0 flex-1 truncate font-medium">{r.name}</span>
+              {r.busy ? <span className="wb-live size-1.5 flex-none rounded-full bg-wb-bright" role="img" aria-label="An agent is answering" /> : null}
+              <span className="flex-none font-mono text-[11px] text-muted-foreground wb-num" title="Since the last message">{ago(r.last_ts)}</span>
+            </button>
+          </li>
+        ))}</ul>
+        : <p className="text-xs text-muted-foreground">None yet. In a team chat several agents work out something together with you. They read this project's folder and change nothing in it.</p>}
+      {shown.length < list.length ? <button type="button" className="self-start text-xs text-primary hover:underline" onClick={() => setAll(true)}>{`Show ${list.length - shown.length} more`}</button> : null}
+    </Side>
+  );
+}
+
 function SharedList({ projectId }: { projectId: number }) {
   const q = useQuery<{ shares: any[] }>({ queryKey: ["shares", `p${projectId}`], queryFn: () => api("GET", `/api/projects/${projectId}/shares`) });
   const list = (q.data?.shares ?? []).filter((s) => s.state === undefined || s.state === "allowed");
@@ -355,6 +385,7 @@ export default function ProjectPage() {
                 </>
               ) : <p className="text-xs text-muted-foreground">Off. Turned on, an agent of your choosing reads what you say here and turns it into tasks of this project.</p>}
             </Side>
+            <TeamChatsCard key={p.id} p={p} />
             <Side id="pp-instructions" icon={FileText} title="Instructions" edit={() => void openProjectSettings(p.id, "instructions")} editWords={p.instructions ? "Edit" : "Write"}>
               {p.instructions ? <Fold><Markdown id="pp-instructions-text" className={cn(MD_IN_CARD, "text-xs text-foreground")} text={p.instructions} /></Fold>
                 : <p className="text-xs text-muted-foreground">None yet. What you write is told to every agent of this project each turn: what it is for, how work is checked, what needs your go-ahead.</p>}

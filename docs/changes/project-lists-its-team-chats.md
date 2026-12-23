@@ -1,0 +1,1 @@
+- A project's page lists the team chats that are about it, and starts a new one with the project already chosen.
