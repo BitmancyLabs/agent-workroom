@@ -687,6 +687,51 @@ fn a_check_that_could_not_run_at_all_wakes_the_coordinator() {
 }
 
 #[test]
+fn a_check_that_ends_before_its_item_waits_for_it_is_followed_all_the_same() {
+    let dir = testdir::TestDir::new("wr", "check-before-its-wait");
+    let (eng, one, _two) = engine_with_two_projects(&dir);
+    let (_lead, task) = lead_and_its_task(&eng, one);
+    let at_once = |why: &str| {
+        let begun = std::time::Instant::now();
+        assert!(!eng.check_is_followed(task), "{why}");
+        assert!(begun.elapsed().as_secs() < 2, "said without a wait: {why}");
+    };
+    super::lock(&eng.flowing).insert(task);
+    at_once("it is on no workflow of the person's own");
+    super::lock(&eng.flowing).remove(&task);
+    eng.db(|c| {
+        db::exec(
+            c,
+            "UPDATE tasks SET workflow = 'own' WHERE id = ?1",
+            params![task],
+        )
+    })
+    .unwrap();
+    at_once("no workflow acts on it");
+    // Its turn has just ended, then the workflow acts on it, and brings it into the step that waits only then.
+    let follows = eng.following(task);
+    let eng = &eng;
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            super::lock(&eng.flowing).insert(task);
+            drop(follows);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            eng.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+                    params![r#"{"running": {"action": "run_check"}}"#, task],
+                )
+            })
+            .unwrap();
+            super::lock(&eng.flowing).remove(&task);
+        });
+        assert!(eng.check_is_followed(task), "it gets there");
+    });
+}
+
+#[test]
 fn a_notice_told_twice_rings_and_reaches_the_coordinator_once() {
     let dir = testdir::TestDir::new("wr", "notice-told-once");
     let (eng, one, _two) = engine_with_two_projects(&dir);

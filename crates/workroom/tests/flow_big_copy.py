@@ -2,7 +2,7 @@
 What the parts share is in flowlib.py. What may go by itself, project by project, is in `worktree`'s tests
 (`tests/made_again.rs`): this part shows the steps, their order, and the way back."""
 import hashlib, json, os, pathlib, re, signal, time
-from flowlib import answer_all, check, git, idle, new_repo, processes_of, record_of, Workroom
+from flowlib import answer_all, check, git, idle, new_repo, processes_of, record_of, rested, step_yaml, workflow_yaml, Workroom
 
 MB = 1 << 20
 # What a sandbox takes here, in place of 4 GiB (a debug build reads it).
@@ -20,7 +20,7 @@ def cargo(at, name="lib", deps=0, incremental=0):
             f"&& head -c {deps * MB} /dev/zero > {at}/deps/{name} && head -c {incremental * MB} /dev/zero > {at}/incremental/app-1/s-a/cache.bin")
 
 
-# seconds: 15
+# seconds: 17
 def big_copy(base, others):
     """An agent's builds make its task's copy of the project bigger than a sandbox takes. The next message, an update
     and the end of a turn each make it smaller in steps and go through: caches first, and nothing else when that is
@@ -211,6 +211,7 @@ def big_copy(base, others):
           and v["task"]["base_sha"] == git(repo, "rev-parse", "main").strip(), "done so, Start goes through", f"{status} {said}")
 
     everyday_folder(base, others)
+    a_workflows_command(base, others)
 
 
 # What someone who only has a folder of files is never told outside Details.
@@ -347,3 +348,28 @@ def everyday_folder(base, others):
     (folder / "brief.txt").write_text("spring\n"); (away / "Videos").rename(folder / "Videos")
     now = theirs(); now.pop("photos/team.raw")
     check(now == before, "after all of it their folder is as they left it", str(set(now) ^ set(before)))
+
+
+def a_workflows_command(base, others):
+    """What a workflow's command built is kept for the item's next one, and grows with each. Past what a sandbox takes it
+    goes, and the command runs on the commit alone: the item does not stop for it."""
+    cfg = base / "big-command-settings" / "config.toml"
+    h = Workroom(base / "h-big-command", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_COPY_BYTES": str(MOST), "WORKROOM_TEST_FREE_BYTES": str(1 << 50)}).start(); others.append(h)
+    repo = new_repo(base / "repo-big-command")
+    (repo / ".gitignore").write_text("target/\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "what a build leaves is left out")
+    p = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
+    builds = f"mkdir -p target && head -c {9 * MB} /dev/zero > target/$(date +%s%N) && echo kept $(ls target | wc -l)"
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("builds", "make",
+        step_yaml("make", "Making", "active", on={"enter": ["start_agent"]}),
+        step_yaml("run", "Running", "active", on={"enter": [f"run_command: {{ run: {json.dumps(['bash', '-c', builds])}, timeout: 60 }}"]}),
+        step_yaml("end", "End", "done"))})
+    t = h.new_task(p, "writenow a.txt hi", title="Builds in its workflow", workflow="builds")
+    h.wait(t, lambda v: rested(v) and v["turns"])
+    for n in range(1, 6):
+        h.move(t, "run", **({"again": True} if n > 1 else {}))
+        h.wait(t, lambda v: rested(v) and len(h.acted(t, "run_command")) == n)
+    ran = [e["data"] for e in h.task(t)["events"] if e["kind"] == "workflow" and e["data"]["action"] == "run_command" and e["data"]["result"] != "running"]
+    kept = [int(m[1]) if (m := re.search(r"^kept (\d+)$", d["output"], re.M)) else None for d in ran]
+    fresh = ["the build output kept from this item's earlier commands had grown" in d["output"].lower() for d in ran]
+    check([d["result"] for d in ran] == ["ok"] * 5 and kept[:2] == [1, 2] and fresh.count(True) == 1 and kept[fresh.index(True)] == 1,
+          "a workflow's command whose kept build output outgrew the sandbox runs on the commit alone, and says so", f"{kept} {fresh} {[(d['result'], d['why']) for d in ran]}")

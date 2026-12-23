@@ -71,7 +71,6 @@ budgets Engine::notice
 budgets Engine::save_settings
 check Engine::flow_check_look
 check Engine::task_view
-check Engine::waits_for_check
 check actions::command_copy
 check_ci publish::plain
 check_fix Engine::begin_turn
@@ -79,7 +78,6 @@ check_fix Engine::big_words
 check_fix Engine::lead_news
 check_fix Engine::prompt_for
 check_fix Engine::queued
-check_fix Engine::waits_for_check
 check_line turn_line::memory
 check_line turn_line::place_words
 disk_room Engine::bringing_back
@@ -137,7 +135,6 @@ new_task composer::Extra::stored
 new_task composer::attachments::attachments_of
 new_task composer::valid_choice
 notices Engine::lead_news
-notices Engine::waits_for_check
 notices actions::Flow::of
 notices actions::Flow::why
 probe Engine::acp_first
