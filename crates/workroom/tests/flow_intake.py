@@ -154,6 +154,26 @@ def intake(base, others):
               "a body over 16 KB for a hook that is not there is refused before it is read, and counted; a hook that is there reads it",
               f"{s_none} {said_none} {s_there} {unknown}")
 
+        # A body sent in pieces, or with no length: refused with 411 before its signature is looked at, and shown like
+        # any other refusal. What follows in its body is no request of its own, also when a length is named beside.
+        def raw(head, rest=b""):
+            """Every byte the server answers to one connection, until it closes it."""
+            with socket.create_connection(("127.0.0.1", port), timeout=30) as c:
+                c.sendall(f"POST /hooks/inbox HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{head}\r\n".encode() + rest)
+                got = b""
+                while more := c.recv(65536):
+                    got += more
+                return got
+        s_pieces, said_pieces = post("/hooks/inbox", iter([body]), signed(secret, body, "msg_pieces"))
+        inside = b"0\r\n\r\nGET /api/hooks HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n\r\n" % port
+        both, none = raw("Transfer-Encoding: chunked\r\nContent-Length: 5\r\n", inside), raw("")
+        n = h.ok("GET", "/api/hooks")["hooks"][0]["since_start"]
+        check(s_pieces == 411 and "Content-Length" in said_pieces["error"] and (n["taken"], n["refused"]) == (0, 13) and n["last_refusal"] == "no length"
+              and all(r.startswith(b"HTTP/1.1 411 Length Required\r\n") and b"\r\nConnection: close\r\n" in r and r.count(b"HTTP/1.1 ") == 1 for r in (both, none))
+              and len(written()) == before and tasks() == [],
+              "a request sent in pieces, or with no length, is refused with 411 though its signature is right; it is counted, and its body is never a request",
+              f"{s_pieces} {said_pieces} {json.dumps(n)} {both} {none}")
+
         # Taken: one item, held.
         s, said = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
         t1 = said.get("task")

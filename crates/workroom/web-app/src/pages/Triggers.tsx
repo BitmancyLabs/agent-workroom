@@ -377,6 +377,7 @@ const NO_KEY = "it has no key yet";
 const kb = (n: number) => `${Math.round(n / 1024)} KB`;
 const REFUSAL: Record<string, string> = {
   headers: "a header was missing or unreadable", time: "its time was more than five minutes off", signature: "no signature matched",
+  "no length": "it did not say how long its body is. Set its sender to send a Content-Length header, and not to send the body in pieces (Transfer-Encoding: chunked)",
   "the hook has no key": "it had no key yet", "too large": "its body was too large", "could not be placed": "it was signed, but no item could be made",
 };
 
