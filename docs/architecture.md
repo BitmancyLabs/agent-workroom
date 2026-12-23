@@ -526,7 +526,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    user manager is there, else a process group of its own), writes what it prints and how it ended into a folder of
    Workroom's data, and the Workroom running when it ends says it in the task's conversation and the record
    (`task.after_finish_start`, `task.after_finish`), also when the command restarted Workroom itself. It is ended
-   after an hour. A test in `crates/workroom/tests/flow_after_finish.py` holds that it outlives a stop of Workroom.
+   after an hour of its own and twice the longest wait a restart can have under the settings (its own, and that of
+   another one's command in front of it): three hours by default (`limit` in `after_finish.rs`). A test in `crates/workroom/tests/flow_after_finish.py` holds that it outlives a stop of Workroom.
    One that did not end well offers Run it again (`POST /api/tasks/N/after-finish`, the person's button only): the
    project's command as it is set now runs on the merge commit of the task's last Finish, read from the record's
    `task.merge`, and is refused while a run of the task has not ended.
@@ -1088,8 +1089,13 @@ it was before. What is promised of them:
 - **A restart does not lose work under way.** An agent's turn that a restart cuts (an update, a crash, a restart from
   the page) has its work brought back and committed, and starts again by itself as soon as Workroom is up, in the
   same conversation, for whoever started it, with the request as it first was (`workroom.recover` says
-  `starts_again`). The third turn in a row of one conversation that a restart cuts is left to the person instead,
-  with a notification. A check a restart cuts runs again, for whoever asked for it.
+  `starts_again`), and an agent that was answering its team chat is asked again there. A question it had asked goes
+  with the cut turn; the agent is told which it was, and asks again. Only an end nobody asked for counts against a turn
+  (`engine/cuts.rs`): a crash, a kill, a power cut. It may be the turn's own doing, so the third in a row of one
+  conversation leaves it to the person, with a notification. A restart that was asked for never does, and neither does a
+  stop Workroom is told of (SIGTERM, SIGINT, SIGHUP: its service stopped, a reboot, Ctrl+C), which it writes on the
+  turns that run in the moment before it ends (`engine/stopping.rs`, two seconds at most). A check a restart cuts runs
+  again, for whoever asked for it.
 - **A restart waits for running work, up to a limit.** This reverses an earlier choice, that an update never waits
   because a cut turn goes on by itself: it does, but each cut costs a fresh start and a half-done test run, and
   updates close together cut a slow turn again and again. A restart asked for (`POST /api/restart`: the page, or
@@ -1103,6 +1109,28 @@ it was before. What is promised of them:
   service, systemd restarts it once the wait is over, so a new unit file is used. A plain `systemctl restart` or
   `stop`, a signal and the machine going down end Workroom at once, as before: systemd's own stop has 30 seconds, and
   a longer one would hold up a shutdown.
+- **A turn that was cut on purpose is waited for longer, and holds nobody up.** While such a turn runs, a restart takes
+  up to `restart.wait_longer_minutes` in all (60 unless changed; 0: no longer than for any other). It then has two
+  parts: an open one, in which new turns start as usual, and the closing one described above, in which none does. The
+  closing part begins when no such turn runs any more, or when `restart.wait_minutes` are left of the whole; so a
+  restart always has an end, and new work is never held longer than before. `wait_minutes` in the request (`--wait`) is
+  the closing part of this one restart, `at_most_minutes` (`--at-most`) the most for all of it. A turn that has waited
+  two minutes for the person's answer is not waited for longer.
+- **A Workroom that runs keeps the two programs it started with** (`programs.rs`). An update puts its files in place
+  before it asks for the restart, and the open part lets turns start after that; they would run the old Workroom with
+  the next version's `workroom-fence`. So each start copies `workroom` and `workroom-fence` into `programs/PID/` of the
+  data folder, checks that both run there, and starts every sandbox from that copy; the start's own sandbox trial uses
+  it too. Where a sandbox is shown `workroom` itself (read-only, as before), it is shown the copy. This loosens nothing:
+  the copies are the files that were installed, byte for byte; the folder is the person's alone (0700, the files 0500),
+  no sandbox is shown it, only the one file; and `workroom-fence` is held to the rule on where it may lie
+  (`check_program_place`) twice, the installed file before it is copied and the copy for every sandbox. An installed
+  one that is a link, or lies in the data folder, where sandboxes have the folders they write, is not copied: the
+  installed path is used, and refused as it always was. The next start removes the copies of processes that are gone.
+  A debug build that is asked to (`WORKROOM_TEST_PROGRAMS_LINKED`, for the tests, which start a Workroom several hundred
+  times a run) gives the two files a second name there instead of a copy, with the installed files' own rights; no
+  release build reads that. Where they cannot be made, the
+  installed programs are used as before, the start says so, and there is no open part. The test is `flow_restart_cuts.py`:
+  a task starts while the installed sandbox program is one that cannot run.
 - **Work that a restart cut comes back beside the page.**
   The page does not wait for that work either: it opens first, and each task's work comes back beside it, four tasks
   at once, so one with gigabytes of build output holds up no other. Until its own work is back a task counts as

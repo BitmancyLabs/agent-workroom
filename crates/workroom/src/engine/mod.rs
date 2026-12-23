@@ -74,6 +74,7 @@ mod clashing_files;
 mod clock;
 mod composer;
 mod copilot_login;
+pub mod cuts;
 mod disk_room;
 mod examples;
 mod finish_combine;
@@ -135,7 +136,7 @@ mod recover;
 mod referred;
 mod repeats;
 mod requests;
-mod rest;
+pub mod rest;
 pub mod restart;
 mod room_project;
 mod rooms;
@@ -154,6 +155,7 @@ mod space;
 mod standing;
 mod starting;
 mod starts_after;
+mod stopping;
 mod task_agent;
 mod task_facts;
 use task_agent::*;
@@ -1176,9 +1178,12 @@ impl Engine {
         );
     }
 
-    /// Whether a restart waits, so that no turn starts (`restart.rs`).
+    /// Whether a restart is in its closing part, so that no turn starts (`restart.rs`).
     fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting).waiting.is_some()
+        lock(&self.restarting)
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.closing)
     }
 
     /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.

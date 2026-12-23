@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import json, os, pathlib, re, signal, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, json, os, pathlib, re, select, signal, subprocess, sys, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -27,16 +27,115 @@ def check(ok, what, detail=""):
 # The version of "Before you start" this program shows, as a script that accepts it must name it.
 CONSENT = "12"
 
+# How long a start may take to print the line that says where its page is.
+START_LIMIT = 120
+# How a start's warning begins when its trial of a sandbox inside a sandbox took too long (machine_checks.rs, UNKNOWN):
+# the one thing a start may print before its first line here. It says the machine is busy, which a machine that runs
+# several parts at once is, and proves nothing about Workroom.
+BUSY = "Workroom could not find out whether Claude Code can run commands on this computer"
+
+
+class TookTooLong(BaseException):
+    """A part, or one wait in it, went past its time limit. Not an Exception: a part that turns every error of one of
+    its pieces into a failed check and goes on would go on past its limit too."""
+
+
+@contextlib.contextmanager
+def at_most(seconds, what):
+    """Run the block for at most `seconds`, then raise TookTooLong from wherever it stands, a wait for a program's
+    output or for a program's end included, so that the lines above the error say where that was. Only in the main
+    thread, and not inside another at_most."""
+    def late(_signal, _frame):
+        raise TookTooLong(f"{what} did not end within {seconds:g} seconds")
+    before = signal.signal(signal.SIGALRM, late)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def part_limit(seconds):
+    """How long a part that takes `seconds` in CI may take before it is ended and says where it stood: many times
+    that, since a machine that runs other work beside it is slower, and well below the time a whole run is given.
+    FLOW_PART_LIMIT (seconds) sets another one, for a machine that is slower still."""
+    asked = os.environ.get("FLOW_PART_LIMIT")
+    if not asked:
+        return float(min(600, max(480, 8 * seconds)))
+    try:
+        limit = float(asked)
+    except ValueError:
+        limit = 0
+    if not limit > 0:
+        raise SystemExit(f"FLOW_PART_LIMIT is {asked!r}: it takes a number of seconds above 0")
+    return limit
+
+
+def first_line(proc, name):
+    """The line in which the Workroom just started as `proc` says where its page is. A start prints it first. What
+    it prints before, it has to be asked about at once: the Workroom lives on, so waiting for the end of its output
+    would wait for ever, and whoever reads the run would see nothing at all. So: anything else than the warning of a
+    busy machine ends the start here, with the words it printed, and so does a start that does not get there in time.
+    Read a byte at a time, so that every later line is still there for whoever reads `proc.stdout` after this."""
+    fd, end, before, line, why = proc.stdout.fileno(), time.monotonic() + START_LIMIT, [], b"", None
+    while why is None:
+        left = end - time.monotonic()
+        if left <= 0:
+            why = f"did not print the line for its page within {START_LIMIT:g} seconds"
+            break
+        if not select.select([fd], [], [], min(1.0, left))[0]:
+            continue
+        byte = os.read(fd, 1)
+        if not byte:
+            why = "closed its output before the line for its page"
+            break
+        line += byte
+        if byte != b"\n":
+            continue
+        text, line = line.decode(errors="replace"), b""
+        if "is at http://127.0.0.1:" in text:
+            if before:
+                print(f"note   {name}: this start first said that the machine is busy: {' '.join(''.join(before).split())}", flush=True)
+            return text
+        before.append(text)
+        # The warning's own lines begin with spaces; another one, or any other first line, is not let through.
+        said = "".join(before)
+        if not (said.startswith("workroom: warning:\n") and (len(before) == 1 or BUSY in before[1]) and all(l.startswith(" ") for l in before[1:])):
+            why = "printed something else before the line for its page"
+    # A moment in which it may end by itself with the rest of what it has to say; then it is stopped: it was started
+    # here and nothing uses it yet.
+    try:
+        proc.wait(timeout=2)
+        why = f"ended ({proc.returncode})"
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    held = ""
+    try:
+        rest = proc.communicate(timeout=10)[0] or ""
+    except subprocess.TimeoutExpired as late:
+        rest = late.output or ""
+        rest = rest.decode(errors="replace") if isinstance(rest, bytes) else rest
+        held = "; something it started still holds its output open"
+    said = "".join(before) + line.decode(errors="replace") + rest
+    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}")
+
 
 class Workroom:
     def __init__(self, home, extra_env=None, accept=True):
         self.home, self.proc, self.url, self.accept = home, None, None, accept
+        self.program = WORKROOM  # a part that replaces the program under the running one names a copy
         self.env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "LANG")}
         # A settings file of the person who runs the checks is not read: each run names one that is not there.
         # Commands that only read (ls, cat, echo) ask here, as every command did before that rule: the checks below run
         # such commands to see what a request does. part32 checks the rule's default.
         self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="",
                         WORKROOM_RULES_READ_COMMANDS="ask", WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
+        # Each start keeps the two programs it was made from. Copied, that is more than 200 MB of a debug build for each
+        # of the hundreds of starts of one run, which a slower machine's disk does not carry beside the tests themselves
+        # (a start then took more than its ten seconds, a call more than thirty). So they are linked here
+        # (programs.rs); the part that is about them, restart_cuts, takes this away and has them copied.
+        self.env.update(WORKROOM_TEST_PROGRAMS_LINKED="1")
         self.env.update(extra_env or {})
 
     def start(self, back=True):
@@ -46,12 +145,9 @@ class Workroom:
         if self.accept:
             subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(self.home)], env=self.env, check=True,
                            capture_output=True, text=True)
-        self.proc = subprocess.Popen([WORKROOM, "start", "--home", str(self.home), "--port", "0"], env=self.env,
+        self.proc = subprocess.Popen([str(self.program), "start", "--home", str(self.home), "--port", "0"], env=self.env,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        line = self.proc.stdout.readline()
-        if "is at http://127.0.0.1:" not in line:
-            raise SystemExit(f"workroom start did not come up: {line!r} {self.proc.stdout.read()!r}")
-        self.url = line.split(" is at ")[1].strip().rstrip("/")
+        self.url = first_line(self.proc, str(pathlib.Path(self.home).name)).split(" is at ")[1].strip().rstrip("/")
         end = time.time() + 60
         while back and time.time() < end and self.cut_work():
             time.sleep(0.05)

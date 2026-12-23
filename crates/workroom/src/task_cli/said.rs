@@ -38,7 +38,7 @@ pub fn standing(status: &Value) -> String {
         "decide" => "waiting for you to decide in its workflow",
         "failed" => "its last turn failed",
         "stopped" => "stopped before it was done",
-        "interrupted" => "interrupted by a restart of Workroom",
+        "interrupted" => "needs you: cut when Workroom stopped, and does not go on by itself",
         "check_failed" => "its check did not pass",
         "check_unsure" => "its check is not known to have passed: look at it",
         "ready" => "ready for you to finish",
@@ -226,6 +226,12 @@ pub fn show(status: &Value, page: &str) -> String {
     if !why(status).is_empty() {
         out.push_str(&format!("  Why:     {}\n", plain(why(status))));
     }
+    // A turn that Workroom's end cut: how often, and whether it goes on by itself.
+    let last = &status["last_turn"];
+    if text(last, "state") == "interrupted" && !text(last, "outcome").is_empty() {
+        out.push_str(&format!("  Cut:     {}\n", plain(text(last, "outcome"))));
+    }
+    out.push_str(&may_be_cut(&status["restart"]));
     let queued = status["queued"].as_i64().unwrap_or(0);
     if queued > 0 {
         out.push_str(&format!("  Messages that wait for its turn: {queued}\n"));
@@ -269,6 +275,42 @@ pub fn show(status: &Value, page: &str) -> String {
         out.push_str(&format!("\nIts last reply:\n{}", indented(reply, "  ")));
     }
     out
+}
+
+/// What a restart of Workroom that waits means for a task it would cut ([`of_restart`]).
+fn may_be_cut(restart: &Value) -> String {
+    let Some(until) = restart["until"].as_i64() else {
+        return String::new();
+    };
+    let until = crate::engine::rest::when(until);
+    let longer = match restart["cuts"].as_i64().unwrap_or(0) {
+        n if n > 0 && restart["longer"] == true => {
+            let times = crate::engine::cuts::times(n);
+            format!(" It was cut {times} before, so it is waited for longer.")
+        }
+        _ => String::new(),
+    };
+    format!(
+        "  Restart: Workroom is about to restart and waits for this task until {until} at the latest. What still runs \
+         then is cut, and goes on by itself after the restart.{longer}\n"
+    )
+}
+
+/// What `GET /api/restart` says of the task `id`: until when it is waited for, and how often it was cut. Null when no
+/// restart waits, or the task has nothing it would cut.
+pub fn of_restart(view: &Value, id: i64) -> Value {
+    let waiting = &view["waiting"];
+    let mut own = waiting["at_work"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| w["task"] == id)
+        .cloned()
+        .unwrap_or(Value::Null);
+    if !own.is_null() {
+        own["until"] = waiting["until"].clone();
+    }
+    own
 }
 
 fn check_words(check: &Value) -> String {
@@ -412,6 +454,40 @@ mod tests {
             |n: i64| json!({"request": n, "kind": "permission", "tool": "Bash", "what": "ls"});
         let said = waiting(&json!({"id": 5, "waiting": [ask(9), ask(10)]}), "PAGE");
         assert!(said.contains("--request 9 --allow") && said.contains("--request 10 --allow"));
+    }
+
+    #[test]
+    fn a_task_a_restart_may_cut_says_until_when_and_that_it_goes_on() {
+        let view = json!({"waiting": {"until": 1_800_000_000, "at_work": [
+            {"task": 5, "cuts": 2, "longer": true}, {"task": 6, "cuts": 0, "longer": false}]}});
+        let said = |id: i64| {
+            let last = if id == 5 {
+                json!({"state": "interrupted", "outcome": "A restart cut it, twice in a row now; it goes on by itself"})
+            } else {
+                Value::Null
+            };
+            show(
+                &json!({"id": id, "standing": "working", "last_turn": last, "restart": of_restart(&view, id)}),
+                "PAGE",
+            )
+        };
+        let until = crate::engine::rest::when(1_800_000_000);
+        for id in [5, 6] {
+            let said = said(id);
+            assert!(
+                said.contains(&format!("until {until} at the latest")),
+                "{said}"
+            );
+            assert!(said.contains("goes on by itself after the restart"));
+        }
+        assert!(said(5).contains("cut twice before, so it is waited for longer"));
+        assert!(said(5).contains("Cut:     A restart cut it, twice in a row now"));
+        assert!(!said(6).contains("Cut:") && !said(6).contains("longer"));
+        assert!(
+            !said(7).contains("Restart:"),
+            "a task with nothing that runs"
+        );
+        assert!(of_restart(&json!({"waiting": null}), 5).is_null());
     }
 
     #[test]

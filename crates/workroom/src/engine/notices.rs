@@ -216,9 +216,17 @@ impl Engine {
         self.notice_ready(&task, key, "Its check has ended.");
     }
 
-    /// A turn was running when Workroom last ended, and was cut there: the item waits for a follow-up, not as one
-    /// whose turn ended. A team chat's agent tells of nothing of its own.
-    pub(super) fn notice_interrupted(&self, task_id: i64, turn_id: i64, read_only: bool) {
+    /// A turn was running when Workroom last ended, was cut there, and does not go on by itself: the item needs the
+    /// person, not as one whose turn ended. `given_up`: it was cut so often with nobody asking for it that it may be
+    /// the cause (`cuts.rs`). `read_only`: nothing of it was there to keep. A team chat's agent tells of nothing of its
+    /// own.
+    pub(super) fn notice_interrupted(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        given_up: bool,
+        read_only: bool,
+    ) {
         let Ok(task) = self.task(task_id) else {
             return;
         };
@@ -226,17 +234,23 @@ impl Engine {
             return;
         }
         let title = task.title;
+        let stopped = if given_up {
+            "Workroom stopped at least three times while it worked, and nobody had asked it to."
+        } else {
+            "Workroom stopped while it worked."
+        };
+        let work = if read_only {
+            "It only read the work."
+        } else {
+            "Its work so far is kept."
+        };
         self.notice(Notice {
             key: format!("interrupted-{turn_id}"),
             kind: "interrupted",
             task_id,
             room_id: 0,
-            title: format!("{title}: the turn was interrupted by a restart"),
-            body: if read_only {
-                "It only read the work. Send a follow-up to go on.".to_string()
-            } else {
-                "Its work so far is kept. Send a follow-up to go on.".to_string()
-            },
+            title: format!("{title} needs you: it does not go on by itself"),
+            body: format!("{stopped} {work} Send a follow-up to go on."),
         });
     }
 
