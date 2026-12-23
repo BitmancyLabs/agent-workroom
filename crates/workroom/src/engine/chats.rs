@@ -64,13 +64,12 @@ impl Engine {
                 params!["Quick chats", shown, repo.branch, now(), CHATS],
             )
         })?;
-        self.rec(
+        self.happened(
             "workroom",
             "chats.make",
             &format!("project/{id}"),
             json!({"path": shown, "base_branch": repo.branch, "head": repo.head}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         Ok(id)
     }
 

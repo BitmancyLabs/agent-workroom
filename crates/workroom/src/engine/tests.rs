@@ -1,5 +1,36 @@
 use super::*;
 
+/// An engine of its own for a test: its data in `dir`, its settings file there too, with an agent program that does
+/// nothing and `more` below its `[agent]`.
+pub(super) fn engine_in(dir: &Path, more: &str) -> Arc<Engine> {
+    let file = dir.join("settings.toml");
+    std::fs::write(&file, format!("[agent]\nprogram = \"/bin/true\"\n{more}")).unwrap();
+    let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
+    engine_with(dir, &settings, None)
+}
+
+/// The same with settings read before, and `me` as the person's home folder.
+pub(super) fn engine_with(
+    dir: &Path,
+    settings: &crate::settings::Settings,
+    me: Option<&Path>,
+) -> Arc<Engine> {
+    let home = dir.join("home");
+    let agents = crate::settings::Agents::of(settings, me, &home).unwrap();
+    Engine::open(
+        home,
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+            page_port: None,
+        },
+    )
+    .unwrap()
+}
+
 #[test]
 fn an_agents_lines_are_read_up_to_the_bound_and_a_longer_one_is_said() {
     let mut r = BufReader::new(&b"one\ntwo is long\nend"[..]);
@@ -46,23 +77,7 @@ fn say_limit_keeps_long_replies_without_clipping() {
 #[test]
 fn state_omits_task_agent_report_and_uses_grouped_queries() {
     let dir = testdir::TestDir::new("wr", "state-snapshot");
-    let home = dir.join("home");
-    let cfg_file = dir.join("settings.toml");
-    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
-    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
-    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-    let eng = Engine::open(
-        home,
-        Config {
-            fence_bin: PathBuf::from("/bin/true"),
-            program_bin: PathBuf::from("/bin/true"),
-            agents,
-            flags: Vec::new(),
-            settings_at_start: Vec::new(),
-            page_port: None,
-        },
-    )
-    .unwrap();
+    let eng = engine_in(&dir, "");
     let pid = eng
         .db(|c| {
             db::insert(
@@ -405,22 +420,7 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
 fn drop_task_copies_keeps_copy_while_check_runs() {
     let dir = testdir::TestDir::new("wr", "drop-copy-busy");
     let home = dir.join("home");
-    let cfg_file = dir.join("settings.toml");
-    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
-    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
-    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-    let eng = Engine::open(
-        home.clone(),
-        Config {
-            fence_bin: PathBuf::from("/bin/true"),
-            program_bin: PathBuf::from("/bin/true"),
-            agents,
-            flags: Vec::new(),
-            settings_at_start: Vec::new(),
-            page_port: None,
-        },
-    )
-    .unwrap();
+    let eng = engine_in(&dir, "");
     let copy = home.join("check-copies/t7");
     let index = home.join("check-copies/t7.index");
     let artifact = copy.join("target/debug/incremental/a.o");
@@ -521,23 +521,7 @@ fn what_waits_behind_a_quick_check_does_not_begin_when_a_stop_ends_it() {
 
 /// An engine of its own in `dir`, with two projects, by their ids.
 fn engine_with_two_projects(dir: &std::path::Path) -> (Arc<Engine>, i64, i64) {
-    let home = dir.join("home");
-    let cfg_file = dir.join("settings.toml");
-    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
-    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
-    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-    let eng = Engine::open(
-        home,
-        Config {
-            fence_bin: PathBuf::from("/bin/true"),
-            program_bin: PathBuf::from("/bin/true"),
-            agents,
-            flags: Vec::new(),
-            settings_at_start: Vec::new(),
-            page_port: None,
-        },
-    )
-    .unwrap();
+    let eng = engine_in(dir, "");
     let project = |name: &str| {
         eng.db(|c| {
             db::insert(

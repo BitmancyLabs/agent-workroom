@@ -322,6 +322,42 @@ fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
     );
 }
 
+/// Git refuses a squash over staged files, but for a task that started from the newest base: there it adds the task's
+/// change to what is staged, and one commit would hold both.
+#[test]
+fn a_finish_takes_nothing_that_is_staged_in_the_project_into_its_commit() {
+    let (temp, dir, wt) = repo("staged");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    std::fs::write(wt.join("task.txt"), "task\n").unwrap();
+    let work = commit_all(&wt, "work", "agent").unwrap().unwrap();
+    let other = temp.join("t2");
+    worktree_add(&dir, &other, "task/t2", "main").unwrap();
+    std::fs::write(other.join("other.txt"), "other\n").unwrap();
+    let half = commit_all(&other, "work", "agent").unwrap().unwrap();
+    let before = head(&dir).unwrap();
+
+    // The person's own, and what a finish of another task left when it was cut.
+    std::fs::write(dir.join("own.txt"), "mine\n").unwrap();
+    git(&dir, &["add", "own.txt"]).unwrap();
+    let refused = |named: &str| {
+        let why = merge(&dir, "main", &before, &work, "Merge")
+            .unwrap_err()
+            .words("the task", "main");
+        assert!(why.contains("staged") && why.contains(named), "{why}");
+        assert_eq!(head(&dir).unwrap(), before, "nothing went in");
+        assert!(!dir.join("task.txt").exists());
+    };
+    refused("own.txt");
+    git(&dir, &["rm", "-q", "--cached", "own.txt"]).unwrap();
+    git(&dir, &["merge", "--squash", "--no-commit", &half]).unwrap();
+    refused("other.txt");
+    git(&dir, &["reset", "--merge"]).unwrap();
+
+    merge(&dir, "main", &before, &work, "Merge").unwrap();
+    let its = git(&dir, &["diff", "--name-only", &before, "HEAD"]).unwrap();
+    assert_eq!(its.trim(), "task.txt");
+}
+
 #[test]
 fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
     let (_temp, dir, wt) = repo("read");

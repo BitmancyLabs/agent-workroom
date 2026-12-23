@@ -13,8 +13,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
    follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
-   is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
-   remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
+   is behind it, the task says so in its conversation (`task.base_behind`). It says nothing when all that is online is
+   here already, as other commits: whether bringing it in would change a file is worked out beside the project
+   (`worktree::online_brings`). The number it gives is that of the changes that are new here, and there is none where
+   that cannot be told. The fetch writes only
+   that branch's remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
    forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
    while a rebase or bisect is on it, or where a change not committed would be overwritten; moved in the worktree that
@@ -50,7 +53,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
    own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
    history store and is fetched from the line of the conversation that names it, with no time limit.
-   `crates/workroom/tests/flow_documents.py` holds all of this.
+   A text the agent combined in a turn that ended well, with no line of the marks left in it, is settled at the end of
+   that turn also where the update has to wait for another file, so the person's choice ends the update with no further
+   turn. A text that holds even one such line, that the agent did not touch, or that it was at when its turn was cut
+   goes to the agent after the choice. A file the project removed and the agent removed too, in a turn that ended well,
+   is settled without a question, and the conversation says so; a file that is only not there is asked about.
+   `crates/workroom/tests/flow_documents.py` and `flow_combined_once.py` hold all of this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,
@@ -85,7 +93,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent left at that name, and never taken back), so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
    `commit` or `config` fails with "Read-only file system". The view leaves out of `git status` the empty files the
    agent program's command sandbox puts over `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like at the top
-   of the work copy while a command runs (only files git does not track). The view is brought to the task's commit before each
+   of the work copy while a command runs (only files git does not track). Claude Code also leaves an empty `.claude/`
+   in the folder its next command starts in, so Workroom has it start every command at the top of the work copy
+   (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`, `agent/src/kinds.rs`; `flow_shell_folder.py`): below the top the
+   agent and its commands see only the project's own folders. The view is brought to the task's commit before each
    turn, in place. Nothing names it in the sandbox's environment, so a project's own test that makes a repository
    elsewhere (`git init` in /tmp) works as on any computer. A check gets the same view of the commit it checks, named
    the same way. A quick chat gets none: its repository holds every other chat, and its `.git` file names a place that
@@ -184,6 +195,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project as it is by then (`worktree::start_over_at_base`), so that moving them helps. In the middle of a
    turn nothing is cleared: an agent whose `run_check` is refused for the size of its work copy is told which build
    folders are big, and deletes them itself.
+   What Workroom keeps for a task's runs in its data folder (what they built, the copy its check runs on, what the quick
+   check keeps, the folder of a run that was cut off) goes by itself when the disk is short of room, the stillest task's
+   first, and after some days without anything in the task (`engine/disk_room.rs`,
+   [agents.md](agents.md#room-on-the-disk)). The file begins with the closed list of those folders; nothing else is ever
+   removed by it. A task is looked at again under the gate its turns start through, and a folder is moved aside under the
+   lock that says whether a run uses it, never through a link; its files are deleted after.
    The commands you write for a project (the check, its prepare step, the setup, the command that writes its made files and the command after Finish) and an
    agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
    when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure
@@ -201,6 +218,51 @@ copy of your files. What it wrote comes back through one checked path, and you r
      at which variable.
 
    For sh itself, write `sh -c '...'`, or put the lines in a script and run `sh SCRIPT`.
+   **Every part of such a command counts**, each program of a pipe and each command of a row, not only the last, whose
+   end is all that a shell gives (`engine/parts/`). The command runs exactly as written: `pipefail` and `errexit` stay
+   off. Bash is asked, by a `DEBUG` trap in front of the command, to say before each command how the one before it
+   ended, and by an `ERR` trap what failed with nothing to handle it (a loop whose file is not there), on descriptor
+   219, which leads into the run's error output; Workroom takes those lines out again before anybody reads it (after
+   Finish they go to a file of the run's own folder). They change no boundary: a sandbox is given nothing more, and a
+   program that writes such lines itself can only make its own run look better or worse, which it can do with its end
+   and its output already. It cannot fill Workroom's memory with them: at most 120,000 lines and 16 MB are kept of a
+   run, and one that wrote more is not known. All shells of a run share one budget of 30,000 commands, which bash takes
+   from descriptor 218; past it no command is named any more, and only what the `ERR` trap sees is known. These ends are no failures: what `||`, an `if`, `while` or `until`, or `!`
+   handles; one the next command looks at (`[ $? -eq 1 ]`, or a kept `rc=$?` that is used); 1 from a program that
+   answers with it (`grep`, `diff`, `cmp`, `test`, `which`, `pgrep`), also where something else hands that end on: a
+   variable set to `$(...)`, a function (`return $?`), `wait` for that job, an `eval` of one command, or a pipe under
+   `pipefail`; and a broken pipe (141) before a program that had read enough (`head`). An end of 2 or more that is handed
+   on is a failure, as it is for `grep` itself, and where the program behind an end of 1 cannot be told, it is not known.
+   What nothing here can tell is said and counted as neither: a program before `head`, `grep -q` or `sed q` that ended with
+   another error, which may have come of the broken pipe; what `sh -c '... | ...'` runs inside, since only its own end
+   is seen; a program put in the background that no `wait NUMBER` asks for; a command that looks at the shell itself
+   (`trap -p`, `$-`, `set -v`), which is not followed so that it sees what it would see; more than 30,000 commands in
+   one run, where it has a pipe, a `&&` or a program in the background; several commands that `eval` makes; a program
+   started with `coproc`; what the command's own `trap` runs, when a part of that fails or stands in a pipe; a machine
+   with no bash. A script or a Makefile is one part, whatever it runs. A followed command could notice that descriptors
+   218 and 219 are open and that a shell array `_workroom` is there; bash says a line such as `Killed` where a signal
+   ended the last program; and each command costs about 0.1 ms more, which only a loop of thousands shows.
+   What this makes of a run (`engine/verdict.rs`):
+
+   | Command | A part failed, its end 0 | It cannot be known |
+   |---|---|---|
+   | the project's check | failed, with what is new and `PART \|\| true` as the way to allow it | neither: the task is not ready, and waits for you |
+   | an agent's `run_check` | failed | neither |
+   | the quick check | it found something | neither |
+   | the check's prepare step | the check could not run | the check goes on, with a line that says so |
+   | the setup, and what writes made files | it did not end well | it goes on, and says so |
+   | the command after Finish | failed | neither |
+   | a workflow's `bash -c` | `failed` | `ok`, and the item says what is not known |
+
+   For the first two the output is read as well, for a failed test or an error that it names, and for words that say no
+   test ran (`running 0 tests` alone, `no tests ran`, a test file that is not there). A count of none (`FAIL: 0`,
+   `ERROR: none`) and a test marked `# TODO` name no failure. The project's own check goes by how its parts ended, since
+   a test that passes may log an error on purpose and the agent cannot change the command: when every part was judged
+   and ended well it has passed, and what its output names is told beside that. The agent's run of the same check gets
+   the same mark. A command that an agent put together itself is then not known to have passed. Where the project's check
+   is not known to have passed, the page says what you can do: finish anyway, or put its lines into a script. A check
+   that ended with 0 and failed by a part before its end is sent to the agent too, which can fix that part; it is told
+   that the command is yours to change. Tests are spoken of only where the output holds a test program's words. The output of the others is never read.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
@@ -227,7 +289,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
-   run passed, 1 when it failed and 2 when it could not run. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
+   run passed, 1 when it failed, 2 when it could not run and 3 when it is not known to have passed. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
    named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
@@ -239,9 +301,23 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sandboxes that are apart. The command runs files of the agent's own work copy, and those can write the folder, so what
    is kept there is no proof of anything. It stands in the line of the agent's runs like any
    other, but ends with the turn, however that ends. A folder that is left by a task that is merged,
-   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from its exit code
-   alone: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
+   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
+   of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
+   A project can have a build made ready for its new tasks (`engine/ready.rs`, [ready-build.md](ready-build.md)). The
+   program runs a command of yours on the files of the base branch's newest commit, in the check's sandbox with nothing
+   more shown to it, and keeps what it built in a folder of its own that no sandbox shows. It never takes anything from a
+   folder an agent's run wrote in, or one task could hand its build to the next. A task's first `run_check` gets a copy:
+   new files, put into the run's own copy of the work, where what the task's earlier runs built was put already. So the
+   check's sandbox is handed that one thing it was not before, and a write there reaches neither the kept build nor
+   another task. Runs that start from such a build, and the build itself, find that same copy of the work under another
+   name, `/workroom/work` (`fence`, `--work-same-place`), since tools write whole paths into what they build; it shows
+   nothing more, and the fence refuses a read-only folder shown on, in or above that place. The project's own check does
+   neither. A build that failed or was cut off is never used, nor is one for files with a link that is new
+   or leads elsewhere, or that lack one the build saw; where a link leads is never looked up, or the sandbox could learn what this machine has. A
+   file counts as the one the build saw only when its content is the same and the agent has not written it since its
+   first turn, or its tests would try what was built before a change (`flow_ready_build.py`, the tests in
+   `engine/ready.rs`).
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
    hooks, to `workroom-check/tN` on the project's GitHub remote (made new each time, deleted once read), waits
@@ -281,7 +357,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    nvm's Node.js) as a tool folder; to you once a project, when a task starts; and to the agent each turn, so it says so
    first instead of trying to install one with no network.
    Every kind of agent is given Workroom's own tools (`run_check`, the memory's, the project files', `ask_user`), the
-   way its program takes tools (`agent::acp_servers`, `chat_agent/servers.rs`, `agent/src/pi_tools.mjs`): over HTTP, or
+   way its program takes tools (`agent::acp_servers`, `chat-agent/src/servers.rs`, `agent/src/pi_tools.mjs`): over HTTP, or
    as a program in the sandbox, `workroom-tools` (`tools_bridge.rs`), which is this program shown read-only and passes
    each request on to Workroom's own path. It adds nothing an agent could not reach before (a program in the sandbox
    that speaks HTTP can call the same path): what bounds an agent is its task's settings, which decide the tools the
@@ -292,13 +368,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    side, and any other call alone, so that a quick call after a slow one was not even sent until the slow one was
    answered. So the tools that change nothing are marked, those that save something are not (they keep their order), and
    one that may take long comes back within seconds while its work goes on; `wait_for` gives what came of it
-   (`engine/wait_for.rs`). `ask_user` alone stays open, for the person's answer; Workroom's own agent program makes
+   (`engine/wait_for.rs`). Only `ask_user` and the two web tools stay open while the person decides; Workroom's own agent program makes
    such a call after the others of its step. `crates/workroom/tests/flow_slow_calls.py` holds this.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
    has the agent's network. What it wrote is brought back into the work copy before the agent's program starts; one
-   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own.
+   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own,
+   on the disk ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
@@ -321,6 +398,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    main`, Finish, discard, a restart), when the turn that kept it failed after all, after the minutes set unused, and
    when more than four are kept (`engine/warm.rs`). A unit test in `fence/src/pause.rs` and
    `crates/workroom/tests/flow_warm_turns.py` hold that a held sandbox writes nothing.
+   The same signal holds single commands while the machine is short of memory (`machine.pause_below`,
+   `engine/memory_watch.rs`, [agents.md](agents.md#commands-pause-while-memory-is-short)): a sandbox of a command of
+   Workroom's own as a whole, or, in an agent's, the topmost shell below the agent program with all it started, never
+   the agent program. Each process is stopped after its parent and let go before it, or a shell with job control would
+   take its command for stopped by the person and leave it. Only processes in the tree of a sandbox Workroom started
+   are ever signalled, through a handle to the process. A pause ends nothing and allows nothing: the sandbox, its rules
+   and its end with Workroom are as before. `crates/workroom/tests/flow_memory_watch.py` holds it.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.
@@ -339,6 +423,26 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow action or agent tool starts them, and an agent cannot reach the page. Each run is written to the record
    (`task.push`, `task.draft_pr`) with the commands, how they ended and the end of what they printed. Nothing asks a
    question (a sign-in that needs one fails), and a run is ended after 10 minutes.
+   Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
+   ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
+   is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
+   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
+   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   one with an edit of the person's own in the way. This line is not the one of turns that wait for room
+   (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
+   /api/tasks/N/finish-line/first|out|take-back`): no agent tool and no workflow action does, which a test in
+   `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
+   After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
+   looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
+   finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
+   after Finish starts only then, and nobody else goes in before. The entry `task.merge` holds nothing up: while the
+   record cannot take it, it waits beside it, where it is looked for too before another is written. A finish refuses a
+   project with a staged change, so none ever goes into a task's commit. A file of the person's that an ignore rule
+   leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
+   the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
+   finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
+   and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge
@@ -385,8 +489,9 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/store` | A second copy of those hashes in SQLite, so that a shortened or rebuilt record shows |
 | `crates/fence` | The sandbox, files in and out, and the environment an agent starts with. Its program is `workroom-fence` |
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
-| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
+| `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
+| `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
@@ -568,6 +673,29 @@ to name. This is what databases and other logs do with a record cut short at the
 logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
 change both the file and the database: the anchor copy never did.
 
+What a step does when the record cannot be written depends on whether it has happened (`crates/workroom/src/recorder.rs`):
+
+- `Engine::rec` is for what comes **before** the act: a person's request, a turn's start, a permission. It waits 5
+  seconds at most, then fails, and its caller does nothing or undoes what it did. So nothing is done that the record
+  does not hold.
+- `Engine::happened` (and `note`, for what Workroom says by itself) is for what **has** happened and cannot be undone: a
+  turn's end, a merge, a file sent. It tries for a second. Failing that, the step is appended to `record/waiting.ndjson`
+  (mode 0600, written whole and flushed, `crates/ledger/src/waiting.rs`), beside the record and in no sandbox. A thread
+  that is there only while something waits tries again twice a second.
+
+Nothing overtakes a step that waits: later steps queue behind it, and `rec` writes what waits before its own entry. A
+late step goes through the same append as any other (lock, intent, chain, anchor copy, keys taken out), and carries an id. A stop
+between the append and the shortening of the file leaves the step in both; so a step whose append may have landed is
+looked up in the record by its id before it is written again. Each lands exactly once, whatever moment Workroom is killed at, also when
+another program (`workroom consent accept`) wrote entries in between. When the waiting file cannot be written either,
+the steps are held in memory, the page says in red that they are lost if Workroom stops, and the health check fails.
+What this does not hold: a step whose process is killed in that first second, before it stands anywhere, is as if the
+kill had come just before the step.
+
+This follows what audit systems do: HashiCorp Vault refuses a request that no audit device can log, auditd lets its
+administrator choose what a full disk means, and services that must not lose a message write it to an outbox first and let
+the reader drop a repeat by its id.
+
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
@@ -593,6 +721,36 @@ one just made always among them; a backup dated later than now (made while the c
 next one nor counts as recent in `GET /api/health`. Projects are not in it: they are the person's repositories and hold
 every task's branch.
 
+The database has a version, SQLite's `user_version` (`db.rs`; 0 is every database from before it was kept). A start goes
+through what the program needs in one transaction: new tables and columns, which an older program does not mind, and
+the steps from the database's version to the program's, for what it would misread. When that would change anything, the
+transaction is taken back and the whole database is copied first (`database/`): `VACUUM INTO` a private file in
+`database-copies/` of the data folder, read through (`quick_check`, the same version, the same tables), written to the
+disk, renamed. Then the change is made, whole or not at all, with a row in `database_log` from which the start writes
+`database.change` once the record is open. With no room for the copy, or a copy or a change that fails, nothing is
+changed; a database of a higher version than the program knows is not opened, and nothing is written to it by a command
+either. The copy of 480 MB took about a second on a fast disk, and an ordinary start makes none. Two copies are kept, one of
+them of an older version where there is one. They hold conversations as the database does: only the account that runs
+Workroom can read the folder, no sandbox is shown it, and no daily backup takes it along. While the copy is made, or where the start cannot go
+on, the address answers all the same (`api/starting.rs`): a page that says what is going on and opens Workroom by
+itself after, `GET /api/health` with 503 and the same words, and 503 to everything else. What went wrong is said only to who may use
+the page. A start without room, or before a newer database, looks again every half minute.
+
+`workroom database put-back` (`database/put_back.rs`) works on a stopped Workroom only: it takes the database out of its
+write-ahead mode, which SQLite gives nobody while another program has it open. It makes a second file of the copy ready, reads
+it through, gives the present database a second name beside the copies, and renames the new file over the first, so
+there is a whole database under the name at every moment. The record is not touched, and what it is checked against (the anchor
+rows) is taken over from the present database unread: an entry that was changed, cut or added before is found after as
+before, and a copy cannot be used to make a changed record look whole. Any error beside a database that can be read refuses
+the whole step. Where the present database is damaged, those rows are still taken over when they can be read; only when they
+cannot is there nothing to take over: the check then says of each later entry that it is not confirmed, and entries missing at
+the record's end cannot be noticed any more, which the command says. Going
+back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
+that the person took back or narrowed since stays so, a coordinator that is off stays off, the commands after Finish and
+for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. No number
+of a task, project or turn is given twice. What ran or waited then is stopped, and every project is paused. The record
+gets `database.put_back` with who did it; the steps that wait to go into the record stay in their own file.
+
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
 read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
@@ -600,6 +758,12 @@ out, from where the chain stood. Anything else, and every entry is worked out ag
 `workroom record verify` gives, so an edit anywhere, of any size, is still named at the next check; what is saved is
 working every earlier entry out again (about a second for 100,000 entries, 45 MB, against some 60 ms to read and hash their bytes).
 "Check it all again" on the page, and the command, always work out every entry.
+
+The engine's work shares one database connection, one user at a time, so while one write waits for a stalled disk or
+another program, everybody else waits behind it. What an open page shows (`GET /api/state` and `GET /api/tasks/N`) is
+therefore read on a second connection that cannot write (`page_reads.rs`): in the database's write-ahead mode a reader
+waits for no writer. Each call of it reads as of one moment. With the database held for 30 seconds these answers took up
+to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
 The Agents page (`engine/agents_page.rs`) runs each agent program on the host, outside the sandbox, when the page asks:
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
@@ -818,7 +982,7 @@ above. What is promised of it:
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
   has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
   alone can be told to move it, so that the flow check sees whole minutes pass in seconds
-  (`WORKROOM_TEST_CLOCK_FILE`); a release build is compiled without that code (`cfg(debug_assertions)`), and
+  (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
   `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api/mod.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
@@ -1013,7 +1177,13 @@ services and the network it is on. What is promised:
   address it leads to and can ask for that one, which comes to the rules, and to the person on a card of its own, like
   any call. Claude Code's own `WebFetch` does the same.
 - **Every redirect that is followed meets all of the checks again**, and at most 5 are followed.
-- **Limits.** 25 seconds in all, look-up and redirects included; at most 3 MB of an answer is read, and at most 28,000
+- **Limits.** A page, and a search with the person's own server, is given 25 seconds in all, look-up and redirects
+  included. A search with Exa or Parallel is three requests, given 4 seconds (opening the session), 3 (saying it is
+  ready, where the status is answer enough) and 8 (the search). When one gets no answer in its time, the whole search
+  is made once more: the same words, the same service, no new question to the person, 30 seconds for both tries at most.
+  Any answer, a refusal or a used-up limit too, is never asked for again, and a turn that was stopped has no second
+  try. When both fail, the agent and the person are told that the service did not answer; which request it was is in
+  the note's details. At most 3 MB of an answer is read, and at most 28,000
   characters of its text are given to the agent, which is told when there was more.
 - **A request says nothing of the person.** No cookie, no key, no referring page, and a `User-Agent` that names
   Workroom without a version. The place does see this machine's public address, as with any visit.
@@ -1035,8 +1205,61 @@ services and the network it is on. What is promised:
 
 A debug build can be given stand-in servers for named places (`WORKROOM_TEST_WEB_HOSTS`), so that the tests meet every
 guard with no internet; a release build does not have that code. Tests in `crates/proxy/src/tests/web.rs` fail without
-each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent, and
-`pages-web.mjs` the setting and the cards.
+each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent,
+`flow_search_stalls.py` the second try, and `pages-web.mjs` the setting and the cards.
+
+### Scratch files
+
+The root of a sandbox is kept in memory. Its `/tmp` and `/var/tmp` are not: large scratch files there would take the
+computer's memory, unseen, until the sandbox ended. They are two folders on the disk (`crates/fence/src/scratch.rs`),
+made for each command that is started in a sandbox: a turn of an agent of any kind, a check, a setup, a workflow's
+command. They are in the data folder, in a folder that each run of Workroom makes for itself,
+`workroom-scratch-NUMBER/`. What is promised of them:
+
+- **New and empty, for one sandbox.** The folder is made just before the sandbox starts, under a name nothing has, and
+  the fence refuses one that has something in it, that is a link, or that others can open. No sandbox is ever shown a
+  folder another one had, and none is shown the folder above the two, so a program can change neither its bits nor put
+  a link in its place.
+- **Closed to other people on the computer.** `workroom-scratch-NUMBER/` and each folder in it are yours alone (mode 0700), so nobody
+  else reaches a file, a socket or a program with the set-user-ID bit in them. Inside the sandbox both are mounted with
+  no set-user-ID and no devices.
+- **What may be secret stays in memory.** The sandbox's home folder, `/tmp/home`, gets memory of its own over the disk.
+  An agent program keeps things there that Workroom does not know: Claude Code's holds a settings folder, one for keys
+  and caches. So does the folder of its background program (`/tmp/cc-daemon-UID`), which its own sandbox hides from its
+  commands. The sign-in itself was never in `/tmp`. Only a check, a setup and a workflow's command have their home on
+  the disk, and only while nothing they are given can hold a secret: a login folder, a way to the network, a variable
+  with the name of a credential or an address with a password, or a folder shown to them with a file at its top whose
+  name usually means a key. The fence itself reads that from what it was asked to show (`Spec::gets_a_secret`), so a
+  caller that begins to hand one over has its home in memory without having to think of it. A key under a plain name, or
+  deeper in such a folder, is not recognised; it is on your disk already.
+- **Gone at the end.** The folder is removed when the program has ended, however it ended, one name at a time and
+  following no link. What a kill or a power cut leaves is deleted at the next start.
+- **Only Workroom's own is deleted.** The data folder can be one you had files in. In `workroom-scratch-NUMBER/`
+  Workroom writes a file, `.made-by-workroom`, before anything else, and holds a lock on it for as long as it runs. A
+  start deletes only a folder with such a name and that file, word for word, and only when nobody holds the lock: the
+  folders of another Workroom that runs on the same data folder stay. A folder with such a name and without the file is
+  left as it is, and Workroom's log says so. The file goes last, so a deletion that was cut short is finished later.
+
+What a program itself writes to `/tmp` is on the disk while it runs, and deleted, not wiped, after it: a command that
+puts a key there puts it on your disk. A secret belongs in the home folder.
+
+`/tmp`, `/var/tmp` and the home folder are three mounts: a move from one to another copies. Nothing speeds up programs
+that force their writes to the disk (`fsync`): the sandbox can only turn that off for all it writes, the task's work and
+its git data with it, and those must outlast a power cut.
+
+While sandboxes run, the free space of the disk is looked at (`engine/scratch.rs`): every two seconds while far more is
+free than a disk can take in that time, or while all of them are only kept ready between turns, and more often the
+nearer it comes to the limits, up to 20 times a second. Below 2 GB, an
+agent whose scratch files take 256 MB or more is named once in its conversation. Below 512 MB, where Workroom's own
+writes begin to fail, the sandbox with the most scratch files is stopped, if they are 64 MB or more, and they are
+cleared; the turn, the check, the setup or the command says so, and how much they were. When none has that much, a
+second passes before they are measured again.
+
+The measuring can be misled. A file that a program deleted and still holds open is not counted. Nor is what lies in a
+folder that a program made unreadable (mode 0300, say): Workroom could list it only by changing the folder's mode under
+the running program. A program that hides its files in one of these ways is taken for one with few, and another task's
+sandbox may be stopped in its place. `crates/fence/tests/scratch.rs` and `crates/workroom/tests/flow_scratch.py` hold
+all of this.
 
 ### Accounts on a model server
 
@@ -1084,9 +1307,13 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
-  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  a folder in the system's `/usr`, by its name and by its real path, is not looked through: the sandbox shows it
+  anyway) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
-  turn, since a folder bound by its path shows what was written into it since.
+  turn, since a folder bound by its path shows what was written into it since. A Python in `/usr/local/bin` is shown by
+  its one file, and `/usr` or `/usr/local` is not shown a second time for it: that would bring back what the fence
+  hides there. The rules Hermes and Pi share are
+  written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `crates/workroom/tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
   written by Workroom and bound read-only at `/etc/hermes`: the server, model, placeholder key, `approvals.mode:
@@ -1096,7 +1323,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
 Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adapter, and adds to it:
 
 - **Only its install is shown.** The folder of the launcher's package, the adapter's, and the runtime the launcher
-  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; `~/.pi`, where
+  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; what of it lies
+  in `/usr/local/bin` is shown by its one file, as Hermes' Python is; `~/.pi`, where
   Pi keeps sign-ins and keys, is a private folder for every agent. A folder that is or holds the home folder, meets a
   private folder, a login folder or Workroom's data folder, or holds a `.env` or an `auth.json` (looked for as for
   Hermes) is refused, when the settings are read and again before every turn. A test in
@@ -1117,7 +1345,7 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   call of a tool the person added is a confirm, asked as that tool. The agent could start the same programs from its
   shell, so the confirm is a courtesy of the tool and not a boundary, as with any program in the fence.
 
-Model only (`workroom/src/chat_agent.rs`) runs only on such an account too. Its program is Workroom's own, started
+Model only (`crates/chat-agent`) runs only on such an account too. Its program is Workroom's own, started
 as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its
 whole setup. What is promised:
 
@@ -1125,12 +1353,12 @@ whole setup. What is promised:
   server with no key, which only a tunnel reaches, is refused before the turn starts. A test in
   `crates/workroom/tests/flow_model_chat.py` holds it with a stand-in server of each API.
 - **Its tools work in the sandbox and ask first.** Over the OpenAI chat API it gives the model six tools
-  (`chat_agent/tools.rs`: read, list, search, write, edit a file, run a command), run by the chat agent itself inside
+  (`chat-agent/src/tools.rs`: read, list, search, write, edit a file, run a command), run by the chat agent itself inside
   the same fence, on the work copy, so they see and reach only what the sandbox shows. A write, an edit and a command
   are asked about first with `session/request_permission`, so the task's rules and the person answer them as they
   answer any ACP agent; reading, listing and searching ask nothing, as in the other agents. Each call is shown with
   what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It starts
-  the MCP servers it is given that are programs (`chat_agent/servers.rs`), inside the same fence: Workroom's own, whose
+  the MCP servers it is given that are programs (`chat-agent/src/servers.rs`), inside the same fence: Workroom's own, whose
   tools ask as they do for any agent, and the person's, each call of which is asked about first.
   Its conversation file is named by an id it made (hex only), in the session's own folder. `flow_model_chat.py` holds
   the asking, a refusal that changes nothing, and a server that refuses tools.

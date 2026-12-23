@@ -64,8 +64,7 @@ impl Engine {
         } else {
             "task.unarchive"
         };
-        self.rec("person", action, &subject(task_id), detail)
-            .map_err(|e| no(500, e))?;
+        self.happened("person", action, &subject(task_id), detail);
         // Every open page reads the list again; the task's own conversation is not told.
         self.emit(0, 0, "state", json!({"archived": task_id}));
         if archived {

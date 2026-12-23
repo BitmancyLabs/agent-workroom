@@ -94,14 +94,13 @@ impl Engine {
                 params![from, to, asker.goal, g.id, org, wait as i64, now()],
             )
         })?;
-        self.rec(
+        self.happened(
             by,
             "request.make",
             &subject(from),
             json!({"request": id, "from": from, "to": to, "from_goal": asker.goal, "goal": g.id, "name": g.name,
                    "project": project, "wait": wait, "title": body["title"]}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             from,
             0,
@@ -221,7 +220,7 @@ impl Engine {
             if taken != 1 {
                 continue;
             }
-            let _ = self.rec(
+            self.happened(
                 "workroom",
                 "request.answer",
                 &subject(from),

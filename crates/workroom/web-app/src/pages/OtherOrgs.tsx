@@ -4,22 +4,36 @@
 import { useQueries } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { orgName, type Here } from "@/lib/here";
 import { chooseOrg, type Org } from "@/lib/org";
 
-export function OtherOrgs({ id, org, orgs, count }: { id: string; org: string; orgs: Org[]; count: (o: Org) => number | undefined }) {
+// `more`: what there is more of, in words for the number after them.
+export function OtherOrgs({ id, org, orgs, count, more = () => "more" }: {
+  id: string; org: string; orgs: Org[]; count: (o: Org) => number | undefined; more?: (n: number) => string;
+}) {
   const here = orgs.find((o) => o.id === org);
   const others = orgs.filter((o) => o.id !== org && (count(o) ?? 0) > 0);
   const n = others.reduce((sum, o) => sum + (count(o) ?? 0), 0);
   if (!n) return null;
   return (
     <p id={id} className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground" data-scope="org">
-      <span>Showing {here?.name ?? org}. <span className="wb-num">{n}</span> more in other organizations.</span>
+      <span>Showing {here ? orgName(here) : org}. <span className="wb-num">{n}</span> {more(n)} in other organizations.</span>
       {others.map((o) => (
         <Button key={o.id} variant="link" className="h-10 px-1" data-switch-org={o.id} onClick={() => chooseOrg(o.id)}>
-          {`Switch to ${o.name} (${count(o)})`}
+          {`Switch to ${orgName(o)} (${count(o)})`}
         </Button>
       ))}
     </p>
+  );
+}
+
+// The same line over a list of tasks: how many open ones the other organizations have.
+export function OtherTasks({ id, here }: { id: string; here: Here | null }) {
+  if (!here) return null;
+  return (
+    <div className="kit">
+      <OtherOrgs id={id} org={here.id} orgs={here.orgs} count={(o) => here.others.find((x) => x.org.id === o.id)?.open} more={(n) => (n === 1 ? "open task" : "open tasks")} />
+    </div>
   );
 }
 

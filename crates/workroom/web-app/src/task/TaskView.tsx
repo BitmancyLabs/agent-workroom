@@ -11,13 +11,14 @@ import { plainWhy } from "../lib/plain";
 import { Said } from "@/components/app/said";
 import { isArchived, setArchived } from "../lib/archive";
 import { useAppState } from "../lib/appState";
+import { useHere } from "../lib/here";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, checkWaits, choiceWaits, choiceWords, commandWaits, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, checkWaits, choiceWaits, choiceWords, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -28,6 +29,8 @@ import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversati
 import { Details } from "./Details";
 import { FlowBar } from "./FlowBar";
 import { PlaceInLine } from "./PlaceInLine";
+import { FinishLine } from "./FinishLine";
+import { letAgentCombine } from "./versions";
 import { RoomLine } from "./RoomLine";
 import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
@@ -149,6 +152,7 @@ function isNarrow(frame: HTMLElement) {
 
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
   const st = useAppState();
+  const here = useHere();
   const { v, events, error, textBack, preparing, setPreparing } = useTask(id);
   const [pending, setPending] = useState<Pending[]>([]);
   // One clock for the time worked, read again each second while the agent works: the working line and the details'
@@ -260,6 +264,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Its place in the line for room moves with the other tasks', which the app's state follows and this task's view does
   // not: the view says whether it waits, the state how many are ahead now.
   const line = lineOf(task) && (lineOf(st?.tasks?.find((t: any) => t.id === id)) ?? lineOf(task));
+  // Its place in the line of finished work moves with the other tasks' too.
+  const place = finishPlace(task) && (finishPlace(st?.tasks?.find((t: any) => t.id === id)) ?? finishPlace(task));
   // A heavy command of its own that waits for the machine: the same, and nothing the person has to do.
   const heavy = commandWaits(task) && (commandWaits(st?.tasks?.find((t: any) => t.id === id)) ?? commandWaits(task));
   // The last turn was cut by a restart or a Stop: a follow-up goes on, and Finish, still offered, is not the first thing.
@@ -273,7 +279,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const own = !!v.workflow && !v.workflow.builtin;
   const show = {
     start: task.state === "new" && !own && !line, here: task.state === "new" && own && !v.workflow.held && !line, stop: running, retry: failed,
-    merge: !chat && ready && !unchanged,
+    // One that waits in the line of finished work is finished already.
+    merge: !chat && ready && !unchanged && !finishWaits({ finish_line: place }),
+    // It left that line because newer work changed the same: this is what to do next, and Finish would meet it again.
+    combine: !chat && finishClash({ ...task, line, finish_line: place }),
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
     // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
     update: !chat && !!task.worktree && (ready || running), discard: !running && !["merged", "discarded"].includes(task.state),
@@ -296,6 +305,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
   // anything else is refused.
   const merge = () => finish(id, project.base_branch, looked || task.head_sha || undefined);
+  const readAgain = () => void queryClient.invalidateQueries({ queryKey: ["task", id] });
   const retry = async () => {
     const last = [...(v.turns ?? [])].reverse().find((t: any) => roles[t.session_id] === "author");
     if (!last) return toast("There is no turn to try again. Send a follow-up instead.", true);
@@ -306,6 +316,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     here: () => begin(taskAct("start", {}, null), "The agent is starting in its sandbox, outside the workflow's steps.", turnBusy),
     stop: () => taskAct("stop", {}, "Stopped."),
     retry, merge,
+    combine: () => letAgentCombine(id).then(readAgain),
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
@@ -332,8 +343,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
-  const ended = { ...task, chat, line };
-  const toFinish = finishLeft(ended) && !failed;
+  const ended = { ...task, chat, line, finish_line: place };
+  const toFinish = finishLeft(ended) && !failed && !place;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? restWhy(task)
     : choiceWaits(task) ? choiceWords(task) : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
@@ -392,7 +403,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
     accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
-    tasks: (q) => pastTasks(st, id, q),
+    tasks: (q) => pastTasks(st, id, q, here?.nameOf),
     // Built by the server from the task; a refusal says why in a toast.
     summary: (n) => api("GET", `/api/tasks/${n}/summary`).catch((e: Error) => { toast(e.message, true); return null; }),
     ours: (name) => { ours(name); },
@@ -433,6 +444,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         </div>
         <div id="t-meta" className="dim small">{[projectName, usd ? `${cost(usd)} so far` : ""].filter(Boolean).join("  ·  ")}</div>
         {line ? <RoomLine id={id} line={line} onDone={() => void queryClient.invalidateQueries({ queryKey: ["task", id] })} /> : null}
+        {/* While what goes in waits for a command, the line below says for what: that is the one to read. */}
+        {place && !(heavy && place.state === "going") ? <FinishLine id={id} place={place} onFinish={ready ? () => void merge() : undefined} onDone={readAgain} /> : null}
         {heavy ? <PlaceInLine words={heavy.words} why={`${heavy.why}. It starts by itself.`} /> : null}
         <div id="t-note" className={`dim small${failed ? " bad" : ""}`}><Said text={line ? "" : note} /></div>
         <div id="t-check" className="dim small">{!project.check_command || !check ? null : <>
@@ -448,7 +461,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         primary={<>
           {button("start", "primary", "Start the agent")}
           {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
-          {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first." : finishTitle(project.base_branch))}
+          {button("combine", "primary", "Let the agent combine them", "Brings the newer work into the task, and its agent brings the two together. Finish it again after that.")}
+          {button("merge", cut || show.combine ? "" : "primary", words.merge, cut ? CUT_FINISH : kept ? "Puts the agent's work into your folder. Files you changed meanwhile stay as you left them; you are asked first." : finishTitle(project.base_branch))}
           {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
           {button("stop", "", "Stop")}
           {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}

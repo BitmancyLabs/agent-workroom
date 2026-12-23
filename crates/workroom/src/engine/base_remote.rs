@@ -1,7 +1,8 @@
 //! Is the project's base behind its remote? When a task's worktree is made from the base branch, and when Update from
 //! the base brings the base in, Workroom fetches the one remote branch the base follows (`origin/main` for `main`) and
 //! counts the commits the base lacks. When there are some, the task says so in its conversation, so nobody spends an
-//! evening on an old copy without knowing.
+//! evening on an old copy without knowing. Nothing is said when all they bring is here already, as after work finished
+//! here that came back from the remote as other commits (`worktree::online_brings`).
 //!
 //! - It only reads, but for the remote-tracking ref of that one branch, which the fetch writes (`worktree::
 //!   fetch_upstream`): no branch of the person's is merged, reset or moved.
@@ -37,18 +38,22 @@ pub(super) enum Look {
     Update,
     /// Update from the base found the task already had the project's local base.
     UpdateUpToDate,
+    /// The task's finished work is about to go into the base.
+    Finish,
 }
 
-/// The note a task gets when its project's base is `n` commits behind its remote branch. "Online" is that branch.
-fn behind_words(look: Look, n: u64) -> String {
+/// The note a task gets when its project's base is behind its remote branch, by `new` changes where that can be told.
+/// "Online" is that branch.
+fn behind_words(look: Look, new: Option<u64>) -> String {
     let head = format!(
         "A newer version of this project is online, with {} that the copy here does not have.",
-        changes(n)
+        new.map_or("changes".to_string(), changes)
     );
     match look {
         Look::Start => format!("{head} This task started from the older copy."),
         Look::Update => format!("{head} This task was updated from the older copy."),
         Look::UpdateUpToDate => format!("{head} This task has everything the older copy has."),
+        Look::Finish => format!("{head} Finished work goes into the copy here all the same."),
     }
 }
 
@@ -61,6 +66,22 @@ fn behind_git_words(base: &str, upstream: &str, n: u64, why: Option<&str>) -> St
     match why {
         Some(why) => format!("{head} It was not moved: {why}."),
         None => head,
+    }
+}
+
+/// What to say of a base that is `behind` commits behind `up`: how many of them hold something new, where that can be
+/// told; None when nothing they bring is missing here. Where it cannot be looked at, all of them count.
+fn new_online(
+    repo: &Path,
+    base: &str,
+    up: &worktree::Upstream,
+    behind: u64,
+) -> Option<Option<u64>> {
+    match worktree::online_brings(repo, base, up) {
+        Ok(worktree::Online::Nothing) => None,
+        Ok(worktree::Online::Changes(n)) => Some(Some(n)),
+        Ok(worktree::Online::Something) => Some(None),
+        Err(_) => Some(Some(behind)),
     }
 }
 
@@ -128,19 +149,20 @@ impl Engine {
         let upstream = up.short();
         if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
             // Quiet: offline, a sign-in that needs a question, a remote moved away. The work goes on as before.
-            if let Err(e) = self.rec(
+            self.happened(
                 "workroom",
                 "task.base_fetch_failed",
                 &subject(task_id),
                 json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
-            ) {
-                eprintln!("workroom: NOT RECORDED (task.base_fetch_failed): {e}");
-            }
+            );
             return;
         }
         let behind = match worktree::behind_upstream(repo, base, &up) {
             Ok(n) if n > 0 => n,
             _ => return,
+        };
+        let Some(new) = new_online(repo, base, &up, behind) else {
+            return;
         };
         self.note(
             task_id,
@@ -152,13 +174,14 @@ impl Engine {
             task_id,
             session_id,
             "note",
-            json!({"text": behind_words(look, behind), "output": behind_git_words(base, &upstream, behind, None), "warn": true,
+            json!({"text": behind_words(look, new), "output": behind_git_words(base, &upstream, behind, None), "warn": true,
                 "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}}),
         );
     }
 
     /// With `base.check_remote = "update"`: bring the project's base up to date with its remote branch before a task's
-    /// worktree is made (`look` Start) or Update from the base merges it (`look` Update), and say in the task what
+    /// worktree is made (`look` Start), Update from the base merges it (`look` Update) or finished work goes into it
+    /// (`look` Finish, `finish_line.rs`), and say in the task what
     /// came of it. Called before the task's session may exist: the note is given back to be said once it does. `None`
     /// when the setting is not `update`, or the project has no base that follows a remote branch: then the look of
     /// [`Engine::look_at_base_remote`] is made as before.
@@ -179,14 +202,12 @@ impl Engine {
         let upstream = up.short();
         let project_id = project["id"].as_i64().unwrap_or(0);
         if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
-            if let Err(e) = self.rec(
+            self.happened(
                 "workroom",
                 "task.base_fetch_failed",
                 &subject(task_id),
                 json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
-            ) {
-                eprintln!("workroom: NOT RECORDED (task.base_fetch_failed): {e}");
-            }
+            );
             // Quiet, as the look is: the work goes on from the base as it is.
             return Some(Value::Null);
         }
@@ -197,13 +218,16 @@ impl Engine {
                 self.base_changed(task_id, project_id, base, &upstream, &moved, "workroom");
                 let starts = match look {
                     Look::Start => " This task starts from it.",
-                    Look::Update | Look::UpdateUpToDate => "",
+                    Look::Update | Look::UpdateUpToDate | Look::Finish => "",
                 };
                 json!({"text": format!("{}{starts}", came_in(&moved, false)),
                     "output": moved_git_words(base, &upstream, &moved)})
             }
             Err(why) => {
                 let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
+                let Some(new) = new_online(repo, base, &up, behind) else {
+                    return Some(Value::Null);
+                };
                 // By itself Workroom only moves the base forward. Commits of the base's own that the remote lacks
                 // (work finished here and not yet pushed) are kept by a merge, which is the person's to ask for.
                 let own =
@@ -214,7 +238,7 @@ impl Engine {
                 } else {
                     " It could not be brought in by itself."
                 };
-                json!({"text": format!("{}{how}", behind_words(look, behind)),
+                json!({"text": format!("{}{how}", behind_words(look, new)),
                     "output": behind_git_words(base, &upstream, behind, Some(&why)), "warn": true,
                     "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}})
             }
@@ -259,9 +283,7 @@ impl Engine {
         } else {
             format!("project/{project_id}")
         };
-        if let Err(e) = self.rec(actor, action, &subject, what) {
-            eprintln!("workroom: NOT RECORDED ({action}): {e}");
-        }
+        self.happened(actor, action, &subject, what);
     }
 
     /// The base and its remote branch changed the same lines: what the person is told, and what the page needs to ask
@@ -481,15 +503,18 @@ mod tests {
 
     #[test]
     fn the_note_says_a_newer_version_is_online_and_git_words_are_details() {
-        let text = behind_words(Look::Start, 753);
+        let text = behind_words(Look::Start, Some(753));
         assert_eq!(
             text,
             "A newer version of this project is online, with 753 changes that the copy here does not have. This task \
              started from the older copy."
         );
         plain(&text);
-        plain(&behind_words(Look::Update, 1));
-        plain(&behind_words(Look::UpdateUpToDate, 9));
+        plain(&behind_words(Look::Update, Some(1)));
+        plain(&behind_words(Look::UpdateUpToDate, Some(9)));
+        let text = behind_words(Look::Update, None);
+        assert!(text.contains("online, with changes that the copy here does not have."));
+        plain(&text);
         assert_eq!(
             behind_git_words("dev", "up/release/2", 1, None),
             "dev is 1 commit behind up/release/2, fetched just now."

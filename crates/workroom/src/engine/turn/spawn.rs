@@ -393,6 +393,7 @@ impl Engine {
             tail,
             errors,
             run,
+            scratch,
         } = program;
         if let Some(unit) = &unit {
             let _ = self.db(|c| {
@@ -437,6 +438,9 @@ impl Engine {
                 json!({"session": ctx.sid, "turn": ctx.turn_id, "resumes": ctx.resume}),
             );
         }
+        // The commands it runs may be paused while memory is short. Until this is dropped, which lets them go.
+        let root = lock(&child).id();
+        let memory = Arc::new(self.watch_agent(root, ctx.task_id, ctx.sid));
         // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
         // token stops working then. Looked at twice a second.
         let watching = Arc::new(Watching::default());
@@ -471,9 +475,10 @@ impl Engine {
         let heard = Arc::new(AtomicU64::new(0));
         let quieted = Arc::new(AtomicBool::new(false));
         let quiet_watch = (quiet > 0).then(|| {
-            let (live, child, watching, heard, quieted) = (
+            let (live, child, memory, watching, heard, quieted) = (
                 live.clone(),
                 child.clone(),
+                memory.clone(),
                 watching.clone(),
                 heard.clone(),
                 quieted.clone(),
@@ -484,7 +489,7 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|t| !t.pending.is_empty());
                     let at = since.elapsed().as_millis() as u64;
-                    if waits_for_person {
+                    if waits_for_person || memory.paused() {
                         heard.store(at, Ordering::SeqCst);
                     } else if at.saturating_sub(heard.load(Ordering::SeqCst))
                         >= minutes_waited(quiet) * 1000
@@ -580,6 +585,8 @@ impl Engine {
         if let Some(watch) = quiet_watch {
             let _ = watch.join();
         }
+        // Before the program is held for the next turn, or waited for until it has ended.
+        drop(memory);
         if parked {
             self.take_sign_in_out(live, ctx);
             end.stderr = redact(&lock(&tail)).into_owned();
@@ -591,6 +598,7 @@ impl Engine {
                 tail,
                 errors,
                 run,
+                scratch,
             };
             let conversation = self
                 .row("sessions", ctx.sid)
@@ -636,6 +644,7 @@ impl Engine {
             tail,
             errors,
             run,
+            scratch,
         };
         self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)))
     }
@@ -682,10 +691,36 @@ impl Engine {
         }
         // Its own process group, so that a stop ends whatever it started even while the sandbox is being set up.
         run.command.process_group(0);
-        warm::start(run).map_err(|e| {
+        let mut program = warm::start(run).map_err(|e| {
             self.take_sign_in_out(live, ctx);
             format!("the sandbox program could not be started: {e}")
-        })
+        })?;
+        let (weak, child, unit) = (
+            Arc::downgrade(live),
+            program.child.clone(),
+            program.unit.clone(),
+        );
+        // How it is ended when the disk is almost full: as a stop does, or as a program kept ready is.
+        let end = move || {
+            if weak
+                .upgrade()
+                .is_some_and(|live| warm::end_if_kept(&live, &child))
+            {
+                return true;
+            }
+            end_program(&child);
+            if let Some(unit) = &unit {
+                kill_unit(unit);
+            }
+            false
+        };
+        let agent = scratch::Agent {
+            task_id: ctx.task_id,
+            sid: ctx.sid,
+            end: Box::new(end),
+        };
+        program.scratch = self.watch_scratch(&program.run, Some(agent));
+        Ok(program)
     }
 
     /// Whether the turn's program is kept ready now that its answer asked for that: only after a turn that went as a
@@ -767,6 +802,17 @@ impl Engine {
         if let Some(status) = status {
             end.outcome = Some(lock(&live.fence).outcome(&program.run, status));
         }
+        if let Some(why) = program.scratch.as_ref().and_then(|w| w.ended()) {
+            let said = format!(
+                "Workroom stopped the agent: {why}. Its work so far is kept. Free some space on the disk, then send a \
+                 message to go on."
+            );
+            end.error = Some(match end.error.take() {
+                Some(other) => format!("{said} ({other})"),
+                None => said,
+            });
+        }
+        scratch::clear_later(program.run, program.scratch);
         end
     }
 }

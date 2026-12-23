@@ -35,6 +35,17 @@ const EXTENSION_FILE: &str = "workroom-tools.mjs";
 const SERVERS_FILE: &str = "servers.json";
 const EXTENSION: &str = include_str!("pi_tools.mjs");
 
+/// What the extension tells the adapter where a message of the model's begins, and where it ends. pi-acp sends its own
+/// notes ("Context nearing limit, running automatic compaction...") as parts of the answer with nothing to tell them
+/// by, so what comes between two messages is known to be the program's only by these.
+pub const MESSAGE_BEGINS: &str = "workroom: the model writes";
+pub const MESSAGE_ENDS: &str = "workroom: the model has written";
+/// Set by [`LAUNCH_FILE`] where the adapter marks what an extension says, so the two lines above can be told from
+/// words. An older adapter would show them.
+const MARKS: &str = "WORKROOM_MARKS_MESSAGES";
+/// The first pi-acp that marks it (`_meta.piAcp.notify`).
+const MARKS_SINCE: [u32; 3] = [0, 0, 32];
+
 /// The runtimes a launcher may name on its first line. Bun runs a Node.js script too, so the adapter runs on the
 /// launcher's runtime.
 const RUNTIMES: [&str; 2] = ["node", "bun"];
@@ -94,6 +105,30 @@ impl Install {
         out
     }
 
+    /// Whether the adapter marks what an extension says, by its version. One that does not say its version is taken
+    /// for an older one.
+    fn marks_notices(&self) -> bool {
+        let package = self
+            .adapter
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join("package.json"))
+            .find(|file| file.is_file());
+        let version = package
+            .and_then(|file| std::fs::read(file).ok())
+            .and_then(|text| serde_json::from_slice::<serde_json::Value>(&text).ok())
+            .filter(|json| json["name"] == ADAPTER)
+            .and_then(|json| json["version"].as_str().map(str::to_string));
+        version.is_some_and(|v| {
+            let numbers: Vec<u32> = v
+                .split(['.', '-', '+'])
+                .take(3)
+                .map_while(|n| n.parse().ok())
+                .collect();
+            numbers.len() == 3 && numbers[..] >= MARKS_SINCE[..]
+        })
+    }
+
     /// The files that give Pi the tools of `servers`, for the folder shown at [`FENCED_TOOLS_DIR`]: each one's name,
     /// what it holds, and whether it is a program. `servers` are the ones that are programs, as
     /// [`crate::mcp::acp_servers`] gives them.
@@ -103,8 +138,14 @@ impl Install {
     /// adapter also starts the launcher to ask its version.
     pub fn tools_files(&self, servers: &[serde_json::Value]) -> [(&'static str, String, bool); 3] {
         let launcher = self.launcher.to_string_lossy().replace('\'', "'\\''");
+        let marks = if self.marks_notices() {
+            format!("export {MARKS}=1\n")
+        } else {
+            String::new()
+        };
         let launch = format!(
             "#!/bin/sh\n\
+             {marks}\
              case \" $* \" in\n\
              *\" --mode \"*) exec '{launcher}' \"$@\" -e {FENCED_TOOLS_DIR}/{EXTENSION_FILE} ;;\n\
              *) exec '{launcher}' \"$@\" ;;\n\
@@ -121,16 +162,36 @@ impl Install {
         ]
     }
 
-    /// The read-only binds that show the install (source, destination: the same): its folders, and the runtime.
-    pub fn binds(&self) -> Vec<(String, String)> {
-        self.folders
+    /// What is shown by its one file: the runtime, and what of the install lies in `/usr/local/bin`, the one folder of
+    /// `/usr` the sandbox hides: a script, and the name a script's first line finds the runtime by.
+    fn files(&self) -> Vec<PathBuf> {
+        let hidden = Path::new(crate::entry::UNSHOWN_SYSTEM_DIR);
+        let mut files = vec![self.runtime.clone()];
+        files.extend(
+            RUNTIMES
+                .map(|name| hidden.join(name))
+                .into_iter()
+                .filter(|f| *f != self.runtime && crate::entry::settled(f) == self.runtime),
+        );
+        files.extend(
+            [&self.launcher, &self.adapter]
+                .into_iter()
+                .filter(|f| f.starts_with(hidden))
+                .cloned(),
+        );
+        files
+    }
+
+    /// Why one of [`Install::files`] may not be shown, or `None`.
+    fn file_problem(&self) -> Option<String> {
+        self.files()
             .iter()
-            .chain(std::iter::once(&self.runtime))
-            .map(|f| {
-                let s = f.to_string_lossy().into_owned();
-                (s.clone(), s)
-            })
-            .collect()
+            .find_map(|f| crate::shown::file_problem(f, &self.home, &self.private))
+    }
+
+    /// The read-only binds that show the install (source, destination: the same): its folders, and its files.
+    pub fn binds(&self) -> Vec<(String, String)> {
+        crate::shown::binds(&self.folders, self.files())
     }
 
     /// Why the install may not be shown now, or `None`: asked before every turn, since the install is found once,
@@ -157,10 +218,7 @@ impl Install {
                 return Some(unusable(why));
             }
         }
-        if let Some(why) = file_problem(&self.runtime, &self.home, &self.private) {
-            return Some(unusable(why));
-        }
-        None
+        self.file_problem().map(unusable)
     }
 }
 
@@ -266,58 +324,9 @@ pub fn says_part_missing(words: &str) -> bool {
         .any(|w| words.contains(w))
 }
 
-/// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
-/// (`entry/`): the well-known private folders of the home folder, Workroom's data folder, and every sign-in. The home
-/// folder itself, or a folder that holds it, is refused, and so is a folder that holds a `.env` or an `auth.json` at
-/// any depth ([`crate::hermes::private_file_in`]).
-pub fn folder_problem(folder: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
-    let real = crate::entry::settled(folder);
-    let home_real = crate::entry::settled(home);
-    for f in [folder, real.as_path()] {
-        if [home, home_real.as_path()].iter().any(|h| h.starts_with(f)) {
-            return Some(format!("{} holds your whole home folder", folder.display()));
-        }
-        if let Some(why) = meets_private(f, folder, private) {
-            return Some(why);
-        }
-    }
-    match crate::hermes::private_file_in(folder) {
-        Ok(None) => None,
-        Ok(Some(file)) => Some(format!(
-            "{} holds a file named {}, which can hold keys ({})",
-            folder.display(),
-            file.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            file.display()
-        )),
-        Err(why) => Some(why),
-    }
-}
-
-/// Why the file `file` may not be shown by itself, or `None`: it may not lie in a private place.
-fn file_problem(file: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
-    if file == home {
-        return Some(format!("{} is your home folder", file.display()));
-    }
-    meets_private(file, file, private)
-}
-
-fn meets_private(f: &Path, named: &Path, private: &[PathBuf]) -> Option<String> {
-    for p in private {
-        let p_real = crate::entry::settled(p);
-        if [p, &p_real]
-            .iter()
-            .any(|p| p.starts_with(f) || f.starts_with(p))
-        {
-            return Some(format!(
-                "{} meets {}, which an agent is shown nothing of",
-                named.display(),
-                p.display()
-            ));
-        }
-    }
-    None
+/// Why `folder` may not be shown to the agent, or `None`: Pi's install has no rule beside those for every agent's.
+pub(crate) fn folder_problem(folder: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
+    crate::shown::folder_problem(folder, home, private, |_| None)
 }
 
 /// The install the launcher at `launcher` (a real path) starts, with the adapter at `adapter` (a real path), each
@@ -370,17 +379,18 @@ pub fn find(
             ));
         }
     }
-    if let Some(why) = file_problem(&runtime, home, private) {
-        return Err(format!("Pi's install cannot be shown to the agent: {why}"));
-    }
-    Ok(Install {
+    let install = Install {
         launcher,
         adapter,
         runtime,
         folders,
         home: home.to_path_buf(),
         private: private.to_vec(),
-    })
+    };
+    match install.file_problem() {
+        Some(why) => Err(format!("Pi's install cannot be shown to the agent: {why}")),
+        None => Ok(install),
+    }
 }
 
 /// The variables a launcher's local-model extension reads for the account's server, as the sandbox reaches it
@@ -753,9 +763,26 @@ mod tests {
         )));
         assert!(extension.contains("registerTool"));
         assert_eq!(servers, r#"[{"command":"/bin/echo","name":"echo"}]"#);
+        assert!([MESSAGE_BEGINS, MESSAGE_ENDS, MARKS]
+            .iter()
+            .all(|word| extension.contains(&format!("\"{word}\""))
+                || extension.contains(&format!("env.{word}"))));
         assert_eq!(found.binds().len(), 3);
         assert_eq!(found.runtime_dir(), home.join(".bun/bin"));
         assert_eq!(found.problem_now(), None);
+        // A runtime in a private place is refused when the install is found, and again before a turn.
+        let kept_out = vec![home.join(".bun")];
+        let said = find(&launcher, Some(&adapter), &home, &kept_out, &|n| {
+            (n == "bun").then(|| bun.clone())
+        })
+        .unwrap_err();
+        assert!(said.contains(".bun/bin/bun meets"), "{said}");
+        let later = Install {
+            private: kept_out,
+            ..found.clone()
+        };
+        let said = later.problem_now().unwrap();
+        assert!(said.contains(".bun/bin/bun meets"), "{said}");
         // A key file put in a shown folder since is found before the next turn.
         write(&home.join("src/launcher/node_modules/x/.env"), "KEY=x\n");
         let now = found.problem_now().unwrap();
@@ -763,6 +790,81 @@ mod tests {
             now.contains(".env") && now.contains("cannot be shown"),
             "{now}"
         );
+    }
+
+    #[test]
+    fn only_an_adapter_that_marks_an_extensions_words_is_sent_the_marks() {
+        let dir = testdir::TestDir::new("pi", "marks");
+        let (launcher, adapter, bun) = laid_out(dir.path());
+        let home = dir.path().join("home");
+        let found = find(&launcher, Some(&adapter), &home, &[], &|n| {
+            (n == "bun").then(|| bun.clone())
+        })
+        .unwrap();
+        let package = home.join("npm/lib/node_modules/pi-acp/package.json");
+        for (json, marks) in [
+            (r#"{"name": "pi-acp", "version": "0.0.32"}"#, true),
+            (r#"{"name": "pi-acp", "version": "0.1.0"}"#, true),
+            (r#"{"name": "pi-acp", "version": "1.0.0-beta.1"}"#, true),
+            (r#"{"name": "pi-acp", "version": "0.0.31"}"#, false),
+            (r#"{"name": "pi-acp"}"#, false),
+            (r#"{"name": "another", "version": "9.0.0"}"#, false),
+        ] {
+            write(&package, json);
+            let [(_, script, _), ..] = found.tools_files(&[]);
+            assert_eq!(
+                script.contains(&format!("export {MARKS}=1\n")),
+                marks,
+                "{json}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_script_where_the_sandbox_hides_programs_is_shown_by_its_one_file() {
+        let local = |f: &str| PathBuf::from("/usr/local").join(f);
+        let mut got = Install {
+            launcher: local("bin/my-pi"),
+            adapter: local("lib/node_modules/pi-acp/dist/index.js"),
+            runtime: local("bin/bun"),
+            folders: vec![local("")],
+            home: PathBuf::from("/people/me"),
+            private: vec![],
+        };
+        // The folder of the system's is shown already, and shown again it would bring back what is hidden there.
+        let shown = |got: &Install| {
+            got.binds()
+                .into_iter()
+                .map(|(_, at)| at)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&got), ["/usr/local/bin/bun", "/usr/local/bin/my-pi"]);
+        got.adapter = local("bin/pi-acp");
+        got.folders.push(local("lib/node_modules/x"));
+        assert_eq!(
+            shown(&got),
+            [
+                "/usr/local/lib/node_modules/x",
+                "/usr/local/bin/bun",
+                "/usr/local/bin/my-pi",
+                "/usr/local/bin/pi-acp"
+            ]
+        );
+        // The runtime by the name it is found by, where this machine has it by a link there.
+        for name in RUNTIMES {
+            let at = local("bin").join(name);
+            let Some(real) = std::fs::canonicalize(&at).ok().filter(|r| *r != at) else {
+                continue;
+            };
+            let linked = Install {
+                runtime: real,
+                ..got.clone()
+            };
+            assert!(shown(&linked).contains(&at.to_string_lossy().into_owned()));
+        }
+        assert_eq!(got.file_problem(), None);
+        got.private = vec![got.adapter.clone()];
+        assert!(got.file_problem().unwrap().contains("bin/pi-acp meets"));
     }
 
     #[test]

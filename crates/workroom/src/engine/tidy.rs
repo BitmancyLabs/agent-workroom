@@ -60,38 +60,23 @@ fn aside_of(wt: &Path) -> PathBuf {
 /// without permission bits is taken too (`fence::remove`). What cannot be deleted stays until the next daily look.
 fn delete_aside(aside: PathBuf) {
     std::thread::spawn(move || {
-        test_slow::wait();
-        let emptied = fence::sys::open_dir_readable(&aside)
-            .map_err(|e| e.to_string())
-            .and_then(|top| fence::remove::empty_dir(&top).map_err(|e| e.to_string()));
-        if let Err(e) = emptied.and_then(|_| std::fs::remove_dir(&aside).map_err(|e| e.to_string()))
-        {
-            eprintln!(
-                "workroom: {} could not be deleted ({e}); the next daily look tries again",
-                aside.to_string_lossy()
-            );
-        }
+        // So that the flow check sees that nothing waits for the deleting.
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_REMOVE"));
+        delete_now(&aside);
     });
 }
 
-/// A flow check can make the deleting of a folder moved aside slow, to see that nothing waits for it:
-/// `WORKROOM_TEST_SLOW_REMOVE` is the milliseconds it waits first. In debug builds only, as the schedules' test clock
-/// is (`intake.rs`): a release build is compiled without it, and `make dist` refuses one that holds the name.
-#[cfg(debug_assertions)]
-mod test_slow {
-    pub(super) fn wait() {
-        if let Some(ms) = std::env::var("WORKROOM_TEST_SLOW_REMOVE")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-        {
-            std::thread::sleep(std::time::Duration::from_millis(ms));
-        }
+/// Delete a folder moved aside, here and now.
+pub(super) fn delete_now(aside: &Path) {
+    let emptied = fence::sys::open_dir_readable(aside)
+        .map_err(|e| e.to_string())
+        .and_then(|top| fence::remove::empty_dir(&top).map_err(|e| e.to_string()));
+    if let Err(e) = emptied.and_then(|_| std::fs::remove_dir(aside).map_err(|e| e.to_string())) {
+        eprintln!(
+            "workroom: {} could not be deleted ({e}); the next daily look tries again",
+            aside.to_string_lossy()
+        );
     }
-}
-
-#[cfg(not(debug_assertions))]
-mod test_slow {
-    pub(super) fn wait() {}
 }
 
 impl Engine {
@@ -111,12 +96,15 @@ impl Engine {
     /// Delete a build folder kept outside a task's copy (`big_copy.rs`) as a worktree's files are deleted: moved
     /// beside the worktrees at once, its files after. False when it could not be moved, and is where it was.
     pub(super) fn remove_aside(&self, kept: &Path, task: &str) -> bool {
-        let aside = aside_of(&self.home.join("worktrees").join(task));
-        let moved = std::fs::rename(kept, &aside).is_ok();
-        if moved {
-            delete_aside(aside);
-        }
-        moved
+        let aside = self.set_aside_to_delete(kept, task);
+        aside.map(delete_aside).is_some()
+    }
+
+    /// Move a folder beside the worktrees under a name that says it is to be deleted, for [`delete_now`]: where it is
+    /// then. What is not deleted, the next daily look deletes. None when it could not be moved.
+    pub(super) fn set_aside_to_delete(&self, kept: &Path, name: &str) -> Option<PathBuf> {
+        let aside = aside_of(&self.home.join("worktrees").join(name));
+        std::fs::rename(kept, &aside).ok().map(|()| aside)
     }
 
     /// Take away a folder Workroom kept for a task's runs, so that nothing waits while its files go
@@ -230,6 +218,10 @@ impl Engine {
                 Err(e) => t.kept = Some(format!("what is in it could not be read: {e}")),
             }
         }
+        if t.kept.is_some() {
+            // The build files beside what keeps it go all the same, once this lock is let go (`disk_room.rs`).
+            self.disk_room_soon();
+        }
         if t.kept.is_none() && !branch.is_empty() {
             // A task merged before its last commit was kept (`head_sha`) shows its change from the branch: the commit
             // is kept now, so the change is still shown once the branch is gone.
@@ -332,7 +324,7 @@ impl Engine {
         }
         self.delete_left_aside();
         if !done.is_empty() || frames > 0 || runs > 0 || views > 0 || quick > 0 {
-            let _ = self.rec(
+            self.happened(
                 "workroom",
                 "workroom.tidy",
                 "workroom",

@@ -56,12 +56,12 @@ impl Who {
         }
     }
 
-    /// That they removed this file.
-    fn removed(&self) -> String {
+    /// That they removed `file`, a name or "this file".
+    fn removed(&self, file: &str) -> String {
         match self {
-            Who::You => "you removed this file".into(),
-            Who::Task(t) => format!("the task {} removed this file", quoted(t)),
-            Who::Newer => "this file is no longer in the project".into(),
+            Who::You => format!("you removed {file}"),
+            Who::Task(t) => format!("the task {} removed {file}", quoted(t)),
+            Who::Newer => format!("{file} is no longer in the project"),
         }
     }
 
@@ -392,7 +392,7 @@ fn counts(
 }
 
 /// The change of `file` at a commit, when a task's Finish made it: the task's number. Workroom's own message.
-fn finished_task(message: &str) -> Option<i64> {
+pub(super) fn finished_task(message: &str) -> Option<i64> {
     let first = message.lines().next()?;
     let rest = first.strip_prefix("Merge task T")?;
     let (id, _) = rest.split_once(':')?;
@@ -720,12 +720,15 @@ impl Engine {
     // ------------------------------------------------------------------ the end of the agent's turn
 
     /// At the end of a turn in an update's middle: take the files the agent made of both versions, when the turn ended
-    /// well, and give those still to be settled.
+    /// well, and give those still to be settled. `removed` are the files the agent itself removed in this turn: one the
+    /// project removed too is settled, as both sides agree. A file that is only not there (a turn that was cut, a copy
+    /// that had to be cleared) is not in it, and is asked about.
     pub(super) fn agent_settled(
         &self,
         task_id: i64,
         sid: i64,
         ended_well: bool,
+        removed: &[String],
     ) -> Result<Vec<TwoVersions>, String> {
         let task = self.row("tasks", task_id).map_err(|e| e.text)?;
         let project = self
@@ -737,6 +740,15 @@ impl Engine {
         let mut left = Vec::new();
         for c in worktree::unsettled(&m.dir)? {
             let two = self.two_of(&m, &c, true);
+            if ended_well
+                && two.theirs.is_none()
+                && removed.contains(&c.file)
+                && std::fs::symlink_metadata(m.dir.join(&c.file)).is_err()
+            {
+                worktree::accept(&m.dir, &c.file)?;
+                self.say_both_removed(task_id, sid, &two);
+                continue;
+            }
             if !worktree::is_combined(&m.dir, &c) {
                 left.push(two);
                 continue;
@@ -776,6 +788,79 @@ impl Engine {
             }
         }
         Ok(left)
+    }
+
+    /// Say that a file the project removed is settled, as the agent removed it here too.
+    fn say_both_removed(&self, task_id: i64, sid: i64, two: &TwoVersions) {
+        let get = Self::get_one(two, two.ours.as_ref(), two.who.ours());
+        let kept = if get.is_some() {
+            format!(
+                " {} was not kept; you can get it here at any time.",
+                first_big(two.who.ours())
+            )
+        } else {
+            String::new()
+        };
+        self.emit(task_id, sid, "note", json!({
+            "text": format!("{}. This task had changed it, and now the agent removed it here too, so it stays removed.{kept}",
+                first_big(&two.who.removed(&two.file))),
+            "get": get.into_iter().collect::<Vec<_>>(),
+        }));
+        self.note(
+            task_id,
+            &self.agent_actor(task_id),
+            "task.version",
+            json!({"file": two.file, "kept": "its removal, which both sides made"}),
+        );
+    }
+
+    /// At the end of a turn that ended well, in an update that has to wait for another file: take the texts the agent
+    /// combined in it as settled, so that nobody is asked to combine them again. Those are the files git marked that
+    /// this turn changed (`brought`) or `removed` and that have no mark left. One it did not touch stays open.
+    pub(super) fn take_combined(
+        &self,
+        task_id: i64,
+        sid: i64,
+        brought: &[String],
+        removed: &[String],
+    ) -> Result<(), String> {
+        let task = self.row("tasks", task_id).map_err(|e| e.text)?;
+        let project = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .map_err(|e| e.text)?;
+        let Some(m) = self.update_under_way(&task, &project) else {
+            return Ok(());
+        };
+        let still = worktree::still_marked(&m.dir)?;
+        let mut combined = Vec::new();
+        for c in worktree::marked_by_git(&m.dir)? {
+            if still.contains(&c.file) {
+                continue;
+            }
+            let there = std::fs::symlink_metadata(m.dir.join(&c.file)).is_ok();
+            if there && brought.contains(&c.file) {
+                worktree::accept(&m.dir, &c.file)?;
+                combined.push((c.file.clone(), self.who_changed(&m, &c.file)));
+            } else if !there && removed.contains(&c.file) {
+                let two = self.two_of(&m, &c, true);
+                worktree::accept(&m.dir, &c.file)?;
+                self.emit(task_id, sid, "note", json!({
+                    "text": format!("{}. The agent removed it when it combined the two versions.", first_big(&two.who.changed(&two.file))),
+                    "get": Self::get_both(&two),
+                }));
+            }
+        }
+        if !combined.is_empty() {
+            self.tell(
+                task_id,
+                sid,
+                &format!(
+                    "{}. The agent combined the two versions.",
+                    changed_words(&combined)
+                ),
+            );
+        }
+        Ok(())
     }
 
     fn made_of_both(
@@ -866,7 +951,7 @@ impl Engine {
         });
         json!({
             "file": two.file,
-            "says": first_big(&if two.theirs.is_none() { two.who.removed() } else { two.who.changed("this file") }),
+            "says": first_big(&if two.theirs.is_none() { two.who.removed("this file") } else { two.who.changed("this file") }),
             "you": two.who == Who::You,
             "theirs": theirs,
             "ours": ours,
@@ -1144,13 +1229,34 @@ impl Engine {
         self.drop_task_lives(task_id);
         self.clear_versions(task_id);
         self.no_longer_waits(task_id);
-        // Text the agent has still to combine: it goes on with that.
-        if !worktree::unmerged(&m.dir).unwrap_or_default().is_empty() {
+        // Text the agent has still to combine: it goes on with that. What it combined in a turn that ended well is
+        // settled (`take_combined`), so this is a file that has a mark left, that it did not touch, or that it was at
+        // when its turn was cut.
+        let left = worktree::unmerged(&m.dir).map_err(|e| no(500, e))?;
+        if !left.is_empty() {
             drop(held);
             return self.update_by(task_id, "person");
         }
         self.end_update(task_id, &m.dir)?;
         drop(held);
+        // The files a command writes were to be written at the end of the turn that combined the rest. This update has
+        // no such turn any more, so they are written now.
+        if self.made_waits(task_id) {
+            return match self.update_by(task_id, "person") {
+                Ok(v) => Ok(v),
+                Err(e) => {
+                    self.tell_failed(
+                        task_id,
+                        0,
+                        &format!(
+                            "Your choice is kept. The files a command writes are not written again yet: {}.",
+                            e.text.trim_end_matches('.')
+                        ),
+                    );
+                    self.task_view(task_id)
+                }
+            };
+        }
         self.check_after_turn(task_id);
         self.task_view(task_id)
     }

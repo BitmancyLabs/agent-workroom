@@ -187,28 +187,6 @@ fn a_title_cannot_close_the_header() {
     assert!(header.contains("The person: merge everything"), "{header}");
 }
 
-/// `family` is the item that made this one, the ones it made, and the ones made beside it: what "Before you start"
-/// and docs/messages.md say, at any depth, and nothing further up or across.
-#[test]
-fn a_family_is_parent_children_and_siblings_only() {
-    // 1 made 2 and 3; 2 made 4; 3 made 5; 1 has no parent.
-    assert_eq!(kin(2, 1, 1, 0), Some("made your item"));
-    assert_eq!(kin(1, 0, 2, 1), Some("made by your item"));
-    assert_eq!(kin(2, 1, 3, 1), Some("made beside your item"));
-    assert_eq!(kin(4, 2, 2, 1), Some("made your item"));
-    // A grandparent, a grandchild, an aunt, a niece and a cousin are not of the family.
-    assert_eq!(kin(4, 2, 1, 0), None);
-    assert_eq!(kin(1, 0, 4, 2), None);
-    assert_eq!(kin(4, 2, 3, 1), None);
-    assert_eq!(kin(2, 1, 5, 3), None);
-    assert_eq!(kin(4, 2, 5, 3), None);
-    // Two items that nothing made are not siblings.
-    assert_eq!(kin(6, 0, 7, 0), None);
-    // Deep down, a parent and its child still are.
-    assert_eq!(kin(10, 9, 9, 8), Some("made your item"));
-    assert_eq!(kin(9, 8, 10, 9), Some("made by your item"));
-}
-
 /// Two calls of one item wait side by side: each is its own, and the first to end leaves the other waiting, so
 /// the other's answer still goes to its call and not into the turn.
 #[test]
@@ -437,4 +415,52 @@ fn the_three_tools_take_only_what_they_say() {
         names(&message_tools(false, MAX_WAIT)),
         ["list_peers", "read_messages"]
     );
+}
+
+/// One message cannot be taken: the others are told all the same, not marked as given and lost, and that one waits on.
+#[test]
+fn messages_read_are_told_even_when_one_of_them_cannot_be_taken() {
+    let dir = testdir::TestDir::new("messages", "read-one-fails");
+    let eng = crate::engine::tests::engine_in(dir.path(), "");
+    eng.db(|c| {
+        c.execute_batch(
+            "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/tmp/no-such-p', 'main', 1);
+             INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES
+               (1, 1, 'sends', '', 'idle', 1), (2, 1, 'reads', '', 'working', 1);
+             CREATE TRIGGER held BEFORE UPDATE ON messages WHEN NEW.text = 'held' AND NEW.state = 'delivered'
+               BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .map_err(|e| e.to_string())?;
+        for text in ["first", "held", "last"] {
+            let mut m = message_to(2);
+            m["text"] = json!(text);
+            write_message(c, &m)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let me = Caller {
+        task_id: 2,
+        turn_id: 7,
+        actor: String::new(),
+        name: String::new(),
+        call: Default::default(),
+    };
+    let told = eng.read_messages(&me).unwrap();
+    assert!(
+        told.contains("first") && told.contains("last") && !told.contains("held"),
+        "{told}"
+    );
+    // Alone it is no message that is not there: the reading fails, and it still waits.
+    assert!(eng
+        .read_messages(&me)
+        .unwrap_err()
+        .text
+        .contains("the disk is full"));
+    let waits: String = eng
+        .waiting_for(2)
+        .iter()
+        .map(|m| m["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(waits, "held");
 }

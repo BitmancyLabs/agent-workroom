@@ -579,6 +579,69 @@ fn a_scope_is_stopped_with_the_session() {
     session.discard().expect("discarded");
 }
 
+/// The sandbox puts an empty folder over `/usr/local/bin`. A program of it can be shown by its one file (a Python or a
+/// Bun installed there), and a folder the person asks for at that place, or above it, is shown as asked.
+#[test]
+fn a_program_can_be_shown_in_the_folder_the_sandbox_hides() {
+    let place = Place::new("hides");
+    let local = place.base.join("local");
+    std::fs::create_dir_all(local.join("bin")).expect("a folder");
+    for f in ["own", "tool"] {
+        std::fs::write(local.join("bin").join(f), "").expect("a file");
+    }
+    let bin = local.join("bin").display().to_string();
+    let local = local.display().to_string();
+    let tool = ("/usr/bin/true", "/usr/local/bin/tool");
+    let look = "ls /usr/local/bin; /usr/local/bin/tool && echo runs; echo x 2>&- > /usr/local/bin/new || echo read-only";
+    for (binds, node, seen) in [
+        (vec![], None, "read-only"),
+        (vec![tool], None, "tool runs read-only"),
+        (
+            vec![tool],
+            Some("/usr/bin/true"),
+            "node tool runs read-only",
+        ),
+        (
+            vec![(&*bin, "/usr/local/bin"), tool],
+            None,
+            "own tool runs read-only",
+        ),
+        (
+            vec![(&*local, "/usr/local"), tool],
+            None,
+            "own tool runs read-only",
+        ),
+        // The order a session has: the agent program's own binds, then what the person asks for.
+        // The person's own `tool`, an empty file, is the one that is seen.
+        (
+            vec![tool, (&*bin, "/usr/local/bin")],
+            None,
+            "own tool read-only",
+        ),
+        (
+            vec![tool, (&*local, "/usr/local")],
+            None,
+            "own tool read-only",
+        ),
+    ] {
+        let place = Place::new("hides-session");
+        let mut start = place.start(Backend::Bwrap);
+        start.ro_binds = binds
+            .iter()
+            .map(|(src, dst)| (src.to_string(), dst.to_string()))
+            .collect();
+        start.node_bin = node.map(PathBuf::from);
+        let mut session = Session::start(start).expect("starts");
+        let mut run = session.command(&sh(look), NOW).expect("a command");
+        let out = run.command.output().expect("runs");
+        session.discard().expect("discarded");
+        let said = String::from_utf8_lossy(&out.stdout);
+        let said: Vec<_> = said.split_whitespace().collect();
+        let why = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(said.join(" "), seen, "{binds:?}: {why}");
+    }
+}
+
 #[test]
 fn the_report_names_what_else_the_program_sees_and_the_program_sees_it() {
     let place = Place::new("sees");

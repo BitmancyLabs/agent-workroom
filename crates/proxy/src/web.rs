@@ -11,7 +11,7 @@
 //!   with or without `www.`, and never from https to http ([`WebAddress::same_site`]). One that leads elsewhere is
 //!   not followed, and not looked up: the answer names it ([`WebAnswer::leads_to`]).
 //! - Each redirect that is followed is a new address and meets all of it again; at most [`MAX_REDIRECTS`] are.
-//! - An answer is given [`WEB_TIME`] in all, redirects included, and at most [`MAX_ANSWER`] bytes of it are read.
+//! - An answer is given [`WebAsk::time`] in all, redirects included, and at most [`MAX_ANSWER`] bytes of it are read.
 //! - A request says nothing of the person or the machine: no cookie, no address it came from, no key.
 //! - TLS is checked as for a place with a key ([`tls_config`]).
 //!
@@ -23,7 +23,7 @@ use crate::keyed::chunk_size;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::time::Instant;
 
-/// How long one request may take in all: the look-up, each redirect, and reading the answer.
+/// How long reading a page may take in all: the look-up, each redirect, and reading the answer.
 pub const WEB_TIME: Duration = Duration::from_secs(25);
 /// How many redirects are followed.
 pub const MAX_REDIRECTS: usize = 5;
@@ -347,7 +347,10 @@ pub struct WebAsk<'a> {
     pub own: bool,
     /// How many redirects are followed, within the site of `address`. With none, a redirect is an answer like another.
     pub redirects: usize,
-    /// Told what was read of the body: true when no more is needed (a stream that is left open after its answer).
+    /// How long it may take in all: the look-up, each redirect, and reading the answer.
+    pub time: Duration,
+    /// Told what was read of the body, first when that is nothing yet: true when no more is needed (a stream that is
+    /// left open after its answer, or an answer whose status is all there is to know).
     pub enough: &'a dyn Fn(&[u8]) -> bool,
 }
 
@@ -417,10 +420,9 @@ impl StandIns {
     }
 }
 
-/// What makes the requests: how TLS is checked, and the time one is given.
+/// What makes the requests: how TLS is checked.
 pub struct Web {
     tls: Result<Arc<rustls::ClientConfig>, String>,
-    time: Duration,
     #[cfg(any(test, debug_assertions))]
     stand_ins: Option<StandIns>,
 }
@@ -469,7 +471,6 @@ impl Web {
     pub fn new(tls: Result<Arc<rustls::ClientConfig>, String>) -> Web {
         Web {
             tls,
-            time: WEB_TIME,
             #[cfg(any(test, debug_assertions))]
             stand_ins: None,
         }
@@ -482,20 +483,13 @@ impl Web {
         self
     }
 
-    /// With less time than [`WEB_TIME`], for a test of what happens when it runs out.
-    #[cfg(test)]
-    pub(super) fn within(mut self, time: Duration) -> Web {
-        self.time = time;
-        self
-    }
-
     /// Make a request and follow its redirects within its site, each address held to the rules at the top. Err says why in words for
     /// the agent and the person; one that begins with "refused" was not sent.
     pub fn ask(&self, ask: &WebAsk) -> Result<WebAnswer, String> {
         if ask.own && ask.redirects > 0 {
             return Err("no redirect of the person's own address is followed".into());
         }
-        let until = Instant::now() + self.time;
+        let until = Instant::now() + ask.time;
         let mut at = ask.address.clone();
         let mut followed = 0;
         loop {
@@ -555,16 +549,17 @@ impl Web {
 
     /// A connection to `at`: its name looked up once, every address it has looked at, and one of those very
     /// addresses connected to.
-    fn connect(&self, at: &WebAddress, own: bool, until: Instant) -> Result<TcpStream, String> {
-        if !own {
+    fn connect(&self, at: &WebAddress, ask: &WebAsk, until: Instant) -> Result<TcpStream, String> {
+        if !ask.own {
             at.refused()?;
         }
         let found = self.look_up(at, until)?;
         let held = |a: &SocketAddr| !may_reach(a.ip(), is_this_machine(a.ip()), reached_from(*a));
-        if !own && found.iter().any(held) {
+        if !ask.own && found.iter().any(held) {
             return Err(not_public(&at.host));
         }
-        for a in found {
+        let many = found.len();
+        for (i, a) in found.into_iter().enumerate() {
             #[cfg(any(test, debug_assertions))]
             let a = self
                 .stand_ins
@@ -573,7 +568,9 @@ impl Web {
                 .unwrap_or(a);
             let wait = until
                 .saturating_duration_since(Instant::now())
-                .min(CONNECT_TIME);
+                .min(CONNECT_TIME)
+                // Of a short time, a dead address takes a third at most when there is another to try.
+                .min(if i + 1 < many { ask.time / 3 } else { ask.time });
             if wait.is_zero() {
                 break;
             }
@@ -593,7 +590,7 @@ impl Web {
             }
             _ => format!("{place} gave no answer that can be read: {e}"),
         };
-        let tcp = self.connect(at, ask.own, until)?;
+        let tcp = self.connect(at, ask, until)?;
         let timed = Timed { tcp, until };
         let mut conn: Box<dyn Conn> = if at.https {
             let name = rustls::pki_types::ServerName::try_from(at.host.clone())
@@ -638,7 +635,14 @@ impl Web {
             cut: false,
             leads_to: None,
         };
-        read_answer(&mut from, &mut answer, ask.enough).map_err(failed)?;
+        if (ask.enough)(&[]) {
+            return Ok(answer);
+        }
+        match read_answer(&mut from, &mut answer, ask.enough) {
+            // A refusal is an answer by its status, though the rest of its words never came.
+            Err(_) if status >= 400 => answer.cut = true,
+            read => read.map_err(failed)?,
+        }
         Ok(answer)
     }
 }

@@ -36,14 +36,18 @@ mod tools;
 
 use servers::Servers;
 
+/// The key of a `usage_update`'s `_meta` under which this program says what one request to its model used, in the names
+/// of Claude Code's `usage`.
+pub const ASK_USED: &str = "workroom/ask-used";
+
 /// The server's address as the sandbox reaches it.
-pub const BASE_VAR: &str = "WORKROOM_CHAT_BASE_URL";
+const BASE_VAR: &str = "WORKROOM_CHAT_BASE_URL";
 /// The model the account names.
-pub const MODEL_VAR: &str = "WORKROOM_CHAT_MODEL";
+const MODEL_VAR: &str = "WORKROOM_CHAT_MODEL";
 /// The most tokens the model takes, when the account says (`context_tokens`).
-pub const CONTEXT_VAR: &str = "WORKROOM_CHAT_CONTEXT";
+const CONTEXT_VAR: &str = "WORKROOM_CHAT_CONTEXT";
 /// The path of the OpenAI chat API, when the account's provider has one of its own.
-pub const PATH_VAR: &str = "WORKROOM_CHAT_PATH";
+const PATH_VAR: &str = "WORKROOM_CHAT_PATH";
 /// The folder in `HOME` where conversations are kept.
 const CHATS: &str = ".workroom-chat";
 /// The ACP version spoken.
@@ -521,8 +525,9 @@ fn answer(
             return Ok("cancelled");
         }
     }
-    out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!(
-        "\n\n(Stopped after {} steps with tools in one turn. Send a message to go on.)", tools::MOST_STEPS)}}));
+    out.update(sid, json!({"sessionUpdate": "agent_message_chunk", "_meta": {"workroom": {"program": true}},
+        "content": {"type": "text", "text": format!(
+            "Stopped after {} steps with tools in one turn. Send a message to go on.", tools::MOST_STEPS)}}));
     Ok("max_turn_requests")
 }
 
@@ -834,7 +839,7 @@ fn ask(
         // What this request used, for the turn's use: Workroom adds the requests of a turn up.
         if let (Some(input), output) = asked_used {
             let used = json!({"input_tokens": input, "output_tokens": output.unwrap_or(0)});
-            let meta = json!({(crate::budgets::ASK_USED): used});
+            let meta = json!({(ASK_USED): used});
             out.update(sid, json!({"sessionUpdate": "usage_update", "_meta": meta}));
         }
         match ended {

@@ -402,6 +402,14 @@ impl Engine {
             .is_ok_and(|p| MadeFiles::of(&p).is_some())
     }
 
+    /// Whether an update left made files of this task to be written, and the project has a command that writes them.
+    pub(super) fn made_waits(&self, task_id: i64) -> bool {
+        self.may_make(task_id)
+            && self
+                .row("tasks", task_id)
+                .is_ok_and(|t| !Due::of(&t).files.is_empty())
+    }
+
     /// Hold the task while its made files are written.
     fn start_making(&self, task_id: i64) -> R<Making> {
         let claim = self.flow_claim(task_id)?;
@@ -559,9 +567,13 @@ impl Engine {
             let at = dir.join(f);
             let small =
                 std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file() && m.len() <= (8 << 20));
-            if small && std::fs::read(&at).is_ok_and(|b| has_token(&String::from_utf8_lossy(&b))) {
+            let text = small.then(|| std::fs::read(&at).ok()).flatten();
+            let text = text.unwrap_or_default();
+            let (found, _) = tokens_in_file(&String::from_utf8_lossy(&text), "");
+            if !found.is_empty() {
                 return Err(not(format!(
-                    "{f} holds what looks like a sign-in token, so it was not taken"
+                    "{} holds what looks like a sign-in token, so it was not taken",
+                    say_where(f, &found)
                 )));
             }
         }
@@ -1041,7 +1053,7 @@ impl Engine {
             files.dedup();
             // Asked before the command runs: what stands in the way of the merge does so already.
             let again = "finish again";
-            worktree::takes_a_merge(repo, base, seen, again)
+            worktree::takes_a_finish(repo, base, sides.was, seen, again)
                 .map_err(|e| no(409, e.words("the task", base)))?;
             let making = self.start_making(task_id)?;
             drop(held);
@@ -1149,7 +1161,8 @@ impl Engine {
     // ------------------------------------------------------------------ after a restart
 
     /// At a start: what the last Workroom was writing when it ended goes. An update makes it again (`update_after`)
-    /// and a turn goes on; a finish does not by itself, and the person is told that nothing went in.
+    /// and a turn goes on; a finish goes in again from its place in the line (`finish_line.rs`), and where it has none
+    /// the person is told that nothing went in.
     pub(super) fn drop_cut_making(self: &Arc<Self>) {
         let Ok(entries) = std::fs::read_dir(self.home.join("made")) else {
             return;
@@ -1167,7 +1180,9 @@ impl Engine {
                 .task(task_id)
                 .and_then(|t| Ok((self.project(t.project_id)?.path, t.state)));
             if let Ok((_, state)) = &repo {
-                if at == At::Finish.word() && *state == *TaskState::Idle.as_str() {
+                // One that waits in the project's line starts again by itself (`finish_line.rs`).
+                let again = self.in_finish_line(task_id);
+                if at == At::Finish.word() && *state == *TaskState::Idle.as_str() && !again {
                     self.emit(task_id, 0, "note", json!({"text": "Workroom was restarted while it finished this task. Nothing went into the project: finish it again.", "warn": true}));
                 }
             }

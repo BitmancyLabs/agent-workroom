@@ -11,6 +11,7 @@ import { act, api, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { useAppState } from "@/lib/appState";
 import { isChatProject } from "@/lib/chats";
+import { orgName as nameOfOrg, useHere } from "@/lib/here";
 import { setOrg, useOrg } from "@/lib/org";
 import { go } from "@/lib/route";
 import { cn } from "@/lib/utils";
@@ -60,6 +61,7 @@ const schedKey = (s: Schedule) => `${s.org}/${s.workflow}/${s.id}`;
 export default function TriggersPage() {
   const { id: org, org: o, orgs } = useOrg();
   const st = useAppState();
+  const here = useHere();
   const schedules = useQuery<Schedules>({ queryKey: ["schedules"], refetchOnMount: "always", refetchInterval: 60_000, queryFn: () => api("GET", "/api/schedules") });
   const hooks = useQuery<Hooks>({ queryKey: ["hooks"], refetchOnMount: "always", queryFn: () => api("GET", "/api/hooks") });
   useWorkflowsLive(["schedules", "hooks"]);
@@ -72,7 +74,7 @@ export default function TriggersPage() {
   const projects: Project[] = useMemo(() => (st?.projects ?? [])
     .filter((p: { id: number }) => !isChatProject(st, p.id))
     .map((p: { id: number; name: string; path: string; org?: string }) => ({ id: p.id, name: p.name, path: p.path, org: p.org || "default" })), [st]);
-  const orgName = (id: string) => orgs.find((x) => x.id === id)?.name ?? id;
+  const orgName = (id: string) => { const x = orgs.find((y) => y.id === id); return x ? nameOfOrg(x) : id; };
   const projectName = (id: number | null, fallback: string) => projects.find((p) => p.id === id)?.name ?? fallback;
   // A hook belongs to the organization it was made for; one written by hand without it, to its project's.
   const hookOrg = (h: Hook) => h.org || projects.find((p) => p.path === h.project)?.org || "default";
@@ -231,7 +233,7 @@ export default function TriggersPage() {
           )}
       </ListCard>
 
-      {editing && <HookDialog hook={editing.hook} projects={projects} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => setAll(true)} />}
+      {editing && <HookDialog hook={editing.hook} projects={projects.filter((p) => all || !here?.otherOf(p.id) || p.path === editing.hook?.project)} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => setAll(true)} />}
       <SecretDialog shown={secret} onClose={() => setSecret(null)} />
       {dialog}
     </Page>
@@ -507,7 +509,8 @@ function HowToSend() {
 
 type Form = { id: string; project: string; workflow: string; title: string };
 
-// A webhook made for a project of another organization than the one shown is shown too: the page shows every one.
+// `projects`: the open organization's (every one while the page shows all), and the one the hook has. A webhook made
+// for a project of another organization than the one shown is shown too: the page then shows every one.
 function HookDialog({ hook, projects, org, orgName, onClose, onElsewhere }: {
   hook: Hook | null; projects: Project[]; org: string; orgName: (id: string) => string; onClose: () => void; onElsewhere: () => void;
 }) {

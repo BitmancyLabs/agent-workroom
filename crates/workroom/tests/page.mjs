@@ -68,7 +68,7 @@ try {
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
   // Compared with the settings Workroom itself lists, not with a number, which every new setting would change.
   const known = execFileSync(bin, ["config", "list"], { env: w.env, encoding: "utf8" }).trim().split("\n").map((l) => l.split(" ")[0]).sort();
-  const onPage = await b.evaluate("[...document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])')].map((e) => e.dataset.key).sort()");
+  const onPage = await b.evaluate("[...document.querySelectorAll('#settings .setting[data-key]:not([data-key^=\"browser.\"])')].map((e) => e.dataset.key).sort()");
   ok(known.includes("agent.egress") && known.join() === onPage.join(), "the Settings panel lists every setting, each once",
     `not on the page: ${known.filter((k) => !onPage.includes(k))}; on the page: ${onPage}`);
   ok(/given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
@@ -205,7 +205,7 @@ try {
   // The settings of the table a project may set, and beside them its check's boxes and switches (`check.*`).
   // The panel's parts come in as they are read: wait for all of them, not for its first setting alone.
   const projectSettingsShown = "document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"]):not([data-key=\"after_finish\"]):not([data-key=\"task_setup\"]):not([data-key^=\"made_\"]):not(#ps-coordinator .setting):not(#ps-new-tasks .setting)').length === 10"
-    + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 9"
+    + " && document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length === 10"
     + " && /inherits every project's: Deny/.test(document.querySelector('#ps-body')?.textContent ?? '')";
   await b.until(projectSettingsShown, "the project's settings to be shown whole", 10000).catch(() => {});
   ok(await b.evaluate(projectSettingsShown),

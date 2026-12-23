@@ -1,0 +1,127 @@
+//! The turn's thread: it runs the turn to its end, and then what follows a turn: its start again, the check, the
+//! workflow, the messages that wait.
+
+use super::*;
+
+impl Engine {
+    /// Run the turn on a thread of its own. An error when there is no thread: then nothing of the turn ran.
+    pub(super) fn run_on_a_thread(
+        self: &Arc<Self>,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        agent: &AgentEntry,
+    ) -> std::io::Result<()> {
+        let me = self.clone();
+        let runs_as = who_runs::RunsAs::of("", agent);
+        let (live, ctx) = (live.clone(), ctx.clone());
+        // The task is not at rest until what follows this turn has begun, also where the turn itself has ended.
+        let follows = self.following(ctx.task_id);
+        std::thread::Builder::new()
+            .name(format!("turn-{}", ctx.turn_id))
+            .spawn(move || {
+                let _follows = follows;
+                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    me.run_and_follow_up(&live, &ctx, &runs_as)
+                }));
+                if ran.is_err() {
+                    let why = "Workroom hit a fault of its own in this turn";
+                    me.abandon_turn(&live, &ctx, why);
+                    me.room_turn_lost(ctx.task_id, ctx.turn_id, why);
+                }
+                // The place it had is free: the next turn that waits in line for it starts.
+                me.line_soon();
+            })
+            .map(|_| ())
+    }
+
+    /// Run the turn's program to its end, bring its work back, and begin what follows.
+    fn run_and_follow_up(
+        self: &Arc<Self>,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        runs_as: &who_runs::RunsAs,
+    ) {
+        let end = self.drive(live, ctx);
+        // What the agent said last, for the task's workflow: an outcome is read from it. The program's
+        // result is its model's last message; when that was empty (a local model often ends a turn
+        // with an empty message after its answer and its outcome line), the last words the model wrote
+        // in the turn are what it said.
+        let said = said_of(end.result.as_ref(), &end.said);
+        let silence = end.parts.silence();
+        // As this turn's end decided it, not as the database says a moment later: a person's
+        // message in between must not make the cut turn's end read as a finished one's.
+        let after = self.finish(live, ctx, end);
+        self.who_after_turn(ctx.task_id, runs_as);
+        self.follow_up(ctx, after, &said, silence);
+    }
+
+    /// Begin what follows the turn, as its end decided it (`after`).
+    fn follow_up(
+        self: &Arc<Self>,
+        ctx: &TurnCtx,
+        after: TurnAfter,
+        said: &str,
+        silence: crate::workflows::Silence,
+    ) {
+        match after {
+            TurnAfter::Again { prompt, by, extra } => self.start_again(ctx, &prompt, &by, *extra),
+            // Cut by the account's usage limit: the turn starts again once the limit resets, and what
+            // follows a turn (the check, the workflow, waiting messages) follows that one.
+            TurnAfter::WaitsForReset => return,
+            TurnAfter::Done => {
+                // The project's check, on what this turn committed.
+                // Where an update from the base is made next, the check is of what that makes.
+                if !self.update_comes(ctx.task_id) {
+                    self.check_after_turn(ctx.task_id);
+                }
+                // The task's workflow, when its step says what follows a turn.
+                self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
+                // A team chat's agent: its answer goes into the room, and the next one speaks.
+                self.room_turn_end(ctx.task_id, ctx.turn_id, said);
+            }
+        }
+        // A message the person wrote while this turn ran goes now.
+        self.send_queued(ctx.task_id);
+        // Else a message from another agent that waits and asks for an answer starts the next turn.
+        self.messages_after_turn(ctx.task_id);
+        // When nothing more runs on the item now, the bell says it waits for the person (or failed).
+        self.notice_after_turn(ctx.task_id, ctx.turn_id, said);
+    }
+
+    /// Start the turn again at once, for whoever set it off. Where that cannot be, the item and all that waits for its
+    /// turn are told.
+    fn start_again(
+        self: &Arc<Self>,
+        ctx: &TurnCtx,
+        prompt: &str,
+        by: &str,
+        mut extra: composer::Extra,
+    ) {
+        // An agent that took this turn over from another, and never got as far as a
+        // conversation to go on in, is told again what it takes over: the retry starts a new one.
+        let new_conversation = self
+            .row("sessions", ctx.sid)
+            .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
+        if new_conversation && extra.preface.is_empty() {
+            extra.preface = ctx.switch_told.clone();
+        }
+        extra.front = true;
+        let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
+        let started = match &ctx.principal {
+            Some(p) => actions::with_principal(p, start),
+            None => start(),
+        };
+        if let Err(e) = started {
+            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
+            self.set_task(ctx.task_id, TaskState::Idle, &e.text);
+            // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
+            self.children_soon(ctx.task_id);
+            // A team chat waiting for this agent's answer is told none comes, and goes on.
+            self.room_turn_lost(
+                ctx.task_id,
+                ctx.turn_id,
+                &format!("it could not be started again: {}", e.text),
+            );
+        }
+    }
+}

@@ -47,7 +47,7 @@ def harder(base, others):
 
     def part3():
         """the sign-in: a request that names the file is refused by rule; a token the agent prints or writes is kept nowhere"""
-        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
+        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nwritenow node_modules/x/package.json {}\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
         wt = pathlib.Path(v["task"]["worktree"])
@@ -71,7 +71,7 @@ def harder(base, others):
         heard = [x for x in says(v) if x.startswith("heard: ")]
         check(v["turns"][-1]["state"] == "done" and (wt / "leak.txt").read_text() == "fixed\n"
               and "leak.txt" in git(wt, "ls-files")
-              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt." in heard[-1],
+              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt (line 1: sk-ant-\u2026)." in heard[-1],
               "a file put back for a token is written again in the next turn and kept, and the agent is told why first",
               str(v["turns"][-1]) + str(heard))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard"}); v = h.wait(t, idle)
@@ -638,7 +638,7 @@ true
         rows = {r["key"]: r for r in v["settings"]}
         # Compared with what `workroom config list` names, not with a number, which every new setting would change.
         listed = subprocess.run([WORKROOM, "config", "list"], env=w.env, capture_output=True, text=True, check=True, timeout=30).stdout
-        check(v["file"] == str(cfg) and [r["key"] for r in v["settings"]] == [x.split()[0] for x in listed.splitlines()] and "restart.wait_minutes" in rows and {"agent.turns_at_once", "machine.turns", "machine.free_memory", "machine.commands", "machine.command_memory"} <= set(rows) and "sessions.reach" in rows and "web.search" in rows and "web.searxng" in rows and "rules.project_allow_days" in rows and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "https.serve" in rows and "agent.warm_minutes" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and [r["key"] for r in v["settings"]] == [x.split()[0] for x in listed.splitlines()] and "restart.wait_minutes" in rows and {"agent.turns_at_once", "machine.turns", "machine.free_memory", "machine.commands", "machine.command_memory", "machine.pause_below", "machine.free_disk", "machine.builds_days"} <= set(rows) and "sessions.reach" in rows and "web.search" in rows and "web.searxng" in rows and "rules.project_allow_days" in rows and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "https.serve" in rows and "agent.warm_minutes" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -1117,16 +1117,16 @@ true
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
         w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
+        run = w.ok("GET", "/api/restart")["run"]
         r = w.ok("POST", "/api/restart", {"now": True})
         check(r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
 
-        def answers():
+        def again():  # the one that is about to end may still answer
             try:
-                return w.call("GET", "/api/state")[0] == 200
+                return w.ok("GET", "/api/restart")["run"] != run
             except Exception:
                 return False
-        time.sleep(0.5)
-        until(answers, "the page to answer again after the restart", 30, 0.2)
+        until(again, "the page to answer again after the restart", 30, 0.2)
         v = w.wait(t, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         check([x["state"] for x in v["turns"]] == ["interrupted", "done"] and "done" in says(v) and w.proc.pid == pid,
               "the turn the restart cut goes on by itself in the program started again, and ends", json.dumps([x["state"] for x in v["turns"]]))

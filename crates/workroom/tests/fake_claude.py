@@ -16,6 +16,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   bashd WHAT|COMMAND      the same, with WHAT as the request's description (as the real program writes one)
   bashall A|B|C            ask to use Bash for A, B and C at once, as the real program does for tool calls made side by
                            side, then run each that is allowed as its answer comes; says which ran and which did not
+  shell COMMAND            run COMMAND with Bash as `bash` does, in the folder the last one ended in, and say what it
+                           printed. As the real program does (2.1.356), make `.claude/.cc-writes` in that folder before
+                           the command and leave it there; with CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1 every command
+                           starts at the top of the work copy instead
   read PATH                read a file with Read, without asking (as the real program reads its work copy)
   cat PATH                 read a file with Read, without asking, as `read` does, and say its first line or why it
                            could not be read (a folder shared with the task is read so, at /opt/ref/NAME)
@@ -76,6 +80,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            follows the ask does
   onclash PATH TEXT        later in this conversation, when Workroom has merged newer work in and asks to have the files
                            with conflicts combined, write TEXT to PATH, as an agent that combines the two does
+  oncombine LINE           later in this conversation, whenever Workroom has merged newer work in and asks for what is left of
+                           it, do LINE, one of these; each such line adds one. So it can combine one file and forget
+                           another, or remove a file the project removed too, as real agents do
   onversions LINE          later in this conversation, when Workroom asks to make one file of two versions that cannot be
                            marked (a document, a picture), do LINE, one of these; each such line adds one. Without any,
                            the agent leaves the files alone, as the real one does where no program here writes them
@@ -97,6 +104,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            names and asks about an MCP tool; if allowed, call it on the `workroom` server of the list
                            (streamable HTTP: initialize, the initialized notice, then tools/call) and say what it said;
                            when that says to wait with `wait_for`, do so, as an agent with nothing else to do does
+  check COMMAND            run COMMAND with run_check the way real agents write it (417 of 458 runs that were looked
+                           at): with its errors in its output, cut to its end by a pipe (`COMMAND 2>&1 | tail -60`)
   wrs [[TOOL, INPUT], ...] ask for several of Workroom's own tools in one step, and say of each when it was sent, when
                            it was answered (seconds from the first) and what it said, as JSON in the order asked for.
                            They are sent as the real program sends them (2.1.354, measured): calls of tools the server
@@ -310,6 +319,7 @@ def wrs(calls):
         result_of(tid, o["text"], o["error"])
     return "step: " + json.dumps(out_of)
 
+shell_folder = os.getcwd()  # where the last `shell` command ended
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
 
@@ -520,6 +530,8 @@ while True:
         ending = state["onask"]
     if "these files have conflicts: " in prompt and state.get("onclash"):
         prompt += "\nwritenow " + state["onclash"]
+    if "Workroom merged the branch " in prompt:
+        prompt += "".join("\n" + line for line in state.get("oncombine", []))
     if "which cannot be marked: " in prompt:
         prompt += "".join("\n" + line for line in state.get("onversions", []))
     for raw in prompt.split("\n"):
@@ -593,6 +605,19 @@ while True:
                 result_of(tid, got, True); last = f"not allowed to run it: {got}"
             if not quiet:
                 say(last)
+        elif verb == "shell":
+            tid, ok, got = tool("Bash", {"command": rest}, ask=True)
+            if ok:
+                os.makedirs(os.path.join(shell_folder, ".claude", ".cc-writes"), exist_ok=True)
+                r = run_command(["/bin/sh", "-c", f"cd '{shell_folder}' && {got['command']}\nprintf '\\n%s' \"$PWD\""], capture_output=True, text=True)
+                printed, _, ended_in = r.stdout.rpartition("\n")
+                if os.environ.get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR") != "1" and ended_in.startswith(os.getcwd()):
+                    shell_folder = ended_in
+                last = f"the shell printed: {(printed + r.stderr).strip()}"
+                result_of(tid, last)
+            else:
+                result_of(tid, got, True); last = f"not allowed to run it: {got}"
+            say(last)
         elif verb == "read":
             tid, _, _ = tool("Read", {"file_path": os.path.join(os.getcwd(), rest)}, ask=False)
             try:
@@ -623,6 +648,8 @@ while True:
             state["onask"] = rest.strip(); save_state(state)
         elif verb == "onclash":
             state["onclash"] = rest.strip(); save_state(state)
+        elif verb == "oncombine":
+            state.setdefault("oncombine", []).append(rest.strip()); save_state(state)
         elif verb == "onversions":
             state.setdefault("onversions", []).append(rest.strip()); save_state(state)
         elif verb == "digest":
@@ -845,6 +872,8 @@ while True:
             except ValueError as e:
                 arguments = {"not json": str(e)}
             last = wr(name, arguments); say(last)
+        elif verb == "check":
+            last = wr("run_check", {"command": f"{rest} 2>&1 | tail -60"}); say(last)
         elif verb == "wrs":
             last = wrs(json.loads(rest)); say(last)
         elif verb == "answer":

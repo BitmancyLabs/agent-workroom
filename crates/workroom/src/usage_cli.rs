@@ -39,7 +39,7 @@ pub fn main(args: &[String]) -> ExitCode {
                 home.display()
             ));
         }
-        let conn = db::open(&file)?;
+        let conn = db::open_to_read(&file).map_err(|t| crate::database::words(&t))?;
         let tz = TimeZone::system();
         let now = crate::clock::now();
         // Without `--since`: this month.
@@ -78,6 +78,14 @@ pub fn main(args: &[String]) -> ExitCode {
             }
         }
         Ok(out)
+    };
+    // Read as it is: a database this version has not opened yet may lack a column.
+    let run = || {
+        run().map_err(|why| match why.contains("no such ") {
+            true => "the database is from an earlier version: start Workroom once, then ask again"
+                .into(),
+            false => why,
+        })
     };
     match run() {
         Ok(text) => {

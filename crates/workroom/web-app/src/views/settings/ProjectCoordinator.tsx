@@ -22,7 +22,7 @@ export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
   const same = on === (p.lead_on === 1) && agent === (p.lead_agent ?? "") && may === savedMay
     && wakes === String(p.lead_wakes ?? 24);
   // Saved, it may start a conversation, and the answer says when that did not work.
-  const send = (body: any, done: string) => void save(body, { said: (r) => typeof r.started === "string" ? `Saved, but its conversation could not start: ${r.started}` : done });
+  const send = (body: any, done: string) => void save(body, { said: (r) => typeof r.started === "string" ? { warning: `Saved, but its conversation could not start: ${r.started}` } : done });
   const onSave = () => send({ on, agent, may, wakes: Number(wakes) },
     !on ? "Saved: the coordinator is off. Its conversation stays as a quick chat." : p.lead_on === 1 ? "Saved: the coordinator uses this from its next turn."
       : "Saved: the coordinator is on and looks at where the project stands.");
@@ -43,7 +43,8 @@ export function ProjectCoordinator({ p, st }: { p: any; st: any }) {
         <Choose id="ps-lead-may" name="ps-lead-may" label="Work it finds" variant="field" value={may} onChange={(v) => { setMay(v); edited(); }} options={mayOptions} />
       </CardRow>
       <CardRow name="coordinator.wakes" label="News a day" htmlFor="ps-lead-wakes" help="How often in a day news of the project may start it (1 to 200). Past that, news waits for its next turn.">
-        <input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => { setWakes(e.target.value); edited(); }} />
+        <input id="ps-lead-wakes" type="number" min={1} max={200} className="mono" value={wakes} onChange={(e) => { setWakes(e.target.value); edited(); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && !same) onSave(); }} />
       </CardRow>
       <CardFoot id="ps-lead-save" words="Save the coordinator" same={same} why={why} onSave={onSave}>
         {lead ? <button id="ps-lead-open" type="button" onClick={() => { hide("project-settings"); go(`task-${lead.id}`); }}>Open its conversation</button> : null}

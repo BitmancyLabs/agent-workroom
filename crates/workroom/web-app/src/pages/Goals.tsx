@@ -17,7 +17,8 @@ import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form"
 import { cn } from "@/lib/utils";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
-import { isChatProject, placeName } from "../lib/chats";
+import { placeName } from "../lib/chats";
+import { projectsIn } from "../lib/here";
 import { againGoals, goalsPath, rollUp, STATUS_WORDS, tasksOfGoal, useAllGoals, useGoalsLive, useOrgGoals, type Goal } from "../lib/goals";
 import { useOrgPlace } from "../lib/org";
 import { go } from "../lib/route";
@@ -34,12 +35,8 @@ const ICON: Record<string, typeof Flag> = { active: Flag, paused: CirclePause, d
 // Where an open task of a goal stands, in a word, as the Overview's board says it.
 const STAGE_WORDS: Record<string, [string, Tone]> = {
   asks: ["asks you", "amber"], held: ["let it in?", "amber"], failed: ["turn failed", "red"], yours: ["your turn", "amber"],
-  finish: ["finish it", "green"], running: ["running", "primary"], line: ["waits in line", "muted"], new: ["not started", "muted"],
+  finish: ["finish it", "green"], running: ["running", "primary"], line: ["waits in line", "muted"], finishing: ["in line to finish", "muted"], new: ["not started", "muted"],
 };
-
-// The projects of an organization: a new task of one of its goals is made in the first, and can be moved in the form.
-const projectsOf = (st: any, org: string): { id: number; name: string }[] =>
-  (st?.projects ?? []).filter((p: any) => !isChatProject(st, p.id) && (p.org || "default") === org);
 
 function Figure({ n, words, tone, id }: { n: number; words: string; tone?: string; id: string }) {
   return (
@@ -53,7 +50,7 @@ function GoalCard({ g, org, st, delay, onEdit, onRemove }: { g: Goal; org: strin
   const tasks = tasksOfGoal(st, org, g.id);
   const r = rollUp(tasks);
   const open = tasks.filter((t) => t.state !== "merged").sort((a, b) => (b.state_ts ?? 0) - (a.state_ts ?? 0));
-  const projects = projectsOf(st, org);
+  const projects = projectsIn(st, org);
   const [label, about] = STATUS_WORDS[g.status] ?? [g.status, ""];
   const Ic = ICON[g.status] ?? Flag;
   if (!g.ok) {

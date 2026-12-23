@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::page_reads::reading;
 
 fn id_of(text: &str) -> R<i64> {
     text.parse()
@@ -43,7 +44,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     };
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
-        ("GET", ["api", "state"]) => engine.state().map(|mut state| {
+        // This and a task's own answer are what an open page shows: read without waiting for what is being written.
+        ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
             state["page_build"] = json!(page_build());
             state
         }),
@@ -99,6 +101,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "shares", id, "decline"]) => engine.decline_share(id_of(id)?),
         ("POST", ["api", "shares", id, "remove"]) => engine.remove_share(id_of(id)?),
         ("GET", ["api", "tasks", id, "shares"]) => engine.task_shares(id_of(id)?),
+        ("GET", ["api", "projects", id, "left-out"]) => engine.left_out(id_of(id)?),
         ("GET", ["api", "projects", id, "shares"]) => engine.project_shares(id_of(id)?),
         // A project's memory (`engine::memory`): the notes its agents keep for later tasks.
         ("GET", ["api", "projects", id, "memory"]) => engine.project_memory(id_of(id)?),
@@ -114,13 +117,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => match req.query.get("after") {
-            Some(after) => engine.task_view_after(
-                id_of(id)?,
-                after
+            Some(after) => {
+                let after = after
                     .parse()
-                    .map_err(|_| no(400, "after is the number of an event"))?,
-            ),
-            None => engine.task_view(id_of(id)?),
+                    .map_err(|_| no(400, "after is the number of an event"))?;
+                let id = id_of(id)?;
+                reading(|| engine.task_view_after(id, after))
+            }
+            None => {
+                let id = id_of(id)?;
+                reading(|| engine.task_view(id))
+            }
         },
         // Where tasks stand, for a program that follows them (`engine::standing`, docs/task-command.md).
         ("GET", ["api", "tasks"]) => engine.tasks_standing(
@@ -169,6 +176,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "tasks", id, "line", "first"]) => engine.line_first(id_of(id)?),
         ("POST", ["api", "tasks", id, "line", "now"]) => engine.line_now(id_of(id)?),
         ("POST", ["api", "tasks", id, "line", "out"]) => engine.line_out(id_of(id)?),
+        // The line of finished work, which goes into its project one after the other: the person's acts on it.
+        ("POST", ["api", "tasks", id, "finish-line", "first"]) => engine.finish_first(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "out"]) => engine.finish_out(id_of(id)?),
+        ("POST", ["api", "tasks", id, "finish-line", "take-back"]) => {
+            engine.finish_take_back(id_of(id)?)
+        }
         ("POST", ["api", "tasks", id, "stop"]) => engine.stop(id_of(id)?),
         // Messages between agents (`engine::messages`): an item's, and the person's two acts on a held one.
         ("GET", ["api", "tasks", id, "messages"]) => engine.task_messages(id_of(id)?),
@@ -202,6 +215,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         // Delete one of the big parts of a copy that no sandbox takes any more, as its conversation offered it.
         ("POST", ["api", "tasks", id, "clear"]) => engine.clear_big(id_of(id)?, &body),
+        // Delete all that a run in the task makes again, where the disk is short of room.
+        ("POST", ["api", "tasks", id, "clear-builds"]) => engine.clear_builds(id_of(id)?),
         // Put a build folder that Workroom moved out of the copy back, while it is kept.
         ("POST", ["api", "tasks", id, "put-back"]) => engine.put_back(id_of(id)?, &body),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.
@@ -226,7 +241,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
-            engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
+            engine.verify_and_waiting(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
@@ -490,6 +505,7 @@ pub(super) fn asset(path: &str) -> Option<(&'static str, &'static str)> {
         "/ui-licences.txt" => Some(("text/plain; charset=utf-8", UI_LICENCES)),
         "/signin.js" => Some(("text/javascript; charset=utf-8", SIGNIN_JS)),
         "/signin.css" => Some(("text/css; charset=utf-8", SIGNIN_CSS)),
+        "/starting.js" => Some(("text/javascript; charset=utf-8", STARTING_JS)),
         "/design/theme.css" => Some(("text/css; charset=utf-8", DESIGN_THEME)),
         _ => None,
     }

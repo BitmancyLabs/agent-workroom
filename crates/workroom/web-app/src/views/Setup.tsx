@@ -9,6 +9,8 @@ import { acceptConsent } from "../lib/acceptConsent";
 import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
 import { Icon } from "../lib/icons";
 import { newest } from "../lib/newest";
+import { useHere } from "../lib/here";
+import { useOrg } from "../lib/org";
 import { hide, show } from "../lib/overlay";
 import { FolderGit2, ShieldCheck } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
@@ -171,13 +173,13 @@ function pathBreaks(path: string) {
 }
 
 function ProjectStep({ n }: { n: number }) {
-  const st = useAppState();
+  const { id: org } = useOrg();
   const [path, setPath] = useState("");
   const [checked, setChecked] = useState<any>(null);
   // The folder picked in the list, marked there while it is checked; and the project just added, said as added.
   const [picked, setPicked] = useState("");
   const [added, setAdded] = useState<string | null>(null);
-  const have: any[] = st?.projects ?? [];
+  const have = useHere()?.projects ?? [];
   const check = async (p = path) => {
     const v = await checkFolder(p.trim());
     if (!v) return;
@@ -185,7 +187,7 @@ function ProjectStep({ n }: { n: number }) {
     setTimeout(() => document.getElementById("su-project")?.scrollIntoView({ block: "nearest" }));
   };
   const add = async () => {
-    const p = await addChecked(checked);
+    const p = await addChecked(checked, org);
     if (p) { await loadState().catch(() => {}); setPath(""); setChecked(null); setPicked(""); setAdded(p.name ?? checked.path); }
   };
   return (
@@ -209,14 +211,12 @@ function ProjectStep({ n }: { n: number }) {
 
 type TaskForm = { prompt: string; project: string; kind: string; model: string; mode: string };
 // The project the first task goes to: the one picked, else the first.
-const firstTaskProject = (st: any, form: TaskForm) => {
-  const projects: any[] = st?.projects ?? [];
-  return projects.some((p) => String(p.id) === form.project) ? form.project : String(projects[0]?.id ?? "");
-};
+const firstTaskProject = (projects: any[], form: TaskForm) =>
+  (projects.some((p) => String(p.id) === form.project) ? form.project : String(projects[0]?.id ?? ""));
 function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) => void }) {
   const st = useAppState();
-  const projects: any[] = st?.projects ?? [];
-  const project = firstTaskProject(st, form);
+  const projects = useHere()?.projects ?? [];
+  const project = firstTaskProject(projects, form);
   // The project's own rule on edits where it has one, as New task reads it.
   const edits = editsOptions(editsRuleOf(st, project));
   const mode = modeOf(edits, form.mode);
@@ -241,6 +241,7 @@ function TaskStep({ form, setForm }: { form: TaskForm; setForm: (f: TaskForm) =>
 export function Setup() {
   const { i, n } = useStep();
   const st = useAppState();
+  const projects = useHere()?.projects ?? [];
   const consent = useConsent();
   const [v, showV] = useState<Settings>(null);
   const [reads] = useState(newest);
@@ -267,8 +268,8 @@ export function Setup() {
     if (key === "task") {
       const prompt = form.prompt.trim();
       closeSetup();
-      if (!prompt || !st?.projects?.length) { go("overview"); return; }
-      const body = taskBody(st, firstTaskProject(st, form), { ...form, prompt });
+      if (!prompt || !projects.length) { go("overview"); return; }
+      const body = taskBody(st, firstTaskProject(projects, form), { ...form, prompt });
       // "Start the task" starts it: made, then its agent started as what new work runs as (or the agent picked
       // above), as Start the agent does on the task's page. A start that is refused leaves the task made, and says why.
       const t = await act(() => api("POST", "/api/tasks", body), null);
@@ -283,7 +284,7 @@ export function Setup() {
     stepTo(i + 1);
   };
   const nextWords = i === 0 ? "Start setup" : key === "consent" ? (consent && !consent.accepted ? "I agree, continue" : "Continue")
-    : key === "task" ? (st?.projects?.length && form.prompt.trim() ? "Start the task" : "Open the Overview") : "Continue";
+    : key === "task" ? (projects.length && form.prompt.trim() ? "Start the task" : "Open the Overview") : "Continue";
   const mark = ({ accounts: "agent.default", network: "agent.egress", rules: "rules." } as Record<string, string>)[key];
   const marked = (k: string) => !!mark && (mark.endsWith(".") ? k.startsWith(mark) : k === mark);
   const fileRows = (v?.settings ?? []).filter((r: any) => r.file_value !== null);

@@ -10,7 +10,9 @@ import { useEffect, useState } from "react";
 import { ConsentNote } from "@/components/app/consent";
 import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
+import { useHere } from "../../lib/here";
 import { hide } from "../../lib/overlay";
+import { go } from "../../lib/route";
 import { GONE_WORDS, restartWorkroom } from "../../lib/restart";
 import { CHOICE_WORDS, RULE_WORDS } from "../../lib/settingWords";
 import { LevelsPicture } from "../Levels";
@@ -23,6 +25,7 @@ import { NothingFound, SettingsSearch } from "@/components/app/settings-search";
 import { SettingsChanges } from "../SettingsChanges";
 import { afterSave, closeSettings, Unusable } from "./bothWindows";
 import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
+import { COPIES_WORDS, DatabaseCopies } from "./DatabaseCopies";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
@@ -58,13 +61,14 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelOf: (key: string) => string }) {
   const st = useAppState();
   const projects: any[] = st?.projects ?? [];
+  const here = useHere();
   if (!projects.length) return <p className="dim small">No projects yet.</p>;
   return (
     <ul className="plain own-list">{projects.map((p) => {
       const own: string[] = p.own_settings ?? [];
       return (
         <li key={p.id} data-project={p.id}>
-          <div className="row"><b className="grow">{p.name ?? p.path}</b>
+          <div className="row"><b className="grow">{here?.nameOf(p.id) || p.path}</b>
             <button type="button" className="link" data-open-project={p.id} onClick={() => onOpen(p.id)}>Settings of this project</button></div>
           <div className="mono small dim">{p.path}</div>
           <div className="small">{own.length ? `Its own: ${own.map(labelOf).join(", ")}. The rest as every project.` : "Nothing of its own: as every project."}</div>
@@ -107,6 +111,18 @@ function BrowserRows({ keys }: { keys: string[] }) {
   );
 }
 
+// Where a second organization is made: with one, nothing else on the page speaks of them.
+const ORGS_WORDS: [string, string] = ["Organizations", "A set of projects, agents, workflows and notes that is kept apart from the others, such as one for each business you run. With more than one, you switch between them at the top of the side column."];
+function OrgsRow() {
+  const here = useHere();
+  return (
+    <div className="setting">
+      <div className="setting-text"><div className="setting-label">{ORGS_WORDS[0]}</div><div className="setting-help">{ORGS_WORDS[1]}</div></div>
+      <div className="setting-control"><button id="settings-orgs" type="button" onClick={() => { hide("settings"); go("orgs"); }}>{here && !here.many ? "Add a second one" : "Manage organizations"}</button></div>
+    </div>
+  );
+}
+
 // ------------------------------------------------------------------ every project's settings
 
 const BY_WORDS: Record<string, (r: any) => string> = { flag: (r) => `given with --${r.key} at the start`, environment: (r) => `from ${r.variable}`, file: () => "set on this computer, in the settings file", default: () => "Workroom's default" };
@@ -134,8 +150,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const titleOf = (k: string) => (k === "changes" ? "Changes" : v.sections.find((x: [string, string]) => x[0] === k)?.[1] ?? k);
   const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
   const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
-  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment");
-  const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length : 0)
+  const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS);
+  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
+  const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length + (orgsFound ? 1 : 0) : 0)
     + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
   const rows = (k: string) => found(k).map((r: any) => {
     const def = defaultOf(r);
@@ -188,7 +205,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
           {total === 0 ? <NothingFound id="settings-none" typed={typed} clear={() => setTyped("")} body="Try another word. What one project does its own way is in that project's settings." /> : null}
           {sections.map(([k, title]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={!shows(k)}>
-              <h3 className="text-balance">{title}</h3>{rows(k)}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
+              <h3 className="text-balance">{title}</h3>{rows(k)}{k === "general" && orgsFound ? <OrgsRow /> : null}{k === "general" ? <BrowserRows keys={browserFound} /> : null}{k === "network" && reachFound ? <ReachRows /> : null}
               {k === "changes" && shows(k) ? <SettingsChanges labelOf={labelOf} n={n} /> : null}
               {k === "advanced" && extraFound ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
@@ -197,6 +214,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
                 <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
+                <DatabaseCopies made={v.database_copies} />
                 <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>
           ))}

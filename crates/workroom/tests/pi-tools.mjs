@@ -18,6 +18,7 @@ writeFileSync(join(dir, "servers.json"), JSON.stringify([
 const tools = new Map(), events = {}, asked = [], notices = [];
 let answer = true;
 const ctx = { ui: { confirm: async (title, message) => { asked.push(`${title} | ${message}`); return answer; }, notify: (text) => notices.push(text) } };
+process.env.WORKROOM_MARKS_MESSAGES = "1";
 const { default: extension } = await import(pathToFileURL(join(dir, "workroom-tools.mjs")).href);
 await extension({ registerTool: (tool) => tools.set(tool.name, tool), on: (name, then) => { events[name] = then; } });
 const call = async (name, text, signal) => (await tools.get(name).execute("1", { text }, signal, undefined, ctx)).content[0].text;
@@ -48,6 +49,22 @@ try {
     events.session_start({}, ctx);
     assert.equal(notices.length, 1);
     assert.match(notices[0], /The tool gone is not there in this turn/);
+  });
+  await check("where a message of the model's begins and ends is said, and nobody else's", () => {
+    notices.length = 0;
+    for (const role of ["user", "assistant", "toolResult", "custom"]) {
+      events.message_start({ message: { role } }, ctx);
+      events.message_end({ message: { role } }, ctx);
+    }
+    assert.deepEqual(notices, ["workroom: the model writes", "workroom: the model has written"]);
+    assert.equal(process.env.WORKROOM_MARKS_MESSAGES, undefined, "the programs Pi starts are not told");
+  });
+  await check("nothing is said where the adapter would show it as words", async () => {
+    const heard = [];
+    const { default: again } = await import(`${pathToFileURL(join(dir, "workroom-tools.mjs")).href}?old`);
+    writeFileSync(join(dir, "servers.json"), "[]");
+    await again({ registerTool: () => {}, on: (name) => heard.push(name) });
+    assert.ok(!heard.includes("message_start") && !heard.includes("message_end"), heard.join());
   });
 } finally {
   events.session_shutdown?.();

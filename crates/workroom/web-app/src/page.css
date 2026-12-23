@@ -314,7 +314,7 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .said { min-width:0; overflow-wrap:anywhere; }
 .said-more > summary { cursor:pointer; width:max-content; margin-top:2px; font-size:12px; color:var(--wb-muted); }
 .said-text { margin:4px 0 2px; padding:6px 8px; max-height:240px; overflow:auto; background:var(--well); border:1px solid var(--wb-hairline); border-radius:6px; font-family:var(--mono); font-size:12px; color:var(--wb-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
-.event.check .check-why { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
+.event.check .check-why, .event.tried .check-why { margin:4px 0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .event.check .check-command { margin:2px 0; overflow-wrap:anywhere; }
 table.projects td { vertical-align:middle; }
 /* Finding a project's folder: found repositories, browsing, a clone, a new folder. */
@@ -839,8 +839,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 /* What to delete from a copy that is too big, or to put back into it: apart from each other, so that a finger does not
    press the wrong one. */
 .too-big .too-big-ways { margin:6px 0 2px 18px; padding:0; list-style:disc; } .too-big-ways li { margin:3px 0; }
-button:is(.too-big-delete, .put-back) { margin-top:6px; text-align:left; }
-@media (max-width: 640px), (pointer: coarse) { button:is(.too-big-delete, .put-back) { margin-top:0; padding:9px 0; } .too-big-why { display:block; } }
+button:is(.too-big-delete, .put-back, .disk-short-clear) { margin-top:6px; text-align:left; }
+@media (max-width: 640px), (pointer: coarse) { button:is(.too-big-delete, .put-back, .disk-short-clear) { margin-top:0; padding:9px 0; } .too-big-why { display:block; } }
 .event.wake a { color:var(--wb-ink); text-decoration:underline; text-underline-offset:2px; }
 .task-head #t-held { cursor:pointer; }
 @media (max-width: 640px) { .task-head #t-held { grid-column:1 / -1; grid-row:2; justify-self:start; } }

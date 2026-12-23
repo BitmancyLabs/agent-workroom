@@ -79,9 +79,18 @@ impl Engine {
     /// Add a folder as a project. A folder git does not track yet is refused, unless the request says `keep_history`:
     /// then Workroom keeps its history itself, in its data folder, and writes nothing into the folder
     /// (`engine/kept.rs`); or `start_tracking`: then it is made a repository first (`git init` and a first commit of
-    /// its files). Either is written to the record before the project is.
-    pub fn add_project(&self, body: &Value) -> R<Value> {
+    /// its files). Either is written to the record before the project is. `org` puts it in that organization, asked
+    /// before anything is made; without it the project is where the settings file has its folder, or in the built-in one.
+    pub fn add_project(self: &Arc<Self>, body: &Value) -> R<Value> {
         let real = project_folder(body)?;
+        let dir = real.to_string_lossy();
+        let org = body["org"]
+            .as_str()
+            .map(str::trim)
+            .filter(|o| !o.is_empty() && self.agents().org_of(&dir) != *o);
+        if let Some(org) = org {
+            self.may_be_in(&dir, org)?;
+        }
         // Before git is started in it: a first commit would take an account's sign-in with the rest.
         self.login_in(&real)
             .map_err(|why| no(400, format!("this folder is not added as a project: {why}")))?;
@@ -91,13 +100,12 @@ impl Engine {
             Err(_) if body["keep_history"].as_bool() == Some(true) => {
                 let (r, git_dir) = self.start_keeping(&real)?;
                 history = git_dir.to_string_lossy().into_owned();
-                self.rec(
+                self.happened(
                     "person",
                     "project.keep",
                     "page",
                     json!({"path": real.to_string_lossy(), "history": history, "head": r.head}),
-                )
-                .map_err(|e| no(500, e))?;
+                );
                 r
             }
             Err(e) if body["start_tracking"].as_bool() != Some(true) => {
@@ -112,13 +120,12 @@ impl Engine {
                 })?;
                 let r = worktree::start_tracking(&real, "Start tracking with Workroom")
                     .map_err(|e| no(500, e))?;
-                self.rec(
+                self.happened(
                     "person",
                     "project.track",
                     "page",
                     json!({"path": real.to_string_lossy(), "branch": r.branch, "head": r.head}),
-                )
-                .map_err(|e| no(500, e))?;
+                );
                 r
             }
         };
@@ -146,15 +153,24 @@ impl Engine {
                 params![name, shown, repo.branch, now(), history],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "project.add",
             &format!("project/{id}"),
             json!({"name": name, "path": shown, "base_branch": repo.branch, "head": repo.head,
                 "kept": !history.is_empty()}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(0, 0, "state", json!({"project": id}));
+        if let Some(org) = org {
+            self.set_project_org(id, org).map_err(|r| Refusal {
+                text: format!(
+                    "{name} is added as a project, in the organization {}. It could not be put in {org}: {}",
+                    self.agents().org_of(&dir),
+                    r.text
+                ),
+                ..r
+            })?;
+        }
         self.row("projects", id)
     }
 
@@ -324,13 +340,12 @@ impl Engine {
                 params![task_id, agent_id, now()],
             )
         })?;
-        self.rec(
+        self.happened(
             actor,
             "task.start",
             &subject(task_id),
             json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let made = if project["kind"] == chats::CHATS {
             "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
         } else if kept::is_kept(&project) {
@@ -342,6 +357,9 @@ impl Engine {
             )
         };
         self.emit(task_id, sid, "note", json!({ "text": made }));
+        if project["kind"] != chats::CHATS {
+            self.say_short_of_room(task_id, sid);
+        }
         match first {
             Some(Value::Null) => {}
             Some(note) => {
@@ -374,7 +392,17 @@ impl Engine {
         })
     }
 
+    /// The person's Stop. Finished work that waits to go into the project leaves its line, whether anything runs or not.
     pub fn stop(&self, task_id: i64) -> R<Value> {
+        let waited = self.finish_stopped(task_id);
+        match self.stop_running(task_id) {
+            Err(e) if waited && e.status == 409 => Ok(json!({"ok": true})),
+            stopped => stopped,
+        }
+    }
+
+    /// Stop what runs in the task now.
+    pub(super) fn stop_running(&self, task_id: i64) -> R<Value> {
         let mut running = self.running_session(task_id)?;
         if running.is_none() {
             // A turn whose files are still being copied is stopped too, and so is a command of the task's workflow.
@@ -420,13 +448,12 @@ impl Engine {
             }
             units = lock(&live.fence).stop();
         }
-        self.rec(
+        self.happened(
             "person",
             "session.stop",
             &subject(task_id),
             json!({"session": sid, "units_stopped": units, "program_was_running": had_program}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let text = if had_program {
             "Stop asked by a person. The agent's processes were ended."
         } else {
@@ -446,6 +473,9 @@ impl Engine {
     /// `choices` is only for a plain folder Workroom keeps: for each file the person and the agent both changed, which
     /// version they keep (`mine`, `agent` or `both`); a keep that meets such a file without a choice is refused with
     /// the files listed in the answer's `api.both_changed`, and nothing changes.
+    ///
+    /// With other finished work ahead of it, or its check still running, the task takes its place in the project's line
+    /// (`finish_line.rs`) and the answer says so (`in_line`).
     pub fn merge(&self, task_id: i64, seen: Option<&str>, choices: Option<&Value>) -> R<Value> {
         self.not_for_a_chat(task_id, "finish")?;
         let Some(seen) = seen.filter(|s| !s.trim().is_empty()) else {
@@ -454,12 +484,7 @@ impl Engine {
                 "Not merged: the request must name `head`, the commit you looked at (GET /api/tasks/N/diff gives it).",
             ));
         };
-        let ran = std::cell::Cell::new(false);
-        let done = self.merge_seen(task_id, seen, choices, &ran);
-        if ran.get() {
-            self.after_making(task_id);
-        }
-        done
+        self.finish_or_wait(task_id, seen, choices)
     }
 
     /// The task at rest, with the commit the person looked at as its work: what a finish needs. Its row, and its
@@ -506,7 +531,7 @@ impl Engine {
     }
 
     /// [`Engine::merge`] of the commit `seen`. `ran` is set when the command that writes the project's made files ran.
-    fn merge_seen(
+    pub(super) fn merge_seen(
         &self,
         task_id: i64,
         seen: &str,
@@ -517,10 +542,8 @@ impl Engine {
         let one_at_a_time = self.starting.of(task_id);
         let (task, project) = self.ready_to_finish(task_id, seen)?;
         let head = seen.to_string();
-        let (branch, base) = (
-            task["branch"].as_str().unwrap_or(""),
-            project["base_branch"].as_str().unwrap_or(""),
-        );
+        let base = project["base_branch"].as_str().unwrap_or("");
+        // `versions::finished_task` reads the task's number back from it.
         let message = format!(
             "Merge task T{task_id}: {} (Workroom)",
             task["title"].as_str().unwrap_or("")
@@ -540,6 +563,8 @@ impl Engine {
         } else {
             BTreeMap::new()
         };
+        self.finish_from(task_id, folder, base)?;
+        self.finish_cut_here("before");
         // Files a command of the person's writes, which both sides changed: written again from the two together.
         let (_one_at_a_time, made) = self.made_at_finish(
             one_at_a_time,
@@ -566,21 +591,54 @@ impl Engine {
                 .map_err(|why| self.keep_refused(why, &task, &project, &head))
                 .map_err(with_why)?
         } else {
-            let sha = match made.merged {
+            match made.merged {
                 Some(sha) => sha,
                 None => self
                     .merge_repo(&task, &project, &head, &message)
                     .map_err(with_why)?,
-            };
+            }
+        };
+        self.finish_cut_here("committed");
+        self.went_in(&task, &project, &head, &sha, &choices, None)
+    }
+
+    /// What follows once the project holds a task's work, as the commit `sha`: the task is finished, and the project's
+    /// command after Finish starts. `again`: a stop of Workroom or a fault cut this, for a task finished at that time, so
+    /// what was done of it already is not done twice.
+    ///
+    /// An error never means that the work is not in. The line brings what is left to its end (`finish_landed`); the
+    /// command after Finish starts when all before it is done. A record that cannot be written holds nothing up: the
+    /// entry waits beside it (`recorder.rs`), and there is one, however often this runs.
+    pub(super) fn went_in(
+        &self,
+        task: &Value,
+        project: &Value,
+        head: &str,
+        sha: &str,
+        choices: &BTreeMap<String, worktree::Choice>,
+        again: Option<i64>,
+    ) -> R<Value> {
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let (branch, base) = (
+            task["branch"].as_str().unwrap_or(""),
+            project["base_branch"].as_str().unwrap_or(""),
+        );
+        let folder = Path::new(project["path"].as_str().unwrap_or(""));
+        let plain = kept::is_kept(project);
+        if !plain {
             // The base holds the task as one commit; its turns stay readable in Workroom, never on a branch.
             let name = format!("T{task_id}-{}", &head[..head.len().min(12)]);
-            if let Err(e) = worktree::keep_finished(folder, &name, &head) {
-                self.emit(task_id, 0, "note", json!({"text": format!(
-                    "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
-                )}));
+            match worktree::keep_finished(folder, &name, head) {
+                Err(e) if again.is_none() => {
+                    self.emit(task_id, 0, "note", json!({"text": format!(
+                        "The task's own commits could not be kept apart from {base}, so its branch stays: {e}"
+                    )}));
+                }
+                _ => {}
             }
-            sha
-        };
+        }
+        // Before the first write that can fail: only this call knows the choices.
+        self.say_kept_at_finish(task, project, head, sha, choices);
         self.db(|c| {
             db::exec(
                 c,
@@ -589,21 +647,27 @@ impl Engine {
             )
         })?;
         self.drop_task_lives(task_id);
-        self.say_kept_at_finish(&task, &project, &head, &sha, &choices);
         // Its check copy's build output seeds the first check of the project's next tasks.
         self.keep_as_seed(task_id);
-        let tidied = self.tidy_merged(
-            &task,
-            Path::new(project["path"].as_str().unwrap_or("")),
-            base,
-        );
-        let recorded = self.rec(
-            "person",
-            "task.merge",
-            &subject(task_id),
-            json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
-                "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
-        );
+        let mut tidied = self.tidy_merged(task, folder, base);
+        if again.is_some() {
+            // Removed by the time before, it is removed.
+            let worktree = task["worktree"].as_str().unwrap_or("");
+            tidied.worktree_removed |= !worktree.is_empty() && !Path::new(worktree).exists();
+            tidied.branch_removed |=
+                !branch.is_empty() && worktree::head_of(folder, branch).is_err();
+        }
+        self.finish_cut_here("tidied");
+        if again.is_none() || !self.merge_is_recorded(task_id, sha)? {
+            self.happened(
+                "person",
+                "task.merge",
+                &subject(task_id),
+                json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
+                    "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
+            );
+        }
+        self.finish_cut_here("recorded");
         // Workroom's own source with no command for after Finish: the person is told how to run the new version.
         let after = project["after_finish"]
             .as_str()
@@ -613,32 +677,43 @@ impl Engine {
         let own_source = if after.is_empty() {
             std::env::current_exe()
                 .ok()
-                .and_then(|exe| {
-                    own_source_words(&exe, Path::new(project["path"].as_str().unwrap_or("")))
-                })
+                .and_then(|exe| own_source_words(&exe, folder))
                 .unwrap_or_default()
         } else {
             String::new()
         };
-        self.emit(
-            task_id,
-            0,
-            "note",
-            json!({"text": if plain {
-                "The task's work is in your folder now.".to_string()
-            } else {
-                format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
-            }}),
-        );
-        self.set_task(task_id, TaskState::Merged, "merged");
-        self.after_finish_start(&task, &project, &sha);
-        recorded.map_err(|e| {
-            no(
-                500,
-                format!("merged, but the record could not be written: {e}"),
-            )
-        })?;
+        if task["state"] != TaskState::Merged {
+            // Written for certain first: a task that is not marked would look as if its work were still to go in.
+            self.db(|c| task_state(c, task_id, TaskState::Merged, "merged"))?;
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": if plain {
+                    "The task's work is in your folder now.".to_string()
+                } else {
+                    format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))
+                }}),
+            );
+            self.set_task(task_id, TaskState::Merged, "merged");
+        }
+        self.finish_cut_here("merged");
+        if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
+            self.after_finish_start(task, project, sha);
+        }
         Ok(json!({"ok": true, "merge_commit": sha}))
+    }
+
+    /// Whether the entry for the finish that made the commit `sha` is written, or waits beside the record to be. An
+    /// error: it cannot be told now, so no second one is written.
+    fn merge_is_recorded(&self, task_id: i64, sha: &str) -> R<bool> {
+        // First what waits: a step leaves there only once it is in the record, so one that is on its way is seen.
+        if self.recorder.waits("task.merge", "merge_commit", sha) {
+            return Ok(true);
+        }
+        let there = self.record_entries(Some(task_id), Some("task.merge"), usize::MAX)?;
+        let mut entries = there["entries"].as_array().into_iter().flatten();
+        Ok(entries.any(|e| e["detail"]["merge_commit"] == sha))
     }
 
     /// Merge a task's commit into the base branch of a repository of the person's own.
@@ -662,7 +737,16 @@ impl Engine {
     /// while such a merge is not concluded (the turn failed, or left a file with both sides marked), the author is
     /// asked again.
     pub fn update(self: &Arc<Self>, task_id: i64) -> R<Value> {
-        self.update_by(task_id, "person")
+        let updated = self.update_by(task_id, "person")?;
+        // What it was sent back out of the line of finished work for is seen to now.
+        self.finish_updated(task_id);
+        Ok(updated)
+    }
+
+    /// Whose turn combines a task's work with newer work where the two clash: its author's. This is the one place
+    /// that decides it, for an update and for whatever else asks for it.
+    pub(super) fn who_combines(&self, task_id: i64) -> R<Value> {
+        self.author_session(task_id)
     }
 
     /// [`Engine::update`], asked for by `by`: the person, or the task's agent (`bring_in_newest`).
@@ -690,6 +774,8 @@ impl Engine {
         // Files with two versions and no marks in them, and as the agent is told of them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
         let mut unmarked = String::new();
+        // Files with no mark left that no turn which ended well combined: the turn at them was cut, or failed.
+        let mut unsure: Vec<String> = Vec::new();
         // Who changed the files too, or what is left of them, as the conversation says it.
         let mut who = String::new();
         let (base, files, again) = 'merged: {
@@ -733,16 +819,16 @@ impl Engine {
                     self.check_after_turn(task_id);
                     return self.task_view(task_id);
                 }
-                let texts = without(all, &open);
-                let marked = turn::still_marked(wt).unwrap_or_default();
-                let left = if marked.is_empty() { texts } else { marked };
+                let mut left = without(all, &open);
+                let marked = worktree::still_marked(wt).map_err(|e| no(500, e))?;
+                unsure = left.clone();
+                unsure.retain(|f| !marked.contains(f));
                 if left.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it) {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
                 self.put_versions(&task, &open).map_err(|e| no(500, e))?;
                 unmarked = Self::told_of_versions(wt, &open);
-                let mut left = left;
                 left.extend(open.iter().map(|t| t.file.clone()));
                 who = format!("Not combined yet: {}", left.join(", "));
                 (base.to_string(), left, true)
@@ -838,13 +924,12 @@ impl Engine {
                         })?;
                         // The work copies in the sandboxes are of the files before the update.
                         self.drop_task_lives(task_id);
-                        self.rec(
+                        self.happened(
                             by,
                             "task.update",
                             &subject(task_id),
                             json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
-                        )
-                        .map_err(|e| no(500, e))?;
+                        );
                         self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": if kept::is_kept(&project) {
                             "Your folder's newest files are in this task's copy now, with the task's own changes. The agent's next turn starts from them.".to_string()
                         } else {
@@ -868,13 +953,12 @@ impl Engine {
                             self.keep_due(task_id, &made::Due::default());
                             files
                         };
-                        self.rec(
+                        self.happened(
                             by,
                             "task.update",
                             &subject(task_id),
                             json!({"base": base, "base_sha": base_tip, "conflicts": files}),
-                        )
-                        .map_err(|e| no(500, e))?;
+                        );
                         open = self
                             .open_versions(&task, &project)
                             .map_err(|e| no(500, e))?;
@@ -899,7 +983,20 @@ impl Engine {
             }
         };
         let git = "Do not run git: Workroom concludes the merge when your turn ends.";
-        let marked = without(files.clone(), &open);
+        let mut marked = without(files.clone(), &open);
+        marked.retain(|f| !unsure.contains(f));
+        if !unsure.is_empty() {
+            let told = format!(
+                "These files have no marker line left, but no turn that ended well combined them: {}. Read each of them \
+                 whole. Where it does not keep what both sides meant, put that right; where it does, leave it.",
+                unsure.join(", ")
+            );
+            unmarked = if unmarked.is_empty() {
+                told
+            } else {
+                format!("{told}\n\n{unmarked}")
+            };
+        }
         let not_yet = if again {
             "it is not concluded yet: "
         } else {
@@ -927,7 +1024,7 @@ impl Engine {
         let only_unmade = ask_instead.is_some();
         let text = ask_instead.unwrap_or(text);
         let started = self
-            .author_session(task_id)
+            .who_combines(task_id)
             .and_then(|s| self.begin_turn(s["id"].as_i64().unwrap_or(0), &text, "workroom"));
         // Said once it is known whether the agent has begun.
         let (why, does, to_do) = if only_unmade {
@@ -1094,8 +1191,7 @@ impl Engine {
         if self.reopens_in_place(&task) {
             detail["fresh_round"] = json!(true);
         }
-        self.rec("person", "task.reopen", &subject(task_id), detail)
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         if state == TaskState::Merged {
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
@@ -1149,6 +1245,7 @@ impl Engine {
             return Err(no(409, "a turn is running in this task; stop it first"));
         }
         self.not_while_flowing(task_id)?;
+        self.finish_not_owed(task_id)?;
         self.drop_task_lives(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (
@@ -1168,13 +1265,12 @@ impl Engine {
         }
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
-        self.rec(
+        self.happened(
             "person",
             "task.discard",
             &subject(task_id),
             json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": !branch.is_empty()}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let text = if branch.is_empty() {
             "Task discarded.".to_string()
         } else {

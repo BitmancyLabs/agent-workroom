@@ -54,6 +54,9 @@ It merges work nobody has read. Leave the `finish` out to read the diff on the p
   ones.
 - **The title** is the first line of the text when you give none.
 - **Several requests at once:** `answer` asks you to name one with `--request N`; `show` prints the numbers.
+- **`finish` with others ahead**, or while the task's check runs, puts the task in the project's line of finished work
+  and ends with 0: it goes in by itself. `wait` then returns when the work is in, or with 3 when it was sent back
+  ([architecture.md](architecture.md#the-path-of-a-task)).
 - **`finish` refuses** a task that is not ready, such as one whose check failed. `--anyway` finishes it as it is.
   `--head COMMIT` finishes it only if its branch is still at the commit you looked at.
 - **`finish` and `update` may wait** until the machine has room to run the project's command that writes files again
@@ -98,21 +101,22 @@ For one task also:
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn |
-| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed. `null` when none ran |
+| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
 | `branch`, `head`, `page` | Its branch, the branch's last commit, its address on the page |
 | `after_finish` | How the project's command after Finish went: `state`, `text`. `null` when there is none |
-| `merge_commit` | After `finish` only: the commit it made |
+| `finish_line` | Its place in the line of finished work: `state` (`waits`, `going`, `left`), `ahead`, `order` (the lower goes in first), `words`, `why`, `still`. `null` when it is not in it |
+| `merge_commit` | After `finish` only: the commit it made, `null` when it waits in line |
 
 The words of `standing`:
 
 | `wait` | Words |
 |---|---|
-| goes on | `working`, `resting` (a usage limit), `in_line` (it waits for room to start), `waits_for_items` (tasks it made), `finishing` (the command after Finish runs) |
+| goes on | `working`, `resting` (a usage limit), `in_line` (it waits for room to start), `waits_for_items` (tasks it made), `line_to_finish` (finished, and it goes into the project when its turn comes), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
-| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started` |
+| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `sent_back` (finished, but it left the line without going in), `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
 
 ## Who may use it

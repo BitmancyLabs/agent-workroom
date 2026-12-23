@@ -390,6 +390,8 @@ not in the project's CI), the command that writes its made files again, a check 
 - **Number**, `machine.commands`: how many go at once. Off until you set it: a number cannot tell a small command from
   a big one.
 
+Behind all of them stands the [build made ready for new tasks](ready-build.md): whatever joins the line goes before it.
+
 One command alone always starts, whatever is free, so none waits for ever for memory that other programs hold. With
 nothing set and memory free nothing waits. The rest wait oldest first and start by themselves, within a second. A wait
 uses none of the time a command may take. The task says which command waits, its place and what for ("The project's
@@ -402,7 +404,58 @@ cuts treats it as one that ran.
 What an agent runs in its own shell does not wait. Workroom sees such a command only when the agent program asks to run
 it, as a line of text that does not say whether it is heavy, and many commands are never asked about. The memory it
 takes counts, so the next command of the line waits for it when another goes; and the agent is told to use `run_check`
-for anything heavy whose result it needs and not its files.
+for anything heavy whose result it needs and not its files. When such commands fill the memory all the same, they are
+paused, as the next part says.
+
+### Commands pause while memory is short
+
+The lines above decide what may start. What has started may still grow, and a computer whose memory is full stops
+answering, or ends programs at random, yours among them. So Workroom looks at the free memory while agents or its own
+commands run. When it falls below a floor, commands that hold a lot of memory stand still where they are, one after
+another, until there is room again. Nothing is ended and nothing is lost: a paused command goes on where it stopped.
+
+- **The floor**, `machine.pause_below`: so many GB must stay free. When you set nothing it is a twentieth of the
+  machine's memory, at least 1 GB and at most 4 GB. 0 switches the pauses off.
+- **What is paused**: Workroom's own heavy commands first (a check, a setup, a workflow's command), then what agents run
+  from their shell, whatever program it is. Of each the newest first. The oldest that works is never paused, so
+  something always gets done. The agent itself is never paused, nor any program Workroom did not start.
+- **When it goes on**: when half as much again as the floor is free, the one that waited longest first; or when nothing
+  else works any more; and after 5 minutes in any case.
+
+When a pause lasts longer than 5 seconds, the task says so, and says when the command goes on. A pause uses none of the
+time a command of Workroom's own may take, and is no silence of the agent (`agent.quiet_minutes`). An agent program's
+own time limit for a command does go on during a pause: Claude Code lets a command that takes longer than 2 minutes go
+on in the background and hears of its end all the same, but a limit the model set itself may end one that was paused.
+Stop works on a paused command as on any other. The pauses need Linux 5.3 or newer; on an older one Workroom says at
+its start that it makes none.
+
+### Room on the disk
+
+What the test runs of a task's agent build is kept, so that the next run builds only what changed. That can be gigabytes
+for each open task. So that a disk does not fill with files that can be made again, Workroom removes them by itself:
+
+- **When there is too little room**: `machine.free_disk` says how many GB are to stay free. When you set nothing it is a
+  tenth of the disk, at least 5 GB and at most 50 GB, and never more than a quarter of it. While less is free, Workroom
+  removes what it kept for the task that has been still the longest, then the next, and stops as soon as there is enough.
+  A task must have been still for an hour, or for ten minutes when less than half of that room is left. 0 switches it off.
+- **When nobody has worked on a task for a while**: after `machine.builds_days` days (7; 0: never), also with room left.
+- **When a task has ended or was archived**: at once, or at the next daily look when Workroom was stopped in the middle of
+  a run. The copy of a finished task that stays for a file that is in no commit keeps that file. Its build folders are
+  moved out, kept for one day, and deleted after it; until then a button in the task puts them back.
+
+A task that works, is being checked, waits in a line or is acted on by its workflow is never touched. What goes is only
+what Workroom's own runs made in Workroom's own data folder: not a task's work, its branch or its conversation, nor what
+an agent has not saved yet. The next run in the task builds it again and takes longer. The task says in one line what went
+and how much, and so does the record (`builds.cleared`).
+
+When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
+the most, each with a button that removes the build files there, those in the task's own copy of the project too
+(`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and makes again
+with no network. They are deleted whole and at once, also a file that you put inside one yourself. The new task starts
+all the same.
+
+Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
+nobody used for 7 days. Workroom's numbers follow them.
 
 ### API keys
 
@@ -794,10 +847,29 @@ is, whichever way the files were written.
 
 An organization's workflows are files of its `workflows/` folder: [workflows.md](workflows.md).
 
-The page's Organizations view (from the organization switcher, "Manage organizations") makes, changes, opens and
-removes organizations and puts each project in one; its Agents view shows the named agents of the organization that is
-open. The New task form offers the named agents of the organization the chosen project is in. Not there yet: moving an
-agent or a project's past tasks from one organization to another.
+### Organizations on the page
+
+With one organization the page does not speak of organizations: there is no switcher. A second one is added from
+Settings, General, "Organizations" (or "Organizations" in the search). From then on the switcher at the top of the
+side column names the one that is open, and goes again when the second is removed. An organization whose file cannot be
+used counts too, so you can reach it and put it right.
+
+Switching switches the whole page. The side column, the Overview, Tasks, the board, the project menu of New task,
+Goals, Agents, Workflows, Schedules and webhooks show the open organization's projects and tasks and no other's; one
+without a project says so, and a project you add is put in the open one (`"org": "ID"` in `POST /api/projects`, refused
+with nothing made where that organization cannot be used). Quick chats and team chats belong to no project and are
+listed whichever is open. Some places show every organization's things on purpose, so that nothing that waits is
+hidden, and name the organization of what is not the open one's: Needs you and its count, the bell, the search, and the
+places about this whole computer (Organizations, the Record, Usage, Accounts, Settings). The switcher shows how many
+things wait on you in the others; the Overview and Tasks say how many open tasks the others have, with a switch to each.
+
+Opening a task or a project of another organization, from Needs you, the search, a notice or a link, opens that
+organization too. Only going there does: a turn that ends elsewhere never moves the page.
+
+The Organizations view ("Manage organizations" in the switcher) makes, changes, opens and removes organizations and
+puts each project in one; the Agents view shows the named agents of the one that is open. The New task form offers the
+named agents of the organization the chosen project is in. Not there yet: moving an agent or a project's past tasks from
+one organization to another.
 
 ## Named agents
 
@@ -1181,6 +1253,13 @@ started with one more extension (`-e /opt/workroom/pi/workroom-tools.mjs`, read-
 Workroom's own server and each [tool](#tools-mcp-servers) of the named agent that is a program, and gives Pi their
 tools as `mcp__SERVER__TOOL`. A call of a tool you added asks you first, by your rules, as any agent's does. A server
 that does not start is said in the task, and the rest of the tools are given all the same.
+
+**What the adapter says itself.** pi-acp sends its own notes ("Context nearing limit, running automatic
+compaction...", "Retrying (attempt 1/3, waiting 2s)...") as parts of the model's answer, with nothing to tell them by.
+The same extension says where each message of the model's begins and ends, so Workroom knows what lies between two
+messages: it is shown as a line of its own, `Pi wrote, not the model: ...`, and is no part of the agent's last message,
+its outcome at a workflow step or what the next step's agent is shown. What an extension tells you is shown the same
+way. This needs pi-acp 0.0.32 or newer (`npm install -g pi-acp`); with an older one the notes stay in the answer.
 
 ## Model only
 

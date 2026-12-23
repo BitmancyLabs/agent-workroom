@@ -8,7 +8,10 @@ import { later } from "./soon";
 // seconds and when the page comes back into view, but not while nobody can see the page, and a few seconds after a
 // step that writes to the record.
 let fresh = true;
-type Verified = { ok: boolean; entries?: number; anchored?: number; problems?: { problem: string }[]; checked_ts?: number; command?: string };
+/** Steps that happened and are not in the record yet: `words` says so to a person, and `only_in_memory` why they are not
+ *  even on the disk ("" when they are, safe until the record takes them). */
+export type Waiting = { steps: number; since: number; why: string; only_in_memory: string; words: string };
+type Verified = { ok: boolean; waiting?: Waiting | null; entries?: number; anchored?: number; problems?: { problem: string }[]; checked_ts?: number; command?: string };
 export function useVerified() {
   return useQuery<Verified>({
     queryKey: ["verify"],

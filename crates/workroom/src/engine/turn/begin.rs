@@ -1,0 +1,672 @@
+//! The start of a turn: [`Engine::begin_turn_with`] is the list of its steps, in their order, and the steps are below it.
+//! What the turn's thread then does is in `after`.
+//!
+//! What is held, and until when, is decided in `begin_turn_with` alone, not in a step:
+//!
+//! - **the task's start** (`starting.rs`): the gate from before the first look at the task to the end of the function,
+//!   but for the making of the sandbox. Whoever comes for the same task waits until then;
+//! - **the turn's place** on the account and the machine (`turn_line.rs`): from when it is found to the end of the
+//!   function, when the database counts the turn;
+//! - **what was put on the item** ([`PutOn`]): given back on every way out on which no turn starts. A step that fails
+//!   only says so, and `begin_turn_with` gives back.
+
+use super::*;
+
+/// What a turn is started with, as its caller asked for it.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    sid: i64,
+    task_id: i64,
+    text: &'a str,
+    by: &'a str,
+}
+
+/// The item and its session as they were before this start put an agent or an account on the item. That, and the
+/// conversation it clears, are given back when no turn starts after all (a budget or a resting account refuses it, say):
+/// the next turn that does start finds the switch still to make, and its agent is told what it takes over.
+struct PutOn<'a> {
+    engine: &'a Engine,
+    session: Value,
+    task: Value,
+    /// Something may have been put on the item, so there is something to give back.
+    changed: bool,
+}
+
+impl PutOn<'_> {
+    /// No turn starts, for the reason `why`: the item is as it was.
+    fn give_back(&self, why: Refusal) -> Refusal {
+        if self.changed {
+            self.engine.agent_back(&self.task, Some(&self.session));
+        }
+        why
+    }
+}
+
+/// The agent and the account that take the turn, with the item as it is once they are on it.
+struct Chosen {
+    session: Value,
+    task: Value,
+    agent: AgentEntry,
+    /// The step the item is in lets its agent only read the work.
+    read_only: bool,
+    /// The agent took the item over from another.
+    switch: Option<actions::AgentSwitch>,
+    /// The item moved to another account, as [`Engine::fallback_to`] gives it, and whether that is of another kind.
+    moved: Option<(String, String, i64)>,
+    other_kind: bool,
+}
+
+/// What the agent is told before the turn's message, as far as it is known before the turn is written.
+struct ToldFirst {
+    /// What the turn's caller gave.
+    given: String,
+    /// That files of the session's last turn were put back for a token.
+    tokens: Option<String>,
+}
+
+/// What a turn goes on from.
+#[derive(Debug, PartialEq)]
+struct GoesOnFrom {
+    /// The agent's earlier conversation, by the program's own id for it; empty when the turn starts a new one.
+    conversation: String,
+    /// Where that conversation's total stood when its last turn was over; nothing for a new one.
+    total: crate::budgets::Total,
+}
+
+/// Decide what the session's next turn goes on from.
+fn goes_on_from(session: &Value) -> GoesOnFrom {
+    let conversation = session["agent_session"].as_str().unwrap_or("").to_string();
+    let total = if conversation.is_empty() {
+        crate::budgets::Total::default()
+    } else {
+        crate::budgets::Total::read(session["agent_cost"].as_str().unwrap_or(""))
+    };
+    GoesOnFrom {
+        conversation,
+        total,
+    }
+}
+
+/// The words the turn sends. A waiting message goes as it was when it left the line (`taken`), with what the person
+/// changed in it until then: its attachments are put in `extra`.
+fn words_sent(taken: Option<&Value>, asked: &str, extra: &mut composer::Extra) -> String {
+    let Some(row) = taken else {
+        return asked.to_string();
+    };
+    let stored = composer::Extra::stored_in(row);
+    extra.images = stored.images;
+    extra.files = stored.files;
+    extra.docs = stored.docs;
+    row["text"].as_str().unwrap_or(asked).to_string()
+}
+
+impl Engine {
+    /// A turn whose prompt has files or images with it, or points at files of the work copy.
+    pub(in crate::engine) fn begin_turn_with(
+        self: &Arc<Self>,
+        sid: i64,
+        text: &str,
+        by: &str,
+        mut extra: composer::Extra,
+    ) -> R<i64> {
+        // Every run of an agent comes through here: a follow-up, a workflow's step, an update and a retry as well as a start.
+        self.require_consent()?;
+        // A session is one task's for good. The rest of its row is read under the lock.
+        let task_id = self.row("sessions", sid)?["task_id"].as_i64().unwrap_or(0);
+        let asked = Asked {
+            sid,
+            task_id,
+            text,
+            by,
+        };
+
+        // Whether it may start, decided under the lock: two requests that arrive together cannot both start a turn in
+        // one task, and no turn starts in a task that was merged or discarded meanwhile.
+        let one_at_a_time = self.starting.of(task_id);
+        let (task, role) = self.may_start(asked)?;
+        // Workroom waits for running work to end, to restart: no turn starts until it has. This one is kept and starts
+        // then. Asked under the lock, before anything is put on the item, so nothing of it is half done. From here on
+        // the turn counts as one that runs, for a Stop and for a restart asked for while its files are copied.
+        // Marked before the restart is asked about: one asked for at the same moment either holds the turn back or
+        // waits for it, and never misses it.
+        let mut start = self.starting.start(task_id, one_at_a_time);
+        if self.starts_no_turns() {
+            return self.hold_turn(sid, &task, text, by, &extra);
+        }
+        self.message_waits_still(task_id, extra.queued)?;
+
+        // Who takes it. From here on, what is put on the item is given back on every way out without a turn.
+        let mut put_on = self.before_the_choice(asked)?;
+        let first = ToldFirst {
+            given: std::mem::take(&mut extra.preface),
+            // Read before this turn is written: it is about the session's last turn, which this one is not yet.
+            tokens: self.tokens_note(sid),
+        };
+        let mut chosen = self
+            .choose_agent(asked, &mut put_on)
+            .map_err(|e| put_on.give_back(e))?;
+        self.limits_let_through(asked, &chosen)
+            .map_err(|e| put_on.give_back(e))?;
+
+        // Its place on the account and the machine, kept until the turn is there, and asked for before the files are
+        // copied: a turn there is no room for waits in line, and what was put on the item for it is given back.
+        let place = self
+            .place(task_id, &chosen.agent.id, chosen.read_only, &extra)
+            .map_err(|e| put_on.give_back(e))?;
+        let Some(_place) = place else {
+            put_on.give_back(no(409, ""));
+            return self.wait_in_line(start, asked, &chosen, &first.given, &extra);
+        };
+        // Said of this start alone: the turn, started again later, is no message and in no line.
+        extra.message = false;
+        extra.from_line = false;
+
+        // The sandbox, with the work copied in, which can take a minute: the lock is let go meanwhile, so that other
+        // tasks go on. Whatever is about this task (another start, Finish, Discard, a move) and a restart wait for it
+        // still (`starting.rs`).
+        let (live, head) = start
+            .apart(|| self.make_sandbox(asked, &chosen))
+            .map_err(|e| put_on.give_back(e))?;
+
+        // The turn is written, with the lock held again until the end.
+        let (budget, begun) = self
+            .write_turn(asked, &chosen, &head, &extra)
+            .map_err(|e| put_on.give_back(e))?;
+        // Stopped before it was there: its thread reads this before it would start the program.
+        if start.written() {
+            live.stop_asked.store(true, Ordering::SeqCst);
+        }
+        self.waits_no_more(task_id, begun.answered);
+
+        // What its agent is told, and what the item and the record say of who takes it.
+        let text = words_sent(begun.taken.as_ref(), text, &mut extra);
+        let asked = Asked {
+            text: &text,
+            ..asked
+        };
+        self.tell_first(asked, &mut chosen, first, &live, &mut extra);
+        self.say_who_took_it(asked, &chosen);
+        self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
+        let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
+        let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra);
+        self.say_begun(&ctx);
+
+        // It runs.
+        if let Err(e) = self.run_on_a_thread(&live, &ctx, &chosen.agent) {
+            self.take_turn_back(&live, &ctx, begun.taken.as_ref(), &handed);
+            put_on.give_back(no(500, ""));
+            return Err(no(500, format!("the turn could not be started: {e}")));
+        }
+        // What the budgets let through is used and said now that the turn runs.
+        self.budget_passed(&budget);
+        self.messages_told(task_id, ctx.turn_id, &handed);
+        Ok(ctx.turn_id)
+    }
+
+    /// The session and its task, as the database has them now.
+    fn session_and_task(&self, asked: Asked) -> R<(Value, Value)> {
+        Ok((
+            self.row("sessions", asked.sid)?,
+            self.row("tasks", asked.task_id)?,
+        ))
+    }
+
+    /// Whether a turn may start in the task at all. Gives the task, and the session's role. Asked under the lock on
+    /// the task's start.
+    fn may_start(&self, asked: Asked) -> R<(Value, String)> {
+        let task_id = asked.task_id;
+        let (s, task) = self.session_and_task(asked)?;
+        self.has_a_program(task_id)?;
+        if TaskState::is_closed(&task) {
+            return Err(no(
+                409,
+                format!(
+                    "this task is {}",
+                    task["state"].as_str().unwrap_or("closed")
+                ),
+            ));
+        }
+        if self.running_session(task_id)?.is_some() {
+            return Err(no(
+                409,
+                "a turn is running in this task; wait for it or stop it first",
+            ));
+        }
+        // A paused or archived project starts no turn: not the person's, its workflow's, its coordinator's, nor one
+        // Workroom starts again by itself.
+        if let Some(why) = self.task_held(task_id) {
+            return Err(no(409, why));
+        }
+        // Every session is its task's own. One an earlier version made for its built-in review (role `reviewer`)
+        // is kept as history and takes no turn.
+        let role = s["role"].as_str().unwrap_or("author").to_string();
+        if role != "author" {
+            return Err(no(
+                409,
+                "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
+            ));
+        }
+        Ok((task, role))
+    }
+
+    /// A waiting message the turn is to send (`queued`) must wait still: one the person took back meanwhile starts
+    /// nothing, and nothing is changed for it. Asked before anything is put on the item; the message leaves the line
+    /// with the turn's own step ([`Engine::write_turn`]).
+    fn message_waits_still(&self, task_id: i64, queued: Option<i64>) -> R<()> {
+        let Some(q) = queued else {
+            return Ok(());
+        };
+        let waits = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM queued WHERE id = ?1 AND task_id = ?2",
+                params![q, task_id],
+            )
+        })?;
+        match waits {
+            Some(_) => Ok(()),
+            None => Err(no(404, "that message is not waiting any more")),
+        }
+    }
+
+    /// The item as it is before an agent is chosen for the turn, to give back what the choice puts on it.
+    fn before_the_choice(&self, asked: Asked) -> R<PutOn<'_>> {
+        // First, the settings may run it with another program than its model and its conversation are of: that is no
+        // move of this turn's, and stays when the turn does not start.
+        self.settle_programs(Some(asked.task_id));
+        let (session, task) = self.session_and_task(asked)?;
+        let changed = asked.steps_agent_takes_it() && Self::on_own_workflow(&task);
+        Ok(PutOn {
+            engine: self,
+            session,
+            task,
+            changed,
+        })
+    }
+
+    /// Choose the agent and the account that take the turn, and put them on the item. `put_on` is told when there is
+    /// something to give back. That the agent took the turn is said only once the turn is there
+    /// ([`Engine::say_who_took_it`]).
+    fn choose_agent(&self, asked: Asked, put_on: &mut PutOn) -> R<Chosen> {
+        let task_id = asked.task_id;
+        let (mut session, mut task) = (put_on.session.clone(), put_on.task.clone());
+        let mut switch = None;
+        if asked.steps_agent_takes_it() {
+            switch = self.agent_for_turn(&task, asked.sid, asked.text)?;
+            (session, task) = self.session_and_task(asked)?;
+        }
+        // The item's account rests after its usage limit: where the person listed accounts to go on with
+        // (`agent.fallback`), the item moves to the next one free, in a new conversation.
+        // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
+        let moved = self.fallback_to(task_id);
+        let mut other_kind = false;
+        if let Some((_, to, _)) = &moved {
+            put_on.changed = true;
+            other_kind = self.fall_back(task_id, to)?;
+            (session, task) = self.session_and_task(asked)?;
+        }
+        // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
+        // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
+        // it (the workflow, or a person's message).
+        let read_only = self.step_reads(&task)?;
+        // Before every turn: the settings' folder is bound by its path each time the program starts.
+        write_wall(&self.home).map_err(|e| no(500, e))?;
+        let agent = self.task_agent(task_id)?;
+        agent.check_tools(&self.home).map_err(|e| no(409, e))?;
+        Ok(Chosen {
+            session,
+            task,
+            agent,
+            read_only,
+            switch,
+            moved,
+            other_kind,
+        })
+    }
+
+    /// The person's limits, before anything is made for the turn: a budget that is used up refuses it here, and so does
+    /// an account resting after its usage limit, saying until when.
+    fn limits_let_through(&self, asked: Asked, chosen: &Chosen) -> R<()> {
+        self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
+        self.rest_gate(asked.task_id, &chosen.agent.id)
+    }
+
+    /// There is no room for the turn: it waits in line, and its `start` ends here.
+    fn wait_in_line(
+        &self,
+        start: super::starting::Starting,
+        asked: Asked,
+        chosen: &Chosen,
+        preface: &str,
+        extra: &composer::Extra,
+    ) -> R<i64> {
+        self.line_up(&turn_line::Waiting {
+            sid: asked.sid,
+            task_id: asked.task_id,
+            prompt: asked.text,
+            by: asked.by,
+            preface,
+            extra,
+            account: &chosen.agent.id,
+            read_only: chosen.read_only,
+        })?;
+        // Stopped while it was on its way here: it does not wait in line either.
+        let stopped = start.written();
+        drop(start);
+        if stopped {
+            self.out_of_line(asked.task_id)?;
+        }
+        Ok(turn_line::IN_LINE)
+    }
+
+    /// Make the turn's sandbox, with the work copied in. Gives it, and the commit the turn starts on. About this task
+    /// alone: it runs with the lock let go.
+    fn make_sandbox(&self, asked: Asked, chosen: &Chosen) -> R<(Arc<Live>, String)> {
+        let Asked { sid, task_id, .. } = asked;
+        let Chosen { task, agent, .. } = chosen;
+        Self::test_slow_start(task);
+        let live = self.live_for(sid, task, chosen.read_only)?;
+        live.stop_asked.store(false, Ordering::SeqCst);
+        live.lingered.store(false, Ordering::SeqCst);
+        live.plan_approved.store(false, Ordering::SeqCst);
+        lock(&live.refused).clear();
+        let login = self.home.join("login").join(format!("s{sid}"));
+        self.keep_login_link(&login, agent);
+        let replaced = self
+            .write_pi_files(&login, agent, task_id, sid)
+            .map_err(|e| no(500, format!("Pi's settings could not be written: {e}")))?;
+        if self.drop_agent_settings(&login, agent, task_id, sid) | replaced {
+            // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
+            // and this turn starts the program afresh without it.
+            super::warm::end_kept(&live);
+        }
+        // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
+        // says at its end is about the work from here on.
+        let head = lock(&live.handed_from).clone();
+        // The repository's view, at that commit, for git in the sandbox.
+        self.git_view_to(sid, task, &live, &head);
+        Ok((live, head))
+    }
+
+    /// Write the turn: its session running, the task working and the waiting message it sends out of the line, in one
+    /// step, so that nothing reading the task between them sees a turn running in an idle task, or the message
+    /// nowhere. Gives what the budgets let through, which is used and said only once the turn runs.
+    fn write_turn(
+        &self,
+        asked: Asked,
+        chosen: &Chosen,
+        head: &str,
+        extra: &composer::Extra,
+    ) -> R<(budgets::BudgetPass, Begun)> {
+        // Asked again, now that the lock is held until the turn is there: its project may have been paused while the
+        // files were copied, and another task's turn may have used up a budget.
+        if let Some(why) = self.task_held(asked.task_id) {
+            return Err(no(409, why));
+        }
+        let budget = self.budget_gate(&chosen.task, &chosen.agent, asked.by)?;
+        let principal = actions::acting_for().unwrap_or_default();
+        let row = TurnRow {
+            sid: asked.sid,
+            task_id: asked.task_id,
+            prompt: asked.text,
+            head,
+            read_only: chosen.read_only,
+            queued: extra.queued,
+            by_person: asked.by == "person",
+            by: asked.by,
+            principal: &principal,
+            request: &extra.request,
+        };
+        match self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))? {
+            Some(begun) => Ok((budget, begun)),
+            None => Err(no(404, "that message is not waiting any more")),
+        }
+    }
+
+    /// The turn is there. It takes over from one its account's limit cut, which then does not start again, and it
+    /// ended the item's wait for the person where it `answered` them.
+    fn waits_no_more(&self, task_id: i64, answered: bool) {
+        self.drop_resume(task_id);
+        if answered {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": "You wrote to the item: its workflow goes on from your message.", "workflow": {"waiting": ""}}),
+            );
+        }
+    }
+
+    /// Put together what the agent is told before the turn's message, from the message as it left the line: a preface
+    /// its caller gave, else what a switch of agent tells, after a move to another account, after files put back for a
+    /// token. What was attached is put where the agent finds it.
+    fn tell_first(
+        &self,
+        asked: Asked,
+        chosen: &mut Chosen,
+        first: ToldFirst,
+        live: &Live,
+        extra: &mut composer::Extra,
+    ) {
+        let task_id = asked.task_id;
+        let title = chosen.task["title"].as_str().unwrap_or("");
+        let prompt = chosen.task["prompt"].as_str().unwrap_or("");
+        // A move by the person to another agent (`set_runs_as`) is told as a move by `agent.fallback` is: the
+        // conversation is new. A fallback in the same turn tells it already. The agent has read nothing of the item
+        // either, so it is told what it is, with what was attached to it, unless a step's agent is told that below.
+        let taken_over = chosen
+            .moved
+            .as_ref()
+            .map(|(from, to, _)| Self::fallback_told(from, to))
+            .or_else(|| self.moved_told(task_id))
+            .map(|told| {
+                if chosen.switch.is_some() {
+                    return told;
+                }
+                extra.add(self.task_attached(task_id));
+                let item = actions::item_told(title, prompt, asked.text);
+                format!("{told}\n\n{item}")
+            });
+        // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
+        // is there: the message names where.
+        self.save_attached(task_id, asked.sid, live, extra);
+        if let Some(sw) = chosen.switch.as_mut() {
+            sw.told_before(title, prompt, asked.text);
+        }
+        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        extra.preface = preface_of(
+            first.given,
+            chosen.switch.as_ref().map(|sw| sw.told.as_str()),
+            taken_over,
+            first.tokens,
+        );
+    }
+
+    /// The agent that takes the item over from another is said, on the item and in the record, as is a move to another
+    /// account.
+    fn say_who_took_it(&self, asked: Asked, chosen: &Chosen) {
+        if let Some(sw) = &chosen.switch {
+            self.agent_switch_said(asked.task_id, asked.sid, sw);
+        }
+        if let Some(m) = &chosen.moved {
+            self.fallback_said(asked.task_id, asked.sid, m, chosen.other_kind);
+        }
+        self.moved_said(asked.task_id);
+    }
+
+    /// Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
+    /// what started the turn. They are the turn's, with their chain, before it can run; that they were given is
+    /// recorded once it has started, and they wait again if it does not.
+    fn hand_messages(
+        &self,
+        task_id: i64,
+        turn_id: i64,
+        extra: &mut composer::Extra,
+    ) -> Vec<(Value, &'static str)> {
+        let handed = self.messages_for_turn(task_id, turn_id, extra);
+        // A start again after its account's usage limit goes on along the cut turn's chain of messages, so the hop
+        // count of what it sends holds.
+        if let Some(a) = extra
+            .after_limit
+            .as_ref()
+            .or(extra.after_restart.as_ref())
+            .filter(|a| a.chain > 0)
+        {
+            self.resume_chain(turn_id, a.chain, a.hop);
+        }
+        handed
+    }
+
+    /// Everything the turn's thread needs to know of it.
+    fn turn_ctx(
+        asked: Asked,
+        role: String,
+        chosen: &Chosen,
+        begun: &Begun,
+        head: String,
+        mut extra: composer::Extra,
+    ) -> TurnCtx {
+        let Chosen {
+            task,
+            agent,
+            read_only,
+            ..
+        } = chosen;
+        let worktree = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        extra.mentions = composer::mentions_in(asked.text, &worktree);
+        let from = goes_on_from(&chosen.session);
+        TurnCtx {
+            rules: agent.rules.clone(),
+            sid: asked.sid,
+            task_id: asked.task_id,
+            turn_id: begun.turn_id,
+            turn_no: begun.turn_no,
+            role,
+            prompt: asked.text.to_string(),
+            resume: from.conversation,
+            total_before: from.total,
+            kind: agent.kind,
+            own_server: agent.server.is_some(),
+            server_url: agent
+                .server
+                .as_ref()
+                .map(|s| s.base_url())
+                .unwrap_or_default(),
+            model: task["model"].as_str().unwrap_or("").to_string(),
+            effort: task["effort"].as_str().unwrap_or("").to_string(),
+            // A turn that only reads accepts no edit without asking: it accepts none at all. Nor does it plan first:
+            // plan mode holds back changes until the person approves a plan, and in a turn that may change nothing
+            // that plan could not be carried out. Its agent reads and reports, as the step asks. The task keeps its
+            // own mode, for the next step that writes.
+            mode: match task["mode"].as_str().unwrap_or("ask") {
+                "accept-edits" | "plan" if *read_only => "ask".to_string(),
+                mode => mode.to_string(),
+            },
+            read_only: *read_only,
+            head,
+            worktree,
+            extra,
+            allowed: begun.allowed.clone(),
+            switch_told: chosen
+                .switch
+                .as_ref()
+                .map(|sw| sw.told.clone())
+                .unwrap_or_default(),
+            by: asked.by.to_string(),
+            principal: actions::acting_for(),
+        }
+    }
+
+    /// Say that the turn begins: its prompt in the conversation and in the record, and the task working.
+    fn say_begun(&self, ctx: &TurnCtx) {
+        let attached = ctx.extra.shown();
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "prompt",
+            // Who answers it, as the person reads it: the conversation names the turn's words after it.
+            json!({"text": ctx.prompt, "by": ctx.by, "role": ctx.role, "turn": ctx.turn_id, "attachments": attached, "mentions": ctx.extra.mentions,
+                "agent": self.speaker(ctx.task_id)}),
+        );
+        self.note(
+            ctx.task_id,
+            &ctx.by,
+            "prompt.send",
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "role": ctx.role, "resumes": ctx.resume, "text": clip(&ctx.prompt, 2000), "head": ctx.head,
+                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
+                "after_limit": ctx.extra.after_limit.is_some(), "after_restart": ctx.extra.after_restart.is_some()}),
+        );
+        // The task was set working with the turn (`begin_in_db`); pages hear it here, after the prompt.
+        self.emit(
+            ctx.task_id,
+            0,
+            "state",
+            json!({"state": TaskState::Working.as_str(), "note": ""}),
+        );
+    }
+
+    /// The turn was written, and its thread could not be started: what it took is given back, but for what was put on
+    /// the item ([`PutOn`]).
+    fn take_turn_back(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        taken: Option<&Value>,
+        handed: &[(Value, &'static str)],
+    ) {
+        self.messages_back(ctx.turn_id, handed);
+        // The waiting message it was to send is put back in the line, where what sent it finds it and gives it
+        // back to the person: it is not lost with a turn that never ran.
+        if let Some(row) = taken {
+            if let Err(why) = self.db(|c| composer::queued_back(c, row)) {
+                eprintln!(
+                    "workroom: a waiting message could not be put back: {}",
+                    why.text
+                );
+            }
+        }
+        self.abandon_turn(live, ctx, "the turn's thread could not be started");
+        // A turn that never ran uses no turn a person allowed past a budget.
+        if let Err(why) = self.db(|c| budgets::untake_allowed(c, &ctx.allowed)) {
+            eprintln!(
+                "workroom: the turns allowed past a budget that a turn never started took could not be given back: {}",
+                why.text
+            );
+        }
+    }
+}
+
+impl Asked<'_> {
+    /// Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the agent of the
+    /// step the item is in, or the item's own where the step names none. The agent a step before put on the item does
+    /// not take it, and does not go on in its conversation.
+    fn steps_agent_takes_it(&self) -> bool {
+        self.by == "person" || self.by == "workroom"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turn_goes_on_from_the_conversation_and_its_total_or_from_nothing() {
+        let total = crate::budgets::Total {
+            cost: Some(0.25),
+            tokens: None,
+        };
+        let kept = total.text();
+        let on = goes_on_from(&json!({"agent_session": "abc", "agent_cost": kept}));
+        assert_eq!((on.conversation.as_str(), on.total), ("abc", total));
+        // A new conversation counts from nothing, whatever total an earlier one left.
+        for session in [
+            json!({"agent_session": "", "agent_cost": kept}),
+            json!({"agent_session": null, "agent_cost": kept}),
+            json!({}),
+        ] {
+            let new = goes_on_from(&session);
+            assert_eq!(new.conversation, "");
+            assert_eq!(new.total, crate::budgets::Total::default());
+        }
+    }
+}

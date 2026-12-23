@@ -74,6 +74,14 @@ pub fn keep_work(
             "the folder's history has {what} in progress"
         )));
     }
+    let unsaved = never_saved(folder, &format!("HEAD...{commit}")).map_err(other)?;
+    if !unsaved.is_empty() {
+        return Err(other(never_saved_words(
+            folder,
+            &unsaved,
+            "keep the work again",
+        )));
+    }
     let (name, email) = person_identity(folder);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
     let id = ["-c", user.as_str(), "-c", mail.as_str()];
@@ -176,6 +184,11 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
     {
         return Err("that keep is not in the folder's history".into());
     }
+    // What the keep took away comes back: not over a file of that name the person has made since and no save holds.
+    let unsaved = never_saved(folder, &format!("{keep_commit}..{keep_commit}^1"))?;
+    if !unsaved.is_empty() {
+        return Err(never_saved_words(folder, &unsaved, "undo it again"));
+    }
     if let Err(why) = git(folder, &["revert", "--no-commit", "-m", "1", keep_commit]) {
         let files = unmerged(folder).unwrap_or_default();
         let _ = run(folder, &["revert", "--abort"]);
@@ -183,7 +196,7 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
             format!("the keep could not be undone: {why}")
         } else {
             format!(
-                "you changed {} since, where the agent's work is",
+                "you changed {} since, where the agent's work is. Put back what you changed there, or keep it as it is",
                 files.join(", ")
             )
         });

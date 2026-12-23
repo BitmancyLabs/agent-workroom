@@ -40,13 +40,26 @@ pub fn wait_bounded(
     stop: Option<&AtomicBool>,
     end: impl FnOnce(&mut Child),
 ) -> std::io::Result<Waited> {
-    let deadline = Instant::now() + timeout;
+    let stopped = || stop.is_some_and(|s| s.load(Ordering::SeqCst));
+    wait_beside(child, timeout, || Duration::ZERO, stopped, end)
+}
+
+/// The same for a program that may be held still meanwhile, and for a caller with more than one reason to stop: `held`
+/// says for how long it was held so far, which is not a part of its time, and `stopped` is asked at every look.
+pub fn wait_beside(
+    child: &mut Child,
+    timeout: Duration,
+    held: impl Fn() -> Duration,
+    stopped: impl Fn() -> bool,
+    end: impl FnOnce(&mut Child),
+) -> std::io::Result<Waited> {
+    let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
             return Ok(Waited::Ended(status));
         }
-        let stopped = stop.is_some_and(|s| s.load(Ordering::SeqCst));
-        if stopped || Instant::now() >= deadline {
+        let stopped = stopped();
+        if stopped || started.elapsed() >= timeout.saturating_add(held()) {
             end(child);
             let _ = child.kill();
             let _ = child.wait();
@@ -150,6 +163,15 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
         // Waited for already: nothing is left to reap.
         assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn the_time_a_program_was_held_still_is_not_a_part_of_its_time() {
+        let mut child = sh("sleep 0.5");
+        let held = || Duration::from_secs(20);
+        let time = Duration::from_millis(50);
+        let waited = wait_beside(&mut child, time, held, || false, |_| {}).unwrap();
+        assert!(matches!(waited, Waited::Ended(_)), "{waited:?}");
     }
 
     #[test]

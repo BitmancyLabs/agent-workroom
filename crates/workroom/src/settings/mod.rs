@@ -158,6 +158,16 @@ pub const MACHINE_FREE_MEMORY: &str = "machine.free_memory";
 pub const MACHINE_COMMANDS: &str = "machine.commands";
 pub const MACHINE_COMMAND_MEMORY: &str = "machine.command_memory";
 
+/// How little of this machine's memory may be free before commands are paused (`engine::memory_watch`). Worked out from
+/// the machine when nothing sets it; 0: none is ever paused.
+pub const MACHINE_PAUSE_BELOW: &str = "machine.pause_below";
+
+/// How much of the disk with Workroom's data is to stay free before Workroom clears what it can build again, and after how
+/// many days what a still task keeps of it goes in any case (`engine::disk_room`). The first is worked out from the disk
+/// when nothing sets it. 0: never.
+pub const MACHINE_FREE_DISK: &str = "machine.free_disk";
+pub const MACHINE_BUILDS_DAYS: &str = "machine.builds_days";
+
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
@@ -503,6 +513,27 @@ impl Settings {
         self.get(MACHINE_COMMAND_MEMORY)
             .filter(|(v, _)| !v.is_empty())
             .map(|_| self.count(MACHINE_COMMAND_MEMORY))
+    }
+
+    /// Below how many GB of free memory commands are paused, 0 for never; none when nothing sets it, and the machine's
+    /// own memory says ([`MACHINE_PAUSE_BELOW`]).
+    pub fn machine_pause_below(&self) -> Option<u64> {
+        self.get(MACHINE_PAUSE_BELOW)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_PAUSE_BELOW))
+    }
+
+    /// How many GB of the disk are to stay free, 0 for none looked after; none when nothing sets it, and the disk's own
+    /// size says ([`MACHINE_FREE_DISK`]).
+    pub fn machine_free_disk(&self) -> Option<u64> {
+        self.get(MACHINE_FREE_DISK)
+            .filter(|(v, _)| !v.is_empty())
+            .map(|_| self.count(MACHINE_FREE_DISK))
+    }
+
+    /// After how many days what a still task keeps of its test runs goes, 0 for never ([`MACHINE_BUILDS_DAYS`]).
+    pub fn machine_builds_days(&self) -> u64 {
+        self.count(MACHINE_BUILDS_DAYS)
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never

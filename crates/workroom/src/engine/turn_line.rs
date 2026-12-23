@@ -199,18 +199,12 @@ fn bytes_in(meminfo: &str, name: &str) -> Option<u64> {
         .map(|kb| kb * 1024)
 }
 
-/// Where the free memory is read. A debug build can be told of another file, so that the flow check sees memory run
-/// short and come free; a release build is compiled without it, as the other test hooks are.
-#[cfg(debug_assertions)]
+/// Where the free memory is read. `WORKROOM_TEST_MEMINFO_FILE` (`test_hooks.rs`) names another file, so that the flow
+/// check sees memory run short and come free.
 fn meminfo() -> PathBuf {
-    std::env::var_os("WORKROOM_TEST_MEMINFO_FILE")
-        .filter(|v| !v.is_empty())
-        .map_or_else(|| "/proc/meminfo".into(), PathBuf::from)
-}
-
-#[cfg(not(debug_assertions))]
-fn meminfo() -> PathBuf {
-    "/proc/meminfo".into()
+    test_hook!("WORKROOM_TEST_MEMINFO_FILE")
+        .unwrap_or_else(|| "/proc/meminfo".into())
+        .into()
 }
 
 /// What of the line is kept in memory only.
@@ -641,13 +635,12 @@ impl Engine {
             self.set_task(w.task_id, TaskState::Idle, "");
         }
         if message && w.extra.queued.is_none() {
-            self.rec(
+            self.happened(
                 "person",
                 "prompt.queue",
                 &subject(w.task_id),
                 json!({"queued": queued, "text": clip(w.prompt, 2000), "attachments": w.extra.shown()}),
-            )
-            .map_err(|e| no(500, e))?;
+            );
         }
         if message {
             self.emit(
@@ -738,6 +731,8 @@ impl Engine {
 
     /// Start what has room now, oldest first, in a thread of its own.
     pub(super) fn line_soon(&self) {
+        // The other line, of finished work, is looked at at the same moments.
+        self.finish_soon();
         if self.starts_no_turns() {
             return;
         }
@@ -913,8 +908,7 @@ impl Engine {
                 params![task_id],
             )
         })?;
-        self.rec("person", "turn.line.first", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.first", &subject(task_id), json!({}));
         self.line_acted(task_id)
     }
 
@@ -931,8 +925,7 @@ impl Engine {
                 params![task_id],
             )
         })?;
-        self.rec("person", "turn.line.now", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.now", &subject(task_id), json!({}));
         self.line_acted(task_id)
     }
 
@@ -971,8 +964,7 @@ impl Engine {
         if !left {
             return Ok(false);
         }
-        self.rec("person", "turn.line.out", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.out", &subject(task_id), json!({}));
         let kept = !self.queued(task_id)?.is_empty();
         self.tell(
             task_id,
@@ -1242,23 +1234,7 @@ mod tests {
 
     fn engine(name: &str, limits: &str) -> (testdir::TestDir, Arc<Engine>) {
         let dir = testdir::TestDir::new("wr", name);
-        let file = dir.join("settings.toml");
-        std::fs::write(&file, format!("[agent]\nprogram = \"/bin/true\"\n{limits}")).unwrap();
-        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-        let engine = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let engine = crate::engine::tests::engine_in(&dir, limits);
         (dir, engine)
     }
 
@@ -1352,20 +1328,7 @@ mod tests {
         };
         put("claude");
         let settings = crate::settings::Settings::load().unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, Some(&dir.join("me")), &home).unwrap();
-        let e = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let e = crate::engine::tests::engine_with(&dir, &settings, Some(&dir.join("me")));
         let (t, sid) = task(&e);
         e.db(|c| {
             db::exec(
@@ -1442,6 +1405,7 @@ mod tests {
             "room": lock(&e.room),
             "hub": lock(&e.hub),
             "offers": lock(&e.offers),
+            "offered": lock(&e.offered),
             "awaiting": lock(&e.awaiting),
             "live": lock(&e.live),
             "bringing": lock(&e.bringing),
@@ -1456,6 +1420,7 @@ mod tests {
             "keeping": lock(&e.keeping),
             "following": lock(&e.following),
             "seeding": lock(&e.seeding),
+            "ready": lock(&e.ready),
             "flowing": lock(&e.flowing),
             "commands": lock(&e.commands),
             "making": lock(&e.making),

@@ -267,6 +267,9 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `machine.free_memory` | `WORKROOM_MACHINE_FREE_MEMORY` | How many GB of this machine's memory must be free for a turn to start while another runs; while less is free, turns wait in line, and they start one after another. One alone always starts. Turns that only read, quick chats and coordinators do not wait for it (default 0: no limit) | |
 | `machine.commands` | `WORKROOM_MACHINE_COMMANDS` | How many heavy commands may go at once on this machine: a project's check, its setup and the command that writes files again, a check an agent runs with run_check, and a workflow's command; more wait in line, oldest first (default 0: no limit) | |
 | `machine.command_memory` | `WORKROOM_MACHINE_COMMAND_MEMORY` | How many GB of this machine's memory must be free for a heavy command to start while another goes; one alone always starts (default: a quarter of the machine's memory, at most 8; 0: no limit) | |
+| `machine.pause_below` | `WORKROOM_MACHINE_PAUSE_BELOW` | Below how many GB of free memory Workroom pauses commands that agents and it itself run, the newest first, until there is room again; none is ended, and the oldest always goes on (default: a twentieth of the machine's memory, at least 1 and at most 4; 0: never) | |
+| `machine.free_disk` | `WORKROOM_MACHINE_FREE_DISK` | How many GB of the disk with Workroom's data are to stay free: while less is free, Workroom removes what its own test runs built for tasks, the task that has been still the longest first, until there is enough; the next run builds it again (default: a tenth of the disk, at least 5 and at most 50; 0: never) | |
+| `machine.builds_days` | `WORKROOM_MACHINE_BUILDS_DAYS` | After how many days without anything in a task Workroom removes what its own test runs built for it, also with room on the disk; the next run builds it again (default 7; 0: never) | |
 | `agent.quiet_minutes` | `WORKROOM_AGENT_QUIET_MINUTES` | How many minutes an agent's turn may go without a word from its program before Workroom ends it; time it waits for your answer does not count (default 30; 0: never) | |
 | `agent.warm_minutes` | `WORKROOM_AGENT_WARM_MINUTES` | How many minutes an agent's program is kept ready after its turn, held still in its sandbox, so that the next message in the same task goes on in it instead of starting it again; it is ended sooner when the task's settings, account, model or base change, or the task is finished (default 0: off) | |
 | `backup.keep` | `WORKROOM_BACKUP_KEEP` | How many daily backups of Workroom's own data (its database, the record, the settings folder; not keys, passwords or sign-ins) to keep in the backups folder of the data folder (default 7; 0: none are made) | |
@@ -292,6 +295,12 @@ sign-in files, or another file that is a private key or a sign-in by its name (`
 holds. If they were lost too, choose the password again (`workroom password set`) and put your own certificate's key
 back; Workroom makes its own https certificates again by itself, and each device that trusted the old one must trust
 the new one.
+
+A new version that has to change Workroom's database copies it first, into the `database-copies` folder of the data
+folder (the newest two are kept), and the page says so meanwhile. To go back to such a copy, stop Workroom, then
+`workroom database copies` lists them and `workroom database put-back NAME` says what would be lost; with `--yes` it does
+it. The database until then is kept beside them, so that can be undone the same way. An older Workroom does not open a
+database that a newer one changed: it says so on its page, and goes on by itself once a copy it can read is put back.
 
 The `rules.*` settings are yours: Workroom ships no rules of its own beyond the defaults above, which ask you about
 everything but a command that only reads files, as the agent's own reading tools do not ask either. That command is
@@ -420,6 +429,7 @@ as you: `curl -fsS http://127.0.0.1:7480/api/health`.
 - [docs/intake.md](docs/intake.md): webhooks, work that starts from outside
 - [docs/task-command.md](docs/task-command.md): `workroom task`, tasks from a terminal or a script
 - [docs/quick-check.md](docs/quick-check.md): a command of yours the agent can run on what its task changed, while it works
+- [docs/ready-build.md](docs/ready-build.md): a build kept ready, so that a new task's first test run need not build everything
 - [docs/messages.md](docs/messages.md): messages between agents
 - [docs/team-chats.md](docs/team-chats.md): you and several agents in one conversation
 - [docs/notices.md](docs/notices.md): the notifications behind the bell, and What's new

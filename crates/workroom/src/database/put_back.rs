@@ -1,0 +1,823 @@
+//! Putting a copy of the database back, with Workroom stopped.
+//!
+//! The copy itself stays where it is. A second file is made of it, made ready, read through, and only then takes the
+//! database's place, in one rename; the database until then is kept beside the copies. So whatever moment this is
+//! stopped at, there is a whole database under the database's name.
+//!
+//! Three things do not go back with the rest:
+//! - **What the record is checked against.** The database holds the hash of every entry of the record (`ledger_index`,
+//!   and `ledger_intent`), apart from the record's own file: an entry that was changed, added or cut shows because the two differ. The
+//!   record goes on, so these rows are taken over as they are in the database that is put aside, every one, unread and
+//!   unjudged, also when another part of that database is damaged. What was wrong with the record before is as wrong after. Where they cannot be read, there is
+//!   nothing to take them from: the copy's own stay, and the check then says of every later entry that it is not
+//!   confirmed, which is true. The record's file is not touched, nor the steps that wait to go into it.
+//! - **Permissions and limits.** An "always allow" or a shared folder that the person took back since the copy was made
+//!   does not come back, and neither does a task's or a coordinator's wider leave. What agents used since still counts
+//!   against the budgets, and a webhook taken in since is not taken in again.
+//! - **Numbers.** A task made since the copy leaves its working copy, its branch and its entries in the record under
+//!   its number, so no number is given twice.
+//!
+//! And nothing goes on by itself from a state that is over: what ran or waited then is stopped, and every project is
+//! paused until the person resumes it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use rusqlite::{Connection, OpenFlags};
+use serde_json::{json, Value};
+
+use super::copies::{self, Copy};
+use crate::db;
+
+const RUNNING: &str = "Workroom is still running on this data folder, or another program has its database open. Stop it first (`workroom service stop`, or Ctrl-C where it was started), then run this again. Nothing was changed.";
+
+fn err(e: rusqlite::Error) -> String {
+    format!("database: {e}")
+}
+
+/// What the person loses: what the database has now and the copy has not.
+#[derive(Default, Debug, PartialEq)]
+pub struct Lost {
+    /// Tasks made since, by number and title.
+    pub tasks: Vec<(i64, String)>,
+    /// Projects added since, by name.
+    pub projects: Vec<String>,
+    pub turns: i64,
+    /// Tasks of both that stand elsewhere now.
+    pub moved: i64,
+}
+
+/// Read what would be lost; None when the present database cannot be read.
+pub fn lost(home: &Path, copy: &Copy) -> Option<Lost> {
+    let now = Connection::open_with_flags(
+        crate::paths::db_file(home),
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    now.busy_timeout(Duration::from_secs(5)).ok()?;
+    let file = copies::folder(home).join(&copy.name);
+    now.execute("ATTACH ?1 AS then_", [file.to_string_lossy()])
+        .ok()?;
+    let rows = |sql: &str| db::rows(&now, sql, []).ok();
+    let count = |sql: &str| now.query_row(sql, [], |r| r.get::<_, i64>(0)).ok();
+    Some(Lost {
+        tasks: rows("SELECT id, title FROM main.tasks WHERE id NOT IN (SELECT id FROM then_.tasks) ORDER BY id")?
+            .iter()
+            .map(|r| (r["id"].as_i64().unwrap_or(0), r["title"].as_str().unwrap_or("").to_string()))
+            .collect(),
+        projects: rows("SELECT name FROM main.projects WHERE id NOT IN (SELECT id FROM then_.projects) ORDER BY id")?
+            .iter()
+            .map(|r| r["name"].as_str().unwrap_or("").to_string())
+            .collect(),
+        turns: count("SELECT count(*) FROM main.turns WHERE id NOT IN (SELECT id FROM then_.turns)")?,
+        moved: count("SELECT count(*) FROM main.tasks n JOIN then_.tasks t ON t.id = n.id WHERE n.state != t.state")?,
+    })
+}
+
+/// What was done.
+#[derive(Debug)]
+pub struct Done {
+    /// The database until then, by its name among the copies; none when there was none.
+    pub aside: Option<String>,
+    /// Why the present database could not be read as a whole; none when it could, and everything was taken over.
+    pub unread: Option<String>,
+    /// The record is checked against what it was checked against before.
+    pub anchors: bool,
+    /// The databases put aside earlier that went for this one.
+    pub removed: Vec<String>,
+}
+
+/// Does this error say that the present database has a part that cannot be read, or that it never had the record's part?
+fn damaged(why: &str) -> bool {
+    [NO_ANCHORS, "malformed", "not a database"]
+        .iter()
+        .any(|w| why.contains(w))
+}
+
+const NO_ANCHORS: &str = "the database has no";
+
+fn beside(file: &Path, more: &str) -> PathBuf {
+    let mut name = file.as_os_str().to_os_string();
+    name.push(more);
+    PathBuf::from(name)
+}
+
+/// The present database for this program alone, all of it in its one file; None when it cannot be read as one. An error
+/// when somebody else has it open: SQLite gives nobody a database out of its write-ahead mode while another program,
+/// of any version, has it open.
+fn alone(file: &Path) -> Result<Option<Connection>, String> {
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let taken = (|| -> rusqlite::Result<Connection> {
+        let conn = Connection::open_with_flags(file, flags)?;
+        conn.busy_timeout(Duration::from_secs(2))?;
+        conn.query_row("PRAGMA locking_mode = EXCLUSIVE", [], |_| Ok(()))?;
+        conn.query_row("PRAGMA journal_mode = DELETE", [], |r| {
+            r.get::<_, String>(0)
+        })?;
+        conn.execute_batch("BEGIN EXCLUSIVE; COMMIT;")?;
+        Ok(conn)
+    })();
+    match taken {
+        Ok(conn) => Ok(Some(conn)),
+        Err(e) => match e.sqlite_error_code() {
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked) => {
+                Err(RUNNING.into())
+            }
+            // Whoever has a damaged one open holds a lock on it all the same.
+            _ if locked_by_another(file) => Err(RUNNING.into()),
+            Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase) => {
+                Ok(None)
+            }
+            _ => Err(format!(
+                "the database could not be opened: {e}. Nothing was changed."
+            )),
+        },
+    }
+}
+
+fn locked_by_another(file: &Path) -> bool {
+    use rustix::fs::{fcntl_lock, FlockOperation};
+    fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(file)
+        .is_ok_and(|f| {
+            matches!(
+                fcntl_lock(&f, FlockOperation::NonBlockingLockExclusive),
+                Err(rustix::io::Errno::ACCESS | rustix::io::Errno::AGAIN)
+            )
+        })
+}
+
+/// Have SQLite never give a number of a table twice (`AUTOINCREMENT`), for every table whose rows are numbered: the
+/// highest number ever given is then kept apart from the rows. The rows are stored the same either way, so only the
+/// table's own words change; SQLite's documentation gives this way for such a change ("Making Other Kinds Of Table Schema
+/// Changes"), and the file is read through after it.
+fn number_once(file: &Path) -> Result<(), String> {
+    let conn = Connection::open(file).map_err(err)?;
+    let version: i64 = conn
+        .query_row("PRAGMA schema_version", [], |r| r.get(0))
+        .map_err(err)?;
+    conn.execute_batch(&format!(
+        "PRAGMA writable_schema = ON; BEGIN; \
+         UPDATE sqlite_master SET sql = replace(sql, '(id INTEGER PRIMARY KEY,', '(id INTEGER PRIMARY KEY AUTOINCREMENT,') \
+           WHERE type = 'table' AND sql LIKE '%(id INTEGER PRIMARY KEY,%'; \
+         PRAGMA schema_version = {}; COMMIT; PRAGMA writable_schema = OFF;",
+        version + 1
+    ))
+    .map_err(err)
+}
+
+fn numbered(conn: &Connection, schema: &str) -> Result<Vec<String>, String> {
+    let rows = db::rows(
+        conn,
+        &format!("SELECT name FROM {schema}.sqlite_master WHERE type = 'table' AND sql LIKE '%(id INTEGER PRIMARY KEY AUTOINCREMENT,%'"),
+        [],
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|r| r["name"].as_str().map(str::to_string))
+        .collect())
+}
+
+/// How far the numbers of the present database are skipped when they cannot be read.
+const FAR: i64 = 1_000_000;
+
+/// The highest task and project numbers the record names.
+fn in_record(home: &Path, what: &str) -> i64 {
+    let mark = format!("\"subject\":\"{what}/");
+    let text = fs::read(crate::paths::record_file(home)).unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(|l| l.split_once(&mark))
+        .filter_map(|(_, rest)| rest.split('"').next()?.parse::<i64>().ok())
+        .max()
+        .unwrap_or(0)
+}
+
+/// Keep the numbers given until now from being given again. `then_` is the database being made ready, `main` the
+/// present one, when that can be read.
+fn keep_numbers(conn: &Connection, then: &str, home: &Path, present: bool) -> Result<(), String> {
+    for table in numbered(conn, then)? {
+        let highest = |schema: &str| -> i64 {
+            let max = conn
+                .query_row(
+                    &format!("SELECT COALESCE(MAX(id), 0) FROM {schema}.\"{table}\""),
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            let kept = conn
+                .query_row(
+                    &format!("SELECT seq FROM {schema}.sqlite_sequence WHERE name = ?1"),
+                    [&table],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0);
+            i64::max(max, kept)
+        };
+        let own = highest(then);
+        let upto = match (present, table.as_str()) {
+            (true, _) => own.max(highest("main")),
+            (false, "tasks") => own.max(in_record(home, "task")),
+            (false, "projects") => own.max(in_record(home, "project")),
+            (false, _) => own + FAR,
+        };
+        conn.execute(
+            &format!("DELETE FROM {then}.sqlite_sequence WHERE name = ?1"),
+            [&table],
+        )
+        .and_then(|_| {
+            conn.execute(
+                &format!("INSERT INTO {then}.sqlite_sequence (name, seq) VALUES (?1, ?2)"),
+                (&table, upto),
+            )
+        })
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+/// The columns a table has in one of the open databases: none when the table is not there. A copy may be of any age.
+fn columns(conn: &Connection, schema: &str, table: &str) -> Result<Vec<String>, String> {
+    Ok(
+        db::rows(conn, &format!("PRAGMA {schema}.table_info({table})"), [])?
+            .iter()
+            .filter_map(|r| r["name"].as_str().map(str::to_string))
+            .collect(),
+    )
+}
+
+/// Those that both databases have.
+fn shared(conn: &Connection, then: &str, table: &str) -> Result<Vec<String>, String> {
+    let now = columns(conn, "main", table)?;
+    let mut both = columns(conn, then, table)?;
+    both.retain(|c| now.contains(c));
+    Ok(both)
+}
+
+/// What lets an agent do something without asking, and what makes two rows of it the same.
+const PERMISSIONS: &[(&str, &[&str])] = &[
+    ("rules", &["task_id", "tool", "prefix"]),
+    ("project_rules", &["project_id", "tool", "prefix"]),
+    (
+        "shares",
+        &["project_id", "task_id", "scope", "folder", "state"],
+    ),
+];
+
+/// A column that says what may be done without asking, or that has something done by itself.
+struct May {
+    table: &'static str,
+    column: &'static str,
+    /// The value it gets, from the present row `n` of the same id (`{c}` is the copy's own value).
+    now: &'static str,
+    /// The present row counts only while this column still says the same.
+    only_same: Option<&'static str>,
+    /// The value where there is no present row to go by; None leaves the copy's.
+    unknown: Option<&'static str>,
+}
+
+const MAY: &[May] = &[
+    May {
+        table: "tasks",
+        column: "mode",
+        now: "n.mode",
+        only_same: None,
+        unknown: Some("CASE {c} WHEN 'accept-edits' THEN 'ask' ELSE {c} END"),
+    },
+    May {
+        table: "tasks",
+        column: "agent_tools",
+        now: "n.agent_tools",
+        only_same: Some("named_agent"),
+        unknown: None,
+    },
+    May {
+        table: "tasks",
+        column: "agent_messages",
+        now: "n.agent_messages",
+        only_same: Some("named_agent"),
+        unknown: None,
+    },
+    May {
+        table: "projects",
+        column: "lead_may",
+        now: "n.lead_may",
+        only_same: None,
+        unknown: None,
+    },
+    // A coordinator that is off in either stays off.
+    May {
+        table: "projects",
+        column: "lead_on",
+        now: "min(n.lead_on, {c})",
+        only_same: None,
+        unknown: Some("0"),
+    },
+    May {
+        table: "projects",
+        column: "lead_wakes",
+        now: "min(n.lead_wakes, {c})",
+        only_same: None,
+        unknown: None,
+    },
+    // It runs outside the sandbox.
+    May {
+        table: "projects",
+        column: "after_finish",
+        now: "n.after_finish",
+        only_same: None,
+        unknown: Some("''"),
+    },
+    // It runs by itself when the base branch moves; and how the last one went belongs to the build that is on the disk.
+    May {
+        table: "projects",
+        column: "ready_build",
+        now: "n.ready_build",
+        only_same: None,
+        unknown: Some("''"),
+    },
+    May {
+        table: "projects",
+        column: "ready_said",
+        now: "n.ready_said",
+        only_same: None,
+        unknown: Some("''"),
+    },
+];
+
+/// Leave no permission in the copy that the person does not give now: one that was taken back since goes, and one that
+/// was narrowed since is as it is now. Where that cannot be known, none stays.
+fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<(), String> {
+    let run = |sql: String| conn.execute(&sql, []).map(|_| ()).map_err(err);
+    for (table, same) in PERMISSIONS {
+        let there = columns(conn, then, table)?;
+        if there.is_empty() {
+            continue;
+        }
+        let both = if present {
+            shared(conn, then, table)?
+        } else {
+            vec![]
+        };
+        if !same.iter().all(|c| both.iter().any(|b| b == c)) {
+            run(format!("DELETE FROM {then}.{table}"))?;
+            continue;
+        }
+        let on = same
+            .iter()
+            .map(|c| format!("n.{c} = {then}.{table}.{c}"))
+            .collect::<Vec<_>>()
+            .join(" AND ");
+        run(format!(
+            "DELETE FROM {then}.{table} WHERE NOT EXISTS (SELECT 1 FROM main.{table} n WHERE {on})"
+        ))?;
+        // When it lapses. One that does now, where the copy has no place for that, would be there for good.
+        let lapses = columns(conn, "main", table)?
+            .iter()
+            .any(|c| c == "until_ts");
+        if lapses && !both.iter().any(|c| c == "until_ts") {
+            run(format!(
+                "DELETE FROM {then}.{table} WHERE EXISTS (SELECT 1 FROM main.{table} n WHERE {on} AND n.until_ts > 0)"
+            ))?;
+        }
+        if both.iter().any(|c| c == "until_ts") {
+            run(format!("UPDATE {then}.{table} SET until_ts = (SELECT n.until_ts FROM main.{table} n WHERE {on} LIMIT 1)"))?;
+        }
+    }
+    for may in MAY {
+        let (table, c) = (may.table, may.column);
+        if !columns(conn, then, table)?.iter().any(|x| x == c) {
+            continue;
+        }
+        let own = format!("{then}.{table}.{c}");
+        let both = if present {
+            shared(conn, then, table)?
+        } else {
+            vec![]
+        };
+        let has = |c: &str| both.iter().any(|b| b == c);
+        let known = has(c) && may.only_same.is_none_or(has);
+        let same = match may.only_same {
+            _ if !known => "0".to_string(),
+            Some(a) => format!("n.id = {then}.{table}.id AND n.{a} = {then}.{table}.{a}"),
+            None => format!("n.id = {then}.{table}.id"),
+        };
+        if known {
+            // First what is known, so that the strict value below is not taken for the copy's own.
+            let now = may.now.replace("{c}", &own);
+            run(format!(
+                "UPDATE {then}.{table} SET {c} = (SELECT {now} FROM main.{table} n WHERE {same}) \
+                 WHERE EXISTS (SELECT 1 FROM main.{table} n WHERE {same})"
+            ))?;
+        }
+        if let Some(strict) = may.unknown {
+            let rest = match known {
+                true => format!(" WHERE NOT EXISTS (SELECT 1 FROM main.{table} n WHERE {same})"),
+                false => String::new(),
+            };
+            run(format!(
+                "UPDATE {then}.{table} SET {c} = {}{rest}",
+                strict.replace("{c}", c)
+            ))?;
+        }
+    }
+    if !columns(conn, then, "budget_allowed")?.is_empty() {
+        run(format!("DELETE FROM {then}.budget_allowed"))?;
+    }
+    Ok(())
+}
+
+/// What Workroom counts or remembers so that a limit holds, which going back does not undo: what agents used
+/// (`meter`, for budgets), which budgets were told of, the webhooks taken in (one is not taken twice), and when a tool
+/// server was changed (an answer given for the tool before it does not hold for the one after).
+const COUNTS: &[&str] = &["meter", "budget_marks", "hook_seen", "mcp_changes"];
+
+/// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
+/// is so now. (What a finish that was cut half way left in one.)
+const OF_THE_DISK: &[&str] = &["finish_half"];
+
+fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
+    for table in OF_THE_DISK {
+        if !shared(conn, then, table)?.is_empty() {
+            conn.execute(&format!("DELETE FROM {then}.{table}"), [])
+                .map_err(err)?;
+        }
+    }
+    for table in OF_THE_DISK.iter().chain(COUNTS) {
+        let both = shared(conn, then, table)?.join(", ");
+        if !both.is_empty() {
+            conn.execute(
+                &format!("INSERT OR REPLACE INTO {then}.{table} ({both}) SELECT {both} FROM main.{table}"),
+                [],
+            )
+            .map_err(err)?;
+        }
+    }
+    cut_finishes(conn, then)
+}
+
+/// A finish that was going in when Workroom stopped, with no start since to look at what it left staged in the project:
+/// only its row in the line knows of that. It is kept with the project, as a start does (`Engine::finish_recover`), or the
+/// next finish would be refused over a change that nobody can name. Where nothing was left, the next look says so. One with
+/// something `still` to be done has its work in: it left nothing staged.
+fn cut_finishes(conn: &Connection, then: &str) -> Result<(), String> {
+    let there = columns(conn, "main", "finish_line")?;
+    if there.is_empty() || columns(conn, then, "finish_half")?.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        &format!(
+            "INSERT OR REPLACE INTO {then}.finish_half (project_id, task_id, seen, was, tip) \
+             SELECT f.project_id, f.task_id, f.seen, t.base_sha, f.tip FROM main.finish_line f \
+             JOIN main.tasks t ON t.id = f.task_id WHERE f.state = 'going' AND f.tip != '' AND f.still = ''"
+        ),
+        [],
+    )
+    .map(|_| ())
+    .map_err(err)
+}
+
+/// Stop what the copy says ran or waited to run: the table, the columns this needs, what is done to it.
+const STOPPED: &[(&str, &[&str], &str)] = &[
+    ("resume_after_limit", &[], "DELETE FROM {t}"),
+    ("turn_line", &[], "DELETE FROM {t}"),
+    // Finished work goes in when the person presses Finish again. One that was sent back waits for them already.
+    (
+        "finish_line",
+        &["state"],
+        "DELETE FROM {t} WHERE state != 'left'",
+    ),
+    ("queued", &["held"], "UPDATE {t} SET held = 1"),
+    ("messages", &["state"], "UPDATE {t} SET state = 'held' WHERE state = 'waiting'"),
+    (
+        "permissions",
+        &["answered_ts"],
+        "UPDATE {t} SET state = 'cancelled', answered_ts = {now} WHERE state = 'pending'",
+    ),
+    (
+        "turns",
+        &["outcome"],
+        "UPDATE {t} SET state = 'interrupted', ended_ts = {now}, \
+         outcome = 'a copy of the database from while this turn ran was put back' WHERE state = 'running'",
+    ),
+    (
+        "sessions",
+        &["role"],
+        "UPDATE {t} SET state = CASE role WHEN 'author' THEN 'idle' ELSE 'ended' END WHERE state = 'running'",
+    ),
+    (
+        "tasks",
+        &["note"],
+        "UPDATE {t} SET state = 'idle', note = 'a copy of the database was put back' WHERE state = 'working'",
+    ),
+    (
+        "tasks",
+        &["update_after"],
+        "UPDATE {t} SET update_after = '' WHERE update_after != ''",
+    ),
+    // A team chat: whose turn it is, and who is next.
+    (
+        "rooms",
+        &["queue", "current", "turn"],
+        "UPDATE {t} SET queue = '[]', current = 0, turn = 0",
+    ),
+    (
+        "meter",
+        &["state"],
+        "UPDATE {t} SET state = 'interrupted', ended_ts = {now} WHERE state = 'running'",
+    ),
+    (
+        "projects",
+        &["paused_ts", "kind"],
+        "UPDATE {t} SET paused_ts = {now} WHERE paused_ts = 0 AND kind = ''",
+    ),
+];
+
+fn nothing_goes_on(conn: &Connection, then: &str, now: i64) -> Result<(), String> {
+    for (table, needs, sql) in STOPPED {
+        let there = columns(conn, then, table)?;
+        if there.is_empty() || !needs.iter().all(|c| there.iter().any(|t| t == c)) {
+            continue;
+        }
+        let sql = sql
+            .replace("{t}", &format!("{then}.{table}"))
+            .replace("{now}", &now.to_string());
+        conn.execute(&sql, []).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Take over what the record is checked against, row for row.
+fn take_anchors(conn: &Connection, then: &str) -> Result<(), String> {
+    for (table, all) in [
+        ("ledger_index", "seq, hash"),
+        ("ledger_intent", "one, seq, hash, line"),
+    ] {
+        if columns(conn, "main", table)?.is_empty() {
+            return Err(format!("{NO_ANCHORS} {table}"));
+        }
+        conn.execute_batch(&format!(
+            "DELETE FROM {then}.{table}; INSERT INTO {then}.{table} ({all}) SELECT {all} FROM main.{table};"
+        ))
+        .map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Can what the record is checked against be read, every row? A database damaged elsewhere still has it.
+fn anchors_read(conn: &Connection) -> bool {
+    [
+        "SELECT count(seq + length(hash)) FROM ledger_index NOT INDEXED",
+        "SELECT count(seq + length(hash) + length(line)) FROM ledger_intent",
+    ]
+    .iter()
+    .all(|sql| conn.query_row(sql, [], |r| r.get::<_, i64>(0)).is_ok())
+}
+
+/// Take over the anchors alone, into the file made ready without the rest of the present database.
+fn anchors_alone(conn: &Connection, at: &Path) -> Result<(), String> {
+    conn.execute("ATTACH ?1 AS then_", [at.to_string_lossy()])
+        .map_err(err)?;
+    let taken = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        take_anchors(conn, "then_")?;
+        conn.execute_batch("COMMIT").map_err(err)
+    })();
+    if taken.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    conn.execute_batch("DETACH then_").map_err(err)?;
+    taken
+}
+
+/// Make the file `at`, a copy of the copy, ready to be the database. With `present` it takes over what does not go back.
+fn make_ready(
+    at: &Path,
+    present: Option<&Connection>,
+    home: &Path,
+    now: i64,
+    detail: &Value,
+) -> Result<(), String> {
+    // The record's tables, for a copy from before it had both.
+    drop(store::Store::open(at)?);
+    number_once(at)?;
+    match present {
+        Some(conn) => {
+            conn.execute("ATTACH ?1 AS then_", [at.to_string_lossy()])
+                .map_err(err)?;
+            let made = fill(conn, "then_", home, now, detail);
+            conn.execute_batch("DETACH then_").map_err(err)?;
+            made?;
+        }
+        None => fill(
+            &Connection::open(at).map_err(err)?,
+            "main",
+            home,
+            now,
+            detail,
+        )?,
+    }
+    // All of it in the one file that is renamed, with nothing in a write-ahead log beside it.
+    Connection::open(at)
+        .and_then(|c| c.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(())))
+        .map_err(err)
+}
+
+/// [`make_ready`] in the database named `then`: beside the present one, or alone (`main`) where there is none to read.
+fn fill(
+    conn: &Connection,
+    then: &str,
+    home: &Path,
+    now: i64,
+    detail: &Value,
+) -> Result<(), String> {
+    let present = then != "main";
+    let made = (|| {
+        conn.execute_batch("BEGIN IMMEDIATE").map_err(err)?;
+        if present {
+            take_anchors(conn, then)?;
+        }
+        keep_numbers(conn, then, home, present)?;
+        permissions_as_now(conn, then, present)?;
+        if present {
+            keep_counts(conn, then)?;
+        }
+        nothing_goes_on(conn, then, now)?;
+        // Written with the data itself, so that whichever Workroom opens this database next can say it in the record.
+        conn.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {then}.database_log (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL); \
+             DELETE FROM {then}.database_log;"
+        ))
+        .map_err(err)?;
+        // What the record does not have yet of the present database's own.
+        if present && !columns(conn, "main", "database_log")?.is_empty() {
+            conn.execute_batch(&format!(
+                "INSERT INTO {then}.database_log (actor, action, detail) SELECT actor, action, detail FROM main.database_log ORDER BY id;"
+            ))
+            .map_err(err)?;
+        }
+        conn.execute(
+            &format!("INSERT INTO {then}.database_log (actor, action, detail) VALUES ('person', 'database.put_back', ?1)"),
+            [detail.to_string()],
+        )
+        .map_err(err)?;
+        conn.execute_batch("COMMIT").map_err(err)
+    })();
+    if made.is_err() {
+        let _ = conn.execute_batch("ROLLBACK");
+    }
+    made
+}
+
+/// Put `copy` back as the database of `home`.
+pub fn put_back(home: &Path, copy: &Copy, now: i64) -> Result<Done, String> {
+    if copy.version > db::VERSION {
+        return Err(format!(
+            "this copy was made by a newer Workroom (it is version {}, this one knows {}): put it back with that one. Nothing was changed.",
+            copy.version,
+            db::VERSION
+        ));
+    }
+    let from = copies::folder(home).join(&copy.name);
+    let version = copies::check(&from).map_err(|e| {
+        format!(
+            "the copy {} is no good: {e}. Nothing was changed.",
+            copy.name
+        )
+    })?;
+    let _held = copies::hold(home, true)?.ok_or(RUNNING)?;
+    let named = crate::paths::db_file(home);
+    let there = fs::symlink_metadata(&named).is_ok();
+    // Where a link stands for it, the file it leads to is the database, and the link stays.
+    let file = match there {
+        true => fs::canonicalize(&named)
+            .map_err(|e| format!("the database could not be found: {e}. Nothing was changed."))?,
+        false => named,
+    };
+    let present = if there { alone(&file)? } else { None };
+    let dir = copies::ready_folder(home)?;
+    let free = copies::free(&dir);
+    crate::backup::room_for(copy.bytes, free).map_err(|e| format!("{e}. Nothing was changed."))?;
+
+    // Which version is put aside, for its name. One that cannot be read is named as the copy is.
+    let was = present.as_ref().and_then(|c| db::version(c).ok());
+    let (_, aside) = copies::free_name(home, now, was.unwrap_or(version), true);
+    let at = copies::partial(&dir, &copy.name)?;
+    let fresh = || -> Result<(), String> {
+        fs::copy(&from, &at)
+            .map(|_| ())
+            .map_err(|e| format!("the copy could not be copied: {e}"))
+    };
+    let detail = |anchors: bool| {
+        json!({"copy": copy.name, "made": copy.ts, "version": version, "kept": there.then_some(&aside),
+            "record_checked_as_before": anchors})
+    };
+    let ready = (|| -> Result<(Option<String>, bool), String> {
+        fresh()?;
+        let unread = match &present {
+            Some(conn) => match make_ready(&at, Some(conn), home, now, &detail(true)) {
+                Ok(()) => None,
+                Err(why) if damaged(&why) => Some(why),
+                // Anything else, such as a full disk, is no reason to go back with less.
+                Err(why) => return Err(why),
+            },
+            None if there => Some("the database cannot be read".into()),
+            None => Some("there was no database".into()),
+        };
+        let mut anchors = unread.is_none();
+        if unread.is_some() {
+            let whole = present.as_ref().filter(|c| anchors_read(c));
+            anchors = whole.is_some();
+            fresh()?;
+            make_ready(&at, None, home, now, &detail(anchors))?;
+            if let Some(conn) = whole {
+                anchors_alone(conn, &at)?;
+            }
+        }
+        if copies::check(&at)? != version {
+            return Err("the file made of the copy has another version".into());
+        }
+        copies::sync(&at)?;
+        Ok((unread, anchors))
+    })();
+    let (unread, anchors) = match ready {
+        Ok(taken) => taken,
+        Err(e) => {
+            let _ = fs::remove_file(&at);
+            return Err(format!("{e}. The database is as it was."));
+        }
+    };
+    let swapped = (|| -> Result<(), String> {
+        if there {
+            put_aside(&file, &dir.join(&aside))?;
+        }
+        take_place(&at, &file)
+            .map_err(|e| format!("the copy could not take the database's place: {e}"))?;
+        copies::sync(&dir)?;
+        copies::sync(file.parent().unwrap_or(home))
+    })();
+    if let Err(e) = swapped {
+        let _ = fs::remove_file(&at);
+        return Err(e);
+    }
+    // Only now is the old file let go: until here it kept a Workroom that starts from opening it.
+    drop(present);
+    let removed = copies::going(home);
+    copies::keep_newest(home);
+    Ok(Done {
+        aside: there.then_some(aside),
+        unread,
+        anchors,
+        removed,
+    })
+}
+
+/// Rename the file that was made ready over the database: on another disk, where a link led to, after a copy to there.
+fn take_place(at: &Path, file: &Path) -> std::io::Result<()> {
+    match fs::rename(at, file) {
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            let near = beside(file, ".partial");
+            let _ = fs::remove_file(&near);
+            let done = fs::copy(at, &near)
+                .and_then(|_| fs::File::open(&near)?.sync_all())
+                .and_then(|()| fs::rename(&near, file));
+            if done.is_err() {
+                let _ = fs::remove_file(&near);
+            }
+            done?;
+            // The place is taken by now, whatever becomes of this file.
+            let _ = fs::remove_file(at);
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+/// Give the database a second name among the copies; its first one is then taken over by the rename. What a damaged one
+/// still has beside it moves along: it is that file's, and SQLite would read it into the next one.
+fn put_aside(file: &Path, aside: &Path) -> Result<(), String> {
+    let said =
+        |e: std::io::Error| format!("the database could not be put aside, and is as it was: {e}");
+    // Without a second name for one file (another disk, a filesystem that has none), a copy of it.
+    if fs::hard_link(file, aside).is_err() {
+        if let Err(e) = fs::copy(file, aside) {
+            let _ = fs::remove_file(aside);
+            return Err(said(e));
+        }
+        copies::sync(aside)?;
+    }
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(aside, fs::Permissions::from_mode(0o600)).map_err(said)?;
+    let wal = beside(file, "-wal");
+    if wal.exists() {
+        let to = beside(aside, "-wal");
+        fs::copy(&wal, &to).map_err(said)?;
+        copies::sync(&to)?;
+        fs::remove_file(&wal).map_err(said)?;
+    }
+    let _ = fs::remove_file(beside(file, "-shm"));
+    Ok(())
+}

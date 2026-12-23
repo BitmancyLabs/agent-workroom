@@ -10,7 +10,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{flock, FlockOperation};
 
@@ -60,6 +60,27 @@ pub struct NewEntry<'a> {
     pub subject: &'a str,
     pub detail: Map,
 }
+
+/// An append that failed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Failed {
+    pub why: String,
+    /// The new entry's hash, when its line may be in the record all the same: it was written and could not be taken
+    /// back, so the next append may finish it (`recover`). None: the entry is not in the record and will not be.
+    pub may_stand: Option<String>,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed {
+            why,
+            may_stand: None,
+        }
+    }
+}
+
+/// How often an append looks again whether the record's lock is free, when it may only wait until a set time.
+const LOOK_AGAIN: Duration = Duration::from_millis(5);
 
 /// The record file.
 pub struct Record {
@@ -187,6 +208,45 @@ impl Record {
         ts: u64,
         anchors: &mut dyn AnchorCopy,
     ) -> Result<Map, String> {
+        self.append_until(entry, ts, None, anchors)
+            .map_err(|f| f.why)
+    }
+
+    /// `append_at`, waiting for the record's lock until `until` at the latest (None: as long as it takes), and saying
+    /// of a failure whether the entry may be in the record all the same.
+    pub fn append_until(
+        &self,
+        entry: NewEntry<'_>,
+        ts: u64,
+        until: Option<Instant>,
+        anchors: &mut dyn AnchorCopy,
+    ) -> Result<Map, Failed> {
+        let _lock = self.lock_until(until)?;
+        self.append_locked(entry, ts, anchors)
+    }
+
+    /// Which of `marks` are in the record, each looked for as a piece of a line's text. What a stop cut short is
+    /// finished or cut first, as an append does, so the answer holds from here on.
+    pub fn holds(
+        &self,
+        marks: &[String],
+        ts: u64,
+        until: Option<Instant>,
+        anchors: &mut dyn AnchorCopy,
+    ) -> Result<Vec<bool>, String> {
+        let _lock = self.lock_until(until)?;
+        self.repair(ts, anchors).map_err(|f| f.why)?;
+        let text = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(format!("cannot read {}: {e}", self.path.display())),
+        };
+        let text = String::from_utf8_lossy(&text);
+        Ok(marks.iter().map(|m| text.contains(m.as_str())).collect())
+    }
+
+    /// Take the record's lock, which is let go when the file given back is closed.
+    fn lock_until(&self, until: Option<Instant>) -> Result<File, String> {
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
@@ -198,13 +258,25 @@ impl Record {
             .mode(0o644)
             .open(self.lock_path())
             .map_err(|e| format!("append failed: lock file: {e}"))?;
-        flock(&lock, FlockOperation::LockExclusive)
-            .map_err(|e| format!("append failed: lock: {e}"))?;
-        let result = self.append_locked(entry, ts, anchors);
-        // Closing the file releases the lock too; the explicit unlock only makes the order plain.
-        let _ = flock(&lock, FlockOperation::Unlock);
-        drop(lock);
-        result
+        let Some(until) = until else {
+            flock(&lock, FlockOperation::LockExclusive)
+                .map_err(|e| format!("append failed: lock: {e}"))?;
+            return Ok(lock);
+        };
+        loop {
+            match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(lock),
+                Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR)
+                    if Instant::now() < until =>
+                {
+                    std::thread::sleep(LOOK_AGAIN);
+                }
+                Err(rustix::io::Errno::WOULDBLOCK) => {
+                    return Err("append failed: the record is in use by another program".into())
+                }
+                Err(e) => return Err(format!("append failed: lock: {e}")),
+            }
+        }
     }
 
     fn append_locked(
@@ -212,7 +284,13 @@ impl Record {
         entry: NewEntry<'_>,
         ts: u64,
         anchors: &mut dyn AnchorCopy,
-    ) -> Result<Map, String> {
+    ) -> Result<Map, Failed> {
+        self.repair(ts, anchors)?;
+        self.write_entry(entry, ts, anchors)
+    }
+
+    /// Finish or cut what a stop cut short (`recover`), and write what was done as an entry of its own.
+    fn repair(&self, ts: u64, anchors: &mut dyn AnchorCopy) -> Result<(), Failed> {
         if let Some(detail) = self.recover(anchors)? {
             self.write_entry(
                 NewEntry {
@@ -224,9 +302,11 @@ impl Record {
                 },
                 ts,
                 anchors,
-            )?;
+            )
+            // It is not the caller's entry that may stand.
+            .map_err(|f| Failed::from(f.why))?;
         }
-        self.write_entry(entry, ts, anchors)
+        Ok(())
     }
 
     /// Finish or cut the line an append was writing when a stop cut it short. Its intent says which entry it was and
@@ -425,13 +505,13 @@ impl Record {
         entry: NewEntry<'_>,
         ts: u64,
         anchors: &mut dyn AnchorCopy,
-    ) -> Result<Map, String> {
+    ) -> Result<Map, Failed> {
         let (seq, prev, unterminated) = self.head(anchors)?;
         // The anchor copy keeps numbers as SQLite integers (i64): refuse before anything is written.
         let seq = seq
             .checked_add(1)
             .filter(|s| i64::try_from(*s).is_ok())
-            .ok_or("append failed: the entry number is out of range")?;
+            .ok_or_else(|| "append failed: the entry number is out of range".to_string())?;
         let mut m = Map::new();
         m.insert("seq".into(), Value::Int(seq.to_string()));
         m.insert("ts".into(), Value::Int(ts.to_string()));
@@ -479,21 +559,32 @@ impl Record {
                     .map_err(|e| format!("append failed: anchor copy: {e}"))
             });
         if let Err(e) = written {
-            return Err(self.take_back(&f, at, anchors, e));
+            return Err(self.take_back(&f, at, anchors, e, hash));
         }
         Ok(m)
     }
 
     /// Cut the record back to `at` bytes after a failed append, and end its intent. Returns the append's error, with
-    /// what could not be undone added to it.
-    fn take_back(&self, f: &File, at: u64, anchors: &mut dyn AnchorCopy, e: String) -> String {
+    /// what could not be undone added to it. An intent left behind does no harm: its line is gone from the file, so
+    /// the next append ends it.
+    fn take_back(
+        &self,
+        f: &File,
+        at: u64,
+        anchors: &mut dyn AnchorCopy,
+        e: String,
+        hash: String,
+    ) -> Failed {
         if let Err(cut) = f.set_len(at).and_then(|_| f.sync_all()) {
-            return format!("{e}; the line could not be taken back: {cut}");
+            return Failed {
+                why: format!("{e}; the line could not be taken back: {cut}"),
+                may_stand: Some(hash),
+            };
         }
-        match anchors.forget_intent() {
+        Failed::from(match anchors.forget_intent() {
             Ok(()) => e,
             Err(forget) => format!("{e}; its intent could not be ended: {forget}"),
-        }
+        })
     }
 }
 

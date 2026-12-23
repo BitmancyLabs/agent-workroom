@@ -15,7 +15,8 @@
 //!   run it. Ignored files (installed packages) stay out of every commit; anything else it writes shows in the task's
 //!   changes.
 //! - **Not a gate**: a setup that fails is said in the conversation and the record with the end of what it printed,
-//!   and the agent starts without it. It runs again before the next turn, until it ends with 0.
+//!   and the agent starts without it. It runs again before the next turn, until it ends with 0 and no part of it
+//!   failed (`parts/`). Where that cannot be known the agent starts with it, and the conversation says so.
 //! - It runs in a folder of its own, so a tool that writes the folder's path into what it installs (a Python virtual
 //!   environment) makes a copy that does not run in the agent's folder: install those with a path of their own.
 
@@ -33,7 +34,8 @@ const MAX_SETUP_OUTPUT: usize = 16 * 1024;
 /// How much of that the conversation and the record keep.
 const KEPT: usize = 4000;
 
-/// How a setup ended: whether it ended with 0, its code when it had one, and why not in words.
+/// How a setup ended: whether it went well (it ended with 0 and no part of it failed), its code when it had one, and
+/// why not in words. One that is `ok` with a `why` ended with 0, and that is all that is known.
 pub(super) struct SetupEnd {
     pub ok: bool,
     pub exit_code: Option<i32>,
@@ -41,13 +43,14 @@ pub(super) struct SetupEnd {
     pub output: String,
 }
 
-/// A setup's end, from how its program ended behind the fence.
-fn setup_end(ran: Fenced) -> SetupEnd {
+/// A setup's end, from how its command and each part of it (`parts/`) ended behind the fence.
+fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
     let output = ran.output;
     let (ok, exit_code, why) = match ran.end {
         FencedEnd::NotStarted(why) => (false, None, why),
         FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
         FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
+        FencedEnd::DiskFull(why) => (false, None, format!("Workroom stopped it: {why}")),
         FencedEnd::TimedOut => (
             false,
             None,
@@ -57,7 +60,18 @@ fn setup_end(ran: Fenced) -> SetupEnd {
             ),
         ),
         FencedEnd::Ended(Outcome::Program(0) | Outcome::Unrecorded(0)) => {
-            (true, Some(0), String::new())
+            match verdict::of_parts(&followed.judge(0, &ran.said)) {
+                Ok(why) => (true, Some(0), why.unwrap_or_default()),
+                Err(why) => (
+                    false,
+                    Some(0),
+                    format!(
+                        "{why}{}{}",
+                        offline_hint(&output).unwrap_or_default(),
+                        verdict::MAY_FAIL
+                    ),
+                ),
+            }
         }
         FencedEnd::Ended(Outcome::Program(code) | Outcome::Unrecorded(code)) => (
             false,
@@ -95,8 +109,8 @@ pub(super) fn setup_command(body: &Value) -> Result<String, String> {
     Ok(command)
 }
 
-/// Told the agent after [`work_note`] when the setup of its sandbox did not end with 0 this turn.
-pub(super) const SETUP_FAILED_NOTE: &str = "\n- This time the setup did not end with 0, so what it installs may be missing or \
+/// Told the agent after [`work_note`] when the setup of its sandbox failed this turn.
+pub(super) const SETUP_FAILED_NOTE: &str = "\n- This time the setup did not end well, so what it installs may be missing or \
 half made in your work copy. If your work needs it, tell the person what failed instead of working around it.";
 
 impl Engine {
@@ -169,19 +183,27 @@ impl Engine {
         let secs = format!("{:.1} s", ms as f64 / 1000.0);
         if end.ok {
             live.set_up.store(true, Ordering::SeqCst);
+            let (state, how) = if end.why.is_empty() {
+                ("passed", format!("ended with 0 in {secs}"))
+            } else {
+                (
+                    "unsure",
+                    format!("is not known to have gone well, after {secs}: {}", end.why),
+                )
+            };
             self.emit(
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": format!("The project's setup ended with 0 in {secs}; what it wrote is in the agent's work copy."),
-                    "setup": "passed", "output": output}),
+                json!({"text": format!("The project's setup {how}; what it wrote is in the agent's work copy."),
+                    "setup": state, "output": output}),
             );
         } else {
             self.emit(
                 ctx.task_id,
                 ctx.sid,
                 "note",
-                json!({"text": format!("The project's setup did not end with 0 ({}), after {secs}. The agent starts without it, and it runs again before the next turn. What it printed last:\n{output}", end.why),
+                json!({"text": format!("The project's setup did not end well ({}), after {secs}. The agent starts without it, and it runs again before the next turn. What it printed last:\n{output}", end.why),
                     "setup": "failed", "error": true, "output": output}),
             );
         }
@@ -260,6 +282,8 @@ impl Engine {
         }
         crate::fsutil::private_dir(dir)?;
         let mut start = Start::new(Backend::Bwrap, what, dir, &self.cfg.fence_bin);
+        start.scratch = self.scratch_root()?;
+        start.home_on_disk = true;
         start.limits.link_roots = agent::entry::LINK_ROOTS;
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
@@ -303,14 +327,16 @@ impl Engine {
             if !ends.is_empty() && stop.load(Ordering::SeqCst) {
                 break;
             }
-            ends.push(setup_end(self.run_in_fence(
+            let (followed, argv) = shell::followed(command);
+            let ran = self.run_in_fence(
                 &mut fence,
-                &shell::argv(command),
+                (&argv, Some(&followed)),
                 SETUP_TIMEOUT,
                 MAX_SETUP_OUTPUT,
                 Some(stop),
                 None,
-            )));
+            );
+            ends.push(setup_end(&followed, ran));
         }
         fence.stop();
         after(fence.work_copy());
@@ -397,8 +423,9 @@ pub(super) fn work_note(project: &Value, tools: bool) -> Option<String> {
         } else {
             " To run it, or only the tests you are fixing, in that sandbox yourself, on your work copy as it is now, \
              run `run-check COMMAND` in your shell (such as `run-check cargo test NAME`; with no command it runs the \
-             whole check). It prints how the run ended, the tests that failed and the end of the output, and ends \
-             with 0 when it passed, 1 when it failed, and 2 when it could not run."
+             whole check). It prints how the run ended, the tests that failed and only the end of the output, so your \
+             command needs no `| tail` or `| grep`. It ends with 0 when it passed, 1 when it failed, 3 when it ended \
+             without an error and is not known to have passed, and 2 when it could not run."
         };
         lines.push(format!(
             "- {when}, Workroom runs the project's check on {on}, in a sandbox of its \
@@ -686,15 +713,17 @@ mod tests {
 
     #[test]
     fn only_an_end_with_0_is_a_setup_that_went_well() {
+        let one = parts::Followed::new("npm ci", true);
         let ran = |end| {
             Fenced {
             end,
             output: "npm ERR! request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN".into(),
+            said: Vec::new(),
         }
         };
-        assert!(setup_end(ran(FencedEnd::Ended(Outcome::Program(0)))).ok);
-        assert!(setup_end(ran(FencedEnd::Ended(Outcome::Unrecorded(0)))).ok);
-        let failed = setup_end(ran(FencedEnd::Ended(Outcome::Program(1))));
+        assert!(setup_end(&one, ran(FencedEnd::Ended(Outcome::Program(0)))).ok);
+        assert!(setup_end(&one, ran(FencedEnd::Ended(Outcome::Unrecorded(0)))).ok);
+        let failed = setup_end(&one, ran(FencedEnd::Ended(Outcome::Program(1))));
         assert!(!failed.ok && failed.exit_code == Some(1));
         assert!(
             failed.why.contains("network"),
@@ -705,10 +734,34 @@ mod tests {
             FencedEnd::TimedOut,
             FencedEnd::Stopped,
             FencedEnd::Unread,
+            FencedEnd::DiskFull("the disk was almost full".into()),
             FencedEnd::NotStarted("no".into()),
             FencedEnd::Ended(Outcome::Killed(9)),
         ] {
-            assert!(!setup_end(ran(end)).ok);
+            assert!(!setup_end(&one, ran(end)).ok);
         }
+    }
+
+    #[test]
+    fn a_setup_whose_part_failed_did_not_go_well() {
+        let end = |command: &str| {
+            let (followed, code, output, said) = parts::run_for_test(command);
+            let ran = Fenced {
+                end: FencedEnd::Ended(Outcome::Program(code)),
+                output,
+                said,
+            };
+            setup_end(&followed, ran)
+        };
+        let hidden = end("sh -c 'exit 3' | tail -5");
+        assert!(!hidden.ok && hidden.exit_code == Some(0));
+        assert!(
+            hidden.why.contains("ended with 3") && hidden.why.contains("|| true"),
+            "{}",
+            hidden.why
+        );
+        assert!(end("(sh -c 'exit 3' || true) | tail -5").why.is_empty());
+        let half = end("sh -c 'exit 3' & echo installed");
+        assert!(half.ok && half.why.contains("not known"), "{}", half.why);
     }
 }

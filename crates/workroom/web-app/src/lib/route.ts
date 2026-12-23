@@ -10,7 +10,7 @@ export type View = (typeof VIEWS)[number] | "task";
 // A view's own place in it comes after its name: #workflows/ORG/ID?step=S&view=text is one workflow of one
 // organization, at one step, in its Text tab. `path` is the parts after the name, each decoded; `query` is what follows
 // the `?`. A page that has places reads them here and writes them with `replace` as the person moves about in it.
-type Route = { view: View; task: number | null; n: number; path: string[]; query: Record<string, string> };
+export type Route = { view: View; task: number | null; n: number; path: string[]; query: Record<string, string> };
 
 const home = (): View => (matchMedia("(max-width: 640px)").matches ? "needs" : "overview");
 const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };

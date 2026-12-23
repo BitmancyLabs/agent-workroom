@@ -43,7 +43,7 @@ const TICK: Duration = Duration::from_secs(5);
 /// How late a firing may be and still happen. Later than this it is let pass.
 pub(crate) const GRACE: i64 = 5 * 60;
 
-/// The clock the schedules go by: the machine's. Only a debug build can be told to move it (`test_clock`).
+/// The clock the schedules go by: the machine's, unless a test moves it (`test_clock`).
 fn clock() -> i64 {
     now() + test_clock::offset()
 }
@@ -52,18 +52,13 @@ fn clock() -> i64 {
 /// without waiting for the minutes to pass. `WORKROOM_TEST_CLOCK_FILE` names a file holding a whole number of
 /// seconds that the schedules' clock is ahead of the machine's; while it is set the clock is looked at every second.
 /// A file that holds `fail` makes each look stop with an error part way, so the flow check sees what `GET
-/// /api/health` says of a look that keeps failing. Unset, nothing changes. This is in debug builds only: a release build is compiled without it
-/// (`cfg(debug_assertions)`), so no setting, file or environment of an installed Workroom moves its clock, and
-/// `make dist` refuses a release program that holds the variable's name.
-#[cfg(debug_assertions)]
+/// /api/health` says of a look that keeps failing. Unset, nothing changes, as in every release build (`test_hooks.rs`).
 mod test_clock {
-    use std::ffi::OsString;
+    use std::path::PathBuf;
     use std::time::Duration;
 
-    const VAR: &str = "WORKROOM_TEST_CLOCK_FILE";
-
-    fn file() -> Option<OsString> {
-        std::env::var_os(VAR).filter(|v| !v.is_empty())
+    fn file() -> Option<PathBuf> {
+        test_hook!("WORKROOM_TEST_CLOCK_FILE").map(PathBuf::from)
     }
 
     pub(super) fn offset() -> i64 {
@@ -75,13 +70,13 @@ mod test_clock {
     }
 
     /// The seconds the file holds; nothing, when there is no file or it holds no whole number.
-    pub(super) fn offset_in(file: Option<OsString>) -> i64 {
+    pub(super) fn offset_in(file: Option<PathBuf>) -> i64 {
         file.and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|text| text.trim().parse().ok())
             .unwrap_or(0)
     }
 
-    pub(super) fn tick_for(file: Option<OsString>) -> Duration {
+    pub(super) fn tick_for(file: Option<PathBuf>) -> Duration {
         if file.is_some() {
             Duration::from_secs(1)
         } else {
@@ -98,20 +93,6 @@ mod test_clock {
             panic!("the test clock file asks this look to fail");
         }
     }
-}
-
-/// A release build: the machine's clock, looked at every `TICK`, and nothing that could change either.
-#[cfg(not(debug_assertions))]
-mod test_clock {
-    pub(super) const fn offset() -> i64 {
-        0
-    }
-
-    pub(super) const fn tick() -> std::time::Duration {
-        super::TICK
-    }
-
-    pub(super) const fn fail_if_asked() {}
 }
 
 /// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
@@ -258,6 +239,9 @@ impl Engine {
                     // Build folders moved out of a task's copy, once their day is over or their task has ended.
                     engine.forget_set_aside(now());
                     seen.stamp(now());
+                    // What Workroom can build again, where the disk is short of room, on a thread of its own.
+                    engine.disk_room_tick(now());
+                    seen.stamp(now());
                     test_clock::fail_if_asked();
                     engine.schedules_tick(clock());
                     seen.stamp(now());
@@ -272,6 +256,9 @@ impl Engine {
                     seen.stamp(now());
                     // "Always allow" answers for a project whose days are over.
                     engine.lapse_tick(clock());
+                    seen.stamp(now());
+                    // The build of a project whose base branch has moved, on a thread of its own.
+                    engine.ready_tick();
                 }));
                 seen.end(now(), ran.is_ok());
                 if ran.is_err() {
@@ -447,7 +434,7 @@ impl Engine {
             if let Some((last, false)) = self.last_made(&who) {
                 // Said once for each run of skips, not at every time the cron line names.
                 if lock(&self.intake).skipping.insert(who.clone()) || principal == "person" {
-                    let _ = self.rec(
+                    self.happened(
                         &who,
                         "schedule.skip",
                         &f.subject(),
@@ -512,9 +499,7 @@ impl Engine {
             "task": task["id"], "project": project["id"], "cron": f.s.cron,
             "tz": if f.s.tz.is_empty() { "UTC" } else { &f.s.tz }, "due": due, "overlap": f.s.overlap,
         });
-        if let Err(e) = self.rec(&who, "schedule.fire", &f.subject(), detail) {
-            eprintln!("workroom: NOT RECORDED (schedule.fire): {e}");
-        }
+        self.happened(&who, "schedule.fire", &f.subject(), detail);
         Ok(json!({"ok": true, "task": task}))
     }
 
@@ -907,7 +892,7 @@ impl Engine {
             lock(&self.intake)
                 .counters
                 .refused(id, "could not be placed", at);
-            let _ = self.rec(
+            self.happened(
                 &who,
                 "hook.refuse",
                 &format!("hook/{id}"),
@@ -961,16 +946,14 @@ impl Engine {
                 params![id, msg_id, sent.max(at) + hooks::SEEN_SECS, task["id"].as_i64().unwrap_or(0)],
             )
         });
-        if let Err(e) = self.rec(
+        self.happened(
             &who,
             "hook.receive",
             &format!("hook/{id}"),
             json!({"id": id, "principal": who, "task": task["id"], "msg_id": msg_id, "sent_ts": sent,
                 "bytes": body.len(), "body_sha256": ledger::hex::sha256_hex(String::from_utf8_lossy(body).as_bytes()),
                 "held": !run, "workflow": task["workflow"], "workflow_sha": task["workflow_sha"]}),
-        ) {
-            eprintln!("workroom: NOT RECORDED (hook.receive): {e}");
-        }
+        );
         let tid = task["id"].as_i64().unwrap_or(0);
         self.notice(notices::Notice {
             key: format!("made-{tid}"),
@@ -1058,16 +1041,14 @@ mod tests {
         assert_eq!(timer.as_ref().unwrap().next, Some(noon + 10 * 3600));
     }
 
-    /// The flow check's clock, in a debug build: unset it is the machine's, looked at every `TICK`; set, it is
+    /// The flow check's clock: unset it is the machine's, looked at every `TICK`; set, it is
     /// ahead by what its file holds, and a file that holds no whole number moves nothing.
-    #[cfg(debug_assertions)]
     #[test]
-    fn a_debug_build_moves_the_schedules_clock_only_by_its_test_file() {
-        use std::ffi::OsString;
+    fn the_schedules_clock_moves_only_by_its_test_file() {
         let dir = std::env::temp_dir().join(format!("workroom-test-clock-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("offset");
-        let named = || Some(OsString::from(&file));
+        let named = || Some(file.clone());
         assert_eq!(test_clock::offset_in(None), 0);
         assert_eq!(test_clock::tick_for(None), TICK);
         assert_eq!(test_clock::offset_in(named()), 0, "no file yet");

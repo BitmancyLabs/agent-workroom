@@ -23,7 +23,10 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
+use crate::copy_size::{bytes_words, count_words, limits};
+
 use super::*;
+use crate::test_hooks::number;
 
 /// The most parts offered to delete, and the most of the project's own named.
 const OFFERED: usize = 5;
@@ -34,7 +37,7 @@ const WORTH_NAMING: f64 = 0.01;
 const MANY_FILES: u64 = 10_000;
 /// How long a build folder moved out of a task's copy is kept, and the name it has meanwhile, in a folder of its own:
 /// `set-aside/tTASK/ID/folder`, beside `about.json`, which says where it was. The id is when it was moved, in
-/// nanoseconds.
+/// nanoseconds. What is moved for a task that goes on goes when the task ends, if that is sooner.
 const KEPT_SECS: i64 = 24 * 3600;
 const SET_ASIDE: &str = "set-aside";
 const FOLDER: &str = "folder";
@@ -52,38 +55,16 @@ pub(super) fn too_big(why: &str) -> bool {
     .any(|words| why.contains(words))
 }
 
-/// The limits of an agent's sandbox. A flow check can lower the bytes, so that it need not fill a disk to pass them:
-/// `WORKROOM_TEST_COPY_BYTES`, in a debug build only, as the schedules' test clock is (`intake.rs`).
-pub(super) fn limits() -> Limits {
-    #[allow(unused_mut)]
-    let mut limits = Limits {
-        link_roots: entry::LINK_ROOTS,
-        ..Limits::default()
-    };
-    #[cfg(debug_assertions)]
-    if let Some(bytes) = std::env::var("WORKROOM_TEST_COPY_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        limits.max_bytes = bytes;
-    }
-    limits
+/// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
+/// (`WORKROOM_TEST_FREE_BYTES`, `test_hooks.rs`).
+pub(super) fn free_now(home: &Path) -> Option<u64> {
+    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::doctor::free_bytes(home))
 }
 
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
-/// again? One whose free space cannot be read counts as short. A flow check can say how much is free
-/// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
-fn disk_short(home: &Path, bytes: u64) -> bool {
-    #[allow(unused_mut)]
-    let mut free = crate::doctor::free_bytes(home);
-    #[cfg(debug_assertions)]
-    if let Some(said) = std::env::var("WORKROOM_TEST_FREE_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        free = Some(said);
-    }
-    free.is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
+/// again? One whose free space cannot be read counts as short.
+pub(super) fn disk_short(home: &Path, bytes: u64) -> bool {
+    free_now(home).is_none_or(|free| free < crate::doctor::LOW_SPACE.saturating_add(bytes))
 }
 
 /// How much of a copy's limits something takes.
@@ -150,28 +131,6 @@ impl Size {
     }
 }
 
-fn bytes_words(bytes: u64) -> String {
-    const MB: f64 = (1 << 20) as f64;
-    let mb = bytes as f64 / MB;
-    if mb >= 1024.0 {
-        let gb = format!("{:.1}", mb / 1024.0);
-        format!("{} GB", gb.trim_end_matches(".0"))
-    } else if mb >= 1.0 {
-        format!("{mb:.0} MB")
-    } else {
-        format!("{} KB", bytes.div_ceil(1024))
-    }
-}
-
-/// A number with a comma between its thousands: 200,000.
-fn count_words(n: u64) -> String {
-    if n < 1000 {
-        n.to_string()
-    } else {
-        format!("{},{:03}", count_words(n / 1000), n % 1000)
-    }
-}
-
 /// The size of what is at `rel` below `top`, as a copy counts it: every entry, and each file's bytes, a second name
 /// of a file (a hard link) again. No link is followed; git's own data is not counted, nor what `skip` names.
 fn measure(top: &Path, rel: &str, skip: &HashSet<&str>) -> Size {
@@ -212,7 +171,7 @@ fn shown(top: &Path, rel: &str) -> String {
 
 /// Delete the file or folder at `rel` below `top`. No link is followed, on the way there or inside it, so nothing
 /// outside `top` can go, also while a program of the agent's changes the folder.
-fn delete(top: &Path, rel: &str) -> Result<(), String> {
+pub(super) fn delete(top: &Path, rel: &str) -> Result<(), String> {
     if let Some(why) = fence::copy::path_refusal(rel) {
         return Err(why.to_string());
     }
@@ -414,8 +373,9 @@ fn fits(top: &Path) -> bool {
     measure(top, "", &HashSet::new()).share(&limits()) <= 1.0
 }
 
-/// Move the folder at `rel` below `top` into `kept`, a new folder on the same disk. No link is followed.
-fn set_aside(top: &Path, rel: &str, kept: &Path) -> Result<(), String> {
+/// Move the folder at `rel` below `top` into `kept`, a new folder on the same disk. No link is followed. `ended`: its
+/// task has ended already, so it is kept for the whole day all the same.
+fn set_aside(top: &Path, rel: &str, kept: &Path, ended: bool) -> Result<(), String> {
     if let Some(why) = fence::copy::path_refusal(rel) {
         return Err(why.to_string());
     }
@@ -424,7 +384,8 @@ fn set_aside(top: &Path, rel: &str, kept: &Path) -> Result<(), String> {
         return Err("not a path below the copy".into());
     };
     crate::fsutil::private_dir(kept)?;
-    let moved = std::fs::write(kept.join("about.json"), json!({"path": rel}).to_string())
+    let about = json!({"path": rel, "ended": ended}).to_string();
+    let moved = std::fs::write(kept.join("about.json"), about)
         .and_then(|()| {
             sys::rename_new_at(
                 sys::open_dir_readable(parent)?,
@@ -564,12 +525,8 @@ impl Engine {
                 if disk_short(&self.home, size.bytes) {
                     break;
                 }
-                let id = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos())
-                    .to_string();
-                match set_aside(top, &rel, &self.kept_aside(task_id, &id)) {
-                    Ok(()) => aside.push((id, (rel, size))),
+                match self.keep_a_day(task_id, top, &rel, false) {
+                    Ok(id) => aside.push((id, (rel, size))),
                     Err(e) => {
                         left.push(format!("{rel}/ ({e})"));
                         continue;
@@ -585,6 +542,21 @@ impl Engine {
         }
         self.say_cleared(task_id, sid, &gone, &aside, &left);
         last
+    }
+
+    /// Move a build folder out of a task's copy, to be kept for a day ([`set_aside`]). Returns the id to put it back by.
+    pub(super) fn keep_a_day(
+        &self,
+        task_id: i64,
+        top: &Path,
+        rel: &str,
+        ended: bool,
+    ) -> Result<String, String> {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+            .to_string();
+        set_aside(top, rel, &self.kept_aside(task_id, &id), ended).map(|()| id)
     }
 
     /// Where a build folder moved out of a task's copy is kept: on the disk its copy is on.
@@ -929,7 +901,7 @@ impl Engine {
             return Err(no(400, "path names what to delete, as the task said it"));
         }
         let held = self.starting.of(task_id);
-        let worktree = self.copy_at_rest(task_id)?;
+        let worktree = self.copy_at_rest(task_id, false)?;
         // Gigabytes take a while to go: other tasks go on meanwhile, and whatever is about this one waits.
         // A restart waits for it too, as for a start.
         let mut start = self.starting.start(task_id, held);
@@ -980,13 +952,12 @@ impl Engine {
             Ok((name, size, measure(&worktree, "", &HashSet::new())))
         });
         let (name, size, left) = done?;
-        self.rec(
+        self.happened(
             "person",
             "work.cleared",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let fits = left.share(&limits()) <= 1.0;
         let next = if fits {
             "It is small enough for the agent now: send your message again, or press again what you pressed."
@@ -1010,11 +981,12 @@ impl Engine {
         Ok(json!({"ok": true, "fits": fits}))
     }
 
-    /// The task's copy of the project, for the person to change what is in it: only of a task that goes on, and only
-    /// while no turn runs. The caller holds the gate.
-    fn copy_at_rest(&self, task_id: i64) -> R<PathBuf> {
+    /// The task's copy of the project, for the person to change what is in it: only of a task that goes on (`or_finished`:
+    /// or is finished, and its copy stayed), and only while no turn runs. The caller holds the gate.
+    fn copy_at_rest(&self, task_id: i64, or_finished: bool) -> R<PathBuf> {
         let task = self.row("tasks", task_id)?;
-        if TaskState::is_closed(&task) {
+        let finished = task["state"] == TaskState::Merged;
+        if TaskState::is_closed(&task) && !(or_finished && finished) {
             return Err(no(409, "this task has ended"));
         }
         if self.running_session(task_id)?.is_some() {
@@ -1038,7 +1010,7 @@ impl Engine {
             return Err(no(400, "id names what to put back, as the task said it"));
         }
         let held = self.starting.of(task_id);
-        let worktree = self.copy_at_rest(task_id)?;
+        let worktree = self.copy_at_rest(task_id, true)?;
         let kept = self.kept_aside(task_id, id);
         let path = std::fs::read_to_string(kept.join("about.json"))
             .ok()
@@ -1062,7 +1034,9 @@ impl Engine {
         if std::fs::symlink_metadata(worktree.join(&path)).is_ok() {
             return Err(not(format!("something else is at {path} now")));
         }
-        if after.share(&limits()) > 1.0 {
+        // No agent works in the copy of a finished task.
+        let ended = TaskState::is_closed(&self.row("tasks", task_id)?);
+        if !ended && after.share(&limits()) > 1.0 {
             return Err(not(format!(
                 "with it this task's copy of your project would be too big for the agent again ({})",
                 after.part(after.by_files(&limits()))
@@ -1072,13 +1046,12 @@ impl Engine {
         self.drop_task_lives(task_id);
         // The gate is held here, so the look that lets old ones go (`forget_set_aside`) is not at it.
         move_back(&worktree, &path, &kept).map_err(not)?;
-        self.rec(
+        self.happened(
             "person",
             "work.put_back",
             &subject(task_id),
             json!({"paths": [path], "bytes": size.bytes}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -1091,7 +1064,7 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
-    /// Let go of the build folders moved aside a day ago, and of those whose task has ended.
+    /// Let go of the build folders moved aside a day ago, and of those whose task has ended since.
     pub(super) fn forget_set_aside(&self, now: i64) {
         let below = |dir: &Path| {
             std::fs::read_dir(dir)
@@ -1111,7 +1084,13 @@ impl Engine {
                 .is_ok_and(|t| TaskState::is_closed(&t));
             for (kept, id) in below(&of_task) {
                 let since = id.parse::<u128>().map_or(0, |n| (n / 1_000_000_000) as i64);
-                if ended || now - since >= KEPT_SECS {
+                let whole_day = || {
+                    std::fs::read_to_string(kept.join("about.json"))
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                        .is_some_and(|a| a["ended"] == true)
+                };
+                if now - since >= KEPT_SECS || (ended && !whole_day()) {
                     self.remove_aside(&kept, &name);
                 }
             }
@@ -1237,9 +1216,9 @@ mod tests {
         std::fs::create_dir_all(out.join("debug")).unwrap();
         std::fs::write(top.join("target/debug/app"), "x").unwrap();
         std::os::unix::fs::symlink(&out, top.join("way")).unwrap();
-        assert!(set_aside(&top, "way/debug", &kept).is_err());
+        assert!(set_aside(&top, "way/debug", &kept, false).is_err());
         assert!(!kept.exists() && out.join("debug").is_dir());
-        set_aside(&top, "target/debug", &kept).unwrap();
+        set_aside(&top, "target/debug", &kept, false).unwrap();
         assert!(kept.join("folder/app").is_file() && !top.join("target/debug").exists());
         // Its folder has become a link since, or a file: nothing is put through or over it.
         std::fs::remove_dir(top.join("target")).unwrap();

@@ -106,6 +106,14 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used from now on: a command that waits and has room now starts at once. One that runs is not stopped.",
             "used from now on",
         ),
+        settings::MACHINE_PAUSE_BELOW => (
+            "It is used from now on.",
+            "used from now on",
+        ),
+        settings::MACHINE_FREE_DISK | settings::MACHINE_BUILDS_DAYS => (
+            "It is used at the next look at the disk, within a minute when there is too little room, and else within a day.",
+            "used at the next look at the disk",
+        ),
         settings::BASE_CHECK_REMOTE => (
             "It is used when the next task starts, and at the next Update from the base.",
             "used when the next task starts",
@@ -288,6 +296,7 @@ impl Engine {
             "agent_choices": agent_choices(&s, &self.home),
             "sections": SECTIONS,
             "home": self.home.display().to_string(),
+            "database_copies": crate::database::copies::view(&self.home),
             "restart": rows.iter().any(|r| r["restart"] == true),
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),

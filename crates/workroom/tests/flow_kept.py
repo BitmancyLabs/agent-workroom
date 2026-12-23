@@ -7,7 +7,7 @@ from flowlib import answer_all, check, idle, says, Workroom
 GIT_WORDS = ("git", "commit", "branch", "merge", "repository", "worktree")
 
 
-# seconds: 12
+# seconds: 14
 def kept(base, others):
     """A plain folder of someone who has never heard of git: Workroom keeps its history in its own data folder, writes
     nothing into the folder, starts each task from the person's newest files, keeps their edits when a task's work
@@ -97,6 +97,23 @@ def kept(base, others):
         status, said = h.finish(b, choices={"menu.txt": "mine"})
         check(status == 200 and (family / "menu.txt").read_text() == "monday: curry\n" and not copy.exists(),
               "the task's work can be kept again, this time keeping the person's version", f"{status} {said}")
+
+        # A file the person keeps out of the saved versions has no copy anywhere. An agent that takes the rule away and
+        # makes a file of that name does not get to write over it: the person moves theirs first, and then it goes in.
+        (family / ".gitignore").write_text("private.txt\n")
+        (family / "private.txt").write_text("mine alone\n")
+        o = h.new_task(p, "writenow .gitignore none\nwritenow private.txt the agent's", title="Same name", mode="accept-edits", start=True)
+        h.wait(o, lambda v: idle(v) and v["turns"])
+        status, said = h.finish(o)
+        err = said.get("error", "")
+        check(status == 409 and "private.txt in your folder is left out of its saved versions" in err and "Move or rename it first" in err
+              and not any(w in err.lower() for w in GIT_WORDS) and (family / "private.txt").read_text() == "mine alone\n"
+              and (family / ".gitignore").read_text() == "private.txt\n",
+              "work with a file named as one the saved versions leave out is not kept over it, and the reason names it plainly", f"{status} {said}")
+        (family / "private.txt").rename(family / "mine.txt")
+        status, said = h.finish(o)
+        check(status == 200 and (family / "private.txt").read_text().strip() == "the agent's" and (family / "mine.txt").read_text() == "mine alone\n",
+              "with the person's file under another name, the same work goes in", f"{status} {said}")
 
         # After a restart, Workroom still keeps the folder: its history is found again from the database.
         h.kill(signal.SIGTERM)

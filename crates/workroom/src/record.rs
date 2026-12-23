@@ -2,7 +2,8 @@
 //!
 //!   workroom record verify [--home DIR] [--json]
 //!                          check HOME/record/ledger.ndjson against itself and against the anchor copy in
-//!                          HOME/workroom.db; exit 3 when anything does not fit
+//!                          HOME/workroom.db, and say how many steps wait to go into it; exit 3 when anything does
+//!                          not fit
 //!   workroom record [--ledger FILE] verify-chain
 //!                          check the chain alone: exit 0 and the number of entries, or 1 and the first break
 //!   workroom record rehash --in FILE
@@ -21,6 +22,7 @@ use std::io::Read;
 use std::path::PathBuf;
 
 use ledger::json::{self, Value};
+use ledger::waiting::{self, Found};
 use ledger::{chain, report};
 use store::Store;
 
@@ -217,15 +219,33 @@ fn verify(a: &Args) -> Out {
         Ok(r) => r,
         Err(e) => return fail(1, format!("workroom record verify: {e}")),
     };
+    let waiting = match waiting_at(&file) {
+        Ok(w) => w,
+        Err(e) => return fail(1, format!("workroom record verify: {e}")),
+    };
     let stdout = if a.json {
-        report::json_text(&r)
+        report::json_text(&r, &waiting)
     } else {
-        report::text(&r)
+        report::text(&r, &waiting)
     };
     Out {
-        code: if r.ok { 0 } else { 3 },
+        code: if r.ok && waiting.damaged == 0 { 0 } else { 3 },
         stdout,
         stderr: String::new(),
+    }
+}
+
+/// What waits to go into the record `file`, and is not in it already.
+fn waiting_at(file: &std::path::Path) -> Result<Found, String> {
+    match waiting::read(file)? {
+        // Read as bytes: a damaged record is named by its own check.
+        Some(found) => std::fs::read(file)
+            .or_else(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Ok(Vec::new()),
+                _ => Err(format!("cannot read {}: {e}", file.display())),
+            })
+            .map(|text| waiting::not_in(found, &String::from_utf8_lossy(&text))),
+        None => Ok(Found::default()),
     }
 }
 
@@ -326,7 +346,8 @@ fn decide(a: &Args) -> Out {
         Ok(m) => m,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };
-    let mut store = match Store::open(&crate::paths::db_file(&home)) {
+    let db = crate::paths::db_file(&home);
+    let mut store = match crate::db::refuse_newer(&db).and_then(|()| Store::open(&db)) {
         Ok(s) => s,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };

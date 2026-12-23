@@ -113,26 +113,7 @@ impl Engine {
         if !waiting.iter().any(|m| self.wakes(m)) {
             return Err("nothing that wakes it waits".into());
         }
-        let ids: Vec<i64> = waiting.iter().filter_map(|m| m["id"].as_i64()).collect();
-        let mut taken = Vec::new();
-        for id in &ids {
-            let n = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                        params![now(), id],
-                    )
-                })
-                .unwrap_or(0);
-            if n == 1 {
-                taken.push(*id);
-            }
-        }
-        let given: Vec<&Value> = waiting
-            .iter()
-            .filter(|m| taken.contains(&m["id"].as_i64().unwrap_or(0)))
-            .collect();
+        let given = self.take_all(&waiting);
         if given.is_empty() {
             return Err("its messages were given meanwhile".into());
         }
@@ -176,8 +157,8 @@ impl Engine {
             })
         });
         if matches!(started, Ok(turn_line::IN_LINE | restart::HELD) | Err(_)) {
-            for id in &taken {
-                let _ = self.db(|c| untaken_back(c, *id));
+            for m in &given {
+                let _ = self.db(|c| untaken_back(c, m["id"].as_i64().unwrap_or(0)));
             }
         }
         match started {
@@ -190,7 +171,7 @@ impl Engine {
     }
 
     /// The messages that wait for an item, oldest first.
-    fn waiting_for(&self, task_id: i64) -> Vec<Value> {
+    pub(super) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
         self.db(|c| {
             db::rows(
                 c,
@@ -222,6 +203,26 @@ impl Engine {
         for m in messages {
             self.told_given(task_id, turn_id, m, how);
         }
+    }
+
+    /// Take a waiting message to give it. False when it waits no more: another giving, or the person, was first.
+    pub(super) fn take(&self, m: &Value) -> R<bool> {
+        let taken = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
+                params![now(), m["id"].as_i64().unwrap_or(0)],
+            )
+        })?;
+        Ok(taken == 1)
+    }
+
+    /// Those of `waiting` that could be taken ([`Engine::take`]).
+    fn take_all<'a>(&self, waiting: &'a [Value]) -> Vec<&'a Value> {
+        waiting
+            .iter()
+            .filter(|m| self.take(m).unwrap_or(false))
+            .collect()
     }
 
     /// Messages are the turn's: marked given to it, and the turn takes their chain on (the furthest hop). Nothing is
@@ -259,10 +260,11 @@ impl Engine {
             "message.deliver",
             json!({"message": id, "turn": turn_id, "how": how}),
         );
-        let state = json!({"id": id, "state": "delivered", "how": how});
-        self.emit(task_id, 0, "message_state", state.clone());
-        let from = m["from_task"].as_i64().unwrap_or(0);
-        self.emit(from, 0, "message_state", state);
+        self.tell_state(
+            task_id,
+            m,
+            json!({"id": id, "state": "delivered", "how": how}),
+        );
     }
 
     /// The messages a turn that is being made is given: those a wake took for it ([`composer::Extra::woken`]), then
@@ -345,22 +347,7 @@ impl Engine {
                 .filter(|m| !awaiting.awaits(ctx.task_id, m["reply_to"].as_i64().unwrap_or(0)))
                 .collect()
         };
-        let mut given = Vec::new();
-        for m in &waiting {
-            let id = m["id"].as_i64().unwrap_or(0);
-            let taken = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                        params![now(), id],
-                    )
-                })
-                .unwrap_or(0);
-            if taken == 1 {
-                given.push(m);
-            }
-        }
+        let given = self.take_all(&waiting);
         if given.is_empty() {
             return 0;
         }
@@ -392,21 +379,7 @@ impl Engine {
             return None;
         }
         let waiting = self.waiting_for(task_id);
-        let mut given = Vec::new();
-        for m in &waiting {
-            let taken = self
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                        params![now(), m["id"].as_i64().unwrap_or(0)],
-                    )
-                })
-                .unwrap_or(0);
-            if taken == 1 {
-                given.push(m);
-            }
-        }
+        let given = self.take_all(&waiting);
         if given.is_empty() {
             return None;
         }
@@ -438,20 +411,23 @@ impl Engine {
         }
         let waiting = self.waiting_for(caller.task_id);
         let mut given = Vec::new();
+        let mut failed = None;
         for m in &waiting {
-            let taken = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                    params![now(), m["id"].as_i64().unwrap_or(0)],
-                )
-            })?;
-            if taken == 1 {
-                given.push(m);
+            match self.take(m) {
+                Ok(true) => given.push(m),
+                Ok(false) => {}
+                Err(why) => failed = Some(why),
             }
         }
+        // What was taken is told, also when another could not be: that one still waits, and is given later.
         if given.is_empty() {
-            return Ok("No messages wait for you.".into());
+            return failed.map_or_else(|| Ok("No messages wait for you.".into()), Err);
+        }
+        if let Some(why) = failed {
+            eprintln!(
+                "workroom: a message could not be read and waits on: {}",
+                why.text
+            );
         }
         self.given(caller.task_id, caller.turn_id, &given, "read");
         Ok(self.told_all(&given))

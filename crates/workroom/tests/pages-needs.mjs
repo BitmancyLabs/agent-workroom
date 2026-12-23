@@ -14,7 +14,8 @@ const start = async (title, prompt) => {
   return id;
 };
 const ended = (id) => waitFor(async () => { const v = await get(`/api/tasks/${id}`); return v.task.state === "idle" && v.turns.length > 0; }, `task ${id}'s turn to end`);
-const card = (id, list = "#needs-cards") => `${list} .need[data-task="${id}"]`;
+// The task's own card: the card of a task it proposed names it too, and is there while its turn still runs.
+const card = (id, list = "#needs-cards") => `${list} .need[data-task="${id}"]:not([data-proposal])`;
 const shows = (sel) => b.evaluate(`!!document.querySelector(${JSON.stringify(sel)})`);
 const counts = () => b.evaluate(`[document.querySelector('#needs-n').textContent, document.querySelector('#needs-count').textContent, /(\\d+) needs? you/.exec(document.querySelector('#overview-sum').textContent)?.[1]].join(" ")`);
 
@@ -36,6 +37,9 @@ try {
 
   // -------------------------------------------------------------------------------------------------- put away
   const bell = async (id) => (await get("/api/notices")).notices.filter((n) => n.task_id === id && !n.read).length;
+  // The bell tells of a turn's end once all that follows it (the check, a waiting message) has run: after the task is idle.
+  const rings = (id) => waitFor(async () => (await bell(id)) > 0, `the bell to tell of task ${id}`, 20000).catch(() => {});
+  await rings(old); await rings(long);
   ok((await bell(old)) === 1, "the bell has the task's unread notice", String(await bell(old)));
   await b.click(`#projects .tarchive[data-task='${old}']`);
   await b.until(`!document.querySelector(${JSON.stringify(card(old))})`, "the archived task to leave the Overview", 10000).catch(() => {});
@@ -57,6 +61,7 @@ try {
   await b.wait(card(ends, "#needs-list"), 10000).catch(() => {});
   ok(await shows(card(ends, "#needs-list")), "and so does one whose turn ended after it was archived");
   ok((await get("/api/state")).tasks.filter((t) => [asks, ends].includes(t.id)).every((t) => t.archived_ts > 0), "both are still archived");
+  await rings(ends);
   ok((await bell(ends)) === 1, "the bell tells of the turn that ended after the archive", String(await bell(ends)));
 
   // ------------------------------------------------------------------- the page at every width, and long text

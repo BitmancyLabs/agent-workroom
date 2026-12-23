@@ -74,6 +74,14 @@ pub const ACTIONS: &[Action] = &[
     a("workroom.restart", "restarted Workroom"),
     a("workroom.recover", "picked up after a restart"),
     a("workroom.backup", "made the backup {name}"),
+    a(
+        "database.change",
+        "changed its database for this version, after a copy of it: {copy}",
+    ),
+    a(
+        "database.put_back",
+        "put a copy of the database back: {copy}",
+    ),
     a("workroom.tidy", "tidied up after finished tasks"),
     a(
         "workroom.clear_repeats",
@@ -86,6 +94,10 @@ pub const ACTIONS: &[Action] = &[
     by_record(
         "record.repair",
         "finished the record's last entry after a stop cut it short",
+    ),
+    a(
+        "record.waiting_damaged",
+        "found {lines} damaged lines among the steps that waited to be written down; the file is kept as {kept_in}",
     ),
     // The page and "Before you start".
     a("page.password_chosen", "chose the page password"),
@@ -152,6 +164,14 @@ pub const ACTIONS: &[Action] = &[
         "ran {command} in the check's sandbox, on its work copy",
     ),
     a("project.quick_check", "set the quick check to {command}"),
+    a(
+        "project.ready_build",
+        "set the build made ready for new tasks to {command}",
+    ),
+    a(
+        "project.ready_made",
+        "built the project ahead of its tasks with {command}: {state}",
+    ),
     a(
         "check.quick",
         "ran the project's quick check {command} on what the task changed: {state}",
@@ -237,6 +257,24 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a(
+        "finish.line",
+        "finished it, and it waits in line to go in, {ahead} ahead of it",
+    ),
+    a("finish.line.first", "let the finished work go in first"),
+    a(
+        "finish.line.out",
+        "its finished work left the line: {why}",
+    ),
+    a(
+        "finish.line.left",
+        "sent the finished work back out of the line: {why}",
+    ),
+    a("finish.line.still", "the line of finished work stands still: {why}"),
+    a(
+        "finish.line.take_back",
+        "had what a cut finish left in the project taken back",
+    ),
     a("task.unkeep", "took the task's kept work back out of {path}"),
     a(
         "task.after_finish_start",
@@ -387,6 +425,10 @@ pub const ACTIONS: &[Action] = &[
     a(
         "work.cleared",
         "cleared from the task's copy of the project: {paths}",
+    ),
+    a(
+        "builds.cleared",
+        "removed files that a run builds again ({size})",
     ),
     a(
         "work.put_back",
@@ -562,7 +604,7 @@ mod tests {
     /// that takes the action and hands it on to one of these is listed too, so that its callers are read.
     const WRITERS: &[(&str, usize)] = &[
         ("rec", 1),
-        ("rec_map", 1),
+        ("happened", 1),
         ("note", 2),
         ("append_as_person", 1),
         ("append", 1),
@@ -817,11 +859,13 @@ mod tests {
         }
     }
 
-    /// Every action written by this crate's source, with where.
+    /// Every action written by this crate's source and by Model only's program, with where.
     fn written() -> BTreeMap<String, Vec<String>> {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
         let mut files = Vec::new();
         rust_files(&src, &mut files);
+        rust_files(&chat, &mut files);
         let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in files {
             if f.ends_with("record_actions.rs") {
@@ -829,7 +873,8 @@ mod tests {
             }
             let text = std::fs::read_to_string(&f).unwrap();
             for (action, line) in written_in(&text) {
-                let at = format!("{}:{line}", f.strip_prefix(&src).unwrap().display());
+                let name = f.strip_prefix(&src).or_else(|_| f.strip_prefix(&chat));
+                let at = format!("{}:{line}", name.unwrap().display());
                 all.entry(action).or_default().push(at);
             }
         }

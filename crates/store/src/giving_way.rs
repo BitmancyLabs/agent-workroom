@@ -6,7 +6,7 @@
 //! that has come to its last step (the finished copy is being written back) can no longer be stopped and is waited for.
 
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, InterruptHandle};
@@ -30,6 +30,14 @@ fn file_of(conn: &Connection) -> PathBuf {
 
 /// Wait for a busy database as `busy_timeout` does, for up to [`WAIT`], and ask long work on it to stop.
 pub fn wait_politely(conn: &mut Connection) -> rusqlite::Result<()> {
+    wait_politely_until(conn, Until::default())
+}
+
+/// When a connection gives up waiting, whatever [`WAIT`] says; None: after [`WAIT`]. Shared with whoever sets it.
+pub type Until = Arc<Mutex<Option<Instant>>>;
+
+/// [`wait_politely`], giving up at `until` when that is set.
+pub fn wait_politely_until(conn: &mut Connection, until: Until) -> rusqlite::Result<()> {
     let file = file_of(conn);
     let mut began = Instant::now();
     conn.busy_handler(Some(move |tries: i32| {
@@ -37,7 +45,8 @@ pub fn wait_politely(conn: &mut Connection) -> rusqlite::Result<()> {
             began = Instant::now();
         }
         let waited = began.elapsed();
-        if waited >= WAIT {
+        let give_up = *until.lock().unwrap_or_else(PoisonError::into_inner);
+        if give_up.map_or(waited >= WAIT, |at| Instant::now() >= at) {
             return false;
         }
         if waited >= PATIENCE {

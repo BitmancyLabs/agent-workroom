@@ -242,11 +242,11 @@ def everyday_folder(base, others):
     status, said = h.call("POST", f"/api/tasks/{t}/start")
     big, words = told(t)
     wt = pathlib.Path(h.task(t)["task"]["worktree"])
-    check(status == 409 and h.task(t)["task"]["state"] == "new" and "It is 24 MB, and 20 MB is the most an agent can work with. None of your own files were changed." in big["lead"]
+    check(status == 409 and h.task(t)["task"]["state"] == "new" and "It is 25 MB, and 20 MB is the most an agent can work with. None of your own files were changed." in big["lead"]
           and "Videos/ (12 MB), build/ (5 MB) and bin/ (4 MB)" in big["ways"][0] and "files is the most" not in big["text"], "a folder of big files is told what is too big and what to do", f"{status} {said} {big}")
     check(plain(said["error"], *words) and str(wt) in big["output"], "in everyday words, with the technical part under Details", f"{said} {words} {big['output']}")
     check(theirs() == before and not notes(h.task(t), "cleared") and big["too_big"] == [] and not (home / "set-aside").exists()
-          and all((wt / f).stat().st_size == (folder / f).stat().st_size for f in before if not f.startswith("target/")),
+          and all((wt / f).stat().st_size == (folder / f).stat().st_size for f in before),
           "nothing of theirs is cleared, in their folder or in the copy, whatever a folder is called", str(sorted(before)))
     tries = [h.call("POST", f"/api/tasks/{t}/clear", {"path": x})[0] for x in ("Videos", "build", "bin", "target", "shop/target")]
     check(tries == [409] * 5 and theirs() == before, "nor can it be removed by a request", str(tries))

@@ -51,7 +51,7 @@ pub const SYSTEM_CERTS: [&str; 4] = [
 pub const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 /// The one folder of `/usr` the fence does not show: it puts an empty folder of its own there (`fence::bwrap`). A
 /// program of this machine's `/usr/local/bin` is not found in the fence by that path.
-const UNSHOWN_SYSTEM_DIR: &str = "/usr/local/bin";
+pub(crate) const UNSHOWN_SYSTEM_DIR: &str = "/usr/local/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
 const PRIVATE_FOLDERS: [&str; 21] = [
     ".aws",

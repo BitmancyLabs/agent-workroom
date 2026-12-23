@@ -24,7 +24,6 @@ use fence::bwrap::Scope;
 use fence::session::{Outcome, Session, Start};
 use fence::Backend;
 use ledger::json::{Map as LMap, Value as LValue};
-use ledger::{NewEntry, Record};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use store::Store;
@@ -33,12 +32,14 @@ use crate::clock::minutes_waited;
 pub use crate::clock::now;
 use crate::db;
 use crate::folders::PROJECT_NOTE_FILES;
+use crate::page_reads::{self, Reads};
 use crate::record_entry::to_ledger;
+use crate::recorder::{Entry, Recorder, Waits};
 use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry};
-use agent::guards::{has_token, names_sign_in, redact};
+use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
 use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;
@@ -66,7 +67,9 @@ mod check_fix;
 mod check_line;
 mod composer;
 mod copilot_login;
+mod disk_room;
 mod examples;
+mod finish_line;
 mod gate;
 mod git_view;
 mod glance;
@@ -85,6 +88,7 @@ mod made;
 mod mcp;
 mod mcp_server;
 mod memory;
+mod memory_watch;
 mod messages;
 mod model_server;
 mod new_task;
@@ -95,6 +99,8 @@ mod org_examples;
 mod org_files;
 mod orgs;
 mod packages;
+mod parts;
+mod per_turn;
 mod plan_usage;
 mod probe;
 mod program_runs;
@@ -105,7 +111,9 @@ mod proposals;
 mod publish;
 mod push_refused;
 mod quick_check;
+mod reach;
 mod reading;
+mod ready;
 mod recover;
 mod referred;
 mod repeats;
@@ -115,6 +123,7 @@ pub mod restart;
 mod rooms;
 mod runs_as;
 mod said;
+mod scratch;
 mod serving;
 mod session;
 mod session_reading;
@@ -132,6 +141,7 @@ mod tidy;
 mod turn;
 mod turn_line;
 mod update_waits;
+mod verdict;
 mod versions;
 mod wait_for;
 mod warm;
@@ -333,6 +343,15 @@ fn task_state(c: &Connection, task_id: i64, state: TaskState, note: &str) -> Res
             "DELETE FROM turn_line WHERE task_id = ?1",
             params![task_id],
         )?;
+    }
+    // Nor does a discarded one wait to go into the project; and one taken up again is not in it with what comes now.
+    let gone = match state {
+        TaskState::Merged => "",
+        TaskState::Discarded => "DELETE FROM finish_line WHERE task_id = ?1",
+        _ => "DELETE FROM finish_line WHERE task_id = ?1 AND state = 'in'",
+    };
+    if !gone.is_empty() {
+        db::exec(c, gone, params![task_id])?;
     }
     workflows::follow_builtin(c, task_id, state)
 }
@@ -807,14 +826,18 @@ struct TurnEnd {
 ///   waits for it.
 /// - `room` is taken under `starting` or alone, and may acquire `flowing`, `bringing`, and the leaf locks.
 /// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
-///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
+///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock, and so is the lock in `reads`, taken instead of it.
+/// - `offers` may acquire `offered`, a leaf like those below, which is let go before anything is written.
 /// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
-/// - `seeding`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
-/// - `db`, `record`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
-///   `backup_next`, `restarting`, `tidied`, and the marks in `starting` are leaf locks.
+/// - `seeding`, `ready`, `firing`, `flowing`, `checking`, and `following` are independent operation gates.
+/// - The locks of `finish_line` are leaf locks. A project that is marked in it moves its line: whoever marked it may
+///   acquire `starting` and all below, and nobody waits for a mark.
+/// - `db`, `live`, `retried`, `refusal_told`, `cut_off_told`, `consent_word`, `agents`, `commands`, `making`, `intake`,
+///   `backup_next`, `restarting`, `tidied`, the one in `disk_room`, and the marks in `starting` are leaf locks.
+/// - `recorder` has locks of its own (`recorder.rs`), which are leaves too: it calls nothing of `Engine` under them.
 /// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 /// - Reading the agents (`agents()`, and all that asks it, such as `agent_of_task`) is allowed under every lock but
-///   `db`, `record` and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
+///   `db`, the recorder's and `agents`: any read may be the first to see a changed settings file, and in its caller's stack
 ///   it takes these three only, one after the other. Nothing that takes another lock may be added to it.
 /// - What a changed file sets off for the tasks (`settle_programs`) acquires `room`, `hub`, the marks in `starting` and
 ///   leaf locks. So it is called with no lock held but `starting`; a read of the agents leaves it to a thread that
@@ -823,7 +846,10 @@ pub struct Engine {
     pub home: PathBuf,
     pub cfg: Config,
     db: Mutex<Connection>,
-    record: Mutex<(Record, Store)>,
+    /// The connection the page's main answers are read on (`page_reads.rs`).
+    reads: Reads,
+    /// The record, and the steps that wait to go into it.
+    recorder: Arc<Recorder>,
     hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
     /// The tasks whose turn the last stop cut and whose work is still being brought back (`recover.rs`).
@@ -831,6 +857,8 @@ pub struct Engine {
     starting: starting::Gate,
     /// The places turns take on their account and on the machine while they start (`turn_line.rs`).
     room: Mutex<turn_line::Room>,
+    /// The order in which finished work goes into its project (`finish_line.rs`).
+    finish_line: finish_line::Line,
     /// The restart that was asked for and waits for running work to end; no turn starts meanwhile (`restart.rs`).
     restarting: Mutex<restart::Restarting>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
@@ -851,6 +879,8 @@ pub struct Engine {
     checking: Mutex<HashMap<i64, Option<String>>>,
     /// The agents' own runs of a check (`run_check`), a line for each task.
     check_line: check_line::Lines,
+    /// The sandboxes whose commands may be paused while memory is short (`memory_watch.rs`).
+    memory_watch: Arc<memory_watch::Watch>,
     /// Held while an agent or the person changes a project's memory or files: a change is looked at, recorded and
     /// written whole before the next, since calls of one agent, and of several, come side by side.
     keeping: Mutex<()>,
@@ -860,8 +890,14 @@ pub struct Engine {
     /// Held while a new check copy is seeded from its project's seed, and while a merge puts a new seed in its place
     /// (`check.rs`): a copy is never seeded from two seeds at once.
     seeding: Mutex<()>,
+    /// Held while a project's ready-made build is copied for a task, and while a new one takes its place (`ready.rs`).
+    ready: Mutex<()>,
+    /// A ready-made build is being made: one at a time.
+    making_ready: AtomicBool,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
+    offered: Mutex<probe::Offered>,
+    /// Held while one of them changes, until the table has it.
     offers: Mutex<probe::Offers>,
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
@@ -877,6 +913,8 @@ pub struct Engine {
     intake: Mutex<intake::Intake>,
     /// Held while a schedule or a hook makes an item: one at a time.
     firing: Mutex<()>,
+    /// The scratch folders of the sandboxes that run, for the look at the free space (`scratch.rs`).
+    scratches: scratch::Watch,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
     /// The calls of `send_message` that wait for the answer to their message (`messages/`): the answer goes to the
@@ -895,6 +933,8 @@ pub struct Engine {
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
     tidied: Mutex<i64>,
+    /// What the looks for room on the disk keep between them (`disk_room.rs`).
+    disk_room: disk_room::Room,
     /// Projects whose coordinator's news waits a while for more before it is told (`leads.rs`).
     lead_settling: Mutex<HashSet<i64>>,
 }
@@ -964,7 +1004,7 @@ impl Engine {
             }
         }
         write_wall(&home)?;
-        let conn = db::open(&crate::paths::db_file(&home))?;
+        let conn = crate::database::open(&home)?;
         // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
         // and the settings say why. The start is not refused for it: no project is taken out of the database, so
         // a Workroom that knew such a project before the rule would not start again, and the account could not be
@@ -995,8 +1035,9 @@ impl Engine {
             (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b),
         };
+        let reads = Reads::open(&crate::paths::db_file(&home))?;
         let store = Store::open(&crate::paths::db_file(&home))?;
-        let record = Record::new(crate::paths::record_file(&home));
+        let recorder = Recorder::open(crate::paths::record_file(&home), store, Waits::default())?;
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
             Arc::new(agents_now),
@@ -1006,12 +1047,14 @@ impl Engine {
             home,
             cfg,
             db: Mutex::new(conn),
-            record: Mutex::new((record, store)),
+            reads,
+            recorder: Arc::new(recorder),
             hub: Mutex::new(Vec::new()),
             live: Mutex::new(HashMap::new()),
             bringing: Mutex::new(HashMap::new()),
             starting: starting::Gate::default(),
             room: Mutex::default(),
+            finish_line: finish_line::Line::default(),
             restarting: Mutex::new(restart::Restarting::default()),
             retried: Mutex::new(HashSet::new()),
             refusal_told: Mutex::new(HashSet::new()),
@@ -1021,9 +1064,13 @@ impl Engine {
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
             check_line: check_line::Lines::default(),
+            memory_watch: Arc::default(),
             keeping: Mutex::new(()),
             following: Mutex::new(HashMap::new()),
             seeding: Mutex::new(()),
+            ready: Mutex::new(()),
+            making_ready: AtomicBool::new(false),
+            offered: Mutex::default(),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
@@ -1031,6 +1078,7 @@ impl Engine {
             making: Mutex::new(HashSet::new()),
             intake: Mutex::new(intake::Intake::default()),
             firing: Mutex::new(()),
+            scratches: scratch::Watch::default(),
             me: std::sync::OnceLock::new(),
             awaiting: Mutex::new(messages::Awaiting::default()),
             backup_next: Mutex::new(0),
@@ -1039,9 +1087,17 @@ impl Engine {
             clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
+            disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
+        let me = Arc::downgrade(&engine);
+        engine.recorder.when_changed(move || {
+            if let Some(engine) = me.upgrade() {
+                engine.emit_passing(0, "record_waiting", engine.record_waiting());
+            }
+        });
+        engine.clear_old_scratch();
         engine.rec(
             "workroom",
             "workroom.start",
@@ -1053,12 +1109,15 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
+        engine.database_steps_to_record();
         let cut_checks = engine.forget_running_checks();
         engine.drop_base_check_leftovers();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
         // here, and each has it done once its own work is back (`recover.rs`).
         let cut_turns = engine.cut_turns();
         engine.drop_cut_copies();
+        // Before anything else can happen to a task whose work was going into its project.
+        engine.finish_after_restart();
         engine.drop_cut_making();
         // The settings may run other programs than when Workroom stopped: before anything starts a turn or reads a list.
         engine.settle_programs(None);
@@ -1071,6 +1130,7 @@ impl Engine {
         engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
+        engine.start_memory_watch();
         let (theirs, others) = cut_checks
             .into_iter()
             .partition(|(task_id, _)| engine.bringing_back(*task_id));
@@ -1088,8 +1148,27 @@ impl Engine {
 
     // ------------------------------------------------------------------ small helpers
 
+    /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
+    /// Taken off the list after the record has it: a stop between the two says it twice rather than never.
+    fn database_steps_to_record(&self) {
+        for (id, actor, action, detail) in self.db(crate::database::log).unwrap_or_default() {
+            match action.as_str() {
+                "database.change" => self.happened(&actor, "database.change", "database", detail),
+                "database.put_back" => {
+                    self.happened(&actor, "database.put_back", "database", detail)
+                }
+                other => eprintln!("workroom: the database's list names a step this version does not know: {other}"),
+            }
+            let _ = self.db(|c| crate::database::logged(c, id));
+        }
+    }
+
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
-        f(&lock(&self.db)).map_err(|e| no(500, e))
+        match self.reads.take(f) {
+            Ok(read) => read,
+            Err(f) => f(&lock(&self.db)),
+        }
+        .map_err(|e| no(500, e))
     }
 
     fn row(&self, table: &str, id: i64) -> R<Value> {
@@ -1218,7 +1297,8 @@ impl Engine {
         rx
     }
 
-    /// Append one entry to the record. A failure is the caller's to show: nothing counts as recorded then.
+    /// Write a step to the record before it happens. An error means that it is not there: the caller refuses, and the
+    /// step does not happen. For one that has happened already, [`Engine::happened`].
     pub fn rec(
         &self,
         actor: &str,
@@ -1226,69 +1306,52 @@ impl Engine {
         subject: &str,
         detail: Value,
     ) -> Result<(), String> {
-        let detail: LMap = match to_ledger(&detail) {
-            LValue::Object(m) => m,
-            _ => LMap::new(),
-        };
-        self.rec_map(actor, action, subject, detail).map(|_| ())
+        self.recorder
+            .ask(self.entry(actor, action, subject, detail))
+            .map(|_| ())
     }
 
-    /// The same, with a detail already in the record's own form; gives the new entry's number.
-    pub fn rec_map(
-        &self,
-        actor: &str,
-        action: &str,
-        subject: &str,
-        detail: LMap,
-    ) -> Result<u64, String> {
+    /// Write a step that has happened to the record. It is never lost: while the record cannot take it, it is kept
+    /// beside it and goes in as soon as it can (`recorder.rs`).
+    pub(crate) fn happened(&self, actor: &str, action: &str, subject: &str, detail: Value) {
+        self.recorder
+            .happened(self.entry(actor, action, subject, detail));
+    }
+
+    /// A step as the record keeps it: no key in its detail, and who set it off and which organization it is in.
+    fn entry(&self, actor: &str, action: &str, subject: &str, detail: Value) -> Entry {
         debug_assert!(
             crate::record_actions::find(action).is_some(),
             "{action} is not in the list of the record's actions (record_actions.rs)"
         );
-        // An entry about a task or a project says which organization it happened in, unless its writer said so.
-        let mut detail = detail;
+        let mut detail: LMap = match to_ledger(&detail) {
+            LValue::Object(m) => m,
+            _ => LMap::new(),
+        };
         // An entry written while a workflow's list of actions runs says who or what set that run off.
         if !detail.contains_key("principal") {
             if let Some(principal) = actions::acting_for() {
                 detail.insert("principal".into(), LValue::Str(principal));
             }
         }
+        // An entry about a task or a project says which organization it happened in, unless its writer said so.
         if !detail.contains_key("org") {
-            if let Some(org) = self.org_of_subject(subject, &detail) {
+            // Read beside whatever waits to write: a step that happened is kept at once, not after them.
+            if let Some(org) = page_reads::reading(|| self.org_of_subject(subject, &detail)) {
                 detail.insert("org".into(), LValue::Str(org));
             }
         }
-        let mut guard = lock(&self.record);
-        let (record, store) = &mut *guard;
-        record
-            .append(
-                NewEntry {
-                    org: "local",
-                    actor,
-                    action,
-                    subject,
-                    detail,
-                },
-                store,
-            )
-            .and_then(|m| match m.get("seq") {
-                Some(LValue::Int(n)) => n
-                    .parse()
-                    .map_err(|_| "the new entry's number is not a number".into()),
-                _ => Err("the new entry has no number".into()),
-            })
+        Entry {
+            actor: actor.into(),
+            action: action.into(),
+            subject: subject.into(),
+            detail,
+        }
     }
 
-    /// Record a step of a running session. Where the record cannot be written the page is told, loudly.
+    /// Record a step of a running session, which has happened.
     fn note(&self, task_id: i64, actor: &str, action: &str, detail: Value) {
-        if let Err(e) = self.rec(actor, action, &subject(task_id), detail) {
-            eprintln!("workroom: NOT RECORDED ({action}): {e}");
-            self.tell_failed(
-                task_id,
-                0,
-                &format!("This step could not be written to the record ({action}): {e}"),
-            );
-        }
+        self.happened(actor, action, &subject(task_id), detail);
     }
 
     fn frame(&self, ctx: &TurnCtx, dir: &str, body: &str) {

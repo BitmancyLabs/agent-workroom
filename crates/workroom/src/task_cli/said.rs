@@ -15,6 +15,8 @@ pub fn standing(status: &Value) -> &str {
         "resting" => "resting until its account's usage limit resets",
         "in_line" => "waiting in line for room to start",
         "waits_for_items" => "waiting for the tasks it made",
+        "line_to_finish" => "in line to finish",
+        "sent_back" => "left the line to finish; it waits for you",
         "asks" => "waiting for your answer",
         "held" => "from outside, waiting for you to let it in",
         "decide" => "waiting for you to decide in its workflow",
@@ -22,6 +24,7 @@ pub fn standing(status: &Value) -> &str {
         "stopped" => "stopped before it was done",
         "interrupted" => "interrupted by a restart of Workroom",
         "check_failed" => "its check did not pass",
+        "check_unsure" => "its check is not known to have passed: look at it",
         "ready" => "ready for you to finish",
         "ended" => "done, with nothing to merge",
         "answered" => "answered",
@@ -36,6 +39,8 @@ pub fn standing(status: &Value) -> &str {
 /// person has answered or decided, 1 when it went wrong.
 pub fn wait_code(status: &Value) -> u8 {
     match text(status, "standing") {
+        // A person looks at what a command could not say of itself.
+        "finished" if text(&status["after_finish"], "state") == "unsure" => NEEDS_AN_ANSWER,
         "finished"
             if text(&status["after_finish"], "state") != "done"
                 && !status["after_finish"].is_null() =>
@@ -43,8 +48,12 @@ pub fn wait_code(status: &Value) -> u8 {
             1
         }
         "ready" | "ended" | "answered" | "finished" => 0,
-        "asks" | "held" | "decide" | "not_started" => NEEDS_AN_ANSWER,
-        "working" | "resting" | "in_line" | "waits_for_items" | "finishing" => TIME_IS_UP,
+        "asks" | "held" | "decide" | "not_started" | "sent_back" | "check_unsure" => {
+            NEEDS_AN_ANSWER
+        }
+        "working" | "resting" | "in_line" | "waits_for_items" | "line_to_finish" | "finishing" => {
+            TIME_IS_UP
+        }
         _ => 1,
     }
 }
@@ -76,12 +85,22 @@ fn indented(text: &str, by: &str) -> String {
 }
 
 /// `Task 5 (Fix the login page): working.`
+///
+/// One in the line of finished work says its place, or why it left, and what the line stands still for.
 pub fn line(status: &Value) -> String {
+    let place = &status["finish_line"];
+    let in_it = ["line_to_finish", "sent_back"].contains(&text(status, "standing"));
+    let (mut stands, mut more) = (standing(status).to_string(), String::new());
+    if in_it && !text(place, "words").is_empty() {
+        stands = plain(text(place, "words")).replace('\n', " ");
+        if place["still"] == true {
+            more = format!("  {}.\n", plain(text(place, "why")));
+        }
+    }
     format!(
-        "Task {} ({}): {}.\n",
+        "Task {} ({}): {stands}.\n{more}",
         status["id"],
         plain(text(status, "title")).replace('\n', " "),
-        standing(status)
     )
 }
 
@@ -228,6 +247,7 @@ fn check_words(check: &Value) -> String {
         "running" => "runs now",
         "passed" => "passed",
         "failed" => "failed",
+        "unsure" => "is not known to have passed",
         _ => "could not run",
     };
     let older = if check["current"] == true {
@@ -255,9 +275,18 @@ mod tests {
         for word in ["ready", "ended", "answered", "finished"] {
             assert_eq!(code(word), 0, "{word}");
         }
-        for word in ["asks", "held", "decide", "not_started"] {
+        // Finished work that was sent back is never told as done.
+        for word in [
+            "asks",
+            "held",
+            "decide",
+            "not_started",
+            "sent_back",
+            "check_unsure",
+        ] {
             assert_eq!(code(word), NEEDS_AN_ANSWER, "{word}");
         }
+        assert_eq!(code("line_to_finish"), TIME_IS_UP);
         for word in [
             "failed",
             "stopped",
@@ -272,6 +301,7 @@ mod tests {
         let after =
             |s: &str| wait_code(&json!({"standing": "finished", "after_finish": {"state": s}}));
         assert_eq!((after("done"), after("failed")), (0, 1));
+        assert_eq!(after("unsure"), NEEDS_AN_ANSWER);
     }
 
     #[test]

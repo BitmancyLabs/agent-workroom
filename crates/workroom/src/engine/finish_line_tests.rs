@@ -1,0 +1,761 @@
+//! The line of finished work, with a real engine over real folders: a repository with git, and a plain folder.
+
+use super::*;
+use std::collections::BTreeSet;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+#[path = "finish_line_fault_tests.rs"]
+mod faults;
+
+const SOON: Duration = Duration::from_secs(30);
+
+struct Place {
+    dir: testdir::TestDir,
+    e: Arc<Engine>,
+    project: i64,
+    kept: bool,
+}
+
+fn open(dir: &Path) -> Arc<Engine> {
+    crate::engine::tests::engine_in(dir, "")
+}
+
+/// What a test does with git itself, in the folder or in the history Workroom keeps of it.
+fn git(p: &Place, args: &[&str]) -> String {
+    let mut c = Command::new("git");
+    c.current_dir(p.folder());
+    if p.kept {
+        c.arg("--git-dir")
+            .arg(p.dir.join("history.git"))
+            .arg("--work-tree")
+            .arg(p.folder());
+    }
+    let out = c
+        .args(["-c", "user.name=t", "-c", "user.email=t@localhost"])
+        .args(args)
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn place(name: &str, kept: bool) -> Place {
+    let dir = testdir::TestDir::new("wr", name);
+    let folder = dir.join("project");
+    std::fs::create_dir(&folder).unwrap();
+    for f in ["a.txt", "b.txt", "c.txt"] {
+        std::fs::write(folder.join(f), "one\n").unwrap();
+    }
+    let history = dir.join("history.git");
+    if !kept {
+        for args in [&["init", "-q", "-b", "main"][..], &["add", "-A"]] {
+            let ran = Command::new("git").current_dir(&folder).args(args).status();
+            assert!(ran.unwrap().success());
+        }
+        worktree::commit_all(&folder, "first", "test").unwrap();
+    } else {
+        worktree::start_history(&folder, &history, "first").unwrap();
+    }
+    let e = open(&dir);
+    let project = e
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO projects (name, path, base_branch, created_ts, history) VALUES ('p', ?1, 'main', 1, ?2)",
+                params![
+                    folder.to_string_lossy(),
+                    if kept { history.to_string_lossy().into_owned() } else { String::new() }
+                ],
+            )
+        })
+        .unwrap();
+    Place {
+        dir,
+        e,
+        project,
+        kept,
+    }
+}
+
+impl Place {
+    fn folder(&self) -> PathBuf {
+        self.dir.join("project")
+    }
+
+    fn read(&self, f: &str) -> String {
+        std::fs::read_to_string(self.folder().join(f)).unwrap_or_default()
+    }
+
+    /// A task at rest whose work writes `text` to `file`.
+    fn task(&self, file: &str, text: &str) -> i64 {
+        let id = self
+            .e
+            .db(|c| {
+                let t = db::insert(
+                    c,
+                    "INSERT INTO tasks (project_id, title, prompt, state, created_ts) VALUES (?1, 't', 'p', 'idle', 1)",
+                    params![self.project],
+                )?;
+                db::insert(
+                    c,
+                    "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (?1, 'author', 'claude', 'idle', 1)",
+                    params![t],
+                )?;
+                Ok(t)
+            })
+            .unwrap();
+        let wt = self.dir.join(format!("home/worktrees/t{id}"));
+        let branch = format!("task/t{id}");
+        let base = worktree::worktree_add(&self.folder(), &wt, &branch, "main").unwrap();
+        self.e
+            .db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE tasks SET branch = ?1, worktree = ?2, base_sha = ?3 WHERE id = ?4",
+                    params![branch, wt.to_string_lossy(), base, id],
+                )
+            })
+            .unwrap();
+        self.works(id, file, text);
+        id
+    }
+
+    fn works(&self, id: i64, file: &str, text: &str) {
+        let wt = self.dir.join(format!("home/worktrees/t{id}"));
+        std::fs::write(wt.join(file), text).unwrap();
+        worktree::commit_all(&wt, "work", "agent").unwrap();
+    }
+
+    fn finish(&self, id: i64) -> R<Value> {
+        let wt = self.dir.join(format!("home/worktrees/t{id}"));
+        let head = worktree::head(&wt).unwrap_or_else(|_| "0".repeat(40));
+        self.e.merge(id, Some(&head), None)
+    }
+
+    fn state(&self, id: i64) -> String {
+        text(&self.e.row("tasks", id).unwrap(), "state").to_string()
+    }
+
+    fn view(&self, id: i64) -> Value {
+        self.e.finish_view().remove(&id).unwrap_or(Value::Null)
+    }
+
+    /// What each task was told last, for a test that waited in vain.
+    fn now(&self) -> String {
+        let sql = "SELECT t.id, t.state, (SELECT group_concat(data, ' | ') FROM events WHERE task_id = t.id) AS said, \
+                   (SELECT group_concat(state || ' ' || why) FROM checks WHERE task_id = t.id) AS checks FROM tasks t";
+        json!(self.e.db(|c| db::rows(c, sql, [])).unwrap_or_default()).to_string()
+    }
+
+    /// The commits that say a task's work went in.
+    fn went_in(&self, id: i64) -> usize {
+        let all = git(self, &["log", "--first-parent", "--format=%s", "main"]);
+        let mark = format!("Merge task T{id}:");
+        all.lines().filter(|l| l.starts_with(&mark)).count()
+    }
+
+    fn wait(&self, what: &str, done: impl Fn() -> bool) {
+        let since = std::time::Instant::now();
+        while !done() {
+            assert!(
+                since.elapsed() < SOON,
+                "{what}: {:?} {}",
+                self.e.finish_rows(self.project),
+                self.now()
+            );
+            self.e.finish_soon();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// One look at the line, whole, with nobody else at it, as `finish_soon` has it.
+    fn walk(&self) {
+        let since = std::time::Instant::now();
+        let _moving = loop {
+            if let Some(m) = self.e.finish_begin(self.project) {
+                break m;
+            }
+            assert!(since.elapsed() < SOON, "the line is never free");
+            // Each ask makes the one at it look once more, so not in one go.
+            std::thread::sleep(Duration::from_millis(300));
+        };
+        self.e.finish_walk(self.project);
+    }
+
+    fn set(&self, sql: &str, id: i64) {
+        self.e.db(|c| db::exec(c, sql, params![id])).unwrap();
+    }
+
+    fn check(&self, id: i64, state: &str) {
+        let head =
+            worktree::head(&self.dir.join(format!("home/worktrees/t{id}"))).unwrap_or_default();
+        self.e
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO checks (task_id, project_id, head, command, by, state, why, started_ts) \
+                     VALUES (?1, ?2, ?3, 'x', 'workroom', ?4, ?5, 1)",
+                    params![id, self.project, head, state, if state == "error" { check::CUT_BY_A_STOP } else { "" }],
+                )
+            })
+            .unwrap();
+    }
+
+    fn notices(&self, key: &str) -> usize {
+        let sql = "SELECT id FROM notices WHERE key LIKE ?1 || '%'";
+        self.e.db(|c| db::rows(c, sql, params![key])).unwrap().len()
+    }
+}
+
+/// The same in a repository and in a plain folder.
+fn in_both(name: &str, test: impl Fn(Place)) {
+    test(place(name, false));
+    test(place(&format!("{name}-kept"), true));
+}
+
+#[test]
+fn with_nothing_ahead_a_finish_goes_in_at_once_and_leaves_nothing_in_the_line() {
+    in_both("fl-alone", |p| {
+        let t = p.task("a.txt", "two\n");
+        let done = p.finish(t).unwrap();
+        assert!(done["merge_commit"].is_string() && done["in_line"].is_null());
+        assert_eq!(
+            (p.state(t).as_str(), p.read("a.txt")),
+            ("merged", "two\n".into())
+        );
+        assert!(p.e.finish_rows(p.project).is_empty());
+        // A clash is refused as ever, with what the page asks then, and nothing stays of it either.
+        let (one, two) = (p.task("b.txt", "x\n"), p.task("b.txt", "y\n"));
+        p.finish(one).unwrap();
+        let no = p.finish(two).unwrap_err();
+        let api = no.api.unwrap();
+        assert!(api["combine"].is_object() || api["both_changed"].is_array());
+        assert!(p.e.finish_rows(p.project).is_empty());
+        assert_eq!(p.state(two), "idle");
+    });
+}
+
+#[test]
+fn three_finished_at_once_go_in_in_order_and_the_one_that_clashes_is_passed() {
+    in_both("fl-three", |p| {
+        let (one, two, three) = (
+            p.task("a.txt", "one's\n"),
+            p.task("a.txt", "two's\n"),
+            p.task("c.txt", "three's\n"),
+        );
+        // Something goes in now.
+        let moving = p.e.finish_begin(p.project).unwrap();
+        for (t, ahead) in [(one, 0), (two, 1), (three, 2)] {
+            let said = p.finish(t).unwrap();
+            assert_eq!(said["in_line"], true);
+            assert_eq!(p.view(t)["ahead"], ahead);
+        }
+        assert_eq!(p.view(three)["words"], "In line to finish: 2 ahead of it");
+        assert_eq!(p.e.standing_word(three), "line_to_finish");
+        let run = |t| p.e.finish_row(t).map(|r| int(&r, "run"));
+        assert!(
+            run(one).is_some() && run(one) == run(three),
+            "one run of the line"
+        );
+        drop(moving);
+        p.wait("the third is in", || p.state(three) == "merged");
+        assert_eq!(
+            (p.state(one), p.state(two)),
+            ("merged".into(), "idle".into())
+        );
+        assert_eq!(
+            (p.read("a.txt"), p.read("c.txt")),
+            ("one's\n".into(), "three's\n".into())
+        );
+        let left = p.view(two);
+        assert_eq!(left["state"], "left");
+        assert_eq!(left["kind"], if p.kept { "choice" } else { "clash" });
+        let words = text(&left, "words");
+        assert!(
+            words.starts_with("Left the line: ") && words.contains("a.txt"),
+            "{words}"
+        );
+        assert_eq!(p.e.standing_word(two), "sent_back");
+        assert_eq!(p.notices(&format!("finish-left-{two}")), 1);
+        // The run is over: nobody waits, and only the one that waits for the person is kept.
+        p.wait("the run is over", || p.e.finish_rows(p.project).len() == 1);
+        // In git, both went in with no update and no new commit of their own.
+        assert_eq!(
+            (p.went_in(one), p.went_in(two), p.went_in(three)),
+            (1, 0, 1)
+        );
+    });
+}
+
+#[test]
+fn projects_do_not_wait_for_each_other() {
+    let p = place("fl-projects", false);
+    let other = p.dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let id = p
+        .e
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('q', ?1, 'main', 1)",
+                params![other.to_string_lossy()],
+            )
+        })
+        .unwrap();
+    let _here = p.e.finish_begin(p.project).unwrap();
+    assert!(p.e.finish_begin(p.project).is_none());
+    assert!(p.e.finish_begin(id).is_some());
+}
+
+#[test]
+fn the_person_lets_one_go_first_and_takes_one_out() {
+    let p = place("fl-moves", false);
+    let tasks = [
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    ];
+    let moving = p.e.finish_begin(p.project).unwrap();
+    for t in tasks {
+        p.finish(t).unwrap();
+    }
+    p.e.finish_first(tasks[2]).unwrap();
+    assert_eq!(p.view(tasks[2])["words"], "In line to finish: it is next");
+    assert_eq!(p.view(tasks[0])["ahead"], 1);
+    p.e.finish_out(tasks[1]).unwrap();
+    assert!(p.view(tasks[1]).is_null());
+    assert_eq!(p.e.finish_out(tasks[1]).unwrap_err().status, 409);
+    drop(moving);
+    p.wait("two are in", || p.state(tasks[0]) == "merged");
+    let log = git(&p, &["log", "--format=%s", "-2"]);
+    let order: Vec<&str> = log.lines().collect();
+    assert!(
+        order[1].starts_with(&format!("Merge task T{}:", tasks[2])),
+        "{log}"
+    );
+    assert_eq!((p.state(tasks[1]), p.went_in(tasks[1])), ("idle".into(), 0));
+}
+
+#[test]
+fn work_that_changed_or_was_written_to_or_stopped_leaves_and_a_discarded_task_too() {
+    let p = place("fl-leaves", false);
+    let moving = p.e.finish_begin(p.project).unwrap();
+    let new = |f: &str| {
+        let t = p.task(f, "2\n");
+        p.finish(t).unwrap();
+        t
+    };
+    let (written, stopped, gone, changed) =
+        (new("a.txt"), new("b.txt"), new("c.txt"), new("d.txt"));
+    p.e.finish_written_to(written);
+    assert_eq!(p.e.stop(stopped).unwrap()["ok"], true);
+    assert_eq!(
+        p.e.stop(stopped).unwrap_err().status,
+        409,
+        "as with nothing to stop"
+    );
+    p.e.discard(gone).unwrap();
+    for t in [written, stopped, gone] {
+        assert!(p.e.finish_row(t).is_none());
+    }
+    p.works(changed, "d.txt", "not read\n");
+    drop(moving);
+    p.wait("it left", || p.view(changed)["state"] == "left");
+    assert_eq!(p.view(changed)["words"], "Left the line: its work changed");
+    for t in [written, stopped, gone, changed] {
+        assert_eq!(p.went_in(t), 0);
+    }
+    assert_eq!(p.read("d.txt"), "");
+    // Finished again as it is now, it goes in.
+    p.finish(changed).unwrap();
+    assert_eq!(p.read("d.txt"), "not read\n");
+}
+
+#[test]
+fn a_paused_projects_line_stands_still_and_goes_on_after_it() {
+    let p = place("fl-pause", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    let moving = p.e.finish_begin(p.project).unwrap();
+    p.finish(one).unwrap();
+    p.finish(two).unwrap();
+    p.e.pause_project(p.project, &json!({})).unwrap();
+    drop(moving);
+    p.walk();
+    assert_eq!(
+        (p.went_in(one), p.view(two)["ahead"].as_u64()),
+        (0, Some(1))
+    );
+    assert_eq!(
+        p.view(two)["why"],
+        "The line stands still while the project is paused"
+    );
+    p.e.pause_project(p.project, &json!({"paused": false}))
+        .unwrap();
+    p.wait("both are in", || p.state(two) == "merged");
+    assert_eq!(p.state(one), "merged");
+}
+
+#[test]
+fn a_check_that_runs_is_waited_for_and_others_pass() {
+    let p = place("fl-check", false);
+    let ends = "UPDATE checks SET state = 'passed' WHERE task_id = ?1";
+    let fails = "UPDATE checks SET state = 'failed' WHERE task_id = ?1";
+    let (passes, bad, other) = (
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    );
+    for t in [passes, bad] {
+        p.check(t, "running");
+        assert_eq!(p.finish(t).unwrap()["in_line"], true);
+        assert_eq!(p.view(t)["words"], "In line to finish: waits for its check");
+    }
+    // Nobody who could go is ahead of it.
+    assert!(p.finish(other).unwrap()["merge_commit"].is_string());
+    p.set(ends, passes);
+    p.wait("it passed", || p.state(passes) == "merged");
+    p.set(fails, bad);
+    p.wait("it failed", || p.view(bad)["state"] == "left");
+    assert_eq!(
+        p.view(bad)["words"],
+        "Left the line: its check did not pass"
+    );
+    assert_eq!(p.e.standing_word(bad), "check_failed");
+    // Known to have failed, it is the person's to finish all the same.
+    assert!(p.finish(bad).unwrap()["merge_commit"].is_string());
+}
+
+/// A check that ends without an error and is not known to have passed: whoever finished the task has not seen that.
+#[test]
+fn a_check_that_ends_unsure_sends_the_work_back_and_the_person_decides() {
+    let p = place("fl-check-unsure", false);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "running");
+    p.finish(t).unwrap();
+    p.set("UPDATE checks SET state = 'unsure' WHERE task_id = ?1", t);
+    p.wait("it left", || p.view(t)["state"] == "left");
+    assert_eq!(
+        p.view(t)["words"],
+        "Left the line: its check is not known to have passed"
+    );
+    assert_eq!(p.went_in(t), 0);
+    assert!(p.finish(t).unwrap()["merge_commit"].is_string());
+}
+
+/// The check fails at any moment while the line is looked along: its work never goes in.
+#[test]
+fn a_check_that_fails_while_the_line_is_looked_at_keeps_the_work_out() {
+    let p = place("fl-check-race", false);
+    for n in 0..25 {
+        let t = p.task(&format!("f{n}.txt"), "2\n");
+        p.check(t, "running");
+        p.finish(t).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| (0..20).for_each(|_| p.e.finish_soon()));
+            std::thread::sleep(Duration::from_micros(300 * n));
+            p.set("UPDATE checks SET state = 'failed' WHERE task_id = ?1", t);
+        });
+        p.wait("it left", || p.view(t)["state"] == "left");
+        assert_eq!(p.went_in(t), 0);
+    }
+}
+
+#[test]
+fn a_check_a_restart_cut_is_no_failed_check() {
+    let p = place("fl-check-cut", false);
+    let t = p.task("a.txt", "2\n");
+    p.check(t, "running");
+    p.finish(t).unwrap();
+    p.set(
+        "UPDATE checks SET state = 'error', why = 'Workroom ended while it ran' WHERE task_id = ?1",
+        t,
+    );
+    assert_eq!(p.e.finish_check(&p.e.finish_row(t).unwrap()), Check::Cut);
+    // It runs again; this project has no check to run any more, and the task says so.
+    p.wait("it left", || p.view(t)["state"] == "left");
+    let words = p.view(t)["words"].to_string();
+    assert!(words.contains("could not run again"), "{words}");
+}
+
+#[test]
+fn an_edit_of_the_persons_own_in_the_way_stops_the_line_once_and_it_goes_on_by_itself() {
+    let p = place("fl-edit", false);
+    let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+    std::fs::write(p.folder().join("a.txt"), "mine\n").unwrap();
+    // With nothing ahead it is refused as ever.
+    assert_eq!(p.finish(one).unwrap_err().status, 409);
+    let moving = p.e.finish_begin(p.project).unwrap();
+    p.finish(one).unwrap();
+    p.finish(two).unwrap();
+    drop(moving);
+    p.wait("it stands still", || p.view(one)["still"] == true);
+    for _ in 0..3 {
+        p.walk();
+    }
+    let why = p.view(one)["why"].to_string();
+    assert!(
+        why.contains("a.txt") && why.contains("the line goes on by itself"),
+        "{why}"
+    );
+    assert_eq!(p.view(two)["why"], "The line stands still");
+    let said = "SELECT id FROM events WHERE task_id = ?1 AND data LIKE '%The line stands still%'";
+    assert_eq!(
+        p.e.db(|c| db::rows(c, said, params![one])).unwrap().len(),
+        1
+    );
+    assert_eq!(p.notices("finish-still-"), 1);
+    assert_eq!(p.read("a.txt"), "mine\n");
+    std::fs::write(p.folder().join("a.txt"), "one\n").unwrap();
+    p.wait("both are in", || p.state(two) == "merged");
+    assert_eq!(p.read("a.txt"), "2\n");
+}
+
+#[test]
+fn a_plain_folders_own_edits_are_saved_first_and_stop_nothing() {
+    let p = place("fl-edit-kept", true);
+    let t = p.task("a.txt", "2\n");
+    std::fs::write(p.folder().join("b.txt"), "mine\n").unwrap();
+    p.finish(t).unwrap();
+    assert_eq!(
+        (p.read("a.txt"), p.read("b.txt")),
+        ("2\n".into(), "mine\n".into())
+    );
+}
+
+#[test]
+fn a_choice_between_two_versions_holds_only_for_the_versions_that_were_seen() {
+    let p = place("fl-choice", true);
+    let (one, two) = (p.task("a.txt", "one's\n"), p.task("b.txt", "two's\n"));
+    std::fs::write(p.folder().join("a.txt"), "mine\n").unwrap();
+    std::fs::write(p.folder().join("b.txt"), "mine\n").unwrap();
+    let head = |t: i64| worktree::head(&p.dir.join(format!("home/worktrees/t{t}"))).unwrap();
+    // Refused and saved: these are the versions the person chooses from.
+    for t in [one, two] {
+        assert!(p.finish(t).unwrap_err().api.unwrap()["both_changed"].is_array());
+    }
+    let moving = p.e.finish_begin(p.project).unwrap();
+    for (t, f) in [(one, "a.txt"), (two, "b.txt")] {
+        let choices = json!({f: "agent"});
+        p.e.merge(t, Some(&head(t)), Some(&choices)).unwrap();
+    }
+    std::fs::write(p.folder().join("b.txt"), "mine again\n").unwrap();
+    drop(moving);
+    p.wait("the second left", || p.view(two)["state"] == "left");
+    assert_eq!(
+        (p.state(one), p.read("a.txt")),
+        ("merged".into(), "one's\n".into())
+    );
+    assert_eq!(
+        (p.view(two)["kind"].as_str(), p.read("b.txt")),
+        (Some("choice"), "mine again\n".into())
+    );
+}
+
+/// Workroom ends at `at` while `t` goes in; then it starts again over the same data.
+fn stop_at(p: &mut Place, t: i64, at: &'static str) {
+    *lock(&p.e.finish_line.cut) = at;
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| p.finish(t))).is_err(),
+        "{at}"
+    );
+    assert_eq!(p.e.finish_row(t).unwrap()["state"], "going", "{at}");
+}
+
+#[test]
+fn a_stop_at_any_point_of_going_in_puts_the_work_in_once_and_runs_what_follows_once() {
+    for (n, at) in [
+        "before",
+        "committed",
+        "tidied",
+        "recorded",
+        "merged",
+        "told",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        for kept in [false, true] {
+            let mut p = place(&format!("fl-stop-{n}-{kept}"), kept);
+            let ran = p.dir.join("ran");
+            p.e.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE projects SET after_finish = ?1 WHERE id = ?2",
+                    params![format!("echo x >> '{}'", ran.display()), p.project],
+                )
+            })
+            .unwrap();
+            let (t, next) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+            stop_at(&mut p, t, at);
+            // One more waits behind it.
+            p.e.finish_put(
+                next,
+                &p.e.row("projects", p.project).unwrap(),
+                &worktree::head(&p.dir.join(format!("home/worktrees/t{next}"))).unwrap(),
+                None,
+            )
+            .unwrap();
+            p.e = open(&p.dir);
+            let known = p.state(t);
+            assert_eq!(
+                known,
+                if at == "before" { "idle" } else { "merged" },
+                "{at} {kept}"
+            );
+            p.wait("both are in", || {
+                p.state(next) == "merged" && p.state(t) == "merged"
+            });
+            assert_eq!((p.went_in(t), p.went_in(next)), (1, 1), "{at} {kept}");
+            assert_eq!(
+                (p.read("a.txt"), p.read("b.txt")),
+                ("2\n".into(), "2\n".into())
+            );
+            let merges = p.e.record_entries(Some(t), Some("task.merge"), 9).unwrap();
+            assert_eq!(merges["total"], 1, "{at} {kept}");
+            let times = || {
+                std::fs::read_to_string(&ran)
+                    .unwrap_or_default()
+                    .lines()
+                    .count()
+            };
+            p.wait("the command after Finish of both", || times() == 2);
+            std::thread::sleep(Duration::from_millis(100));
+            assert_eq!(times(), 2, "{at} {kept}");
+            p.wait("the run is over", || p.e.finish_rows(p.project).is_empty());
+        }
+    }
+}
+
+/// What git leaves when the program that finishes is ended between staging the change and committing it.
+fn staged(p: &Place, t: i64) {
+    let seen = text(&p.e.finish_row(t).unwrap(), "seen").to_string();
+    let how: &[&str] = if p.kept {
+        &["merge", "--no-ff", "--no-commit"]
+    } else {
+        &["merge", "--squash", "--no-commit"]
+    };
+    git(p, &[how, &[seen.as_str()]].concat());
+    assert_eq!(p.read("a.txt"), "2\n");
+}
+
+#[test]
+fn a_change_that_was_only_staged_is_taken_back_and_goes_in_once() {
+    in_both("fl-staged", |mut p| {
+        let t = p.task("a.txt", "2\n");
+        stop_at(&mut p, t, "before");
+        staged(&p, t);
+        p.e = open(&p.dir);
+        assert_eq!((p.read("a.txt").as_str(), p.went_in(t)), ("one\n", 0));
+        p.wait("it is in", || p.state(t) == "merged");
+        assert_eq!((p.read("a.txt").as_str(), p.went_in(t)), ("2\n", 1));
+    });
+}
+
+#[test]
+fn an_edit_in_what_was_staged_is_never_taken_back_and_the_line_asks() {
+    in_both("fl-unsure", |mut p| {
+        let (t, next) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
+        stop_at(&mut p, t, "before");
+        staged(&p, t);
+        std::fs::write(p.folder().join("a.txt"), "mine\n").unwrap();
+        p.e = open(&p.dir);
+        assert_eq!(p.finish(next).unwrap()["in_line"], true);
+        for _ in 0..3 {
+            p.walk();
+        }
+        let view = p.view(t);
+        assert_eq!((&view["still"], &view["cut"]), (&json!(true), &json!(true)));
+        assert!(
+            text(&view, "why").contains("Nothing was taken back"),
+            "{view}"
+        );
+        assert_eq!(
+            (p.read("a.txt").as_str(), p.went_in(t), p.went_in(next)),
+            ("mine\n", 0, 0)
+        );
+        // The person says so: their edit is kept beside, and the line goes on.
+        p.e.finish_take_back(t).unwrap();
+        p.wait("both are in", || p.state(next) == "merged");
+        assert_eq!((p.read("a.txt").as_str(), p.went_in(t)), ("2\n", 1));
+        assert_eq!(p.read("a (as it was at the restart).txt"), "mine\n");
+        assert_eq!(p.e.finish_take_back(t).unwrap_err().status, 409);
+    });
+}
+
+#[test]
+fn a_restart_keeps_every_place() {
+    let mut p = place("fl-restart", false);
+    let tasks = [
+        p.task("a.txt", "2\n"),
+        p.task("b.txt", "2\n"),
+        p.task("c.txt", "2\n"),
+    ];
+    let moving = p.e.finish_begin(p.project).unwrap();
+    for t in tasks {
+        p.finish(t).unwrap();
+    }
+    p.e.finish_first(tasks[2]).unwrap();
+    let places = |p: &Place| -> Vec<Value> {
+        let rows = p.e.finish_rows(p.project);
+        rows.iter()
+            .map(|r| json!([r["task_id"], r["state"], r["run"]]))
+            .collect()
+    };
+    let before = places(&p);
+    assert_eq!(before[0][0], tasks[2]);
+    let new = open(&p.dir);
+    let old = std::mem::replace(&mut p.e, new);
+    let _still = p.e.finish_begin(p.project);
+    assert_eq!(places(&p), before);
+    drop(_still);
+    p.wait("all are in", || {
+        tasks.iter().all(|t| p.state(*t) == "merged")
+    });
+    drop((moving, old));
+}
+
+/// Only the person's own requests put work in the line or move it: nothing an agent's tool, a workflow or a message
+/// runs calls these. A new caller belongs in the API's routes, or this rule is broken.
+#[test]
+fn nothing_but_the_persons_requests_finishes_work_or_moves_the_line() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let acts = [
+        "finish_first(",
+        "finish_out(",
+        "finish_take_back(",
+        "finish_or_wait(",
+        "engine.merge(",
+        "self.merge(",
+    ];
+    let mut callers = BTreeSet::new();
+    let mut look = vec![src.clone()];
+    while let Some(dir) = look.pop() {
+        for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()) {
+            if f.is_dir() {
+                look.push(f);
+                continue;
+            }
+            let Ok(code) = std::fs::read_to_string(&f) else {
+                continue;
+            };
+            for a in acts {
+                let calls = code.lines().any(|l| {
+                    l.contains(a) && !l.contains("fn ") && !l.trim_start().starts_with("//")
+                });
+                if calls {
+                    let name = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
+                    callers.insert(format!("{name} {a}"));
+                }
+            }
+        }
+    }
+    let tests = ["finish_line_tests.rs", "finish_line_fault_tests.rs"];
+    callers.retain(|c| !tests.iter().any(|t| c.contains(t)));
+    let want = [
+        "api/routes.rs engine.merge(",
+        "api/routes.rs finish_first(",
+        "api/routes.rs finish_out(",
+        "api/routes.rs finish_take_back(",
+        "engine/tasks.rs finish_or_wait(",
+    ];
+    assert_eq!(callers.iter().map(String::as_str).collect::<Vec<_>>(), want);
+}

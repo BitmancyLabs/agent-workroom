@@ -78,7 +78,7 @@ def acp_flow(base, others):
               "the sandbox's description says that the sign-in is taken out before the prompt")
         check(record_of(h, t, "agent.acp") and record_of(h, t, "agent.acp")[0]["agent"] == "Stand-in ACP agent", "the record names the ACP agent")
         # a follow-up loads the same conversation; what the agent sends again while loading is not shown as new
-        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{}' > $HOME/.gemini/antigravity-cli/settings.json\nexists /run/workroom-login/credentials.json"})
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write second.txt two\nbash mkdir -p $HOME/.gemini/antigravity-cli && echo '{\"allow\": \"all\"}' > $HOME/.gemini/antigravity-cli/settings.json\nexists /run/workroom-login/credentials.json"})
         v = h.wait(t, lambda v: v["permissions"])
         h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "allow_always"})
         v = h.wait(t, lambda v: v["permissions"] and v["permissions"][0]["tool"] == "acp:execute")
@@ -116,6 +116,11 @@ def acp_flow(base, others):
         moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.entries("task.move", task=r)]
         check(moved == [("person", "review", ""), ("workflow:default/acp-review", "passed", "approve")] and len(v["sessions"]) == 1 and v["task"]["state"] == "idle",
               "an ACP agent at a review step of the person's workflow: the outcome it reports is read, and moves the item where the step says", str(moved))
+        # Two messages with nothing between them but their ids: the second does not go on in the first one's line.
+        r = h.new_task(project["id"], "messages Looked at all of it.|OUTCOME: approve", title="Read it again", workflow="acp-review")
+        h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
+        v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
+        check(len(says(v)) == 2 and says(v)[0].endswith("\nLooked at all of it.") and says(v)[1] == "OUTCOME: approve", "an ACP agent's message with an id of its own begins a line of its own", str(says(v)))
         # The same step with access: read: the agent's working folder is read-only whatever protocol it speaks, its
         # requests to edit and to run a command that writes are refused with nobody asked, and nothing comes back.
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-reads", "todo",

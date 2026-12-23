@@ -117,14 +117,12 @@ impl Engine {
                 plan_usage::forget();
                 let detail =
                     json!({"account": run.account, "what": run.what.word(), "exit_code": code});
-                if let Err(e) = me.rec(
+                me.happened(
                     "workroom",
                     "account.program_run_end",
                     keys_cli::SUBJECT,
                     detail,
-                ) {
-                    eprintln!("workroom: NOT RECORDED (account.program_run_end): {e}");
-                }
+                );
             }),
         })
         .map_err(|e| no(500, e))?;

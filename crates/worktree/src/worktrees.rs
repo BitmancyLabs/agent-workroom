@@ -9,7 +9,7 @@ use super::*;
 /// each worktree of a repository and reads all of them to add one or to say where a branch is checked out, and it gives
 /// up on an entry that another command has half written or half removed. So two tasks of one project that started in
 /// the same moment could fail each other. Other repositories go on meanwhile.
-fn alone<T>(repo: &Path, work: impl FnOnce() -> T) -> T {
+pub(crate) fn alone<T>(repo: &Path, work: impl FnOnce() -> T) -> T {
     static HELD: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
     // The project may be given by another path, or be a worktree itself: the entries are in the one shared folder.
     let entries = one_line(repo, &["rev-parse", "--git-common-dir"])
@@ -141,6 +141,12 @@ pub fn ignored_in_copy(worktree: &Path, copy: &Path, index: &Path) -> Result<Vec
         .filter(|p| !p.is_empty())
         .map(|p| String::from_utf8_lossy(p).into_owned())
         .collect())
+}
+
+/// The same of a copy of the worktree as it is now, committed or not.
+pub fn ignored_in(worktree: &Path, copy: &Path) -> Result<Vec<String>, String> {
+    let index = one_line(worktree, &["rev-parse", "--absolute-git-dir"])?;
+    ignored_in_copy(worktree, copy, &Path::new(&index).join("index"))
 }
 
 /// Take a task's worktree out of the repository again. The branch stays.

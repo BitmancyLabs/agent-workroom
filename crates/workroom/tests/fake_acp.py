@@ -20,6 +20,13 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            and what it printed only in the updates' `_meta.terminal_output`, ending with no text
   piread PATH              read PATH without asking, sent as Pi's adapter sends it: named `read` with no input, the
                            input in updates (first a part of it, `partialArgs`), the first line as the answer
+  pisay TEXT               say TEXT as Pi says a message with Workroom's extension: the extension's two marked lines
+                           around it (`_meta.piAcp.notify`), and no line end after it
+  pisilent                 a message as Pi sends it that has no words in it
+  /notice TEXT             (the prompt's first word) a command an extension of Pi's answers with a notice, without the model
+  pinote TEXT              what the adapter says itself, as it sends it: a part of the answer with no mark
+  pihalf A|TEXT|B          the message A B, with a marked note of an extension's, TEXT, in the middle of it
+  messages A|B             two messages with nothing between them but their ids (`messageId`)
   cutoff TEXT              say TEXT and end the turn as an agent whose reply reached its model's length limit does
                            (stopReason max_tokens), and every later turn of the conversation the same way; with
                            `cutoff once TEXT`, the next turn says "went on after the cut" and goes on as asked
@@ -123,6 +130,23 @@ def say(sid, text):
     half = len(text) // 2
     for part in (text[:half], text[half:]):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": part}})
+
+
+def a_part(sid, text, **more):
+    update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}, **more})
+
+
+def pi_notice(sid, text):
+    """What an extension of Pi's tells the person, as pi-acp sends it from 0.0.32."""
+    a_part(sid, text, _meta={"piAcp": {"notify": {"level": "info"}}})
+
+
+def pi_message(sid, *parts):
+    """A message of the model's as Pi sends it with Workroom's extension. A part that is a list is a notice."""
+    pi_notice(sid, "workroom: the model writes")
+    for one in parts:
+        pi_notice(sid, one[0]) if isinstance(one, list) else a_part(sid, one)
+    pi_notice(sid, "workroom: the model has written")
 
 
 def ask(sid, kind, title, raw, extra=None):
@@ -298,6 +322,10 @@ def run_prompt(msg):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Compaction completed.\nTokens before: " + str(12_000 * conversation["turns"])}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
+    if prompt.startswith("/notice "):
+        pi_notice(sid, prompt.split(" ", 1)[1])
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
     if "The person moved this item from" in prompt:
         prompt = "\n".join(l for l in prompt.split("\n") if not l.strip().startswith("spent "))
     only = [l.strip().split(" ", 1)[1] for l in prompt.split("\n") if l.strip().startswith(("only ", "spent "))]
@@ -322,6 +350,20 @@ def run_prompt(msg):
         verb, _, rest = line.partition(" ")
         if verb == "say":
             last = rest; say(sid, rest)
+        elif verb == "pisay":
+            half = len(rest) // 2
+            pi_message(sid, rest[:half], rest[half:])
+        elif verb == "pisilent":
+            pi_message(sid)
+        elif verb == "pinote":
+            a_part(sid, rest)
+        elif verb == "pihalf":
+            before, note, after = rest.split("|")
+            pi_message(sid, before, [note], after)
+        elif verb == "messages":
+            for n, text in enumerate(rest.split("|")):
+                a_part(sid, text[:3], messageId=f"m{n}")
+                a_part(sid, text[3:], messageId=f"m{n}")
         elif verb == "pid":
             last = f"process {run['id']}, prompt {run['prompts']} of this run"; say(sid, last)
         elif verb == "think":

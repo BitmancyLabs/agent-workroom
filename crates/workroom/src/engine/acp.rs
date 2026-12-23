@@ -52,9 +52,18 @@ pub(super) struct AcpTurn {
     /// While an earlier conversation is loaded, the agent sends it again. That is not new, so it is neither shown nor
     /// stored.
     replaying: bool,
-    /// Text of the agent's message and of its thinking, gathered from their parts until something else comes.
-    message: String,
+    /// Text of the agent's message and of its thinking, gathered from their parts until something else comes. The
+    /// message's parts are kept as they came: see [`Engine::on_program_mark`].
+    message: Vec<String>,
     thought: String,
+    /// The agent's id of the message its last part belongs to, where it says one (`messageId`, optional).
+    message_id: Option<String>,
+    /// Whether the model is writing a message now, for an agent whose program marks where one begins and ends (Pi,
+    /// with Workroom's extension); `None` until its first mark of the turn. Words that come outside a message are the
+    /// program's own.
+    writing: Option<bool>,
+    /// The program itself said something in the turn that is not the model's words.
+    program_said: bool,
     /// The tool calls already shown, so that an update is not shown as a second call.
     tools: HashSet<String>,
     /// The tool calls begun and not yet ended, in the order they began.
@@ -343,6 +352,35 @@ fn started_as(kind: AgentKind, name: &str, version: &str) -> String {
     format!("{name} {version}")
 }
 
+/// Who wrote a part of an answer, as the program's own marks say it. Never read from the words.
+#[derive(Debug, PartialEq)]
+enum Wrote {
+    /// The program, about itself.
+    Program,
+    /// Nobody: Workroom's extension in Pi says that a message of the model's begins or ends here.
+    Mark { begins: bool },
+    /// The program said nothing about it.
+    Unmarked,
+}
+
+/// Pi's adapter marks what an extension tells the person (`_meta.piAcp.notify`, from pi-acp 0.0.32), and Workroom's own
+/// agent for a model alone marks what it adds itself (`_meta.workroom.program`). The model writes only the text of a
+/// part, so it cannot set either.
+fn who_wrote(u: &Value, text: &str) -> Wrote {
+    let meta = &u["_meta"];
+    if meta["piAcp"]["notify"].is_object() {
+        return match text {
+            agent::pi::MESSAGE_BEGINS => Wrote::Mark { begins: true },
+            agent::pi::MESSAGE_ENDS => Wrote::Mark { begins: false },
+            _ => Wrote::Program,
+        };
+    }
+    if meta["workroom"]["program"] == true {
+        return Wrote::Program;
+    }
+    Wrote::Unmarked
+}
+
 /// The text of an ACP content block, or of a tool call's content list: text parts as they are, a diff as its path.
 fn text_of(content: &Value) -> String {
     match content {
@@ -385,9 +423,9 @@ impl Engine {
         argv.extend(agent.args.iter().map(OsString::from));
         end.acp.cwd = lock(&live.fence).work_copy().to_string_lossy().into_owned();
         if agent.kind == AgentKind::Model {
-            // Model only tells its model itself where its tools work (`chat_agent/tools.rs`), and what the task's tool
-            // servers say of theirs, Workroom's own among them: here it is told only who it is and what the project
-            // asks, when anyone said.
+            // Model only tells its model itself where its tools work (`chat-agent/src/tools.rs`), and what the task's
+            // tool servers say of theirs, Workroom's own among them: here it is told only who it is and what the
+            // project asks, when anyone said.
             let mut preamble = String::new();
             for text in [self.named_agent_note(ctx), self.instructions_note(ctx)]
                 .into_iter()
@@ -774,6 +812,16 @@ impl Engine {
                             let refused = lock(&live.refused).clone();
                             let name = kind.map_or("The agent", |k| k.name());
                             self.after_refusal(ctx, end, name, &refused)
+                        } else if stop == "end_turn"
+                            && end.said.trim().is_empty()
+                            && end.acp.program_said
+                            && end.acp.writing.is_none()
+                            && end.acp.tools.is_empty()
+                            && super::rest::is_agent_command(&ctx.prompt)
+                        {
+                            // A command of the program's own, which it answered itself: the model wrote no message and
+                            // called no tool. A command that does ask the model (`/skill:name`) owes a reply.
+                            json!({"subtype": "end_turn", "is_error": false, "result": ""})
                         } else if stop == "end_turn" && end.said.trim().is_empty() {
                             // An agent that ends its turn without a word (Antigravity CLI 1.5.30 did, after a refused
                             // command) leaves the person nothing to go on: the turn is not shown as finished.
@@ -1071,7 +1119,7 @@ impl Engine {
                 json!({"text": clip(&thought, 4000)}),
             );
         }
-        let message = std::mem::take(&mut end.acp.message);
+        let message = std::mem::take(&mut end.acp.message).concat();
         if !message.trim().is_empty() {
             end.parts.saw("text");
             self.emit(
@@ -1084,19 +1132,75 @@ impl Engine {
         }
     }
 
+    /// What the agent's program says of itself (it summarises the conversation, tries again, waits) and the model did
+    /// not write: a line of its own in the conversation, never part of what the agent said, so that it counts for
+    /// nothing that is read from the agent's words. It stays visible, under the program's name.
+    fn program_says(&self, ctx: &TurnCtx, text: &str, end: &mut TurnEnd) {
+        let said = clip(text.trim(), MAX_SAY_BYTES);
+        if said.is_empty() {
+            return;
+        }
+        end.acp.program_said = true;
+        let line = if ctx.kind.part_of_workroom() {
+            said
+        } else {
+            format!("{} wrote, not the model: {said}", ctx.kind.name())
+        };
+        self.tell(ctx.task_id, ctx.sid, &line);
+    }
+
+    /// The program marked where a message of the model's begins or ends. What came before the turn's first message is
+    /// the program's own: until its first mark nobody could tell, so it was kept as it came, part by part.
+    fn on_program_mark(&self, ctx: &TurnCtx, begins: bool, end: &mut TurnEnd) {
+        if begins && end.acp.writing.is_none() {
+            for part in std::mem::take(&mut end.acp.message) {
+                self.program_says(ctx, &part, end);
+            }
+        }
+        self.flush_acp(ctx, end);
+        end.acp.writing = Some(begins);
+    }
+
+    /// A part of an answer: the model's words, or the program's own where it says which they are.
+    fn on_words(&self, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
+        let text = text_of(&u["content"]);
+        match who_wrote(u, &text) {
+            Wrote::Mark { begins } => return self.on_program_mark(ctx, begins, end),
+            Wrote::Program => return self.program_says(ctx, &text, end),
+            Wrote::Unmarked if end.acp.writing == Some(false) => {
+                return self.program_says(ctx, &text, end)
+            }
+            Wrote::Unmarked => {}
+        }
+        // A message with another id is another message: it does not go on in the line of the one before it.
+        if let Some(id) = u["messageId"].as_str() {
+            if end.acp.message_id.as_deref().is_some_and(|was| was != id) {
+                // What it has thought since comes after the message it had ended.
+                let thought = std::mem::take(&mut end.acp.thought);
+                self.flush_acp(ctx, end);
+                end.acp.thought = thought;
+            }
+            end.acp.message_id = Some(id.to_string());
+        }
+        if !end.acp.thought.is_empty() {
+            let thought = std::mem::take(&mut end.acp.thought);
+            if !thought.trim().is_empty() {
+                end.parts.saw("thinking");
+            }
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "think",
+                json!({"text": clip(&thought, 4000)}),
+            );
+        }
+        end.acp.message.push(text);
+    }
+
     fn on_acp_update(&self, live: &Arc<Live>, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         match u["sessionUpdate"].as_str().unwrap_or("") {
-            "agent_message_chunk" => {
-                if !end.acp.thought.is_empty() {
-                    let thought = std::mem::take(&mut end.acp.thought);
-                    if !thought.trim().is_empty() {
-                        end.parts.saw("thinking");
-                    }
-                    self.emit(task_id, sid, "think", json!({"text": clip(&thought, 4000)}));
-                }
-                end.acp.message.push_str(&text_of(&u["content"]));
-            }
+            "agent_message_chunk" => self.on_words(ctx, u, end),
             "agent_thought_chunk" => end.acp.thought.push_str(&text_of(&u["content"])),
             "available_commands_update" => {
                 let said = json!({"commands": commands_offered(u)});
@@ -1156,7 +1260,7 @@ impl Engine {
                     }
                 }
                 // Workroom's own program for a model alone says what each request to its model used.
-                let asked = &u["_meta"][crate::budgets::ASK_USED];
+                let asked = &u["_meta"][chat_agent::ASK_USED];
                 if let Some(t) = crate::budgets::Tokens::of_claude(asked) {
                     end.count.used_more(t);
                     self.used_so_far(ctx, end);

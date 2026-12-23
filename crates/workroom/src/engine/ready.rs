@@ -1,0 +1,1727 @@
+//! A project's ready-made build: what the project's own build command makes from the newest commit of its base branch,
+//! kept so that a new task's first test run (`run_check`, the quick check) starts from it and builds only what the task
+//! changed, instead of everything from nothing.
+//!
+//! Workroom knows nothing of what is built. The person gives one command (`projects.ready_build`); what it leaves in
+//! folders at the top of the work that the project's ignore rules leave out is the build, as it is for an agent's run
+//! ([`super::check`], `built_out`). With no command nothing here does anything.
+//!
+//! **Where it comes from.** Only from here: the files of a commit of the base branch, in the check's sandbox, by the
+//! person's command. It is never taken from a folder that an agent's run wrote into, or one task could hand its build to
+//! the next. It may start from the ready-made build before it, which came from here too.
+//!
+//! **Who gets it.** A task's first run gets a copy, files of its own (`cp`, cloned blocks where the file system can), so
+//! nothing a task writes reaches the kept build or another task. The sandbox is not shown the kept one. The project's
+//! check never uses any of it.
+//!
+//! **Times and places.** Most build tools go by a file's time, and a new task's files are all newer than any build. So
+//! the files a build saw are listed with their content's hash and their time ([`Files`]), and in the copy of the work
+//! that a run is given, which is thrown away afterwards, a file that is as it was gets the time it had, and one that
+//! changed a time after the build ([`settle`]). Where no time can tell, the build is not used: a test must never try what
+//! was built before a change. Many tools also write whole paths into what they build, so the build and
+//! the runs that start from it find their work at the same place (`fence::bwrap::SANDBOX_WORK`).
+//!
+//! **When.** When the base branch has moved (or the command has), one at a time for all projects, at the lowest priority
+//! and in the line of heavy commands behind every other (`check_line.rs`). A new one takes the place of the one before
+//! once it is whole; one that failed or was cut off changes nothing. In `check-builds`: `sP` for project P, `sP.new`
+//! while it is made, `aN` for task N's copy. A task keeps at most one, as it did before, and it goes with the task.
+
+use std::collections::{BTreeMap, HashSet as Set};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
+use std::time::{Instant, SystemTime};
+
+use super::check::tail;
+use super::*;
+
+/// The longest command taken, as a check's.
+const MAX_COMMAND: usize = 2000;
+/// How much of the end of a failed build's output is kept to show.
+const SAID: usize = 4000;
+/// A build that starts from the one before leaves what nothing uses any more. Once it takes this many times what the
+/// last one made from nothing took, the next is made from nothing.
+const GROWN: f64 = 1.5;
+/// In `sP`: the build itself, beside [`ABOUT`]. Its list of files is beside it too ([`list_of`]).
+const BUILD: &str = "build";
+/// In `sP`, written last: what it was made from and how big it is.
+const ABOUT: &str = "about.json";
+
+/// A time as the file system has it: seconds and nanoseconds.
+type Time = (i64, u32);
+
+/// The time a listed file had in the folder it was copied from, when that is another folder than the one it is compared
+/// with next: no time there says anything of it.
+const ANOTHER: Time = (i64::MIN, 0);
+/// The hash of a file that the build itself wrote anew: what was built may be from that content, which no commit has.
+const REWRITTEN: &str = "!";
+/// In place of a hash: a file in a folder that git leaves out in the agent's copy, known by its time and size alone.
+const OWN: &str = "own";
+
+/// A file (or folder) as a run was given it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Seen {
+    size: u64,
+    /// May its owner run it? A change of that changes no time of the file.
+    runs: bool,
+    /// The time it had in the folder the work was copied from.
+    was: Time,
+    /// The time the run was given.
+    given: Time,
+    /// The SHA-256 of its content (of a folder's names), or `-` when it was not read.
+    sha: String,
+}
+
+/// A link's, by the text of where it leads.
+fn link_hash(at: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_link(at)?;
+    Ok(ledger::hex::sha256_hex(text.as_os_str().as_encoded_bytes()))
+}
+
+/// What the runs that made a kept build were given: each file by its path, a folder with a `/` at its end.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Files {
+    /// When the last of those runs had ended; none while one goes, or when it was cut off.
+    ended: Option<Time>,
+    /// Did a task's build begin as a ready-made one? Until the task builds from nothing there may be things in it that
+    /// were built from what only the base branch has.
+    ready: bool,
+    files: BTreeMap<String, Seen>,
+}
+
+impl Files {
+    /// A line for each. No name holds a line break: a file with one goes into no sandbox.
+    fn text(&self) -> String {
+        use std::fmt::Write;
+        let at = |t: Time| format!("{}.{:09}", t.0, t.1);
+        let ended = self.ended.map_or("-".into(), at);
+        let mut out = format!("{ended}{}\n", if self.ready { " ready" } else { "" });
+        for (path, f) in &self.files {
+            let _ = writeln!(
+                out,
+                "{} {} {} {} {} {path}",
+                f.size,
+                if f.runs { 'x' } else { '-' },
+                at(f.was),
+                at(f.given),
+                f.sha
+            );
+        }
+        out
+    }
+
+    fn read(text: &str) -> Option<Files> {
+        let at = |t: &str| -> Option<Time> {
+            let (s, n) = t.split_once('.')?;
+            Some((s.parse().ok()?, n.parse().ok()?))
+        };
+        let mut lines = text.lines();
+        let first = lines.next()?;
+        let ready = first.strip_suffix(" ready");
+        let ended = match ready.unwrap_or(first) {
+            "-" => None,
+            t => Some(at(t)?),
+        };
+        let mut files = BTreeMap::new();
+        for line in lines {
+            let mut parts = line.splitn(6, ' ');
+            let seen = Seen {
+                size: parts.next()?.parse().ok()?,
+                runs: parts.next()? == "x",
+                was: at(parts.next()?)?,
+                given: at(parts.next()?)?,
+                sha: parts.next()?.to_string(),
+            };
+            files.insert(parts.next()?.to_string(), seen);
+        }
+        Some(Files {
+            ended,
+            ready: ready.is_some(),
+            files,
+        })
+    }
+}
+
+/// Where the list of the files of the build kept in `keep` is: beside it.
+pub(super) fn list_of(keep: &Path) -> PathBuf {
+    let mut name = keep.file_name().unwrap_or_default().to_os_string();
+    name.push(".files");
+    keep.with_file_name(name)
+}
+
+/// Where a copy that is to become `keep` is made: beside it.
+fn part_of(keep: &Path) -> PathBuf {
+    let mut name = keep.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    keep.with_file_name(name)
+}
+
+fn clock() -> Time {
+    let d = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    (d.as_secs() as i64, d.subsec_nanos())
+}
+
+fn time_of(meta: &std::fs::Metadata) -> Time {
+    (meta.mtime(), meta.mtime_nsec() as u32)
+}
+
+fn set_time(at: &Path, time: Time) -> std::io::Result<()> {
+    fence::sys::set_mtime(std::fs::File::open(at)?, time)
+}
+
+fn hash_of(at: &Path) -> std::io::Result<String> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    let (mut file, mut part) = (std::fs::File::open(at)?, vec![0; 1 << 16]);
+    loop {
+        match file.read(&mut part)? {
+            0 => break,
+            n => hasher.update(&part[..n]),
+        }
+    }
+    Ok(ledger::hex::hex(&hasher.finalize()))
+}
+
+/// The files of the work as a run is given them, and what is said of them ([`settle`]).
+struct Settled {
+    files: Files,
+    /// Can what was built before be used with them?
+    usable: bool,
+}
+
+/// Give each file and folder of `work`, a copy of the work made for one run in which nothing has run yet, the time it is
+/// to have there beside what was built before, and list them for the next run.
+///
+/// - **One that is as `old` lists it** gets the time it had then.
+/// - **Any other** is new to the build, and its time must be later than the last run's end, or the tools would take what
+///   they built before for built from it: a task's files may well be older than a ready-made build. One that is later
+///   keeps its time. The others get times right after that end, in the order they had, so that nothing is turned round
+///   between a source and what the agent built from it.
+/// - **What git leaves out** (`ignored`, as `git ls-files --directory` names it) is the agent's own: no build of a commit
+///   saw any of it. So in a task whose build began as a ready-made one it is new as well ([`Walk::own`]).
+/// - **A link** has no time a tool would look at, as they go by the file it leads to. So with one that leads elsewhere,
+///   or that was not there, nothing that was built can be used. Where it leads is never looked up here: the agent chose
+///   it, and its sandbox must not learn what this machine has.
+/// - **One that is gone** has no time either, and what was built from it is still there. So nothing is used when a build
+///   of a commit saw a file that this commit, or the task, does not have.
+/// - **A makefile** has a time, but `make` does not look at it. Any change of one is as that of a link.
+///
+/// Once a task has built from nothing, its own runs go on from each other as they do without a ready-made build: the
+/// rules for its ignored folders, for files that are gone and for makefiles are then not asked any more.
+///
+/// `source` is the folder the work was copied from, for its folders' times: a copy's have the time of the copying. No
+/// link in it is followed either, as the agent may be at work in there. `touched`: from when on the agent may have
+/// written in it; none where no agent does. What has a later time is new also when its content is as listed: the agent
+/// may have changed it, built in that folder itself, and put it back, and what it built is in the work too, made from
+/// the content between. The list of such a folder's files is only compared with; the one of a commit's files is read
+/// whole (`-` for no file), so that another folder can be compared with it.
+fn settle(
+    work: &Path,
+    source: &Path,
+    old: &Files,
+    touched: Option<Time>,
+    ignored: &Set<String>,
+) -> std::io::Result<Settled> {
+    struct Walk<'a> {
+        top: &'a Path,
+        old: &'a Files,
+        touched: Option<Time>,
+        ignored: &'a Set<String>,
+        /// When the last run ended. With none nobody knows what the kept build was made from.
+        ended: Time,
+        new: BTreeMap<String, Seen>,
+        /// What is new, by its own time.
+        changed: BTreeMap<Time, Vec<String>>,
+        /// What git leaves out: its time, and whether it is of a folder of installed packages.
+        own: Vec<(Time, String, bool)>,
+        /// The latest time a file that is as listed has in the folder the work was copied from.
+        begun: Time,
+        usable: bool,
+    }
+    impl Walk<'_> {
+        fn see(&mut self, rel: String, at: &Path, mut found: Seen) -> std::io::Result<()> {
+            let old = self.old.files.get(&rel);
+            let mut same = false;
+            let alike =
+                |o: &&Seen| o.size == found.size && o.runs == found.runs && o.sha != REWRITTEN;
+            if let Some(o) = old.filter(alike) {
+                if o.was == found.was {
+                    // A folder's names were read, a file with the time it had was not.
+                    same = found.sha == "-" || found.sha == o.sha;
+                    if same {
+                        found.sha = o.sha.clone();
+                    }
+                } else if self.touched.is_none_or(|from| found.was < from) {
+                    if found.sha == "-" && o.sha != "-" {
+                        found.sha = hash_of(at)?;
+                    }
+                    same = found.sha != "-" && o.sha == found.sha;
+                }
+            }
+            if self.touched.is_none() && found.sha == "-" {
+                found.sha = hash_of(at)?;
+            }
+            match old {
+                Some(o) if same => {
+                    found.given = o.given;
+                    if !rel.ends_with('/') {
+                        self.begun = self.begun.max(found.was);
+                    }
+                }
+                _ if self.strict() && is_makefile(&rel) => self.usable = false,
+                _ if self.ignored.contains(&rel) => self.own.push((found.was, rel.clone(), false)),
+                _ => self.changed.entry(found.was).or_default().push(rel.clone()),
+            }
+            self.new.insert(rel, found);
+            Ok(())
+        }
+
+        /// May what is kept have been built from files of a commit that are not here?
+        fn strict(&self) -> bool {
+            self.old.ready || self.touched.is_none()
+        }
+
+        /// A link is listed with a `//` at its end, and by the text of where it leads.
+        fn link(&mut self, rel: &str, at: &Path) -> std::io::Result<()> {
+            let sha = link_hash(at)?;
+            let key = format!("{rel}//");
+            self.usable &= self.old.files.get(&key).is_some_and(|o| o.sha == sha);
+            self.new.insert(key, seen(0, (0, 0), sha));
+            Ok(())
+        }
+
+        /// Note the files of a folder that git leaves out, `depth` folders below the topmost such one. A link has to
+        /// stay in that one: what is there is looked at, and what is elsewhere has no time that says it is new.
+        fn own(&mut self, rel: &str, depth: usize, packages: bool) -> std::io::Result<()> {
+            let at = self.top.join(rel);
+            let top_of_packages = !packages && holds_packages(&at);
+            for entry in std::fs::read_dir(&at)? {
+                let entry = entry?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    self.usable = false;
+                    continue;
+                };
+                // What tools keep among the packages, such as `node_modules/.cache`, they built.
+                let packages = packages || top_of_packages && !built_among_packages(&name);
+                let (rel, meta) = (format!("{rel}{name}"), entry.metadata()?);
+                if meta.is_dir() {
+                    self.own(&format!("{rel}/"), depth + 1, packages)?;
+                } else if meta.is_file() {
+                    let mut found = seen(meta.len(), time_of(&meta), OWN.into());
+                    found.runs = meta.mode() & 0o100 != 0;
+                    match self.old.files.get(&rel) {
+                        Some(o)
+                            if (o.size, o.runs, o.was) == (found.size, found.runs, found.was)
+                                && o.sha == OWN =>
+                        {
+                            found.given = o.given
+                        }
+                        _ => {
+                            self.usable &= packages || !is_makefile(&rel);
+                            self.own.push((found.was, rel.clone(), packages));
+                        }
+                    }
+                    self.new.insert(rel, found);
+                } else if meta.is_symlink() {
+                    self.usable &= stays(&std::fs::read_link(entry.path())?, depth);
+                }
+            }
+            Ok(())
+        }
+
+        fn folder(&mut self, rel: &str, source: Option<OwnedFd>) -> std::io::Result<()> {
+            let mut names = Vec::new();
+            for entry in std::fs::read_dir(self.top.join(rel))? {
+                let entry = entry?;
+                let Ok(name) = entry.file_name().into_string() else {
+                    // It cannot be listed, so nobody could say that it changed.
+                    self.usable &= !self.strict();
+                    continue;
+                };
+                let below = format!("{rel}{name}/");
+                if fence::copy::is_git_folder(&name) {
+                    continue;
+                }
+                if !self.ignored.contains(&below) {
+                    names.push(name);
+                } else if self.old.ready {
+                    self.own(&below, 0, false)?;
+                }
+            }
+            names.sort();
+            for name in &names {
+                let (rel, at) = (format!("{rel}{name}"), self.top.join(rel).join(name));
+                let meta = std::fs::symlink_metadata(&at)?;
+                if meta.is_dir() {
+                    let source = source.as_ref();
+                    let source = source.and_then(|s| fence::sys::pin_at(s, name.as_ref()).ok());
+                    self.folder(&format!("{rel}/"), source)?;
+                } else if meta.is_file() {
+                    let mut found = seen(meta.len(), time_of(&meta), "-".into());
+                    found.runs = meta.mode() & 0o100 != 0;
+                    self.see(rel, &at, found)?;
+                } else if meta.is_symlink() {
+                    self.link(&rel, &at)?;
+                }
+            }
+            // A tool that looks at a whole folder goes by the folder's time too. The top one is left alone: the kept
+            // build is moved into it after this.
+            if !rel.is_empty() {
+                let was = source
+                    .and_then(|s| fence::sys::meta_of(s).ok())
+                    .map_or(clock(), |m| m.mtime);
+                let sha = ledger::hex::sha256_hex(names.join("\0"));
+                self.see(rel.to_string(), &self.top.join(rel), seen(0, was, sha))?;
+            }
+            Ok(())
+        }
+    }
+    fn seen(size: u64, was: Time, sha: String) -> Seen {
+        Seen {
+            size,
+            runs: false,
+            was,
+            given: was,
+            sha,
+        }
+    }
+    let mut walk = Walk {
+        top: work,
+        old,
+        touched,
+        ignored,
+        ended: old.ended.unwrap_or_default(),
+        new: BTreeMap::new(),
+        changed: BTreeMap::new(),
+        own: Vec::new(),
+        begun: ANOTHER,
+        usable: old.ended.is_some(),
+    };
+    let from = std::fs::canonicalize(source)
+        .and_then(|s| fence::sys::open_dir_no_links(&s))
+        .ok();
+    walk.folder("", from)?;
+    if walk.strict() {
+        // What the agent built goes and comes. A file it had there and has not any more is as without a ready-made build.
+        let mut seen = old.files.iter().filter(|(_, o)| o.sha != OWN);
+        walk.usable &= seen.all(|(path, _)| walk.new.contains_key(path));
+    }
+    // One that is new gets a time after the files that are as they were. That turns nothing round only where it was later
+    // than they are: one from before may have been built from another content of theirs, unless it was installed.
+    for (was, path, packages) in std::mem::take(&mut walk.own) {
+        if was <= walk.ended {
+            walk.usable &= packages || was > walk.begun;
+            walk.changed.entry(was).or_default().push(path);
+        }
+    }
+    let mut last = walk.ended;
+    for (was, paths) in &walk.changed {
+        // One that is just later than the end may come before the last that was put there.
+        last = if *was > last { *was } else { next(last) };
+        for path in paths {
+            if let Some(seen) = walk.new.get_mut(path) {
+                seen.given = last;
+            }
+        }
+    }
+    for (path, seen) in &walk.new {
+        // A folder's time in the copy is that of the copying; a file's is already the one it was copied with.
+        if !path.ends_with("//") && (path.ends_with('/') || seen.given != seen.was) {
+            set_time(&work.join(path), seen.given)?;
+        }
+    }
+    Ok(Settled {
+        files: Files {
+            ended: None,
+            ready: old.ready && walk.usable,
+            files: walk.new,
+        },
+        usable: walk.usable,
+    })
+}
+
+/// Does a link with this text, `depth` folders below a folder, lead to a place in that folder, whatever else is a link
+/// there?
+fn stays(text: &Path, depth: usize) -> bool {
+    use std::path::Component;
+    let up = text
+        .components()
+        .take_while(|c| *c == Component::ParentDir)
+        .count();
+    up <= depth
+        && text
+            .components()
+            .skip(up)
+            .all(|c| matches!(c, Component::Normal(_) | Component::CurDir))
+}
+
+/// Is this a folder of installed packages whose files have the times their makers gave them? Other installers give each
+/// the time of the installing.
+fn holds_packages(folder: &Path) -> bool {
+    let name = folder.file_name().and_then(|n| n.to_str());
+    name.is_some_and(|n| ["node_modules", "bower_components"].contains(&n))
+}
+
+/// Is this a file with `make`'s own rules, or one that such a file takes in?
+fn is_makefile(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    ["Makefile", "makefile", "GNUmakefile"].iter().any(|m| {
+        name.strip_prefix(m)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    }) || name.ends_with(".mk")
+}
+
+/// Is this name at the top of a folder of installed packages a tool's own, and not a package or how to find one?
+fn built_among_packages(name: &str) -> bool {
+    name.starts_with('.') && ![".bin", ".pnpm", ".package-lock.json"].contains(&name)
+}
+
+/// Has the folder `own` each file, folder and link that `kept` has?
+fn has_all_of(own: &Path, kept: &Path) -> std::io::Result<bool> {
+    if !std::fs::symlink_metadata(own)?.is_dir() {
+        return Ok(false);
+    }
+    let packages = holds_packages(kept);
+    for entry in std::fs::read_dir(kept)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if packages && name.to_str().is_some_and(built_among_packages) {
+            continue;
+        }
+        let (at, kind) = (own.join(&name), entry.file_type()?);
+        let there = std::fs::symlink_metadata(&at).is_ok_and(|m| m.file_type() == kind);
+        if !there
+            || kind.is_dir() && !has_all_of(&at, &entry.path())?
+            || kind.is_symlink() && std::fs::read_link(&at)? != std::fs::read_link(entry.path())?
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The time right after another.
+fn next((secs, nanos): Time) -> Time {
+    if nanos >= 999_999_999 {
+        (secs + 1, 0)
+    } else {
+        (secs, nanos + 1)
+    }
+}
+
+/// The bytes a folder takes, a file with several names once.
+fn bytes_of(top: &Path) -> u64 {
+    let (mut sum, mut once, mut left) = (0, Set::new(), vec![top.to_path_buf()]);
+    while let Some(dir) = left.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                left.push(entry.path());
+            } else if meta.nlink() < 2 || once.insert((meta.dev(), meta.ino())) {
+                sum += meta.blocks() * 512;
+            }
+        }
+    }
+    sum
+}
+
+/// Copy the folder `from` to `to`, which is not there, with its times, links and files of several names as they are. The
+/// files are new ones: a write to one side is not seen on the other. What a copy that fails leaves is removed.
+fn copy_whole(from: &Path, to: &Path) -> Result<(), String> {
+    let out = Command::new("/usr/bin/cp")
+        .args(["-a", "--reflink=auto", "--no-target-directory", "--"])
+        .args([from, to])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        return Ok(());
+    }
+    check::remove_tree(to);
+    Err(tail(String::from_utf8_lossy(&out.stderr).trim(), 300))
+}
+
+/// A run whose build output is kept in a folder of its own, for [`Engine::check_in_sandbox`].
+pub(super) struct Kept {
+    pub(super) folder: PathBuf,
+    /// The files the build in it was made from, when it began as a ready-made one or is one.
+    files: Option<Files>,
+    /// As [`settle`] takes it.
+    touched: Option<Time>,
+    /// What was kept could not be used with the files as they are, so the run builds from nothing.
+    from_nothing: bool,
+    /// When the run before this one ended, and when this one began.
+    before: Option<Time>,
+    began: Option<Time>,
+    /// This is a task's first run, and it starts from this project's ready-made build, whose folder is the second:
+    /// `folder` has nothing yet ([`Engine::start_from_ready`]).
+    ready: Option<(i64, PathBuf)>,
+}
+
+impl Kept {
+    fn at(folder: PathBuf, touched: Option<Time>) -> Kept {
+        let files = std::fs::read_to_string(list_of(&folder))
+            .ok()
+            // A list that cannot be read says of no file that it is as it was.
+            .map(|text| Files::read(&text).unwrap_or_default());
+        Kept {
+            folder,
+            // A build of a commit's files is always listed; a task's only when it began as one.
+            files: files.or(touched.is_none().then(Files::default)),
+            touched,
+            from_nothing: false,
+            before: None,
+            began: None,
+            ready: None,
+        }
+    }
+
+    /// Does the agent's work copy, `copy`, have a folder of its own for each one that is kept? Then it has built there
+    /// itself, at its own place. The run finds that build there, with the files' own times, as in a project without a
+    /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it.
+    pub(super) fn waits(&self, copy: &Path) -> bool {
+        if self.files.is_none() || self.touched.is_none() {
+            return false;
+        }
+        let from = self.ready.as_ref().map_or(&self.folder, |(_, build)| build);
+        let (kept, own) = (check::top_names(from), check::top_names(copy));
+        !kept.is_empty() && kept.iter().all(|name| own.contains(name))
+    }
+
+    /// Does the run find its work at the place the build was made at?
+    pub(super) fn same_place(&self) -> bool {
+        self.files.is_some()
+    }
+
+    /// Do the ignore rules of the work leave out each folder of what is kept? Only such a folder is ever kept. But a
+    /// ready-made build is by the rules of its commit, and the task may have others.
+    pub(super) fn all_ignored(&self, ignored: impl Fn(&str) -> bool) -> bool {
+        !self.files.as_ref().is_some_and(|f| f.ready)
+            || check::top_names(&self.folder)
+                .iter()
+                .all(|name| name.to_str().is_some_and(|n| ignored(&format!("{n}/"))))
+    }
+
+    /// Is this the build of a commit's files, and of no agent's work copy?
+    pub(super) fn of_a_commit(&self) -> bool {
+        self.touched.is_none()
+    }
+
+    /// Give the files of `work`, copied from `source`, their times, before what was built is put beside them. `ignored`:
+    /// what git leaves out of a commit there; none when git could not say.
+    pub(super) fn settle(&mut self, work: &Path, source: &Path, ignored: Option<Vec<String>>) {
+        let Some(old) = self.files.take() else {
+            return;
+        };
+        self.before = old.ended;
+        // Files with times nobody can vouch for: nothing that was built is used with them.
+        let settled = ignored.and_then(|names| {
+            let ignored = names.into_iter().collect();
+            settle(work, source, &old, self.touched, &ignored).ok()
+        });
+        let (mut new, mut usable) =
+            settled.map_or((Files::default(), false), |s| (s.files, s.usable));
+        // Of a folder that both have, the agent's is used. What is kept was built beside the other one, so the agent's has
+        // to have all that was there. What it has besides is new (see `settle`).
+        if usable && old.ready {
+            usable = check::top_names(&self.folder).iter().all(|name| {
+                let own = work.join(name);
+                std::fs::symlink_metadata(&own).is_err()
+                    || has_all_of(&own, &self.folder.join(name)).unwrap_or(false)
+            });
+        }
+        if !usable {
+            self.from_nothing = true;
+            new.ready = false;
+            self.empty();
+        }
+        self.began = Some(clock());
+        // Until the run has ended nobody can say when it did: a list of a run that was cut off says so.
+        self.write(&new);
+        self.files = Some(new);
+    }
+
+    /// The build of a commit's files has ended, and nothing runs in `work` any more. A file that is not as it was given, or
+    /// was written meanwhile and put back, is listed as written by the build: a task has the commit's. A build may give
+    /// files older times of its own.
+    pub(super) fn look_again(&mut self, work: &Path) {
+        let Some(files) = &mut self.files else {
+            return;
+        };
+        let began = self.began.unwrap_or(ANOTHER);
+        let mut as_given = Set::new();
+        let mut left = vec![String::new()];
+        while let Some(rel) = left.pop() {
+            // Only real folders are entered, and only files that were given are read.
+            for entry in std::fs::read_dir(work.join(&rel))
+                .into_iter()
+                .flatten()
+                .flatten()
+            {
+                let (Ok(name), Ok(kind)) = (entry.file_name().into_string(), entry.file_type())
+                else {
+                    continue;
+                };
+                let (at, path) = (entry.path(), format!("{rel}{name}"));
+                let (key, sha) = if kind.is_dir() {
+                    left.extend(Some(format!("{path}/")).filter(|p| files.files.contains_key(p)));
+                    continue;
+                } else if kind.is_symlink() {
+                    (format!("{path}//"), link_hash(&at))
+                } else if let Some(given) = files.files.get(&path).filter(|_| kind.is_file()) {
+                    let as_long = entry.metadata().is_ok_and(|m| {
+                        m.len() == given.size
+                            && (m.mode() & 0o100 != 0) == given.runs
+                            && (time_of(&m) == given.given || time_of(&m) < began)
+                    });
+                    if !as_long {
+                        continue;
+                    }
+                    (path, hash_of(&at))
+                } else {
+                    continue;
+                };
+                if files
+                    .files
+                    .get(&key)
+                    .is_some_and(|f| sha.is_ok_and(|s| s == f.sha))
+                {
+                    as_given.insert(key);
+                }
+            }
+        }
+        for (path, seen) in &mut files.files {
+            let folder = path.ends_with('/') && !path.ends_with("//");
+            if !folder && !as_given.contains(path) {
+                seen.sha = REWRITTEN.into();
+            }
+        }
+    }
+
+    /// The run has ended.
+    pub(super) fn ended(&mut self) {
+        if let Some(mut files) = self.files.take() {
+            // Never before what it was given, nor before the end of the run before: a clock may be set back meanwhile, and
+            // what is built is as new as that.
+            let given = files.files.values().map(|f| f.given).max();
+            files.ended = Some(clock()).max(self.before).max(given);
+            self.write(&files);
+            self.files = Some(files);
+        }
+    }
+
+    /// Without its list nobody can say what a build was made from: where that cannot be written the build goes.
+    fn write(&self, files: &Files) {
+        let written = crate::fsutil::write_atomic(
+            &list_of(&self.folder),
+            files.text().as_bytes(),
+            crate::fsutil::WriteOpts::PRIVATE,
+        );
+        if written.is_err() {
+            self.empty();
+        }
+    }
+
+    fn empty(&self) {
+        for name in check::top_names(&self.folder) {
+            check::remove_tree(&self.folder.join(name));
+        }
+    }
+}
+
+/// The command of a project that makes its ready-made build, when it has one and its agents run anything that would use
+/// it: they have no `run_check` in a project with neither a check nor a quick one.
+fn command_of(project: &Value) -> Option<&str> {
+    let word = |key: &str| project[key].as_str().unwrap_or("").trim();
+    let c = word("ready_build");
+    let used = !word("check_command").is_empty() || !word("quick_check").is_empty();
+    (!c.is_empty() && used).then_some(c)
+}
+
+/// What the person set that decides what the command makes: another of these, and it is made anew.
+fn made_by(project: &Value) -> String {
+    let word = |key: &str| project[key].as_str().unwrap_or("").trim().to_string();
+    [
+        word("ready_build"),
+        word("check_prepare"),
+        word("check_needs"),
+    ]
+    .join("\n")
+}
+
+/// The command at the lowest priority the machine has. On its own first line, so that the numbers of the lines a shell
+/// names stay the command's.
+fn at_low_priority(command: &str) -> String {
+    format!(
+        "renice -n 19 -p $$ >/dev/null 2>&1 || :; ionice -c 3 -p $$ >/dev/null 2>&1 || :; {command}"
+    )
+}
+
+/// What stands here for [`verdict::MAY_FAIL`]: every part of this command has always counted.
+const MAY_FAIL: &str = ". If this part may fail, say so in the command with `|| true` after it";
+
+/// Marks that a ready-made build is being made, and takes the mark away however that ends.
+struct Making(Arc<Engine>);
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.0.making_ready.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Engine {
+    /// The command a request sets, checked before anything is changed; none when it says nothing of it.
+    pub(super) fn ready_build_sent(body: &Value) -> R<Option<String>> {
+        match &body["ready"] {
+            Value::Null => Ok(None),
+            Value::String(t) if t.trim().len() <= MAX_COMMAND && !t.contains('\0') => {
+                Ok(Some(t.trim().to_string()))
+            }
+            _ => Err(no(
+                400,
+                format!("a build made ready is one shell command of at most {MAX_COMMAND} bytes"),
+            )),
+        }
+    }
+
+    /// Set or clear a project's build command, when that changes it. The next look (`ready_tick`) does the rest.
+    pub(super) fn set_ready_build(&self, project: &Value, command: &str) -> R<()> {
+        if project["ready_build"].as_str().unwrap_or("") == command {
+            return Ok(());
+        }
+        let id = project["id"].as_i64().unwrap_or(0);
+        self.save_project_setting(
+            id,
+            "UPDATE projects SET ready_build = ?1, ready_said = '' WHERE id = ?2",
+            params![command, id],
+            "project.ready_build",
+            json!({"project": id, "command": command}),
+        )
+        .map(|_| ())
+    }
+
+    fn builds(&self) -> PathBuf {
+        self.home.join("check-builds")
+    }
+
+    /// The folder of a project's ready-made build.
+    fn ready_dir(&self, project_id: i64) -> PathBuf {
+        self.builds().join(format!("s{project_id}"))
+    }
+
+    /// The build a task's runs keep. Its first run is to start from a copy of the project's ready-made build, where there
+    /// is one and the disk has room for it.
+    pub(super) fn kept_for_runs(&self, task_id: i64, project: &Value) -> Kept {
+        let keep = self.builds().join(format!("a{task_id}"));
+        let mut ready = None;
+        // An empty one is left of a first run that was cut off before it had its copy.
+        let _ = std::fs::remove_dir(&keep);
+        if std::fs::symlink_metadata(&keep).is_err() {
+            // Its list may be left from a removal that was cut off.
+            let _ = std::fs::remove_file(list_of(&keep));
+            ready = self.ready_for(task_id, project);
+        }
+        // The first second of the first turn still counts as before it: the work was often laid out in that second, and no
+        // agent changes a file, builds, and puts it back in one.
+        let first: i64 = self
+            .db(|c| {
+                c.query_row(
+                    "SELECT COALESCE(MIN(t.started_ts), 0) FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE s.task_id = ?1",
+                    [task_id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap_or(0);
+        let mut kept = Kept::at(keep, Some((first + 1, 0)));
+        if let Some(build) = ready {
+            kept.files = Some(Files::default());
+            kept.ready = Some((task_id, build));
+        }
+        kept
+    }
+
+    /// The ready-made build that a task's first run starts from.
+    fn ready_for(&self, task_id: i64, project: &Value) -> Option<PathBuf> {
+        command_of(project)?;
+        let ready = self.ready_dir(project["id"].as_i64()?);
+        let bytes = about(&ready)?["bytes"].as_u64().unwrap_or(0);
+        if big_copy::disk_short(&self.home, bytes) {
+            self.tell(
+                task_id,
+                0,
+                &format!(
+                    "The disk has too little room for a copy of the project's ready-made build ({}), so this task's \
+                     first test run builds everything itself.",
+                    crate::copy_size::bytes_words(bytes)
+                ),
+            );
+            return None;
+        }
+        Some(ready.join(BUILD))
+    }
+
+    /// Copy the ready-made build for a task's first run, if this is one. It may take a while: the call that asked for the
+    /// run stays open until the work is copied, so this comes after that. Without a copy the run builds from nothing.
+    pub(super) fn start_from_ready(&self, kept: &mut Kept) {
+        let Some((task_id, build)) = kept.ready.take() else {
+            return;
+        };
+        let clock = Instant::now();
+        let made = {
+            // Held while it is copied: the kept build is not replaced meanwhile.
+            let _held = lock(&self.ready);
+            Self::copy_build(&build, &kept.folder)
+        };
+        kept.files = std::fs::read_to_string(list_of(&kept.folder))
+            .ok()
+            .and_then(|text| Files::read(&text))
+            .or(Some(Files::default()));
+        match made {
+            Ok(()) => self.tell(
+                task_id,
+                0,
+                &format!(
+                    "This task's test runs start from a copy of the project's ready-made build ({}, copied in {:.0} s).",
+                    crate::copy_size::bytes_words(bytes_of(&kept.folder)),
+                    clock.elapsed().as_secs_f64()
+                ),
+            ),
+            Err(why) => self.tell(
+                task_id,
+                0,
+                &format!(
+                    "The project's ready-made build could not be copied ({why}), so this task's first test run builds \
+                     everything itself."
+                ),
+            ),
+        }
+    }
+
+    /// Copy a kept build and its list to `to`, where nothing is until all of it is there. The new folder's files are
+    /// compared by their content the first time: the times of two folders' files say nothing about each other.
+    fn copy_build(from: &Path, to: &Path) -> Result<(), String> {
+        let text = std::fs::read_to_string(list_of(from)).map_err(|e| e.to_string())?;
+        let mut files = Files::read(&text).ok_or("its list of files cannot be read")?;
+        for f in files.files.values_mut() {
+            f.was = ANOTHER;
+        }
+        files.ready = true;
+        let part = part_of(to);
+        check::remove_tree(&part);
+        copy_whole(from, &part)?;
+        crate::fsutil::write_atomic(
+            &list_of(to),
+            files.text().as_bytes(),
+            crate::fsutil::WriteOpts::PRIVATE,
+        )
+        .and_then(|_| std::fs::rename(&part, to))
+        .map_err(|e| {
+            check::remove_tree(&part);
+            let _ = std::fs::remove_file(list_of(to));
+            e.to_string()
+        })
+    }
+
+    /// Remove the build a task's runs kept, with its task's other copies.
+    pub(super) fn drop_run_builds(&self, task_id: i64) {
+        let keep = self.builds().join(format!("a{task_id}"));
+        self.remove_kept(&keep, &format!("t{task_id}-check-build"));
+        let _ = std::fs::remove_file(list_of(&keep));
+        check::remove_tree(&part_of(&keep));
+    }
+
+    /// Look whether a project's base branch has moved since its ready-made build, and make the next one on a thread of
+    /// its own. One at a time, for all projects.
+    pub(super) fn ready_tick(self: &Arc<Self>) {
+        if self.making_ready.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let mark = Making(Arc::clone(self));
+        let (unwanted, due) = (self.ready_unwanted(), self.ready_due());
+        if unwanted.is_empty() && due.is_empty() {
+            return;
+        }
+        // On a thread of its own, the removing too: it waits for a copy that is being made. One that cannot be started
+        // takes the mark with it: the next look tries again.
+        let _ = std::thread::Builder::new()
+            .name("ready-build".into())
+            .spawn(move || {
+                for name in unwanted {
+                    mark.0.drop_ready(&name);
+                }
+                for project_id in due {
+                    mark.0.make_ready(project_id);
+                }
+            });
+    }
+
+    /// The projects whose ready-made build is to be made now.
+    fn ready_due(&self) -> Vec<i64> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM projects WHERE ready_build != '' AND archived_ts = 0 AND paused_ts = 0 ORDER BY id",
+                [],
+            )
+        })
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| self.ready_wanted(p).is_some())
+        .filter_map(|p| p["id"].as_i64())
+        .collect()
+    }
+
+    /// The commit a project's ready-made build is to be made from, when it is not made or tried already.
+    fn ready_wanted(&self, project: &Value) -> Option<String> {
+        command_of(project)?;
+        let id = project["id"].as_i64()?;
+        let tip = worktree::head_of(
+            Path::new(project["path"].as_str()?),
+            project["base_branch"].as_str()?,
+        )
+        .ok()?;
+        let said: Value =
+            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
+        let tried = said["commit"].as_str() == Some(&tip)
+            && said["made_by"].as_str() == Some(&made_by(project));
+        let gone = said["state"] == "made" && about(&self.ready_dir(id)).is_none();
+        (!tried || gone).then_some(tip)
+    }
+
+    /// What is kept for the ready-made builds of projects that want none any more, and what a cut-off left of one, by
+    /// name: `s3`, `s3.new` and `s3.old` in `check-builds`, `b3` (the files of the commit) in `check-copies`. None of it
+    /// is in use: nothing is being made now (`making_ready`), and a copy of `s3` holds `ready`.
+    fn ready_unwanted(&self) -> Vec<String> {
+        let Ok(projects) =
+            self.db(|c| db::rows(c, "SELECT * FROM projects WHERE archived_ts = 0", []))
+        else {
+            return Vec::new();
+        };
+        let wanted: Vec<i64> = projects
+            .iter()
+            .filter(|p| command_of(p).is_some())
+            .filter_map(|p| p["id"].as_i64())
+            .collect();
+        let of = |dir: PathBuf, letter: char| {
+            check::top_names(&dir).into_iter().filter_map(move |name| {
+                let name = name.into_string().ok()?;
+                let (id, rest) = name
+                    .strip_prefix(letter)
+                    .map(|n| n.split_once('.').unwrap_or((n, "")))?;
+                let id: i64 = id.parse().ok()?;
+                Some((id, letter == 's' && !rest.is_empty(), name))
+            })
+        };
+        of(self.builds(), 's')
+            .chain(of(self.home.join("check-copies"), 'b'))
+            .filter(|(id, left, _)| *left || !wanted.contains(id))
+            .map(|(_, _, name)| name)
+            .collect()
+    }
+
+    fn drop_ready(&self, name: &str) {
+        if name.starts_with('b') {
+            return self.drop_check_copy(name.trim_end_matches(".index"));
+        }
+        let _held = lock(&self.ready);
+        self.remove_kept(&self.builds().join(name), &format!("ready-{name}"));
+    }
+
+    /// Make a project's ready-made build, once the machine has room and nothing else waits for it.
+    fn make_ready(&self, project_id: i64) {
+        // A restart that waits does not wait for this: it is made after it.
+        let gone = || self.starts_no_turns();
+        if gone() {
+            return;
+        }
+        let Some(_place) = self.last_heavy_place("The project's ready-made build", &gone) else {
+            return;
+        };
+        // As it is now: the wait may have been long, and the branch moved on.
+        let Ok(project) = self.row("projects", project_id) else {
+            return;
+        };
+        let Some(commit) = self.ready_wanted(&project) else {
+            return;
+        };
+        let started = Instant::now();
+        let mut said = self.make_ready_now(&project, &commit);
+        // Cut off by a restart: not tried, so it is made after it.
+        if gone() && said["state"] != "made" {
+            return;
+        }
+        said["commit"] = json!(commit);
+        said["made_by"] = json!(made_by(&project));
+        said["ts"] = json!(now());
+        said["ms"] = json!(started.elapsed().as_millis() as i64);
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE projects SET ready_said = ?1 WHERE id = ?2",
+                params![said.to_string(), project_id],
+            )
+        });
+        self.happened(
+            "workroom",
+            "project.ready_made",
+            &format!("project/{project_id}"),
+            json!({"project": project_id, "commit": commit, "command": project["ready_build"], "state": said["state"],
+                "why": clip(said["why"].as_str().unwrap_or(""), 600), "bytes": said["bytes"], "duration_ms": said["ms"]}),
+        );
+        self.emit(0, 0, "state", json!({"project": project_id}));
+    }
+
+    /// The build itself: `state` is `made` or `failed`, with `why` and the end of what it printed.
+    fn make_ready_now(&self, project: &Value, commit: &str) -> Value {
+        let failed = |why: String, output: &str| json!({"state": "failed", "why": why, "output": tail(&redact(output), SAID)});
+        let id = project["id"].as_i64().unwrap_or(0);
+        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let ready = self.ready_dir(id);
+        let (new, old) = (
+            self.builds().join(format!("s{id}.new")),
+            self.builds().join(format!("s{id}.old")),
+        );
+        check::remove_tree(&new);
+        let before = about(&ready);
+        let of = |key: &str| {
+            before
+                .as_ref()
+                .and_then(|b| b[key].as_u64())
+                .unwrap_or_default()
+        };
+        // While it is made the disk holds the one before as well.
+        if big_copy::disk_short(&self.home, of("bytes")) {
+            return failed(
+                "the disk has too little room for it; the one before stays".into(),
+                "",
+            );
+        }
+        if let Err(e) = crate::fsutil::private_dir(&new) {
+            return failed(e, "");
+        }
+        let build = new.join(BUILD);
+        // After one that failed the next is made from nothing: what was kept may be what it failed on.
+        let said: Value =
+            serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
+        let goes_on = said["state"] != "failed"
+            && before
+                .as_ref()
+                .is_some_and(|b| b["made_by"].as_str() == Some(&made_by(project)))
+            && (of("bytes") as f64) <= GROWN * of("first_bytes") as f64
+            && Self::copy_build(&ready.join(BUILD), &build).is_ok();
+        // The files of the commit and nothing else: never a task's worktree, nor what is not committed in the project.
+        let copy = match self.check_copy(&format!("b{id}"), &repo, commit, false) {
+            Ok(copy) => copy,
+            Err(e) => {
+                check::remove_tree(&new);
+                return failed(format!("the commit could not be laid out: {e}"), "");
+            }
+        };
+        let low = |key: &str| {
+            let c = project[key].as_str().unwrap_or("").trim();
+            if c.is_empty() {
+                String::new()
+            } else {
+                at_low_priority(c)
+            }
+        };
+        let mut kept = Kept::at(build.clone(), None);
+        let end = self.check_in_sandbox(
+            (
+                &format!("ready-{id}"),
+                check::Keeps::Folder(&mut kept),
+                check::HEAVY_CHECK_TIMEOUT,
+            ),
+            &self.project_agent(project),
+            &copy,
+            (&repo, commit),
+            (
+                &low("check_prepare"),
+                &low("ready_build"),
+                &check_fix::check_needs(project),
+                true,
+            ),
+            (None, &|| {}),
+        );
+        let goes_on = goes_on && !kept.from_nothing;
+        let bytes = bytes_of(&build);
+        let why = match end.state {
+            "passed" | "unsure" if check::top_names(&build).is_empty() => {
+                "it ended well and left nothing to keep: only folders at the top of the project that its ignore rules \
+                 leave out are kept"
+                    .to_string()
+            }
+            // Not sure that every part went well is no reason to build it all in each task: what a task's own run
+            // finds missing, it builds.
+            "passed" | "unsure" => String::new(),
+            _ => end.why.replace(verdict::MAY_FAIL, MAY_FAIL),
+        };
+        if !why.is_empty() {
+            check::remove_tree(&new);
+            return failed(why, &end.output);
+        }
+        let first = if goes_on { of("first_bytes") } else { bytes };
+        let words = json!({"commit": commit, "made_by": made_by(project), "bytes": bytes, "first_bytes": first});
+        // Last of all: one without it is not whole, and is never used.
+        let swapped = crate::fsutil::write_atomic(
+            &new.join(ABOUT),
+            words.to_string().as_bytes(),
+            crate::fsutil::WriteOpts::PRIVATE,
+        )
+        .and_then(|_| {
+            let _held = lock(&self.ready);
+            check::remove_tree(&old);
+            if ready.exists() {
+                std::fs::rename(&ready, &old)?;
+            }
+            std::fs::rename(&new, &ready).inspect_err(|_| {
+                let _ = std::fs::rename(&old, &ready);
+            })
+        });
+        check::remove_tree(&old);
+        if let Err(e) = swapped {
+            check::remove_tree(&new);
+            return failed(format!("it could not be put in its place: {e}"), "");
+        }
+        json!({"state": "made", "bytes": bytes, "from_nothing": !goes_on})
+    }
+}
+
+/// What a whole ready-made build says of itself; none for one that is not there, or not whole.
+fn about(ready: &Path) -> Option<Value> {
+    let text = std::fs::read_to_string(ready.join(ABOUT)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of a test, with files whose time is what the test says.
+    struct Folder(testdir::TestDir);
+
+    impl Folder {
+        fn new(name: &str) -> Folder {
+            let f = Folder(testdir::TestDir::new("workroom-ready", name));
+            std::fs::create_dir_all(f.work().join("src")).unwrap();
+            f
+        }
+
+        fn work(&self) -> PathBuf {
+            self.0.path().join("work")
+        }
+
+        fn put(&self, name: &str, text: &str, time: Time) {
+            std::fs::write(self.work().join(name), text).unwrap();
+            set_time(&self.work().join(name), time).unwrap();
+        }
+
+        fn link(&self, name: &str, to: &str) {
+            let _ = std::fs::remove_file(self.work().join(name));
+            std::os::unix::fs::symlink(to, self.work().join(name)).unwrap();
+        }
+
+        fn mode(&self, name: &str, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::Permissions::from_mode(mode);
+            std::fs::set_permissions(self.work().join(name), mode).unwrap();
+        }
+
+        fn time(&self, name: &str) -> Time {
+            time_of(&std::fs::metadata(self.work().join(name)).unwrap())
+        }
+
+        fn settle(&self, old: &Files, touched: Option<Time>, ignored: &[&str]) -> (Files, bool) {
+            let ignored = ignored.iter().map(|s| s.to_string()).collect();
+            let settled = settle(&self.work(), &self.work(), old, touched, &ignored).unwrap();
+            (settled.files, settled.usable)
+        }
+
+        /// The list that a ready-made build of these files has that ended at `ended`, as the copy for a task has it.
+        fn built(&self, ended: Time) -> Files {
+            let mut files = self.settle(&Files::default(), None, &[]).0;
+            for f in files.files.values_mut() {
+                f.was = ANOTHER;
+            }
+            files.ready = true;
+            files.ended = Some(ended);
+            files
+        }
+    }
+
+    const ENDED: Time = (1000, 0);
+    const TOUCHED: Option<Time> = Some((2000, 0));
+
+    #[test]
+    fn a_file_has_its_old_time_only_when_nothing_can_have_been_built_from_another_content() {
+        let (base, task) = (Folder::new("base"), Folder::new("task"));
+        for name in ["same", "older", "later", "back", "src/deep"] {
+            base.put(name, "one", (10, 0));
+        }
+        let built = base.built(ENDED);
+        assert_eq!(
+            base.time("same"),
+            (10, 0),
+            "a build from nothing changes no time"
+        );
+
+        task.put("same", "one", (1500, 7));
+        task.put("src/deep", "one", (900, 7));
+        task.put("older", "two", (20, 0)); // another commit's, of the same size and from before the build
+        task.put("later", "two", (3000, 0));
+        task.put("back", "one", (3001, 0)); // as it was, but written since the agent began
+        task.put("new", "one", (20, 0));
+        let (mut first, usable) = task.settle(&built, TOUCHED, &[]);
+        assert!(usable);
+        assert_eq!(
+            (task.time("same"), task.time("src/deep")),
+            ((10, 0), (10, 0))
+        );
+        assert!(task.time("older") > ENDED && task.time("new") > ENDED);
+        assert_eq!(
+            (task.time("later"), task.time("back")),
+            ((3000, 0), (3001, 0))
+        );
+
+        // The next run gives each file what it had, but for one that changed again, also to what the build had.
+        first.ended = Some((4000, 0));
+        let before = task.time("older");
+        task.put("same", "one", (1500, 7));
+        task.put("older", "two", (20, 0));
+        task.put("later", "one", (3500, 0)); // during the last run
+        let (second, usable) = task.settle(&first, TOUCHED, &[]);
+        assert!(usable);
+        assert_eq!((task.time("same"), task.time("older")), ((10, 0), before));
+        assert!(task.time("later") > (4000, 0));
+
+        // After a run that was cut off nobody knows what the kept build was made from.
+        assert!(!task.settle(&second, TOUCHED, &[]).1);
+    }
+
+    #[test]
+    fn a_file_that_may_be_run_now_has_changed_though_its_time_has_not() {
+        let f = Folder::new("runs");
+        for name in ["tool", "same"] {
+            f.put(name, "one", (10, 0));
+            f.mode(name, 0o644);
+        }
+        let mut built = f.built(ENDED);
+        f.mode("tool", 0o755);
+        f.mode("same", 0o664);
+        for touched in [TOUCHED, None] {
+            assert!(f.settle(&built, touched, &[]).1);
+            assert!(f.time("tool") > ENDED && f.time("same") == (10, 0));
+            // As the next commit's files are compared: in the same place, with the time they had.
+            f.put("tool", "one", (10, 0));
+            for seen in built.files.values_mut() {
+                seen.was = (10, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_agent_built_itself_stays_older_than_what_it_changed_after() {
+        let (base, task) = (Folder::new("order"), Folder::new("order-task"));
+        for f in [&base, &task] {
+            f.put("src/a", "one", (10, 0));
+            f.put("src/b", "one", (10, 0));
+            f.put("same", "one", (10, 0));
+        }
+        let built = base.built(ENDED);
+        std::fs::create_dir_all(task.work().join("target")).unwrap();
+        task.put("target/out", "from one", (500, 0));
+        task.put("made", "from one", (501, 0)); // no rule leaves it out
+        task.put("src/a", "two", (502, 0));
+        task.put("src/b", "two", (1000, 3)); // hard on the heels of the build
+        let (_, usable) = task.settle(&built, TOUCHED, &["target/"]);
+        assert!(usable);
+        let times = ["target/out", "made", "src/a", "src/b"].map(|n| task.time(n));
+        assert!(
+            ENDED < times[0] && times.is_sorted_by(|a, b| a < b),
+            "{times:?}"
+        );
+
+        // One from before the files that are as they were: it may have been built from another content of theirs.
+        task.put("target/out", "from one", (9, 0));
+        assert!(!task.settle(&built, TOUCHED, &["target/"]).1);
+    }
+
+    #[test]
+    fn what_git_leaves_out_is_new_to_a_ready_made_build() {
+        let (base, task) = (Folder::new("left-out"), Folder::new("left-out-task"));
+        for f in [&base, &task] {
+            f.put("src/a", "one", (10, 0));
+        }
+        let built = base.built(ENDED);
+        let ignored = ["local/", "web/node_modules/", ".env"];
+        let times = || ["local/x", ".env", "local/y"].map(|n| task.time(n));
+        std::fs::create_dir_all(task.work().join("local")).unwrap();
+        std::fs::create_dir_all(task.work().join("web/node_modules/a/b")).unwrap();
+        task.put("local/x", "x", (400, 0));
+        task.put(".env", "x", (401, 0));
+        task.put("local/y", "y", (1400, 0));
+        let (mut first, usable) = task.settle(&built, TOUCHED, &ignored);
+        assert!(usable);
+        let [x, env, y] = times();
+        assert!(ENDED < x && x < env && y == (1400, 0), "{:?}", times());
+        // Also for the runs after it, whatever the first one was: what is there already is as it was, and what comes is new.
+        first.ended = Some((4000, 0));
+        task.put("local/x", "x", (400, 0));
+        task.put(".env", "x", (401, 0));
+        task.put("local/came", "x", (402, 0));
+        let (mut second, usable) = task.settle(&first, TOUCHED, &ignored);
+        assert!(usable && second.ready);
+        assert_eq!(times(), [x, env, y]);
+        assert!(task.time("local/came") > (4000, 0));
+        // One of them that goes again was the agent's own.
+        std::fs::remove_file(task.work().join("local/came")).unwrap();
+        second.ended = Some((5000, 0));
+        assert!(task.settle(&second, TOUCHED, &ignored).1);
+        // Not once the task has built from nothing: its folders are then left as they are.
+        second.ready = false;
+        task.put("local/x", "x", (400, 0));
+        assert!(task.settle(&second, TOUCHED, &ignored).1);
+        assert_eq!(task.time("local/x"), (400, 0));
+
+        // Packages have the time their makers gave them, often from before everything here. Nobody builds one from the
+        // project's files, but for what tools keep there.
+        for name in ["a/index.js", "a/b/c.js", ".package-lock.json"] {
+            task.put(&format!("web/node_modules/{name}"), "x", (5, 0));
+        }
+        std::fs::create_dir_all(task.work().join("web/node_modules/.bin")).unwrap();
+        task.link("web/node_modules/.bin/a", "../a/index.js");
+        let usable = || task.settle(&built, TOUCHED, &ignored).1;
+        assert!(usable());
+        assert!(task.time("web/node_modules/a/b/c.js") > ENDED);
+        std::fs::create_dir_all(task.work().join("web/node_modules/.cache")).unwrap();
+        task.put("web/node_modules/.cache/built", "x", (5, 0));
+        assert!(!usable());
+        task.put("web/node_modules/.cache/built", "x", (1400, 0));
+        assert!(usable());
+        // A link that leads out of such a folder: what is there may be as old as the build.
+        for (to, stays) in [
+            ("../../src", false),
+            ("/usr/lib", false),
+            ("a/../../../src", false),
+            ("a/b", true),
+        ] {
+            task.link("web/node_modules/linked", to);
+            assert_eq!(usable(), stays, "{to}");
+        }
+    }
+
+    #[test]
+    fn what_was_built_is_not_used_once_a_file_it_saw_is_gone() {
+        let (base, task) = (Folder::new("gone"), Folder::new("gone-task"));
+        for f in [&base, &task] {
+            f.put("a", "one", (10, 0));
+            f.put(".gitattributes", "one", (10, 0));
+            f.put("src/b", "one", (10, 0));
+        }
+        let built = base.built(ENDED);
+        // One that git goes by is a file like any other.
+        task.put(".gitattributes", "two", (10, 0));
+        let (mut first, usable) = task.settle(&built, TOUCHED, &[]);
+        assert!(usable && task.time(".gitattributes") > ENDED);
+        // The next commit, and a task, may each lack one.
+        std::fs::remove_file(base.work().join("src/b")).unwrap();
+        assert!(!base.settle(&built, None, &[]).1);
+        std::fs::remove_file(task.work().join("src/b")).unwrap();
+        assert!(!task.settle(&built, TOUCHED, &[]).1);
+        // Also after a first run that built nothing of it. Once the task has built from nothing, its own runs go on from
+        // each other, as they do without a ready-made build.
+        first.ended = Some((4000, 0));
+        assert!(!task.settle(&first, TOUCHED, &[]).1);
+        first.ready = false;
+        assert!(task.settle(&first, TOUCHED, &[]).1);
+    }
+
+    #[test]
+    fn what_was_built_is_not_used_with_another_makefile() {
+        let (base, task) = (Folder::new("make"), Folder::new("make-task"));
+        for f in [&base, &task] {
+            f.put("Makefile", "one", (10, 0));
+            f.put("src/rules.mk", "one", (10, 0));
+            f.put("src/Makefiles.md", "one", (10, 0));
+        }
+        let built = base.built(ENDED);
+        for f in [&base, &task] {
+            let touched = TOUCHED.filter(|_| std::ptr::eq(f, &task));
+            let usable = || f.settle(&built, touched, &[]).1;
+            f.put("src/Makefiles.md", "two", (3000, 0));
+            assert!(usable());
+            for name in ["Makefile", "src/rules.mk"] {
+                f.put(name, "two", (3000, 0));
+                assert!(!usable(), "{name}");
+                f.put(name, "one", (11, 0));
+                assert!(usable());
+            }
+            f.put("src/Makefile.inc", "one", (3000, 0));
+            assert!(!usable());
+            std::fs::remove_file(f.work().join("src/Makefile.inc")).unwrap();
+        }
+        // Also one that git leaves out, as `configure` writes it, but for a package's.
+        std::fs::create_dir_all(task.work().join("local/node_modules/a")).unwrap();
+        let usable = || {
+            let ignored = ["config.mk", "local/"];
+            task.settle(&built, TOUCHED, &ignored).1
+        };
+        task.put("local/node_modules/a/Makefile", "one", (3000, 0));
+        assert!(usable());
+        for name in ["config.mk", "local/Makefile"] {
+            task.put(name, "one", (3000, 0));
+            assert!(!usable(), "{name}");
+            std::fs::remove_file(task.work().join(name)).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_listed_counts_as_changed() {
+        use std::os::unix::ffi::OsStrExt;
+        let (base, task) = (Folder::new("bytes"), Folder::new("bytes-task"));
+        let mut built = base.built(ENDED);
+        assert!(task.settle(&built, TOUCHED, &[]).1);
+        let name = std::ffi::OsStr::from_bytes(b"src/\xff");
+        std::fs::write(task.work().join(name), "x").unwrap();
+        assert!(!task.settle(&built, TOUCHED, &[]).1);
+        built.ready = false;
+        assert!(task.settle(&built, TOUCHED, &[]).1);
+    }
+
+    #[test]
+    fn a_file_that_the_build_wrote_anew_is_not_taken_for_the_commits() {
+        let (base, task) = (Folder::new("anew"), Folder::new("anew-task"));
+        for f in [&base, &task] {
+            f.put("version", "one", (10, 0));
+            f.put("same", "one", (10, 0));
+            f.put("src/deep", "one", (10, 0));
+            f.link("current", "same");
+        }
+        let built = |change: &dyn Fn()| {
+            let mut kept = Kept::at(base.0.path().join("none"), None);
+            kept.files = Some(base.built(ENDED));
+            kept.began = Some((2500, 0));
+            change();
+            kept.look_again(&base.work());
+            kept.files.unwrap()
+        };
+        // Put back once it was used: only its time says so. One given an older time by the build is as it was.
+        let files = built(&|| {
+            base.put("version", "one", (3000, 0));
+            base.put("same", "one", (9, 0));
+        });
+        assert!(task.settle(&files, TOUCHED, &[]).1);
+        assert!(task.time("version") > ENDED && task.time("same") == (10, 0));
+        base.put("same", "one", (10, 0));
+        task.put("version", "one", (10, 0));
+        // Written again in the same size, with the same time.
+        let files = built(&|| base.put("version", "two", (10, 0)));
+        assert!(task.settle(&files, TOUCHED, &[]).1);
+        assert_eq!(
+            (task.time("same"), task.time("src/deep")),
+            ((10, 0), (10, 0))
+        );
+        assert!(task.time("version") > ENDED);
+        // Also for the next build, whose commit has the file in the same place, with the same time.
+        base.put("version", "one", (10, 0));
+        let mut files = files;
+        for f in files.files.values_mut() {
+            f.was = (10, 0);
+        }
+        assert!(base.settle(&files, None, &[]).1);
+        assert!(base.time("version") > ENDED);
+        // A link has no time that could say so.
+        let files = built(&|| base.link("current", "version"));
+        assert!(!task.settle(&files, TOUCHED, &[]).1);
+    }
+
+    #[test]
+    fn a_first_run_uses_the_agents_own_folder_only_with_all_that_the_kept_one_has() {
+        let t = testdir::TestDir::new("workroom-ready", "both");
+        let (base, task) = (Folder::new("both-base"), Folder::new("both-task"));
+        for f in [&base, &task] {
+            f.put("src/a", "one", (10, 0));
+        }
+        let used = |n: usize| {
+            let keep = t.path().join(format!("a{n}"));
+            std::fs::create_dir_all(keep.join("node_modules/a")).unwrap();
+            std::fs::create_dir_all(keep.join("node_modules/.cache")).unwrap();
+            std::fs::create_dir_all(keep.join("dist")).unwrap();
+            std::fs::write(keep.join("node_modules/a/index.js"), "x").unwrap();
+            std::fs::write(list_of(&keep), base.built(ENDED).text()).unwrap();
+            let mut kept = Kept::at(keep.clone(), TOUCHED);
+            kept.settle(
+                &task.work(),
+                &task.work(),
+                Some(vec!["node_modules/".into()]),
+            );
+            keep.join("dist").is_dir()
+        };
+        assert!(used(1), "the agent has none");
+        std::fs::create_dir_all(task.work().join("node_modules/a")).unwrap();
+        assert!(
+            !used(2),
+            "what is in dist may be from a package that the agent does not have"
+        );
+        task.put("node_modules/a/index.js", "x", (5, 0));
+        assert!(used(3));
+    }
+
+    #[test]
+    fn a_folder_is_new_when_it_got_or_lost_a_name_and_goes_by_the_time_it_has_where_it_was_copied_from(
+    ) {
+        let (base, task, from) = (
+            Folder::new("names"),
+            Folder::new("names-task"),
+            Folder::new("names-from"),
+        );
+        for f in [&base, &task, &from] {
+            f.put("src/a", "a", (10, 0));
+            set_time(&f.work().join("src"), (20, 0)).unwrap();
+        }
+        let built = base.built(ENDED);
+        // The copy's own folder is as new as the copying; the one it was copied from is old.
+        let one = |old: &Files, at: Time| {
+            set_time(&from.work().join("src"), at).unwrap();
+            settle(&task.work(), &from.work(), old, TOUCHED, &Set::new())
+                .unwrap()
+                .files
+        };
+        let first = one(&built, (1500, 0));
+        assert_eq!(task.time("src"), (20, 0));
+        one(&built, (3000, 0));
+        assert_eq!(task.time("src"), (3000, 0), "the agent has written in it");
+        task.put("src/b", "b", (10, 0));
+        for old in [&built, &first] {
+            let old = Files {
+                ended: Some(ENDED),
+                ..old.clone()
+            };
+            one(&old, (1500, 0));
+            assert!(task.time("src") > ENDED, "it holds another name");
+        }
+        // A link in its place is not followed, or the time of a folder of this machine would show in the sandbox.
+        let host = Folder::new("names-host");
+        std::fs::create_dir_all(host.work().join("src/deep")).unwrap();
+        std::fs::create_dir_all(task.work().join("src/deep")).unwrap();
+        set_time(&host.work().join("src/deep"), (5000, 5)).unwrap();
+        std::fs::remove_dir_all(from.work().join("src")).unwrap();
+        from.link("src", host.work().join("src").to_str().unwrap());
+        one(&built, (1500, 0));
+        assert!(task.time("src/deep") != (5000, 5));
+    }
+
+    #[test]
+    fn what_was_built_is_not_used_with_a_link_that_leads_elsewhere_or_was_not_there() {
+        let (base, task) = (Folder::new("links"), Folder::new("links-task"));
+        for f in [&base, &task] {
+            f.put("one", "one", (10, 0));
+            f.put("two", "two", (10, 0));
+            f.link("current", "one");
+            f.link("src/up", "../two");
+        }
+        let built = base.built(ENDED);
+        let usable = || task.settle(&built, TOUCHED, &["packages"]).1;
+        assert!(usable(), "the same links");
+        // Also on the base branch, whose next build goes on from the one before.
+        base.link("current", "two");
+        assert!(!base.settle(&built, None, &[]).1);
+        // In place of a file or a folder that was there.
+        task.link("two", "one");
+        assert!(!usable());
+        std::fs::remove_file(task.work().join("two")).unwrap();
+        task.put("two", "two", (10, 0));
+        assert!(usable());
+        task.link("added", "src");
+        assert!(!usable());
+        std::fs::remove_file(task.work().join("added")).unwrap();
+        // Also one of the agent's own that git leaves out: it may stand where the build had a folder.
+        task.link("packages", "/usr/lib");
+        assert!(!usable());
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_makes_no_changed_file_old() {
+        let t = testdir::TestDir::new("workroom-ready", "clock");
+        let (keep, f) = (t.path().join("a1"), Folder::new("clock-task"));
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        for name in ["same", "first", "second"] {
+            f.put(name, "one", (10, 0));
+        }
+        // The build ended an hour from now, as the clock says it.
+        let ended = (clock().0 + 3600, 0);
+        std::fs::write(list_of(&keep), f.built(ended).text()).unwrap();
+        let mut built = ended;
+        for (name, text) in [
+            ("first", "two"),
+            ("second", "two"),
+            ("first", "six"),
+            ("", ""),
+        ] {
+            if !name.is_empty() {
+                f.put(name, text, clock());
+            }
+            let mut kept = Kept::at(keep.clone(), TOUCHED);
+            kept.settle(&f.work(), &f.work(), Some(Vec::new()));
+            assert!(keep.join("out").is_dir());
+            if !name.is_empty() {
+                assert!(f.time(name) > built, "{name} {text}");
+            }
+            kept.ended();
+            built = kept.files.unwrap().ended.unwrap();
+            assert!(built >= ended);
+        }
+        // Where git cannot say what it leaves out, nothing that was built is used.
+        Kept::at(keep.clone(), TOUCHED).settle(&f.work(), &f.work(), None);
+        assert!(!keep.join("out").exists());
+    }
+
+    #[test]
+    fn an_agents_own_build_is_used_where_it_has_all_that_is_kept() {
+        let t = testdir::TestDir::new("workroom-ready", "own");
+        let (keep, copy) = (t.path().join("a1"), t.path().join("copy"));
+        for dir in ["out", "gen"] {
+            std::fs::create_dir_all(keep.join(dir)).unwrap();
+        }
+        std::fs::create_dir_all(copy.join("out")).unwrap();
+        std::fs::write(list_of(&keep), Files::default().text()).unwrap();
+        let waits = || Kept::at(keep.clone(), Some((1, 0))).waits(&copy);
+        assert!(!waits(), "the agent has only a part of it");
+        std::fs::create_dir_all(copy.join("gen")).unwrap();
+        assert!(waits());
+        std::fs::remove_file(list_of(&keep)).unwrap();
+        assert!(!waits(), "it did not begin as a ready-made one");
+    }
+
+    #[test]
+    fn a_build_goes_when_its_list_cannot_be_written() {
+        let t = testdir::TestDir::new("workroom-ready", "no-list");
+        let keep = t.path().join("a1");
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        let mut kept = Kept::at(keep.clone(), None);
+        kept.ended();
+        assert!(keep.join("out").is_dir());
+        std::fs::remove_file(list_of(&keep)).unwrap();
+        std::fs::create_dir_all(list_of(&keep).join("in the way")).unwrap();
+        kept.ended();
+        assert!(!keep.join("out").exists());
+    }
+
+    #[test]
+    fn a_list_reads_back_as_it_was_written() {
+        let f = Folder::new("list");
+        f.put("two words", "x", (10, 5));
+        f.mode("two words", 0o755);
+        f.link("a link", "two words");
+        let mut files = f.built((12, 34));
+        assert_eq!(Files::read(&files.text()), Some(files.clone()));
+        files.ended = None;
+        assert_eq!(Files::read(&files.text()), Some(files));
+        assert_eq!(Files::read(""), None);
+        assert_eq!(Files::read("-\n3 1.0 nonsense"), None);
+    }
+}

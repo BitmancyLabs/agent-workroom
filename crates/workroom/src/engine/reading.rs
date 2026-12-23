@@ -48,8 +48,8 @@ struct BesideTasks {
 }
 
 impl StateRows {
-    /// Every row of the state, in one call of `Engine::db`: it holds the database's lock throughout, so no other
-    /// thread of this program writes between two of these queries.
+    /// Every row of the state, in one call of `Engine::db`: nothing another thread writes comes between two of these
+    /// queries (`page_reads.rs` reads as of one moment; the connection for everything is held throughout).
     fn read(c: &Connection) -> Result<StateRows, String> {
         let projects = db::rows(c, "SELECT * FROM projects ORDER BY id", [])?;
         let tasks = db::rows(
@@ -356,6 +356,8 @@ impl Engine {
         let mut in_line = self.line_view();
         // And those with a heavy command that waits for the machine (`check_line.rs`).
         let mut heavy = self.heavy_view();
+        // And those whose finished work waits to go into the project (`finish_line.rs`).
+        let mut finished = self.finish_view();
         for task in tasks.iter_mut() {
             facts.add_to(task);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
@@ -363,6 +365,7 @@ impl Engine {
             let tid = task["id"].as_i64().unwrap_or(0);
             task["line"] = in_line.remove(&tid).unwrap_or(Value::Null);
             task["command_waits"] = heavy.remove(&tid).unwrap_or(Value::Null);
+            task["finish_line"] = finished.remove(&tid).unwrap_or(Value::Null);
             actions::show_own_agent(task);
             task["chat"] = json!(chats_id == Some(&task["project_id"]));
             // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
@@ -537,6 +540,7 @@ impl Engine {
         say_resumes(&mut task, resumes_row.as_ref());
         task["line"] = self.line_view().remove(&task_id).unwrap_or(Value::Null);
         task["command_waits"] = self.heavy_view().remove(&task_id).unwrap_or(Value::Null);
+        task["finish_line"] = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
         // What went with the task's own prompt, by name and size: what the person attached, or, for a task the
         // project's coordinator made, the summaries it handed on (`lead_choices.rs`).
         task["prompt_attachments"] = attached_row

@@ -581,7 +581,9 @@ mod tests {
             ),
         ];
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut folders = vec![src.clone()];
+        // Model only's program, a crate of its own, writes none of it either.
+        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
+        let mut folders = vec![src.clone(), chat.clone()];
         let (mut files, mut seen, mut wrong) = (0, HashSet::new(), Vec::new());
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
@@ -592,12 +594,16 @@ mod tests {
                 }
                 let name = path
                     .strip_prefix(&src)
+                    .or_else(|_| path.strip_prefix(&chat))
                     .unwrap()
                     .to_string_lossy()
                     .into_owned();
                 if !name.ends_with(".rs")
                     || name.ends_with("tests.rs")
                     || name.ends_with("who_runs.rs")
+                    // Whole tables of a database nobody has open, with no engine there: what a task may do is taken
+                    // over from the present database for the same agent only.
+                    || name == "database/put_back.rs"
                 {
                     continue;
                 }
@@ -651,20 +657,7 @@ mod tests {
         ];
         std::fs::write(&file, settings.concat()).unwrap();
         let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, Some(&dir.join("me")), &home).unwrap();
-        let eng = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let eng = crate::engine::tests::engine_with(dir, &settings, Some(&dir.join("me")));
         let project = eng
             .db(|c| {
                 db::insert(

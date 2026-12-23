@@ -4,6 +4,27 @@ The record (`HOME/record/ledger.ndjson`) holds one entry per step: who acted (`a
 it is about (`subject`) and the step's own facts (`detail`). How the record is kept and checked is in
 [architecture.md](architecture.md); this page lists every `action` it can hold.
 
+## A step written down later
+
+When the record cannot be written for a while (the disk stalls or is full, another program holds the database), Workroom
+does one of two things. What a person asks for and what Workroom is about to do is refused: it did not happen, and
+nothing says that it did. A step that has happened already, such as a turn's end or a task finished, is kept beside the
+record in `HOME/record/waiting.ndjson` (readable by its owner only), and goes into the record, in order, as soon as that
+can be written: within seconds, or when Workroom starts again. Such an entry says so in its `detail`:
+
+```json
+"late": {"happened": 1798000000000, "id": "0d9f…"}
+```
+
+`happened` is when the step happened, in milliseconds as `ts` is; the entry's own `ts` is when it was written down. `id` is what keeps a step from
+being written twice after a stop halfway. The page shows the first, with "written down later". While steps wait,
+`workroom record verify`, `GET /api/record/verify` (`waiting`) and the page say how many; the file is there only that
+long. A line in it that cannot be read is never guessed at: the file is kept as `waiting.damaged-TIME` and the record
+says so (`record.waiting_damaged`). A version of Workroom from before this ignores the file; the next one that knows it
+writes the steps down.
+
+## The actions
+
 The list is one table in the program, `crates/workroom/src/record_actions.rs`. The page reads it from
 `GET /api/record/actions` (`{"actions": [{"name", "words", "fields", "writer"}]}`) and says each entry as a sentence
 after who did it: "You", "Workroom", or the agent. `{field}` in the words stands for that field of the entry's detail.
@@ -23,10 +44,13 @@ prints it as it is. Another document that names an action names one of these.
 | `workroom.restart` | restarted Workroom | Workroom |
 | `workroom.recover` | picked up after a restart | Workroom |
 | `workroom.backup` | made the backup {name} | Workroom |
+| `database.change` | changed its database for this version, after a copy of it: {copy} | Workroom |
+| `database.put_back` | put a copy of the database back: {copy} | Workroom |
 | `workroom.tidy` | tidied up after finished tasks | Workroom |
 | `workroom.clear_repeats` | cleared {lines} stored lines that agents had sent again ({megabytes} MB) | Workroom |
 | `workroom.give_space_back` | gave {megabytes} MB of the database's free space back to the disk | Workroom |
 | `record.repair` | finished the record's last entry after a stop cut it short | the record |
+| `record.waiting_damaged` | found {lines} damaged lines among the steps that waited to be written down; the file is kept as {kept_in} | Workroom |
 | `page.password_chosen` | chose the page password | Workroom |
 | `page.sign_in` | signed in to the page | Workroom |
 | `page.sign_out` | signed out of the page | Workroom |
@@ -54,6 +78,8 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.quick_check` | set the quick check to {command} | Workroom |
+| `project.ready_build` | set the build made ready for new tasks to {command} | Workroom |
+| `project.ready_made` | built the project ahead of its tasks with {command}: {state} | Workroom |
 | `check.quick` | ran the project's quick check {command} on what the task changed: {state} | Workroom |
 | `project.rule_removed` | took back an "always allow" of {tool} in a project | Workroom |
 | `task.rule_removed` | took back an "always allow" of {tool} in a task | Workroom |
@@ -98,6 +124,12 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
+| `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
+| `finish.line.first` | let the finished work go in first | Workroom |
+| `finish.line.out` | its finished work left the line: {why} | Workroom |
+| `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |
+| `finish.line.still` | the line of finished work stands still: {why} | Workroom |
+| `finish.line.take_back` | had what a cut finish left in the project taken back | Workroom |
 | `task.unkeep` | took the task's kept work back out of {path} | Workroom |
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |
@@ -161,6 +193,7 @@ prints it as it is. Another document that names an action names one of these.
 | `work.takeback` | brought back {written} files | Workroom |
 | `work.left_out` | left build output out of the commit | Workroom |
 | `work.cleared` | cleared from the task's copy of the project: {paths} | Workroom |
+| `builds.cleared` | removed files that a run builds again ({size}) | Workroom |
 | `work.put_back` | put back into the task's copy of the project: {paths} | Workroom |
 | `work.read_only` | the turn only read: nothing to bring back | Workroom |
 | `work.token_removed` | removed files that held what looks like a sign-in token: {files} | Workroom |

@@ -139,7 +139,7 @@ fn agent_command(agent: &AgentEntry, scratch: &Scratch) -> Result<Command, Strin
     if let (AgentKind::Model, Some(server)) = (agent.kind, &agent.server) {
         // As in a turn, but with an address nothing answers at: only `initialize` and `session/new` are asked, and
         // neither reaches the server.
-        cmd.envs(crate::chat_agent::env_for(server, "http://127.0.0.1:9"));
+        cmd.envs(chat_agent::env_for(server, "http://127.0.0.1:9"));
     }
     if let Some(install) = &agent.pi {
         // As in a turn: the launcher the adapter would start. Only `initialize` is asked, which starts no launcher.
@@ -454,10 +454,13 @@ pub(super) fn offer_key(agent: &AgentEntry) -> OfferKey {
 }
 
 /// What each agent offers, read once from the `agent_offers` table at start and written through to it, so that a
-/// request for the page's state reads no task row and parses no JSON.
+/// request for the page's state reads no task row and parses no JSON. A lock of its own, never held while the table is
+/// written: the page's state is answered also while the database is slow to take a change.
+pub(super) type Offered = HashMap<OfferKey, Value>;
+
+/// Held by whoever changes what an agent offers, until it stands in the table too.
 #[derive(Default)]
 pub(crate) struct Offers {
-    known: HashMap<OfferKey, Value>,
     /// The agents asked at this run of Workroom: one is asked once, not at every change of the settings.
     asked: HashSet<OfferKey>,
 }
@@ -465,11 +468,11 @@ pub(crate) struct Offers {
 impl Engine {
     /// What the agent of this entry offers, as last said: at a start, or by a turn.
     pub(super) fn offer_of(&self, agent: &AgentEntry) -> Option<Value> {
-        lock(&self.offers).known.get(&offer_key(agent)).cloned()
+        lock(&self.offered).get(&offer_key(agent)).cloned()
     }
 
-    /// Keep what an agent offers, in memory and in the table. Under the lock, so two writers keep the newer.
-    fn keep_offer(&self, offers: &mut Offers, key: OfferKey, report: Value) {
+    /// Keep what an agent offers, in memory and in the table. Under the writers' lock, so of two the newer stays.
+    fn keep_offer(&self, _writing: &mut Offers, key: OfferKey, report: Value) {
         let text = report.to_string();
         let _ = self.db(|c| {
             db::exec(
@@ -479,13 +482,13 @@ impl Engine {
                 params![key.0, key.1, key.2, text, now()],
             )
         });
-        offers.known.insert(key, report);
+        lock(&self.offered).insert(key, report);
     }
 
     /// Forget what the agent `id` offered, of every program: an account that became another program, or is gone.
     pub(super) fn forget_offers(&self, id: &str) {
         let mut offers = lock(&self.offers);
-        offers.known.retain(|k, _| k.0 != id);
+        lock(&self.offered).retain(|k, _| k.0 != id);
         offers.asked.retain(|k| k.0 != id);
         let _ = self.db(|c| db::exec(c, "DELETE FROM agent_offers WHERE agent = ?1", params![id]));
     }
@@ -506,9 +509,7 @@ impl Engine {
         for r in rows {
             let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
             if let Ok(v) = serde_json::from_str::<Value>(&text("report")) {
-                offers
-                    .known
-                    .insert((text("agent"), text("program"), text("args")), v);
+                lock(&self.offered).insert((text("agent"), text("program"), text("args")), v);
             }
         }
         let now = self.agents();
@@ -516,7 +517,7 @@ impl Engine {
             .chain(now.projects.values())
             .chain(now.choices.values())
         {
-            if offers.known.keys().any(|k| k.0 == agent.id) {
+            if lock(&self.offered).keys().any(|k| k.0 == agent.id) {
                 continue;
             }
             let old = self
@@ -548,11 +549,12 @@ impl Engine {
             .unwrap_or_else(|_| self.agents().every.clone());
         let key = offer_key(&entry);
         let mut offers = lock(&self.offers);
-        let mut next = merged_offer(offers.known.get(&key), offer);
+        let before = lock(&self.offered).get(&key).cloned();
+        let mut next = merged_offer(before.as_ref(), offer);
         composer::pin_models(&mut next, &entry);
         next["agent"] = json!(entry.id);
         next["probed"] = json!(true);
-        if offers.known.get(&key) != Some(&next) {
+        if before.as_ref() != Some(&next) {
             self.keep_offer(&mut offers, key, next.clone());
             drop(offers);
             self.emit(
@@ -627,8 +629,7 @@ impl Engine {
                 let mut offers = lock(&self.offers);
                 // What the program said now wins; what it could not say without a sign-in (its models, once a turn
                 // said them) is kept.
-                let mut next = offers
-                    .known
+                let mut next = lock(&self.offered)
                     .get(&key)
                     .filter(|o| o.is_object())
                     .cloned()

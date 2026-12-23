@@ -407,6 +407,14 @@ impl Engine {
         }))
     }
 
+    /// Whether a folder can be put in an organization as a project: it can be used, and has the workflow the settings
+    /// file names for that folder's new tasks, if any. [`Engine::set_project_org`] asks the same as it saves.
+    pub(super) fn may_be_in(&self, dir: &str, org: &str) -> R<()> {
+        usable(org).map_err(named_in_body)?;
+        let settings = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        crate::workflows::workflow_goes_with(&settings, dir, org).map_err(|why| no(409, why))
+    }
+
     /// Put a project in an organization (`org = "ID"` in the project's table of the settings file), or back in
     /// the built-in one. Tasks made before keep the organization they were made in.
     pub fn set_project_org(self: &Arc<Self>, project_id: i64, org: &str) -> R<Value> {

@@ -219,23 +219,6 @@ pub(super) fn message_tools(send: bool, wait: i64) -> Value {
     Value::Array(out)
 }
 
-/// How item `other` (made by `its_parent`, 0 for none) is of the family of item `me` (made by `my_parent`): itself,
-/// the item that made `me`, the ones `me` made, or the ones made beside it. Nothing further: not the item that made
-/// the one that made it, not an item made by one made beside it. None when it is not of the family.
-pub(super) fn kin(me: i64, my_parent: i64, other: i64, its_parent: i64) -> Option<&'static str> {
-    if other == me {
-        Some("your own item")
-    } else if its_parent == me {
-        Some("made by your item")
-    } else if my_parent != 0 && my_parent == other {
-        Some("made your item")
-    } else if my_parent != 0 && my_parent == its_parent {
-        Some("made beside your item")
-    } else {
-        None
-    }
-}
-
 /// What the sender of an answer is told when the recipient waits for it in a call.
 fn awaited_words(to: i64) -> String {
     format!(
@@ -584,11 +567,11 @@ impl Engine {
         self.db(|c| Ok(ended_in(c, task))).unwrap_or(false)
     }
 
-    /// The other items a task's agent may message, as `messages.reach` says: open ones only, each with its title,
-    /// step, agent and whether a turn runs in it.
+    /// The other items a task's agent may message: those `messages.reach` lets it reach ([`Engine::within_reach`])
+    /// whose agent is messaged, and its project's coordinator. Each with its title, step, agent and whether a turn
+    /// runs in it.
     pub(super) fn peers(&self, task_id: i64) -> R<Vec<Value>> {
         let reach = self.messages_reach_of(task_id);
-        let reach = reach.as_str();
         if reach == "off" {
             return Ok(Vec::new());
         }
@@ -597,58 +580,14 @@ impl Engine {
         if let Some(p) = self.lead_project(task_id) {
             return self.lead_peers(task_id, p["id"].as_i64().unwrap_or(0));
         }
-        let project = task["project_id"].as_i64().unwrap_or(0);
-        // `goal` reaches past the project: the items of the same goal of the same organization, in any project.
-        let goal = match task["goal"].as_str() {
-            Some(g) if reach == "goal" && !g.is_empty() => g.to_string(),
-            _ => String::new(),
-        };
-        let org = self.org_of_task(task_id);
-        let rows = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT * FROM tasks WHERE (project_id = ?1 OR (?3 != '' AND goal = ?3)) AND id != ?2 \
-                 AND state NOT IN ('merged', 'discarded') ORDER BY id",
-                params![project, task_id, goal],
-            )
-        })?;
-        let my_parent = task["parent_id"].as_i64().unwrap_or(0);
-        let mut out = Vec::new();
-        for t in rows {
-            let id = t["id"].as_i64().unwrap_or(0);
-            // An item whose agent is not messaged (its named agent says `send` or `off`) is no one's peer.
-            if self.ended(&t) || self.is_chat(id) || !self.may(id).1 {
-                continue;
-            }
-            let elsewhere = t["project_id"].as_i64().unwrap_or(0) != project;
-            // An item of another project is reached only through the goal, and only in the same organization: two
-            // organizations' goals of one name are two goals.
-            if elsewhere && (goal.is_empty() || self.org_of_task(id) != org) {
-                continue;
-            }
-            let kin = kin(task_id, my_parent, id, t["parent_id"].as_i64().unwrap_or(0));
-            if reach == "family" && kin.is_none() {
-                continue;
-            }
-            let relation = match kin {
-                Some(k) => k,
-                None if elsewhere => "in your goal, in another project",
-                None => "in your project",
-            };
-            out.push(json!({
-                "item": id,
-                "title": t["title"],
-                "step": t["step"],
-                "agent": self.name_on(id),
-                "working": matches!(self.running_session(id), Ok(Some(_))),
-                "waits_for_person": self.waits_for_person(id),
-                "answers": self.may(id).0,
-                "started": t["state"] != TaskState::New,
-                "relation": relation,
-            }));
-        }
+        let mut out: Vec<Value> = self
+            .within_reach(&task, &reach, false)?
+            .iter()
+            .filter(|(t, _)| t["id"] != task["id"] && self.messaged(t))
+            .map(|(t, how)| self.peer(t, how))
+            .collect();
         // The project's coordinator, when it has one that is on: every task's agent of the project may message it.
-        if let Some(lead) = self.project_lead(project) {
+        if let Some(lead) = self.project_lead(task["project_id"].as_i64().unwrap_or(0)) {
             if lead != task_id {
                 out.push(json!({
                     "item": lead,
@@ -675,25 +614,32 @@ impl Engine {
                 params![project],
             )
         })?;
-        let mut out = Vec::new();
-        for t in rows {
-            let id = t["id"].as_i64().unwrap_or(0);
-            if id == lead || self.ended(&t) || !self.may(id).1 {
-                continue;
-            }
-            out.push(json!({
-                "item": id,
-                "title": t["title"],
-                "step": t["step"],
-                "agent": self.name_on(id),
-                "working": matches!(self.running_session(id), Ok(Some(_))),
-                "waits_for_person": self.waits_for_person(id),
-                "answers": self.may(id).0,
-                "started": t["state"] != TaskState::New,
-                "relation": "in the project you coordinate",
-            }));
-        }
-        Ok(out)
+        Ok(rows
+            .iter()
+            .filter(|t| t["id"] != json!(lead) && self.messaged(t))
+            .map(|t| self.peer(t, "in the project you coordinate"))
+            .collect())
+    }
+
+    /// Is a task's agent messaged at all? Not once the task has ended, nor one whose named agent says `send` or `off`.
+    fn messaged(&self, task: &Value) -> bool {
+        !self.ended(task) && self.may(task["id"].as_i64().unwrap_or(0)).1
+    }
+
+    /// A task as `list_peers` and the page show it to another that may message its agent, `relation` says why.
+    fn peer(&self, task: &Value, relation: &str) -> Value {
+        let id = task["id"].as_i64().unwrap_or(0);
+        json!({
+            "item": id,
+            "title": task["title"],
+            "step": task["step"],
+            "agent": self.name_on(id),
+            "working": matches!(self.running_session(id), Ok(Some(_))),
+            "waits_for_person": self.waits_for_person(id),
+            "answers": self.may(id).0,
+            "started": task["state"] != TaskState::New,
+            "relation": relation,
+        })
     }
 }
 
