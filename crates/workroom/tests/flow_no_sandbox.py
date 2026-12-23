@@ -4,7 +4,7 @@ import json, pathlib
 from flowlib import answer_all, check, FAKE_ACP, git, idle, new_repo, record_of, says, step_yaml, until, workflow_yaml, Workroom
 
 
-# fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
+# fits: crates/fence/src/none.rs crates/fence/src/pause.rs crates/settings/src/sandbox_off.rs crates/workroom/src/engine/how_runs.rs crates/workroom/src/engine/session.rs crates/workroom/src/engine/turn/begin.rs crates/workroom/src/engine/turn/spawn.rs crates/agent/src/mcp.rs crates/workroom/src/tools_bridge.rs
 # seconds: 20
 def no_sandbox(base, others):
     """An agent with no sandbox, where the person chose that: it runs as the person, with their files and network in
