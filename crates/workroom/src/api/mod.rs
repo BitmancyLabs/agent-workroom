@@ -657,8 +657,10 @@ fn start(words: &[String]) -> Result<(), String> {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     let _ = restart::STARTED.set((words.to_vec(), port));
     let program = if agents.every.program_found() {
+        let off = crate::orgs::sandbox_off_here(agents.sandbox_off.clone());
+        let but = off.open().map_or("", |_| ", but where you turned it off");
         format!(
-            "{} (in a bubblewrap sandbox)",
+            "{} (in a bubblewrap sandbox{but})",
             agents.every.program.display()
         )
     } else {
