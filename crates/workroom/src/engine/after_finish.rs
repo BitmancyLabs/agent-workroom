@@ -302,6 +302,8 @@ impl Engine {
                 "This project has no command for after Finish now. Set one in the project's settings, then run it again.",
             ));
         }
+        // It starts by itself yet.
+        self.finish_not_owed(task_id)?;
         if let Some(run) = self.after_finish_running(task_id) {
             return Err(no(
                 409,
@@ -519,6 +521,12 @@ impl Engine {
             group,
             json!({"text": format!("This project's {} did not start: {why}. Run it again.", step_words(group)), "warn": true, "after_finish": "failed"}),
         );
+    }
+
+    /// A task's own command was left out, for the reason `words` says: the person can have it run.
+    pub(super) fn after_finish_not_run(&self, task_id: i64, words: &str) {
+        let note = json!({"text": words, "warn": true, "after_finish": "failed"});
+        self.after_finish_tell(&[task_id], false, note);
     }
 
     /// The titles of these tasks, one a line.

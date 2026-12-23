@@ -7,7 +7,7 @@ GIT_WORDS = ("git", "commit", "branch", "merge", "queue", "conflict", "base", "w
 
 
 # fits: crates/workroom/src/engine/finish_line* crates/worktree/src/cut.rs crates/workroom/src/task_cli/*
-# seconds: 35
+# seconds: 55
 def finish_line(base, others):
     """Finished work goes into its project one after the other, by itself. The person presses Finish and walks away: a
     task with others ahead takes its place, one whose check runs waits for it, one that clashes is sent back and the next
@@ -172,6 +172,32 @@ def finish_line(base, others):
         (own / "notes.txt").unlink()
         h.wait(s, lambda v: v["task"]["state"] == "merged")
         check(asked() - before <= 1 and (own / "notes.txt").read_text().strip() == "notes", "the edit gone, it goes in by itself", str(asked() - before))
+
+        # Workroom stops just after a task was finished, and the project's folder is not there when it starts again.
+        ran, far, away = base / "fl-ran", base / "repo-fl-far", base / "fl-away"
+        z = h.ok("POST", "/api/projects", {"path": str(new_repo(far))})["id"]
+        h.ok("POST", f"/api/projects/{z}/after-finish", {"command": f"echo ran >> '{ran}'"})
+        x, = works(z, Far=("far.txt", "far"))
+        cut.write_text("merged")
+        try:
+            h.finish(x)
+        except (urllib.error.URLError, OSError, http.client.HTTPException):
+            pass  # it may end before it answers
+        h.proc.wait(timeout=30)
+        far.rename(away)
+        h.start()
+        owed = lambda: [n for n in h.task(x)["events"] if n["kind"] == "note" and "cannot be read now" in n["data"].get("text", "")]
+        until(owed, "the task to say that the folder cannot be read")
+        time.sleep(7)  # longer than two looks at the line
+        code, said = run("show", x)
+        check(not ran.exists() and len(owed()) == 1 and "What follows could not be done yet: the project's folder" in said
+              and run("wait", x, "--timeout", "1")[0] == 4,
+              "with the project's folder away after a stop, the command after Finish waits, and the task says why, once", f"{code} {said}")
+        away.rename(far)
+        code, said = run("wait", x, "--timeout", "60")
+        time.sleep(7)
+        check(code == 0 and ran.read_text() == "ran\n" and line(x) is None and (far / "far.txt").exists()
+              and len(h.entries("task.merge", task=x)) == 1, "the folder back, the command runs by itself, once, and a wait ends after it", f"{code} {said}")
         h.kill()
     except (AssertionError, KeyError, TypeError, subprocess.TimeoutExpired) as err:
         check(False, "the finish line flow goes through", f"{type(err).__name__}: {err}")

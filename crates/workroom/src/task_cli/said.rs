@@ -112,7 +112,8 @@ fn indented(text: &str, by: &str) -> String {
 
 /// `Task 5 (Fix the login page): working.`
 ///
-/// One in the line of finished work says its place, or why it left, and what the line stands still for.
+/// One in the line of finished work says its place, or why it left, and what the line stands still for. One whose work is
+/// in says what keeps the rest of its finish waiting.
 pub fn line(status: &Value) -> String {
     let place = &status["finish_line"];
     let in_it = ["line_to_finish", "sent_back"].contains(&text(status, "standing"));
@@ -122,6 +123,9 @@ pub fn line(status: &Value) -> String {
         if place["still"] == true {
             more = format!("  {}.\n", plain(text(place, "why")));
         }
+    } else if text(status, "standing") == "finishing" && !text(place, "why").is_empty() {
+        stands = plain(text(place, "words"));
+        more = format!("  {}.\n", plain(text(place, "why")));
     }
     format!(
         "Task {} ({}): {stands}.\n{more}",
