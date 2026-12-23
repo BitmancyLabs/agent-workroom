@@ -9,7 +9,7 @@ import { useConfirm } from "@/components/workbench/confirm";
 import { Pill } from "@/components/app/pill";
 import { act, api, type ApiError } from "../lib/api";
 import { toast } from "../lib/toast";
-import { doneNothingLeft, finishLeft, lineOf, plural, short } from "../lib/words";
+import { doneNothingLeft, finishBack, finishLeft, finishPlace, finishWaits, lineOf, plural, short } from "../lib/words";
 import { StatePill } from "./pills";
 import { keepChoice, letAgentCombine, useChooseVersions, type Pick, type Versions } from "./versions";
 
@@ -61,7 +61,8 @@ export function combineAsk({ base, files, under_way, why, who }: Combine): { tit
 }
 
 // The Finish of one task: `[dialog, finish]`; render the dialog, call `finish(id, base, head?)`. `head` is the commit
-// the person read; without it the diff's own head is merged, as the confirm names it. True when merged.
+// the person read; without it the diff's own head is merged, as the confirm names it. True when it went in, or stands in
+// the line of finished work and goes in by itself.
 export function useFinish(): [ReactNode, (id: number, base: string, head?: string | null) => Promise<boolean>] {
   const [dialog, confirm] = useConfirm();
   const [chooser, choose] = useChooseVersions();
@@ -82,7 +83,9 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
       if (asked.versions || asked.combine) return null;
       throw e;
     }), null);
-    if (merged) toast(ok);
+    // Others are ahead, or its check still runs: it has its place, and nothing went in yet.
+    const said = (done: any) => toast(done.in_line ? `${finishPlace(done)?.words ?? "In line to finish"}. It goes in by itself.` : ok);
+    if (merged) said(merged);
     // The base has newer work on the same files: the agent combines the two in the task, when the person says so.
     if (asked.combine) {
       if (await confirm({ name: "task-combine", ...combineAsk(asked.combine), no: "Not now" })) await letAgentCombine(id);
@@ -94,14 +97,16 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     if (!picks || picks === "agent") return false;
     // Chosen for the task's own copy: the person looks at the result first, and finishes that.
     if (asked.versions.under_way) { await keepChoice(id, picks); return false; }
-    return !!(await act(() => merge(picks), ok));
+    const chosen = await act(() => merge(picks), null);
+    if (chosen) said(chosen);
+    return !!chosen;
   }, [confirm, choose]);
   return [<>{dialog}{chooser}</>, finish];
 }
 
 // The pill of a task's state, saying "done: finish to merge" for an item whose workflow ended with its work unmerged.
 export function TaskStatePill({ task, id, base }: { task: any; id?: string; base?: string }) {
-  if (lineOf(task)) return <StatePill id={id} task={task} />;
+  if (lineOf(task) || finishWaits(task) || finishBack(task)) return <StatePill id={id} task={task} />;
   if (!task.pending && finishLeft(task)) {
     return <span id={id} className="pill ok" data-finish-left title={`Its workflow ended in ${task.ended_in?.name || "a final step"}; Finish merges its work into ${base || "the base branch"}`}>done: finish to merge</span>;
   }

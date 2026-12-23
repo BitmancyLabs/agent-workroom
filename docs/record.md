@@ -122,6 +122,12 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
+| `finish.line` | finished it, and it waits in line to go in, {ahead} ahead of it | Workroom |
+| `finish.line.first` | let the finished work go in first | Workroom |
+| `finish.line.out` | its finished work left the line: {why} | Workroom |
+| `finish.line.left` | sent the finished work back out of the line: {why} | Workroom |
+| `finish.line.still` | the line of finished work stands still: {why} | Workroom |
+| `finish.line.take_back` | had what a cut finish left in the project taken back | Workroom |
 | `task.unkeep` | took the task's kept work back out of {path} | Workroom |
 | `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
 | `task.after_finish` | the command for after Finish ended: {result} | Workroom |

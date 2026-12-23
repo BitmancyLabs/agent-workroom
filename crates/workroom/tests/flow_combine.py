@@ -101,4 +101,7 @@ def combine(base, others):
           "Update pressed again asks the agent again, where it was refused before", f"{status} {str(d)[:300]} {v['turns'][-1]['prompt'][:300]}")
     h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "writenow both.txt all of it"})
     v = h.wait(t, lambda v: idle(v) and v["turns"][-1]["state"] == "done")
-    check(h.finish(t)[0] == 200 and (repo / "both.txt").read_text() == "all of it\n", "once combined, the task finishes")
+    # Its check may still run: then it goes in by itself once that passed.
+    status, _ = h.finish(t)
+    h.wait(t, lambda v: v["task"]["state"] == "merged")
+    check(status == 200 and (repo / "both.txt").read_text() == "all of it\n", "once combined, the task finishes")

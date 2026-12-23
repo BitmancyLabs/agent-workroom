@@ -1,0 +1,1460 @@
+//! The line of finished work: the order in which the tasks a person finished go into their project.
+//!
+//! It is not the line of turns that wait for room (`turn_line.rs`), which says when an agent may start, nor that of
+//! heavy commands (`check_line.rs`). A person presses Finish; the task's work goes in at once when nothing is ahead of
+//! it, as it always did, and else by itself when its turn comes:
+//!
+//! - **One at a time in a project**, in order ([`Line::begin`]). Projects do not wait for each other.
+//! - **What was read, and nothing else** (`seen`): a task whose work changed, or that the person wrote to, leaves the
+//!   line and says so. What it was finished with is looked at again under the gate turns start through
+//!   (`Engine::merge_seen`).
+//! - **A check that still runs at Finish** is waited for, and others pass meanwhile. It passes: the task goes in. It
+//!   fails: the task leaves. A check that had failed before the person pressed Finish was theirs to look past.
+//! - **Work that does not fit** (the same lines, two versions of a document) leaves with the reason, and those behind
+//!   it go on.
+//! - **The person's own edit in the way**, a paused project: the line stands still, says what to do once, and goes on
+//!   by itself. Each look asks first, cheaply, whether it is still so (`finish_way`), and changes nothing while it is.
+//! - **Only a person** puts work in the line or moves it: these are requests of the page and of `workroom task`, and
+//!   no tool of an agent's and no workflow action comes here.
+//!
+//! Rows (`finish_line`) are in one of these places: `waits`, `going` (it goes in now), `in`, `left` (it was sent back
+//! and waits for the person). A task that leaves by the person's own hand has no row any more. Those that wait or
+//! went in one after the other, until nobody waits any more, are one **run** and share its number: rows `in` stay
+//! until then, so that who went in together is known. [`Engine::may_go_next`] is asked before each goes in, and
+//! [`Engine::run_over`] is told when nobody waits any more: a command after Finish that the next one waits for, and
+//! one for the whole run, belong there.
+//!
+//! **After a restart, and after any error**, the commit in the project is the proof (`finish_landed`): it is looked for
+//! among the commits since `tip`, where the project was just before; so nothing goes in before `tip` is kept. There:
+//! what follows a finish is done, once, and tried again with every look while something of it fails; its row stays
+//! `going` until then, and nobody else goes in. Not there: it did not go in. After a restart it waits at its place
+//! again, as every other task does.
+//!
+//! **What a cut finish left staged** in the project belongs to the project (`finish_half`), whatever becomes of the
+//! task: nobody goes in over it. It is taken back where it is exactly what that finish staged (`worktree::half_done`);
+//! where it is not, nothing is taken back, and the line stands still and asks, on whoever is next.
+
+use super::*;
+use std::time::Instant;
+
+/// The file names a reason or a question lists.
+const NAMED: usize = 3;
+/// What a copy of the person's edit is called when they have a cut finish taken back over it.
+const COPY: &str = "as it was at the restart";
+/// How a merge the person's own work is in the way of ends its advice.
+const GOES_ON: &str = "the line goes on by itself";
+/// How long a task that did not go in for a fault of Workroom's own (its database) is left before the next try, and how
+/// long the newest version online, asked for once for a task in line, is not asked for again.
+const FAULT_WAITS: Duration = Duration::from_secs(60);
+const ONLINE_HOLDS: Duration = Duration::from_secs(600);
+
+/// What of the line is kept in memory only.
+#[derive(Default)]
+pub(super) struct Line {
+    /// The projects something goes in now. True: something came meanwhile, so look along the line once more.
+    going: Mutex<HashMap<i64, bool>>,
+    /// The run in which a project's newest version online was said not to come in.
+    online_told: Mutex<HashMap<i64, i64>>,
+    /// The tasks a fault kept out, and those the newest version online was asked for: each with the `since` of its
+    /// place, and when.
+    faults: Mutex<HashMap<i64, (i64, Instant)>>,
+    online: Mutex<HashMap<i64, (i64, Instant)>>,
+    /// Of a project with something half done in it: how its folder looked when that was compared last, and the files
+    /// in which it could not be told from an edit.
+    compared: Mutex<HashMap<i64, (String, Vec<String>)>>,
+    /// Where a test ends the finish half way.
+    #[cfg(test)]
+    cut: Mutex<&'static str>,
+}
+
+/// A project whose line moves: nothing else goes in until it is dropped.
+struct Moving {
+    engine: Arc<Engine>,
+    project_id: i64,
+    /// Given back already: the project may be another's by now.
+    free: bool,
+}
+
+impl Moving {
+    /// Whether nothing came meanwhile. The project is free then.
+    fn over(&mut self) -> bool {
+        let mut going = lock(&self.engine.finish_line.going);
+        match going.get_mut(&self.project_id) {
+            Some(again) if *again => {
+                *again = false;
+                false
+            }
+            _ => {
+                going.remove(&self.project_id);
+                self.free = true;
+                true
+            }
+        }
+    }
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) {
+        if !self.free {
+            lock(&self.engine.finish_line.going).remove(&self.project_id);
+        }
+    }
+}
+
+fn int(row: &Value, key: &str) -> i64 {
+    row[key].as_i64().unwrap_or(0)
+}
+
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or("")
+}
+
+/// Where the project's work is, as the person knows it.
+fn into_words(project: &Value) -> String {
+    if kept::is_kept(project) {
+        "your folder".into()
+    } else {
+        text(project, "base_branch").to_string()
+    }
+}
+
+fn some_files(files: &[String]) -> String {
+    let named: Vec<&str> = files.iter().take(NAMED).map(String::as_str).collect();
+    match files.len().saturating_sub(NAMED) {
+        0 => named.join(", "),
+        more => format!("{} and {more} more", named.join(", ")),
+    }
+}
+
+/// A refusal of a Finish as the reason a task left the line: without what it says first of nothing having happened.
+fn reason(words: &str) -> String {
+    let said = [
+        "Not finished, and nothing changed: ",
+        "Not finished yet, and nothing changed: ",
+        "Not kept yet: ",
+        "Not kept: ",
+        "Not merged: ",
+    ]
+    .iter()
+    .find_map(|p| words.strip_prefix(p))
+    .unwrap_or(words);
+    said.trim_end_matches('.').to_string()
+}
+
+/// The commits the project got since just before the task of `row` began to go in.
+fn finish_commits(row: &Value, project: &Value) -> Result<Vec<(String, String)>, String> {
+    worktree::commits_after(
+        Path::new(text(project, "path")),
+        text(row, "tip"),
+        text(project, "base_branch"),
+    )
+}
+
+/// Where the check of a task in the line stands, for the work the person read.
+#[derive(Debug, PartialEq, Eq)]
+enum Check {
+    /// None that matters runs or failed.
+    Fine,
+    Runs,
+    /// A restart of Workroom ended it.
+    Cut,
+    Failed(String),
+}
+
+/// Whether a task's work is in the project, looked up there.
+enum Landed {
+    No,
+    /// It is, and all that follows a finish is done: the answer to a Finish.
+    In(Value),
+    /// It is, and something of what follows could not be done yet, for this reason.
+    Owed(String),
+    /// It cannot be read now.
+    Unread,
+}
+
+/// Whether what was noted for the task at this place in the line is younger than `holds`.
+fn lately(of: &Mutex<HashMap<i64, (i64, Instant)>>, row: &Value, holds: Duration) -> bool {
+    lock(of)
+        .get(&int(row, "task_id"))
+        .is_some_and(|(since, at)| *since == int(row, "since") && at.elapsed() < holds)
+}
+
+fn note_now(of: &Mutex<HashMap<i64, (i64, Instant)>>, row: &Value) {
+    lock(of).insert(int(row, "task_id"), (int(row, "since"), Instant::now()));
+}
+
+impl Engine {
+    // ------------------------------------------------------------------ the rows
+
+    fn finish_rows(&self, project_id: i64) -> Vec<Value> {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT * FROM finish_line WHERE project_id = ?1 ORDER BY pos, task_id",
+                params![project_id],
+            )
+        })
+        .unwrap_or_default()
+    }
+
+    fn finish_row(&self, task_id: i64) -> Option<Value> {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM finish_line WHERE task_id = ?1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Whether the task waits in the line or goes in now.
+    pub(super) fn in_finish_line(&self, task_id: i64) -> bool {
+        self.finish_row(task_id)
+            .is_some_and(|r| ["waits", "going"].contains(&text(&r, "state")))
+    }
+
+    /// Whether the task was sent back out of the line, and the person has not acted on it since.
+    pub(super) fn left_finish_line(&self, task_id: i64) -> bool {
+        self.finish_row(task_id)
+            .is_some_and(|r| text(&r, "state") == "left")
+    }
+
+    /// Put a task from one place into another; false when it was not there.
+    fn finish_move(&self, task_id: i64, from: &str, to: &str) -> bool {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = ?1 WHERE task_id = ?2 AND state = ?3",
+                params![to, task_id, from],
+            )
+        })
+        .is_ok_and(|n| n > 0)
+    }
+
+    // ------------------------------------------------------------------ Finish
+
+    /// The person's Finish of the commit `seen`: it goes in now when nothing is ahead of it, else it takes its place.
+    pub(super) fn finish_or_wait(
+        &self,
+        task_id: i64,
+        seen: &str,
+        choices: Option<&Value>,
+    ) -> R<Value> {
+        if self
+            .finish_row(task_id)
+            .is_some_and(|r| text(&r, "state") == "going")
+        {
+            return self.finish_waits(task_id);
+        }
+        let project = {
+            let _gate = self.starting.of(task_id);
+            let (_, project) = self.ready_to_finish(task_id, seen)?;
+            self.finish_put(task_id, &project, seen, choices)?;
+            project
+        };
+        let project_id = int(&project, "id");
+        // Someone goes in now: the line is looked along again when that is done.
+        let Some(moving) = self.finish_begin(project_id) else {
+            return self.finish_waits(task_id);
+        };
+        let row = self.finish_row(task_id).unwrap_or(Value::Null);
+        // Also one whose check ended badly just now: the line sends it back, with the reason. And one that finds a
+        // half-done change in the project: the line says so, with what can be done about it.
+        if self.finish_check(&row) != Check::Fine
+            || self.finish_any_ahead(&row)
+            || self.finish_half_left(&project).is_some()
+        {
+            drop(moving);
+            self.finish_soon();
+            return self.finish_waits(task_id);
+        }
+        let done = self.finish_goes(&row, &project, true).or_else(|why| {
+            match self.finish_landed(task_id) {
+                Landed::In(done) => Ok(done),
+                Landed::Owed(what) => Err(no(
+                    500,
+                    format!(
+                        "The task's work is in {}, but what follows could not be done yet: {what}. Workroom tries it \
+                         again by itself; do not finish it again.",
+                        into_words(&project)
+                    ),
+                )),
+                Landed::Unread => Err(no(
+                    500,
+                    format!(
+                        "{}. It could not be read whether the task's work is in {}: the line looks again by itself.",
+                        why.text.trim_end_matches('.'),
+                        into_words(&project)
+                    ),
+                )),
+                Landed::No => {
+                    // As it is refused with nobody in line: the answer says why, and nothing stays of it.
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'going')",
+                            params![task_id],
+                        )
+                    });
+                    Err(why)
+                }
+            }
+        });
+        self.run_over(project_id);
+        drop(moving);
+        self.line_changed();
+        self.finish_soon();
+        done
+    }
+
+    /// A place at the end of the line. A task that waits already keeps the one it has.
+    fn finish_put(
+        &self,
+        task_id: i64,
+        project: &Value,
+        seen: &str,
+        choices: Option<&Value>,
+    ) -> R<()> {
+        let project_id = int(project, "id");
+        // A choice between two versions holds for the versions the person saw.
+        let choices = match choices.filter(|c| !c.is_null()) {
+            Some(files) => {
+                let tip = worktree::head_of(
+                    Path::new(text(project, "path")),
+                    text(project, "base_branch"),
+                )
+                .map_err(|e| no(409, e))?;
+                json!({"tip": tip, "files": files}).to_string()
+            }
+            None => String::new(),
+        };
+        self.db(|c| {
+            // The last check that had ended when the person pressed Finish: what it said they knew.
+            let last = db::one(
+                c,
+                "SELECT id, state FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![task_id],
+            )?
+            .unwrap_or(Value::Null);
+            let checked = int(&last, "id") - i64::from(last["state"] == "running");
+            let run = db::one(
+                c,
+                "SELECT run FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going') LIMIT 1",
+                params![project_id],
+            )?;
+            let run = match run {
+                Some(r) => int(&r, "run"),
+                None => {
+                    let last = db::one(c, "SELECT COALESCE(MAX(run), 0) AS n FROM finish_line", [])?;
+                    now().max(last.map_or(0, |r| int(&r, "n")) + 1)
+                }
+            };
+            db::exec(
+                c,
+                "DELETE FROM finish_line WHERE task_id = ?1 AND state NOT IN ('waits', 'going')",
+                params![task_id],
+            )?;
+            db::exec(
+                c,
+                "INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen, choices, checked) \
+                 VALUES (?1, ?2, (SELECT COALESCE(MAX(pos), 0) + 1 FROM finish_line), ?3, ?4, 'waits', ?5, ?6, ?7) \
+                 ON CONFLICT (task_id) DO UPDATE SET seen = excluded.seen, choices = excluded.choices, \
+                   checked = excluded.checked",
+                params![task_id, project_id, now(), run, seen, choices, checked],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The answer to a Finish that has to wait, said in the task too.
+    fn finish_waits(&self, task_id: i64) -> R<Value> {
+        let place = self.finish_view().remove(&task_id).unwrap_or(Value::Null);
+        if place["state"] == "waits" {
+            self.note(
+                task_id,
+                "person",
+                "finish.line",
+                json!({"ahead": place["ahead"], "head": self.finish_row(task_id).map(|r| r["seen"].clone())}),
+            );
+            self.tell(
+                task_id,
+                0,
+                &format!(
+                    "{}. It goes in by itself when its turn comes.",
+                    text(&place, "words")
+                ),
+            );
+        }
+        self.line_changed();
+        Ok(json!({"ok": true, "in_line": true, "finish_line": place}))
+    }
+
+    // ------------------------------------------------------------------ who goes next
+
+    fn finish_begin(&self, project_id: i64) -> Option<Moving> {
+        let engine = self.me.get().and_then(std::sync::Weak::upgrade)?;
+        let mut going = lock(&self.finish_line.going);
+        if let Some(again) = going.get_mut(&project_id) {
+            *again = true;
+            return None;
+        }
+        going.insert(project_id, false);
+        drop(going);
+        Some(Moving {
+            engine,
+            project_id,
+            free: false,
+        })
+    }
+
+    fn finish_check(&self, row: &Value) -> Check {
+        let task_id = int(row, "task_id");
+        let busy = lock(&self.checking).contains_key(&task_id);
+        let last = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id, head, state, why FROM checks WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+                params![task_id],
+            )
+        });
+        // Not read is not passed: it waits, and is asked again.
+        let Ok(last) = last else {
+            return Check::Runs;
+        };
+        let last = last.unwrap_or(Value::Null);
+        // One of other work, or none: only what is about to begin matters.
+        if last["head"] != row["seen"] {
+            return if busy { Check::Runs } else { Check::Fine };
+        }
+        let new = int(&last, "id") > int(row, "checked");
+        match text(&last, "state") {
+            "running" => Check::Runs,
+            "error" if new && text(&last, "why") == check::CUT_BY_A_STOP => {
+                if busy {
+                    Check::Runs
+                } else {
+                    Check::Cut
+                }
+            }
+            "failed" if new => Check::Failed("its check did not pass".into()),
+            // It ended after the person finished the task, so they have not seen it: they decide, not the line.
+            "unsure" if new => Check::Failed("its check is not known to have passed".into()),
+            "error" if new => Check::Failed(format!(
+                "its check could not run: {}",
+                clip(text(&last, "why"), 200)
+            )),
+            _ => Check::Fine,
+        }
+    }
+
+    /// Why a task that waits cannot go in yet for a reason of its own, in words that follow "In line to finish: ".
+    /// Others pass it meanwhile.
+    fn finish_held(&self, row: &Value) -> Option<&'static str> {
+        if matches!(self.finish_check(row), Check::Runs | Check::Cut) {
+            return Some("waits for its check");
+        }
+        self.finish_busy(int(row, "task_id"))
+    }
+
+    /// The same, but for its check: its agent works, or its workflow does.
+    fn finish_busy(&self, task_id: i64) -> Option<&'static str> {
+        let works = self
+            .row("tasks", task_id)
+            .is_ok_and(|t| t["state"] == TaskState::Working)
+            || !matches!(self.running_session(task_id), Ok(None))
+            || self.bringing_back(task_id)
+            || lock(&self.following).contains_key(&task_id);
+        if works {
+            return Some("waits until its agent has ended its turn");
+        }
+        self.not_while_flowing(task_id)
+            .is_err()
+            .then_some("waits for its workflow")
+    }
+
+    /// Whether another task has its turn before this one: one that goes in, or that waits before it and could go.
+    fn finish_any_ahead(&self, row: &Value) -> bool {
+        self.finish_rows(int(row, "project_id")).iter().any(|r| {
+            r["task_id"] != row["task_id"]
+                && int(r, "pos") < int(row, "pos")
+                && match text(r, "state") {
+                    "going" => true,
+                    "waits" => self.finish_held(r).is_none(),
+                    _ => false,
+                }
+        })
+    }
+
+    /// Why nothing goes into the project now, whoever is next.
+    fn finish_stands(&self, project_id: i64) -> Option<String> {
+        if self.starts_no_turns() {
+            return Some("Workroom waits to restart, and the line goes on after it".into());
+        }
+        let project = self.project(project_id).ok()?;
+        if project.paused_ts > 0 && project.archived_ts == 0 {
+            return Some("The line stands still while the project is paused".into());
+        }
+        self.project_held(project_id, 0)
+    }
+
+    /// Whether the next one may go in now. The place for what has to end first, such as the command after Finish of
+    /// the one before it.
+    fn may_go_next(&self, project_id: i64) -> bool {
+        self.finish_stands(project_id).is_none()
+    }
+
+    /// Nobody waits in the project's line any more, so its run is over: which tasks went in together is forgotten.
+    /// The place for what is done once for all of them.
+    fn run_over(&self, project_id: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM finish_line WHERE project_id = ?1 AND state = 'in' AND NOT EXISTS \
+                 (SELECT 1 FROM finish_line WHERE project_id = ?1 AND state IN ('waits', 'going'))",
+                params![project_id],
+            )
+        });
+    }
+
+    /// Let every project's line go on, each in a thread of its own. Called with the clock's look every few seconds and
+    /// at the end of every turn (`Engine::line_soon`), and when something about a line changed.
+    pub(super) fn finish_soon(&self) {
+        if self.starts_no_turns() {
+            return;
+        }
+        let projects = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT DISTINCT project_id FROM finish_line WHERE state IN ('waits', 'going')",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for p in &projects {
+            let Some(mut moving) = self.finish_begin(int(p, "project_id")) else {
+                continue;
+            };
+            let _ = std::thread::Builder::new()
+                .name("finish-line".into())
+                .spawn(move || loop {
+                    moving.engine.finish_walk(moving.project_id);
+                    if moving.over() {
+                        break;
+                    }
+                });
+        }
+    }
+
+    /// Let those go in whose turn it is, one after the other, until none can.
+    fn finish_walk(&self, project_id: i64) {
+        // A row that goes in with nobody at it: a fault ended that, or something of its finish is still to be done. It
+        // is looked at as after a restart, and nobody passes it.
+        for row in self.finish_rows(project_id) {
+            if text(&row, "state") == "going" && !self.finish_recover(&row) {
+                return;
+            }
+        }
+        while self.may_go_next(project_id) {
+            let Some(row) = self.finish_next(project_id) else {
+                break;
+            };
+            let Ok(project) = self.row("projects", project_id) else {
+                break;
+            };
+            // Whether it is in already could not be read: that is asked again before anything else.
+            if int(&row, "unread") != 0 {
+                if finish_commits(&row, &project).is_ok()
+                    && self.finish_move(int(&row, "task_id"), "waits", "going")
+                {
+                    self.finish_recover(&row);
+                }
+                break;
+            }
+            // What is in the way still is: nothing is tried, and nothing said that was said.
+            if let Some(half) = self.finish_half_left(&project) {
+                self.finish_stands_still(&row, &self.finish_half_words(&half, &row, &project));
+                break;
+            }
+            if !self.finish_way_is_free(&row, &project) {
+                break;
+            }
+            if lately(&self.finish_line.faults, &row, FAULT_WAITS) {
+                break;
+            }
+            if let Err(why) = self.finish_goes(&row, &project, false) {
+                if !self.finish_refused(&row, &project, &why) {
+                    break;
+                }
+            }
+            self.run_over(project_id);
+            self.line_changed();
+        }
+        self.run_over(project_id);
+    }
+
+    /// The first that can go in. Those whose work is not what the person read, or whose check failed, leave.
+    fn finish_next(&self, project_id: i64) -> Option<Value> {
+        for row in self.finish_rows(project_id) {
+            if text(&row, "state") != "waits" {
+                continue;
+            }
+            let task_id = int(&row, "task_id");
+            match self.finish_check(&row) {
+                Check::Failed(why) => {
+                    self.finish_leaves(&row, &why, "check");
+                    continue;
+                }
+                // Its run began with the engine (`checks_after_restart`), unless it could not.
+                Check::Cut => {
+                    if let Err(e) = self.finish_check_again(task_id) {
+                        let why = format!("its check could not run again: {}", e.text);
+                        self.finish_leaves(&row, &why, "check");
+                    }
+                    continue;
+                }
+                Check::Runs => continue,
+                Check::Fine => {}
+            }
+            // Not `finish_held`, which reads the check again: one that failed between the two reads would be neither
+            // running nor known to have failed, and its work would go in.
+            if self.finish_busy(task_id).is_some() {
+                continue;
+            }
+            let Ok(task) = self.row("tasks", task_id) else {
+                continue;
+            };
+            if task["state"] == TaskState::Merged {
+                // It is in already, and its work copy is gone: nothing of it changed.
+                self.finish_move(task_id, "waits", "in");
+                continue;
+            }
+            if task["state"] != TaskState::Idle {
+                continue;
+            }
+            let wt = Path::new(text(&task, "worktree"));
+            let head = worktree::head(wt).unwrap_or_default();
+            if head != text(&row, "seen") || worktree::merge_head(wt).is_some() {
+                self.finish_leaves(&row, "its work changed", "changed");
+                continue;
+            }
+            return Some(row);
+        }
+        None
+    }
+
+    fn finish_check_again(&self, task_id: i64) -> R<()> {
+        let me = self.me.get().and_then(std::sync::Weak::upgrade);
+        me.map_or(Ok(()), |me| me.start_check(task_id, "workroom"))
+    }
+
+    // ------------------------------------------------------------------ going in
+
+    /// Whether the project's folder can take the task's work now. If not, the task waits. With something of the
+    /// person's in the way the line stands still and says so. A look that failed says nothing, as nothing is known: the
+    /// next one asks again.
+    fn finish_way_is_free(&self, row: &Value, project: &Value) -> bool {
+        let way = self.finish_way(row, project);
+        if matches!(way, Ok(None)) {
+            return true;
+        }
+        self.finish_move(int(row, "task_id"), "going", "waits");
+        if let Ok(Some(why)) = way {
+            self.finish_stands_still(row, &reason(&why));
+        }
+        false
+    }
+
+    /// What of the person's is in the way of the task's work in the project's folder now, if anything. It only looks,
+    /// and leaves nothing in the project. The edits in a plain folder are in nobody's way: they are saved first. What
+    /// is left out of what is saved (a `.env`, say) is, in both kinds of project.
+    fn finish_way(&self, row: &Value, project: &Value) -> R<Option<String>> {
+        let (folder, base, seen) = (
+            Path::new(text(project, "path")),
+            text(project, "base_branch"),
+            text(row, "seen"),
+        );
+        if kept::is_kept(project) {
+            return Ok(worktree::takes_a_keep(folder, base, seen, GOES_ON).err());
+        }
+        let task = self.row("tasks", int(row, "task_id"))?;
+        let was = text(&task, "base_sha");
+        Ok(
+            match worktree::takes_a_finish(folder, base, was, seen, GOES_ON) {
+                Err(worktree::NotMerged::Other(why)) => Some(why),
+                // A clash is the task's to settle, not the folder's.
+                Err(worktree::NotMerged::Clash(_)) | Ok(()) => None,
+            },
+        )
+    }
+
+    /// The task's work goes in now. `at_once`: in the person's own request, with nobody ahead.
+    fn finish_goes(&self, row: &Value, project: &Value, at_once: bool) -> R<Value> {
+        let (task_id, seen) = (int(row, "task_id"), text(row, "seen"));
+        let begins = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = 'going', tip = '', still = '', unread = 0 \
+                 WHERE task_id = ?1 AND state = 'waits'",
+                params![task_id],
+            )
+        })?;
+        if begins == 0 {
+            return Err(conflict("this task does not wait in line any more"));
+        }
+        self.line_changed();
+        if at_once || !lately(&self.finish_line.online, row, ONLINE_HOLDS) {
+            note_now(&self.finish_line.online, row);
+            self.finish_newest(row, project);
+        }
+        let kept: Value = serde_json::from_str(text(row, "choices")).unwrap_or(Value::Null);
+        if !at_once && !kept.is_null() {
+            self.finish_choice_holds(&kept, project)?;
+        }
+        let choices = Some(&kept["files"]).filter(|c| !c.is_null());
+        let ran = std::cell::Cell::new(false);
+        let done = self.merge_seen(task_id, seen, choices, &ran);
+        if ran.get() {
+            self.after_making(task_id);
+        }
+        let done = done?;
+        self.finish_cut_here("told");
+        self.finish_move(task_id, "going", "in");
+        Ok(done)
+    }
+
+    /// Bring the newest version online in first, where the project allows that. Where it cannot come in, the task
+    /// goes in all the same, and one task of the run says so.
+    fn finish_newest(&self, row: &Value, project: &Value) {
+        let task_id = int(row, "task_id");
+        let Some(note) = self.base_up_first(task_id, project, base_remote::Look::Finish) else {
+            return;
+        };
+        if note.is_null() {
+            return;
+        }
+        if note["warn"] == json!(true) {
+            let mut told = lock(&self.finish_line.online_told);
+            if told.insert(int(project, "id"), int(row, "run")) == Some(int(row, "run")) {
+                return;
+            }
+        }
+        self.emit(task_id, 0, "note", note);
+    }
+
+    /// The versions a person chose from are still the ones in the folder.
+    fn finish_choice_holds(&self, kept: &Value, project: &Value) -> R<()> {
+        let folder = Path::new(text(project, "path"));
+        self.save_kept(project, "finished work went in")?;
+        let now =
+            worktree::head_of(folder, text(project, "base_branch")).map_err(|e| no(409, e))?;
+        let chosen = kept["files"].as_object();
+        let moved: Vec<String> = chosen
+            .into_iter()
+            .flat_map(|m| m.keys())
+            .filter(|f| {
+                worktree::version_at(folder, text(kept, "tip"), f)
+                    != worktree::version_at(folder, &now, f)
+            })
+            .cloned()
+            .collect();
+        if moved.is_empty() {
+            return Ok(());
+        }
+        Err(Refusal {
+            api: Some(json!({"both_changed": moved})),
+            ..conflict(format!(
+                "{} changed again after you chose which version to keep: choose again",
+                some_files(&moved)
+            ))
+        })
+    }
+
+    /// Keep where the project is just before the task goes in: what is looked from to tell whether it went in. Where
+    /// that cannot be read or kept, it does not go in.
+    pub(super) fn finish_from(&self, task_id: i64, repo: &Path, base: &str) -> R<()> {
+        let tip = worktree::head_of(repo, base).map_err(|e| no(409, e))?;
+        let kept = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET tip = ?1 WHERE task_id = ?2 AND state = 'going'",
+                params![tip, task_id],
+            )
+        })?;
+        if kept == 0 {
+            return Err(conflict("this task does not wait in line any more"));
+        }
+        Ok(())
+    }
+
+    /// A task whose turn it was ended with an error. Whether the next one may try.
+    fn finish_refused(&self, row: &Value, project: &Value, why: &Refusal) -> bool {
+        let (task_id, seen) = (int(row, "task_id"), text(row, "seen"));
+        // The error may have come after its work went in.
+        match self.finish_landed(task_id) {
+            Landed::No => {}
+            Landed::In(_) => return true,
+            Landed::Owed(_) | Landed::Unread => return false,
+        }
+        // A fault of Workroom's own says nothing about the work: it keeps its place, and is tried again.
+        if why.status >= 500 {
+            note_now(&self.finish_line.faults, row);
+            self.finish_move(task_id, "going", "waits");
+            self.finish_stands_still(
+                row,
+                &format!(
+                    "this task's work could not be put in ({}). Nothing of it is in, and Workroom tries again by itself",
+                    why.text.trim_end_matches('.')
+                ),
+            );
+            return false;
+        }
+        let ask = |key: &str| why.api.as_ref().map(|a| a[key].clone()).unwrap_or_default();
+        let files = |v: &Value| -> Vec<String> {
+            let list = v.as_array().into_iter().flatten();
+            list.filter_map(|f| f.as_str().map(str::to_string))
+                .collect()
+        };
+        let combine = ask("combine");
+        if combine.is_object() {
+            let clash = files(&combine["files"]);
+            let words = match combine["why"].as_str() {
+                Some(_) => reason(&why.text),
+                None => format!(
+                    "newer work in {} changed the same {}: {}",
+                    into_words(project),
+                    if clash.len() == 1 { "file" } else { "files" },
+                    some_files(&clash)
+                ),
+            };
+            self.finish_leaves(row, &words, "clash");
+            return true;
+        }
+        if ask("both_changed").is_array() {
+            let words = reason(&why.text);
+            let words = words.split(". Choose for each").next().unwrap_or(&words);
+            self.finish_leaves(row, words, "choice");
+            return true;
+        }
+        // Something of the task's own came between: it waits, and is looked at again with the next look.
+        if self.ready_to_finish(task_id, seen).is_err() {
+            self.finish_move(task_id, "going", "waits");
+            return false;
+        }
+        // Something of the person's came into the way since the look before.
+        if !self.finish_way_is_free(row, project) {
+            return false;
+        }
+        self.finish_leaves(row, &reason(&why.text), "refused");
+        true
+    }
+
+    /// The line stands still for something only the person can put right. Each reason is said once for a place in the
+    /// line, to the project's coordinator too, and a look that finds the same one again changes nothing.
+    fn finish_stands_still(&self, row: &Value, why: &str) {
+        let task_id = int(row, "task_id");
+        let words = format!("The line stands still: {why}");
+        let now = self.finish_row(task_id);
+        if now.is_some_and(|r| text(&r, "state") == "waits" && text(&r, "still") == words) {
+            return;
+        }
+        let key = format!("finish-still-{task_id}-{}: {why}", int(row, "since"));
+        let said = self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM notices WHERE key = ?1",
+                params![key.as_str()],
+            )
+        });
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'waits'",
+                params![words, task_id],
+            )
+        });
+        // Not known whether it was said is not a reason to say it with every look.
+        if matches!(said, Ok(None)) {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("{words}."), "warn": true}),
+            );
+            self.note(
+                task_id,
+                "workroom",
+                "finish.line.still",
+                json!({"why": why}),
+            );
+            self.notice(notices::Notice {
+                key,
+                kind: "failed",
+                task_id,
+                room_id: 0,
+                title: "Finished work waits for you".into(),
+                body: words,
+            });
+        }
+        self.line_changed();
+    }
+
+    /// The task is sent back: it is the person's again, with the reason.
+    fn finish_leaves(&self, row: &Value, why: &str, kind: &str) {
+        let task_id = int(row, "task_id");
+        let left = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = 'left', why = ?1, kind = ?2 WHERE task_id = ?3 AND state IN ('waits', 'going')",
+                params![why, kind, task_id],
+            )
+        });
+        if !left.is_ok_and(|n| n > 0) {
+            return;
+        }
+        self.note(
+            task_id,
+            "workroom",
+            "finish.line.left",
+            json!({"why": why, "head": row["seen"]}),
+        );
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Left the line: {why}. Nothing of it went in."), "warn": true}),
+        );
+        let title = self.row("tasks", task_id).unwrap_or(Value::Null);
+        self.notice(notices::Notice {
+            key: format!("finish-left-{task_id}-{}", int(row, "since")),
+            kind: "failed",
+            task_id,
+            room_id: 0,
+            title: format!("{} did not go in", text(&title, "title")),
+            body: format!("Left the line: {why}."),
+        });
+        self.line_changed();
+    }
+
+    // ------------------------------------------------------------------ what the person does
+
+    /// The task leaves the line by the person's own hand, or what is kept of its being sent back goes. `why` is said
+    /// in its conversation when it waited. Whether it waited: one that goes in now stays.
+    fn finish_let_go(&self, task_id: i64, why: &str) -> bool {
+        let Some(row) = self.finish_row(task_id) else {
+            return false;
+        };
+        let gone = self
+            .db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM finish_line WHERE task_id = ?1 AND state IN ('waits', 'left')",
+                    params![task_id],
+                )
+            })
+            .is_ok_and(|n| n > 0);
+        if !gone {
+            return false;
+        }
+        let waited = text(&row, "state") == "waits";
+        if waited {
+            self.note(
+                task_id,
+                "person",
+                "finish.line.out",
+                json!({"why": why, "head": row["seen"]}),
+            );
+            self.tell(
+                task_id,
+                0,
+                &format!("Left the line: {why}. Finish it again when you like."),
+            );
+        }
+        self.line_changed();
+        self.finish_soon();
+        waited
+    }
+
+    /// The person wrote to the task's agent: what they finished is not what they want any more.
+    pub(super) fn finish_written_to(&self, task_id: i64) {
+        self.finish_let_go(task_id, "you wrote to it");
+    }
+
+    /// The person had the task brought up to date: what it was sent back for is being seen to. One that waits is
+    /// looked at for its work as always.
+    pub(super) fn finish_updated(&self, task_id: i64) {
+        if self.left_finish_line(task_id) {
+            self.finish_let_go(task_id, "you updated it");
+        }
+    }
+
+    /// The person's Stop. Whether the task waited in the line.
+    pub(super) fn finish_stopped(&self, task_id: i64) -> bool {
+        self.in_finish_line(task_id) && self.finish_let_go(task_id, "you stopped it")
+    }
+
+    fn finish_waits_or_not(&self, task_id: i64) -> R<Value> {
+        self.row("tasks", task_id)?;
+        match self.finish_row(task_id) {
+            Some(r) if text(&r, "state") == "waits" => Ok(r),
+            Some(r) if text(&r, "state") == "going" => {
+                Err(conflict("this task's work is going in now"))
+            }
+            _ => Err(conflict("this task does not wait in line any more")),
+        }
+    }
+
+    /// The person lets one go first: it is the next to go in.
+    pub fn finish_first(&self, task_id: i64) -> R<Value> {
+        let row = self.finish_waits_or_not(task_id)?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET pos = (SELECT MIN(pos) - 1 FROM finish_line) WHERE task_id = ?1 AND state = 'waits'",
+                params![task_id],
+            )
+        })?;
+        // Whoever the line stands still for now says so itself.
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET still = '' WHERE project_id = ?1 AND state = 'waits' AND unread = 0",
+                params![int(&row, "project_id")],
+            )
+        })?;
+        self.happened("person", "finish.line.first", &subject(task_id), json!({}));
+        self.line_changed();
+        self.finish_soon();
+        self.task_view(task_id)
+    }
+
+    /// The person takes one out of the line.
+    pub fn finish_out(&self, task_id: i64) -> R<Value> {
+        self.finish_waits_or_not(task_id)?;
+        if !self.finish_let_go(task_id, "you took it out") {
+            return Err(conflict("this task's work is going in now"));
+        }
+        self.task_view(task_id)
+    }
+
+    /// The person says that what a cut finish left in the project may be taken back, though Workroom cannot tell it
+    /// from an edit of theirs. The files as they are now are kept beside. Asked for on any task the line stands still
+    /// for: what is left there need not be of that one.
+    pub fn finish_take_back(&self, task_id: i64) -> R<Value> {
+        let row = self.finish_waits_or_not(task_id)?;
+        let project = self.row("projects", int(&row, "project_id"))?;
+        let project_id = int(&project, "id");
+        let Some(moving) = self.finish_begin(project_id) else {
+            return Err(conflict("the line is moving; look again"));
+        };
+        let Some(half) = self.finish_half(project_id) else {
+            return Err(conflict("nothing half done is left to take back"));
+        };
+        let repo = Path::new(text(&project, "path"));
+        let not_back = |e: String| no(409, format!("It could not be taken back: {e}"));
+        let found = self.finish_compare(&half, &project);
+        if found == worktree::HalfDone::Ours {
+            worktree::take_back(repo).map_err(not_back)?;
+        }
+        if let worktree::HalfDone::Unsure(mut files) = found {
+            // A merge that is not that finish's is the person's own, whatever they pressed: into a repository none of
+            // Workroom's stays in progress.
+            let its = kept::is_kept(&project).then(|| text(&half, "seen"));
+            if worktree::merge_head(repo).is_some_and(|m| Some(m.as_str()) != its) {
+                return Err(conflict(
+                    "a merge of your own is in progress in the project folder: finish or abort it there",
+                ));
+            }
+            if files.is_empty() {
+                files = worktree::staged(repo).map_err(not_back)?;
+            }
+            let copies = worktree::take_back_beside(repo, &files, COPY).map_err(not_back)?;
+            // After it, as only then it is known what the copies are called.
+            self.happened(
+                "person",
+                "finish.line.take_back",
+                &subject(task_id),
+                json!({"files": files, "copies": copies, "of": half["task_id"]}),
+            );
+            if !copies.is_empty() {
+                self.tell(
+                    task_id,
+                    0,
+                    &format!(
+                        "Taken back. What was there is kept beside as {}.",
+                        copies.join(", ")
+                    ),
+                );
+            }
+        }
+        self.finish_half_gone(project_id)?;
+        drop(moving);
+        self.line_changed();
+        self.finish_soon();
+        self.task_view(task_id)
+    }
+
+    // ------------------------------------------------------------------ after a restart
+
+    /// At a start: what went in when the last Workroom ended is brought to its end, before anything else can happen
+    /// to it.
+    pub(super) fn finish_after_restart(&self) {
+        let rows = self
+            .db(|c| db::rows(c, "SELECT * FROM finish_line WHERE state = 'going'", []))
+            .unwrap_or_default();
+        for row in &rows {
+            self.finish_recover(row);
+            self.run_over(int(row, "project_id"));
+        }
+    }
+
+    /// Whether the work of a task that began to go in is in the project, whatever its finish ended with. Where it is,
+    /// what follows a finish is brought to its end; until that is so its row stays `going`, with what is left to do.
+    fn finish_landed(&self, task_id: i64) -> Landed {
+        // Read again: only now does it hold where the project was just before.
+        let read = self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM finish_line WHERE task_id = ?1",
+                params![task_id],
+            )
+        });
+        let row = match read {
+            Ok(Some(row)) => row,
+            Ok(None) => return Landed::No,
+            Err(_) => return Landed::Unread,
+        };
+        // Nothing goes in before that is kept (`finish_from`).
+        if text(&row, "tip").is_empty() {
+            return Landed::No;
+        }
+        let (Ok(task), Ok(project)) = (
+            self.row("tasks", task_id),
+            self.row("projects", int(&row, "project_id")),
+        ) else {
+            return Landed::Unread;
+        };
+        let Ok(after) = finish_commits(&row, &project) else {
+            // It cannot be told whether it is in: never a second time.
+            self.finish_waits_again(task_id, true);
+            self.finish_stands_still(
+                &row,
+                "it cannot be read whether this task's work is in the project already. Look there: if it is, take \
+                 this task out of the line",
+            );
+            return Landed::Unread;
+        };
+        let its = after
+            .iter()
+            .find(|(_, message)| versions::finished_task(message) == Some(task_id));
+        let Some((sha, _)) = its else {
+            return Landed::No;
+        };
+        let (head, since) = (text(&row, "seen"), Some(int(&row, "since")));
+        match self.went_in(&task, &project, head, sha, &BTreeMap::new(), since) {
+            Ok(done) => {
+                self.finish_move(task_id, "going", "in");
+                Landed::In(done)
+            }
+            Err(e) => {
+                let what = e.text.trim_end_matches('.').to_string();
+                if text(&row, "still") != what {
+                    eprintln!("workroom: what follows the finish of task {task_id}: {what}");
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE finish_line SET still = ?1 WHERE task_id = ?2 AND state = 'going'",
+                            params![what, task_id],
+                        )
+                    });
+                    self.line_changed();
+                }
+                Landed::Owed(what)
+            }
+        }
+    }
+
+    /// A task whose work is in the project, with something of its finish still to be done, is no task to write to or to
+    /// discard: its work cannot be taken back out by either.
+    pub(super) fn finish_not_owed(&self, task_id: i64) -> R<()> {
+        match self.finish_row(task_id) {
+            Some(r) if text(&r, "state") == "going" && !text(&r, "still").is_empty() => {
+                Err(conflict(format!(
+                    "this task's work is in the project already, and Workroom is still bringing its finish to an end: {}",
+                    text(&r, "still")
+                )))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// One that was going in waits at its place again.
+    fn finish_waits_again(&self, task_id: i64, unread: bool) -> bool {
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE finish_line SET state = 'waits', still = '', unread = ?1 WHERE task_id = ?2 AND state = 'going'",
+                params![i64::from(unread), task_id],
+            )
+        })
+        .is_ok_and(|n| n > 0)
+    }
+
+    /// A row that was going in with nobody at it any more: its work is in the project, or it is not. Whether that is
+    /// settled, so that the line may go on.
+    fn finish_recover(&self, row: &Value) -> bool {
+        let task_id = int(row, "task_id");
+        match self.finish_landed(task_id) {
+            Landed::In(_) => return true,
+            Landed::Owed(_) | Landed::Unread => return false,
+            Landed::No => {}
+        }
+        if text(row, "tip").is_empty() {
+            return self.finish_waits_again(task_id, false);
+        }
+        let Ok(project) = self.row("projects", int(row, "project_id")) else {
+            return false;
+        };
+        // What it left staged is the project's from now on: kept before the task has its place back.
+        let kept = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR REPLACE INTO finish_half (project_id, task_id, seen, was, tip) \
+                 SELECT f.project_id, f.task_id, f.seen, t.base_sha, f.tip FROM finish_line f \
+                 JOIN tasks t ON t.id = f.task_id WHERE f.task_id = ?1",
+                params![task_id],
+            )
+        });
+        if kept.is_err() || !self.finish_waits_again(task_id, false) {
+            return false;
+        }
+        match self.finish_half_left(&project) {
+            Some(half) => {
+                self.finish_stands_still(row, &self.finish_half_words(&half, row, &project))
+            }
+            None => self.tell(
+                task_id,
+                0,
+                "Workroom was restarted while this task's work went in. Nothing of it is in yet: it starts again by itself.",
+            ),
+        }
+        true
+    }
+
+    // ------------------------------------------------------------------ what a cut finish left
+
+    /// What a cut finish left in the project, as it is known.
+    fn finish_half(&self, project_id: i64) -> Option<Value> {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT * FROM finish_half WHERE project_id = ?1",
+                params![project_id],
+            )
+        })
+        .ok()
+        .flatten()
+    }
+
+    /// Nothing of it is there any more.
+    fn finish_half_gone(&self, project_id: i64) -> R<()> {
+        lock(&self.finish_line.compared).remove(&project_id);
+        self.db(|c| {
+            db::exec(
+                c,
+                "DELETE FROM finish_half WHERE project_id = ?1",
+                params![project_id],
+            )
+        })?;
+        Ok(())
+    }
+
+    /// The half-done change that stands in the project and cannot be told from an edit of the person's, with its
+    /// `files`. None: there was none, or it was exactly the finish's own and is taken back. It is compared, which
+    /// writes the whole project out once more, only when the folder does not look as it did the last time.
+    fn finish_half_left(&self, project: &Value) -> Option<Value> {
+        let project_id = int(project, "id");
+        let mut half = self.finish_half(project_id)?;
+        let repo = Path::new(text(project, "path"));
+        let look = worktree::look_of(repo).ok();
+        let known = lock(&self.finish_line.compared)
+            .get(&project_id)
+            .filter(|(at, _)| Some(at) == look.as_ref())
+            .map(|(_, files)| files.clone());
+        let files = known.unwrap_or_else(|| match self.finish_compare(&half, project) {
+            worktree::HalfDone::Nothing => Vec::new(),
+            worktree::HalfDone::Ours if worktree::take_back(repo).is_ok() => Vec::new(),
+            worktree::HalfDone::Unsure(files) if !files.is_empty() => files,
+            _ => vec!["the project folder".to_string()],
+        });
+        if files.is_empty() {
+            let _ = self.finish_half_gone(project_id);
+            return None;
+        }
+        let named = json!(files).to_string();
+        if text(&half, "files") != named {
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE finish_half SET files = ?1 WHERE project_id = ?2",
+                    params![named, project_id],
+                )
+            });
+            half["files"] = json!(named);
+        }
+        if let Some(look) = look {
+            lock(&self.finish_line.compared).insert(project_id, (look, files));
+        }
+        Some(half)
+    }
+
+    fn finish_compare(&self, half: &Value, project: &Value) -> worktree::HalfDone {
+        let sides = worktree::Sides {
+            repo: Path::new(text(project, "path")),
+            was: text(half, "was"),
+            base: text(project, "base_branch"),
+            tip: text(half, "tip"),
+            work: text(half, "seen"),
+            made: &[],
+        };
+        let how = if kept::is_kept(project) {
+            worktree::Join::Keep
+        } else {
+            worktree::Join::Finish
+        };
+        let beside = format!("cut-t{}", int(half, "task_id"));
+        worktree::half_done(&sides, how, &self.home.join("made").join(beside))
+            .unwrap_or_else(|_| worktree::HalfDone::Unsure(Vec::new()))
+    }
+
+    /// Why the line stands still over it, as the task of `row` says it: the change may be another task's.
+    fn finish_half_words(&self, half: &Value, row: &Value, project: &Value) -> String {
+        let whose = if half["task_id"] == row["task_id"] {
+            "this task's work".to_string()
+        } else {
+            let of = self
+                .row("tasks", int(half, "task_id"))
+                .unwrap_or(Value::Null);
+            format!("the work of \"{}\"", text(&of, "title"))
+        };
+        let files: Vec<String> = serde_json::from_str(text(half, "files")).unwrap_or_default();
+        let to_do = if kept::is_kept(project) {
+            ""
+        } else {
+            ". Commit it or put it back there, and the line goes on by itself"
+        };
+        format!(
+            "Workroom was stopped while it put {whose} in, and cannot tell its own half-done change from an edit of \
+             yours in {}. Nothing was taken back{to_do}",
+            some_files(&files)
+        )
+    }
+
+    /// In a test, the finish ends here as if Workroom had been stopped. A debug build does so too for the flow check,
+    /// once, where the file named by `WORKROOM_TEST_FINISH_CUT_FILE` holds this place's name; a release build is
+    /// compiled without it, as the other test hooks are (`test_hooks.rs`).
+    pub(super) fn finish_cut_here(&self, at: &str) {
+        #[cfg(test)]
+        if *lock(&self.finish_line.cut) == at {
+            *lock(&self.finish_line.cut) = "";
+            panic!("the finish is cut at {at}, on purpose");
+        }
+        if let Some(file) = test_hook!("WORKROOM_TEST_FINISH_CUT_FILE") {
+            if std::fs::read_to_string(&file).is_ok_and(|t| t.trim() == at) {
+                let _ = std::fs::remove_file(&file);
+                std::process::abort();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ how it reads
+
+    /// Every task of the line with what is shown of it: its place (`state`: `waits`, `going` or `left`), how many are
+    /// `ahead` of it, both in words, its number in the `order` they go in, whether the line stands `still` on it for
+    /// something of the person's, and whether that is a half-done change they can have taken back (`cut`).
+    pub(super) fn finish_view(&self) -> HashMap<i64, Value> {
+        let mut view = HashMap::new();
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT * FROM finish_line WHERE state != 'in' ORDER BY project_id, pos, task_id",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for lines in rows.chunk_by(|a, b| a["project_id"] == b["project_id"]) {
+            let project_id = int(&lines[0], "project_id");
+            let project = self.row("projects", project_id).unwrap_or(Value::Null);
+            let still = lines
+                .iter()
+                .any(|r| text(r, "state") == "waits" && !text(r, "still").is_empty());
+            let stands = self.finish_stands(project_id);
+            let half = self
+                .finish_half(project_id)
+                .filter(|h| !text(h, "files").is_empty());
+            let mut ahead = 0;
+            for (n, r) in lines.iter().enumerate() {
+                let own = text(r, "still");
+                let waits = text(r, "state") == "waits";
+                // The one that goes in is the first, also where it passed one that waits for its check.
+                let order = if text(r, "state") == "going" {
+                    0
+                } else {
+                    n + 1
+                };
+                let (words, why, its) = match text(r, "state") {
+                    "going" => {
+                        ahead += 1;
+                        let into = into_words(&project);
+                        if own.is_empty() {
+                            (format!("Going into {into} now"), String::new(), 0)
+                        } else {
+                            let why = format!(
+                                "What follows could not be done yet: {own}. Workroom tries it again by itself"
+                            );
+                            (format!("Its work is in {into}"), why, 0)
+                        }
+                    }
+                    "left" => (
+                        format!("Left the line: {}", text(r, "why")),
+                        String::new(),
+                        0,
+                    ),
+                    _ => {
+                        let held = self.finish_held(r);
+                        let words = match held {
+                            Some(for_it) => for_it.to_string(),
+                            None => turn_line::place_words(ahead),
+                        };
+                        let its = ahead;
+                        ahead += usize::from(held.is_none());
+                        let why = match (&stands, &half) {
+                            _ if !own.is_empty() => own.to_string(),
+                            (Some(why), _) => why.clone(),
+                            (None, Some(half)) => {
+                                let why = self.finish_half_words(half, r, &project);
+                                format!("The line stands still: {why}")
+                            }
+                            (None, None) if still => "The line stands still".into(),
+                            (None, None) => "It goes in by itself".into(),
+                        };
+                        (format!("In line to finish: {words}"), why, its)
+                    }
+                };
+                view.insert(
+                    int(r, "task_id"),
+                    json!({"state": r["state"], "ahead": its, "words": words, "why": why, "since": r["since"],
+                        "order": order, "still": waits && !own.is_empty(), "cut": waits && half.is_some(), "kind": r["kind"]}),
+                );
+            }
+        }
+        view
+    }
+}
+
+#[cfg(test)]
+#[path = "finish_line_tests.rs"]
+mod tests;

@@ -13,6 +13,8 @@ use super::*;
 
 /// The longest a check may run before Workroom ends it.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// Why a check that a stop of Workroom ended has no result: it runs again (`checks_after_restart`).
+pub(super) const CUT_BY_A_STOP: &str = "Workroom ended while it ran";
 /// The longest for a check the person let start sandboxes or browsers of its own (`check_fix::CHECK_NEEDS`): a
 /// project's whole verification, page tests in a browser included.
 pub(super) const HEAVY_CHECK_TIMEOUT: Duration = Duration::from_secs(45 * 60);
@@ -391,7 +393,7 @@ impl Engine {
 
     /// Start a check in its own thread. A check asked for while one runs in the task runs when that one ends, as
     /// the check of whoever asked for it: the person's ask is not shown as Workroom's own after-turn check.
-    fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
+    pub(super) fn start_check(self: &Arc<Self>, task_id: i64, by: &str) -> R<()> {
         let task = self.row("tasks", task_id)?;
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let command = project["check_command"].as_str().unwrap_or("").to_string();
@@ -1335,8 +1337,8 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE checks SET state = 'error', why = 'Workroom ended while it ran' WHERE state = 'running'",
-                [],
+                "UPDATE checks SET state = 'error', why = ?1 WHERE state = 'running'",
+                params![CUT_BY_A_STOP],
             )
         });
         cut.iter()

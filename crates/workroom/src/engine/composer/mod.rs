@@ -408,7 +408,16 @@ impl Engine {
 
     /// A message for the task's author. While a turn runs it waits, and is sent when that turn ends. After a restart of
     /// Workroom this is also how a session is resumed.
+    ///
+    /// Finished work of the task that waits to go into its project does not go in any more: it is not what they want now.
     pub fn prompt_or_queue(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
+        self.finish_not_owed(task_id)?;
+        let sent = self.take_message(task_id, body)?;
+        self.finish_written_to(task_id);
+        Ok(sent)
+    }
+
+    fn take_message(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
         // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
         let (body, referred) = self.with_referred(task_id, body)?;
