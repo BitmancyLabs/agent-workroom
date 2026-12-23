@@ -16,8 +16,8 @@
 //! project it coordinates). A quick chat has none. Each change is in the record: `memory.write` and `memory.remove`,
 //! by the agent or the person, with the text's SHA-256.
 
+use super::per_turn::PerTurn;
 use super::*;
-use std::sync::OnceLock;
 
 /// The file every agent of the project is told at the start of each turn.
 pub const INDEX: &str = "MEMORY.md";
@@ -109,11 +109,8 @@ fn about(text: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The changes each running turn has made, by its id: a turn makes at most [`MAX_PER_TURN`].
-fn turn_counts() -> &'static Mutex<HashMap<i64, usize>> {
-    static COUNTS: OnceLock<Mutex<HashMap<i64, usize>>> = OnceLock::new();
-    COUNTS.get_or_init(Default::default)
-}
+/// The changes each running turn has made.
+static CHANGES: PerTurn = PerTurn::at_most(MAX_PER_TURN);
 
 impl Engine {
     /// The folder of a project's memory. Made when the first file is saved.
@@ -334,18 +331,13 @@ impl Engine {
             }
             "memory_read" => self.memory_text(project_id, arg("name")),
             "memory_write" | "memory_delete" => {
-                {
-                    let mut counts = lock(turn_counts());
-                    let n = counts.entry(turn_id).or_default();
-                    if *n >= MAX_PER_TURN {
-                        return Err(no(429, format!("one turn changes the project's memory at most {MAX_PER_TURN} times")));
-                    }
-                    *n += 1;
-                    // Only running turns are counted; a few hundred at most are kept.
-                    if counts.len() > 500 {
-                        let keep = turn_id;
-                        counts.retain(|t, _| *t >= keep - 250);
-                    }
+                if !CHANGES.one_more(turn_id) {
+                    return Err(no(
+                        429,
+                        format!(
+                            "one turn changes the project's memory at most {MAX_PER_TURN} times"
+                        ),
+                    ));
                 }
                 let actor = self.agent_actor(task_id);
                 if tool == "memory_write" {

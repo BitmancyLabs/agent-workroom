@@ -12,16 +12,10 @@ use super::*;
 pub(super) const YOUR_OWN: &str = "Your own changes, saved before ";
 
 /// How long the project's page looks for what is left out. A check can make it shorter, so that it need not fill a disk
-/// to run out of time: `WORKROOM_TEST_LOOK_MS`, in a debug build only.
+/// to run out of time: `WORKROOM_TEST_LOOK_MS` (`test_hooks.rs`).
 fn look_time() -> std::time::Duration {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("WORKROOM_TEST_LOOK_MS")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        return std::time::Duration::from_millis(ms);
-    }
-    std::time::Duration::from_secs(3)
+    let ms = crate::test_hooks::number(test_hook!("WORKROOM_TEST_LOOK_MS"));
+    std::time::Duration::from_millis(ms.unwrap_or(3000))
 }
 
 impl Engine {

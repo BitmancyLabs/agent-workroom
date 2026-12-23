@@ -5,22 +5,19 @@
 use agent::entry;
 use fence::copy::Limits;
 
+use crate::test_hooks::number;
+
 /// The limits of an agent's sandbox. A flow check can lower the bytes, so that it need not fill a disk to pass them:
-/// `WORKROOM_TEST_COPY_BYTES`, in a debug build only, as the schedules' test clock is (`intake.rs`).
+/// `WORKROOM_TEST_COPY_BYTES` (`test_hooks.rs`).
 pub fn limits() -> Limits {
-    #[allow(unused_mut)]
-    let mut limits = Limits {
+    let limits = Limits {
         link_roots: entry::LINK_ROOTS,
         ..Limits::default()
     };
-    #[cfg(debug_assertions)]
-    if let Some(bytes) = std::env::var("WORKROOM_TEST_COPY_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        limits.max_bytes = bytes;
+    Limits {
+        max_bytes: number(test_hook!("WORKROOM_TEST_COPY_BYTES")).unwrap_or(limits.max_bytes),
+        ..limits
     }
-    limits
 }
 
 pub fn bytes_words(bytes: u64) -> String {

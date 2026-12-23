@@ -26,6 +26,7 @@ use worktree::made_again::{Kind, LeftOut, Tree};
 use crate::copy_size::{bytes_words, count_words, limits};
 
 use super::*;
+use crate::test_hooks::number;
 
 /// The most parts offered to delete, and the most of the project's own named.
 const OFFERED: usize = 5;
@@ -55,16 +56,9 @@ pub(super) fn too_big(why: &str) -> bool {
 }
 
 /// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
-/// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
+/// (`WORKROOM_TEST_FREE_BYTES`, `test_hooks.rs`).
 pub(super) fn free_now(home: &Path) -> Option<u64> {
-    #[cfg(debug_assertions)]
-    if let Some(said) = std::env::var("WORKROOM_TEST_FREE_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        return Some(said);
-    }
-    crate::doctor::free_bytes(home)
+    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::doctor::free_bytes(home))
 }
 
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it

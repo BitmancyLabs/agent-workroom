@@ -86,6 +86,7 @@ RULES = [
     (ENGINE + "abilities.rs", "page:tools"),
     (ENGINE + "mcp.rs", "flow:mcp_tools"),
     (ENGINE + "mcp_server.rs", "flow:same_tools flow:messages flow:quick_check flow:memory"),
+    (ENGINE + "per_turn.rs", "flow:memory flow:project_files"),
     # Organizations, workflows and what agents do together.
     (ENGINE + "org*", "flow:orgs flow:org_edges flow:workflow_examples page:orgs"),
     (ENGINE + "examples.rs", "flow:workflow_examples flow:review_example"),
@@ -130,6 +131,7 @@ RULES = [
     (SRC + "cron.rs", "flow:intake"),
     (SRC + "hooks.rs", "flow:intake"),
     (SRC + "clock.rs", "flow:intake flow:quiet_turns"),
+    (SRC + "test_hooks.rs", "flow:intake flow:quiet_turns flow:tidy flow:big_copy"),
     (SRC + "budget*", "flow:budgets flow:cut_use"),
     (SRC + "usage_cli.rs", "flow:budgets"),
     (SRC + "backup*", "flow:backups"),

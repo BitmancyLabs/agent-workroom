@@ -898,7 +898,7 @@ above. What is promised of it:
   or more than five minutes before it next looked at the clock, is let pass. While the item a schedule made last
   has not ended it makes no other, unless its file says `overlap: allow`. The clock is the machine's. A debug build
   alone can be told to move it, so that the flow check sees whole minutes pass in seconds
-  (`WORKROOM_TEST_CLOCK_FILE`); a release build is compiled without that code (`cfg(debug_assertions)`), and
+  (`WORKROOM_TEST_CLOCK_FILE`); a release build reads no such variable (`crates/workroom/src/test_hooks.rs`), and
   `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api/mod.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
