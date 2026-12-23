@@ -363,11 +363,13 @@ const MAY: &[May] = &[
         only_same: None,
         unknown: Some("''"),
     },
-    // Each agent of a team chat reads the folder of the project it is about.
+    // Each agent of a team chat reads the folder of the project it is about, but of none that is archived or gone: the
+    // copy may bring that one back, and then nobody has said that they may.
     May {
         table: "rooms",
         column: "project",
-        now: "n.project",
+        now: "CASE WHEN EXISTS (SELECT 1 FROM main.projects p WHERE p.id = n.project AND p.archived_ts = 0) \
+              THEN n.project ELSE 0 END",
         only_same: None,
         unknown: Some("0"),
     },
