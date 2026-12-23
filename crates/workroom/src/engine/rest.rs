@@ -456,7 +456,7 @@ impl Engine {
             db::rows(
                 c,
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries, r.why,
-                   r.held, r.extra, r.cut_turn, t.state AS task_state,
+                   r.held, r.extra, r.cut_turn, r.since AS began, t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1
@@ -582,9 +582,17 @@ impl Engine {
                                 params![now + RETRY_SECS, tries, sid],
                             )
                         });
-                        // Said once: the tries after it say nothing more until the last.
-                        if tries == 1 {
-                            self.tell_failed(task_id, sid, &format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries));
+                        // Said once: the tries after it say nothing more until the last, unless another reason
+                        // refuses it. `start_refused` keeps the reason, for where the task says why it waits.
+                        if tries == 1 || self.start_refused(task_id, r["began"].as_i64()) != e.text
+                        {
+                            let text = format!("{}, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", why_again(restart), e.text, RETRY_SECS / 60, MOST_TRIES - tries);
+                            self.emit(
+                                task_id,
+                                sid,
+                                "note",
+                                json!({"text": text, "error": true, "start_refused": e.text}),
+                            );
                         }
                     }
                 }

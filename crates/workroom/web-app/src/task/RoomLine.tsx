@@ -3,13 +3,13 @@
 import { Button } from "@/components/ui/button";
 import { act, api } from "../lib/api";
 import { openSettings } from "../lib/openSettings";
-import type { TaskLine } from "../lib/words";
+import { notForRoom, type TaskLine } from "../lib/words";
 import { PlaceInLine } from "./PlaceInLine";
 
 export function RoomLine({ id, line, onDone }: { id: number; line: TaskLine; onDone?: () => void }) {
   const say = (what: "first" | "now" | "out", done: string) =>
     void act(() => api("POST", `/api/tasks/${id}/line/${what}`, {}), done).then(() => onDone?.());
-  const held = line.for === "held";
+  const held = notForRoom(line);
   return (
     <PlaceInLine words={line.words} why={line.why}
       onFirst={held || line.ahead > 0 ? () => say("first", "It goes first.") : undefined}
