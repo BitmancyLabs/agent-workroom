@@ -171,7 +171,7 @@ impl Engine {
     }
 
     /// The messages that wait for an item, oldest first.
-    fn waiting_for(&self, task_id: i64) -> Vec<Value> {
+    pub(super) fn waiting_for(&self, task_id: i64) -> Vec<Value> {
         self.db(|c| {
             db::rows(
                 c,
@@ -411,13 +411,23 @@ impl Engine {
         }
         let waiting = self.waiting_for(caller.task_id);
         let mut given = Vec::new();
+        let mut failed = None;
         for m in &waiting {
-            if self.take(m)? {
-                given.push(m);
+            match self.take(m) {
+                Ok(true) => given.push(m),
+                Ok(false) => {}
+                Err(why) => failed = Some(why),
             }
         }
+        // What was taken is told, also when another could not be: that one still waits, and is given later.
         if given.is_empty() {
-            return Ok("No messages wait for you.".into());
+            return failed.map_or_else(|| Ok("No messages wait for you.".into()), Err);
+        }
+        if let Some(why) = failed {
+            eprintln!(
+                "workroom: a message could not be read and waits on: {}",
+                why.text
+            );
         }
         self.given(caller.task_id, caller.turn_id, &given, "read");
         Ok(self.told_all(&given))

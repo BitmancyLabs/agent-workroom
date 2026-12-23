@@ -54,7 +54,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    (`task.version`). The words name the other task where the history says which one it was, "you" only for the person's
    own change, else "a newer version". A version that was not kept, or that the agent combined, stays in the project's
    history store and is fetched from the line of the conversation that names it, with no time limit.
-   `crates/workroom/tests/flow_documents.py` holds all of this.
+   A text the agent combined in a turn that ended well, with no line of the marks left in it, is settled at the end of
+   that turn also where the update has to wait for another file, so the person's choice ends the update with no further
+   turn. A text that holds even one such line, that the agent did not touch, or that it was at when its turn was cut
+   goes to the agent after the choice. A file the project removed and the agent removed too, in a turn that ended well,
+   is settled without a question, and the conversation says so; a file that is only not there is asked about.
+   `crates/workroom/tests/flow_documents.py` and `flow_combined_once.py` hold all of this.
    A project may name files that a command writes, and that command (`projects.made_files`, `projects.made_command`;
    `engine/made.rs`, `worktree/src/made.rs`): a built page, a lock file. Only the person sets them, on the page
    (`project.made_files`); no workflow action or agent tool does. Where a task and the base both changed any of them,

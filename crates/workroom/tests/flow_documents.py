@@ -49,17 +49,17 @@ BESIDE = "offer (from Winter offer).docx"
 class Desk:
     """A Workroom with projects of documents, and what a person does in it."""
 
-    def __init__(self, base, others):
-        self.base, self.others, self.made = base, others, 0
+    def __init__(self, base, others, name="documents"):
+        self.base, self.others, self.made, self.name = base, others, 0, name
         self.up()
 
     def up(self):
-        self.settings = self.base / "documents.toml"
-        self.h = Workroom(self.base / "h-documents", {"WORKROOM_CONFIG": str(self.settings)}).start(); self.others.append(self.h)
+        self.settings = self.base / f"{self.name}.toml"
+        self.h = Workroom(self.base / f"h-{self.name}", {"WORKROOM_CONFIG": str(self.settings)}).start(); self.others.append(self.h)
 
     def project(self, files, plain):
         self.made += 1
-        folder = self.base / f"docs-{self.made}"
+        folder = self.base / f"{self.name}-{self.made}"
         folder.mkdir() if plain else new_repo(folder)
         for name, data in files.items():
             (folder / name).write_bytes(data)
@@ -103,12 +103,12 @@ class Desk:
 
     def clean_up(self, folder, plain):
         """What git does by itself after some weeks: everything no commit or name holds is thrown away."""
-        for repo in (self.base / "h-documents" / "history").glob("*.git") if plain else [folder]:
+        for repo in (self.base / f"h-{self.name}" / "history").glob("*.git") if plain else [folder]:
             git(repo, "reflog", "expire", "--expire=now", "--all"); git(repo, "gc", "-q", "--prune=now")
 
     def put_out(self):
         """The folders of versions put out for agents now."""
-        beside = self.base / "h-documents-versions"
+        beside = self.base / f"h-{self.name}-versions"
         return [d.name for d in beside.iterdir()] if beside.exists() else []
 
 
