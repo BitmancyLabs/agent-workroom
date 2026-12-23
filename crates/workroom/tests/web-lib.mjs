@@ -7,9 +7,11 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { workflowFiles } from "./workflow_files.mjs";
 
 const app = fileURLToPath(new URL("../web-app/", import.meta.url));
-const ts = createRequire(join(app, "package.json"))("typescript");
+const packages = createRequire(join(app, "package.json"));
+const ts = packages("typescript"), yaml = packages("yaml");
 mkdirSync(join(app, "node_modules/.cache"), { recursive: true });
 const out = mkdtempSync(join(app, "node_modules/.cache/web-lib-"));
 // `stubs`: for a file that imports other files of the page, what each of them is here instead ({ "./appState":
@@ -61,7 +63,10 @@ try {
     assert.deepEqual(shown, ["second", "fifth"]);
     assert.deepEqual(which, [false, true, "failed", false, true]);
   });
-  const wf = await load("workflowText");
+  await load("workflowLines");
+  await load("workflowModel");
+  await load("workflowEdits", { "./workflowLines": 'export * from "./workflowLines.mjs";' });
+  const wf = await load("workflowText", Object.fromEntries(["Lines", "Model", "Edits"].map((n) => [`./workflow${n}`, `export * from "./workflow${n}.mjs";`])));
   const long = "Read every change the agent made and say what it broke";
   check("a new id from a long name is at most 40 characters, as the program takes ids", () => {
     const first = wf.newId(long, []);
@@ -118,6 +123,204 @@ try {
       assert.equal(out.slice(end).join("\n"), steps, out.join("\n"));
       assert.ok(out.includes("id: b") && out.includes("name: B"), out.join("\n"));
     }
+  });
+  // Changes made to a workflow's steps, one after another: the lines of the steps, and what the changes leave of them.
+  const edited = (steps, ...changes) => changes.reduce((t, o) => wf.edit(t, o), `start: a\nsteps:\n${steps.join("\n")}\n`).split("\n").slice(2, -1);
+  const refused = (steps, o, words) => assert.throws(() => edited(steps, o), (e) => e instanceof wf.FlowForm && e.message === words);
+  check("a value is changed on its own line: comments, quotes and lined-up spacing stay, and what is not plain gets quotes", () => {
+    const agent = (value) => ({ op: "key", step: "a", key: "agent", value });
+    assert.deepEqual(edited(["  - id: a", "    agent:   old   # why"], agent("new")), ["  - id: a", "    agent:   new   # why"]);
+    assert.deepEqual(edited(["  - id: a", "    agent:  # later"], agent("new")), ["  - id: a", "    agent:  new # later"], "a comment alone is kept apart from the value");
+    assert.deepEqual(edited(["  - id: a", "    agent:"], agent("new")), ["  - id: a", "    agent: new"]);
+    assert.deepEqual(edited(["  - id: a", "    agent: \"x # y\" # why"], agent("a: b")), ["  - id: a", "    agent: \"a: b\" # why"]);
+    assert.deepEqual(edited(["  - id: a", "    agent: |", "      two", "", "      lines", "", "  # next", "  - id: b"], agent("new")), ["  - id: a", "    agent: new", "", "  # next", "  - id: b"]);
+    assert.deepEqual(edited(["  - id: a", "    name: A", "", "    show: [x]"], agent("new")), ["  - id: a", "    name: A", "    agent: new", "", "    show: [x]"], "a new key goes under the name");
+    assert.deepEqual(edited(["  - id: a", "    agent: old", "    show: [x]"], agent("")), ["  - id: a", "    show: [x]"]);
+  });
+  check("a step added goes under the last one, above the comments at the end, at the depth the file has", () => {
+    const b = { op: "add", step: "b", name: "B: two", category: "active" };
+    assert.deepEqual(edited(["- id: a", "", "# the end"], b), ["- id: a", "", "- id: b", "  name: \"B: two\"", "  category: active", "", "# the end"]);
+    assert.equal(wf.edit("name: N\n\n\n", b), "name: N\nstart: b\n\nsteps:\n  - id: b\n    name: \"B: two\"\n    category: active\n", "a file with no steps, and no start");
+  });
+  check("a step removed takes every arrow into it: outcomes, on_cap, on_stall with its time limit, and moves", () => {
+    const gone = { op: "remove", step: "b-c" };
+    const a = (...lines) => ["  - id: a", ...lines, "", "  - id: b-c", "    name: B", "", "  - id: d"];
+    const left = (...lines) => ["  - id: a", ...lines, "", "  - id: d"];
+    assert.deepEqual(edited(a("    on_cap: b-c", "    outcomes: # words", "      go: b-c # one", "      no: \"b-c\"", "      yes: d"), gone), left("    outcomes: # words", "      yes: d"));
+    assert.deepEqual(edited(a("    outcomes:", "      go: b-c", "    name: A"), gone), left("    name: A"), "the last word takes `outcomes:` with it");
+    for (const pair of [["    on_stall: b-c", "    stall_after: 3d"], ["    stall_after: 3d", "    on_stall: b-c"]]) assert.deepEqual(edited(a(pair[0], "    name: A", pair[1]), gone), left("    name: A"));
+    assert.deepEqual(edited(a("    on:", "      enter: [start_agent, {move_to: b-c}]", "      turn_end:", "        - { move_to: b-c }", "      comment:", "      - move_to: b-c # why", "      - start_agent"), gone),
+      left("    on:", "      enter: [start_agent]", "      comment:", "      - start_agent"));
+    assert.deepEqual(edited(a("    on:", "      children_done:", "      - move_to: 'b-c'", "    name: A"), gone), left("    name: A"), "the last trigger takes `on:` with it");
+    assert.equal(wf.edit("start: a  # first\nsteps:\n  - id: a\n  - id: b\n", { op: "remove", step: "a" }), "start: b  # first\nsteps:\n  - id: b\n");
+  });
+  check("a step's new id is written wherever the file names the step, and nowhere else", () => {
+    const text = (id, quoted) => ["start: " + id, "steps:", `  - id: ${id} # the first`, `    on_cap: ${id}`, `    on_stall: ${id}`, "    outcomes:", `      a: ${quoted}`, "      b: ab",
+      "    on:", `      enter: [{ move_to: ${id} }, {move_to: ${id}}]`, "      turn_end:", `        - move_to: ${id}  # back`, "        - move_to: ab", "  - id: ab"].join("\n");
+    assert.equal(wf.edit(text("a", "\"a\""), { op: "rename-step", step: "a", to: "new" }), text("new", "new"));
+  });
+  check("an outcome is written, renamed and dropped where it is, at the depth of those beside it", () => {
+    const go = { op: "outcome", step: "a", word: "go", to: "b" };
+    assert.deepEqual(edited(["  - id: a", "", "  - id: b"], go), ["  - id: a", "    outcomes:", "      go: b", "", "  - id: b"]);
+    assert.deepEqual(edited(["  - id: a", "    outcomes: {}  # none"], go), ["  - id: a", "    outcomes:  # none", "      go: b"]);
+    assert.deepEqual(edited(["  - id: a", "    outcomes:", "        no: a # back", "    name: A"], go), ["  - id: a", "    outcomes:", "        no: a # back", "        go: b", "    name: A"]);
+    assert.deepEqual(edited(["  - id: a", "    outcomes:", "      go:   a # back"], go, { op: "rename-outcome", step: "a", word: "go", to: "on" }), ["  - id: a", "    outcomes:", "      on:   b # back"]);
+    assert.deepEqual(edited(["  - id: a", "    outcomes:", "      go: a", "      no: a"], { op: "drop-outcome", step: "a", word: "go" }), ["  - id: a", "    outcomes:", "      no: a"]);
+    assert.deepEqual(edited(["  - id: a", "    outcomes:", "      go: a", "    name: A"], { op: "drop-outcome", step: "a", word: "go" }), ["  - id: a", "    name: A"]);
+  });
+  check("an action is turned on and off in the form its list has, on one line or one a line at either depth", () => {
+    const act = (on, a = wf.STARTS) => ({ op: "action", step: "a", ...a, on });
+    const both = (without, withIt, a) => {
+      assert.deepEqual(edited(without, act(true, a)), withIt);
+      assert.deepEqual(edited(withIt, act(false, a)), without);
+      assert.deepEqual(edited(withIt, act(true, a)), withIt, "on already");
+      assert.deepEqual(edited(without, act(false, a)), without, "off already");
+    };
+    both(["  - id: a", "    outcomes:", "      go: a"], ["  - id: a", "    on:", "      enter: [start_agent]", "    outcomes:", "      go: a"]);
+    both(["  - id: a", "    on:", "      turn_end: [use_outcome]"], ["  - id: a", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]"]);
+    both(["  - id: a", "    on:", "      enter: [start_agent] # why"], ["  - id: a", "    on:", "      enter: [start_agent] # why", "      turn_end: [use_outcome]"], wf.FOLLOWS);
+    both(["  - id: a", "    on:", "      enter: [wait_for_person]  # why"], ["  - id: a", "    on:", "      enter: [wait_for_person, start_agent]  # why"]);
+    for (const at of ["      ", "        "]) both(["  - id: a", "    on:", "      enter:", `${at}- wait_for_person # why`, "    name: A"], ["  - id: a", "    on:", "      enter:", `${at}- wait_for_person # why`, `${at}- start_agent`, "    name: A"]);
+    assert.deepEqual(edited(["  - id: a", "    on: {}  # none"], act(true)), ["  - id: a", "    on:  # none", "      enter: [start_agent]"]);
+  });
+  check("what is written in a form the picture does not change is refused, with where to change it", () => {
+    const outcomes = "outcomes written on one line are changed in the Text tab";
+    for (const o of [{ op: "outcome", step: "a", word: "go", to: "b" }, { op: "drop-outcome", step: "a", word: "go" }, { op: "rename-outcome", step: "a", word: "go", to: "on" }, { op: "rename-step", step: "a", to: "b" }]) {
+      refused(["  - id: a", "    outcomes: {go: a}"], o, outcomes);
+    }
+    const start = { op: "action", step: "a", ...wf.STARTS, on: true };
+    refused(["  - {id: a, name: A}"], { op: "remove", step: "a" }, "the step a is not written in the form this view changes");
+    refused(["  - id: a", "    on: {enter: []}"], start, "triggers written on one line are changed in the Text tab");
+    refused(["  - id: a", "    on:", "      enter: [{move_to: a}]"], start, "the actions of enter are changed in the Text tab");
+  });
+  check("a key may be the one behind a step's dash: when it goes, the next one takes its place", () => {
+    assert.deepEqual(edited(["  - on_cap: a", "    id: b", "  - id: a"], { op: "remove", step: "a" }), ["  - id: b"]);
+    assert.deepEqual(edited(["  - agent: bob", "", "    # who", "    id: a"], { op: "key", step: "a", key: "agent", value: "" }), ["", "    # who", "  - id: a"]);
+    assert.deepEqual(edited(["  - on:", "      turn_end:", "      - move_to: b", "    id: a", "  - id: b"], { op: "remove", step: "b" }), ["  - id: a"]);
+    assert.deepEqual(edited(["  - outcomes:", "      go: a", "    id: a"], { op: "action", step: "a", ...wf.STARTS, on: true }), ["  - outcomes:", "      go: a", "    id: a", "    on:", "      enter: [start_agent]"]);
+  });
+  check("a list may stand as deep as its key: what is added goes under it, and it goes with its key", () => {
+    const list = ["  - id: a", "    on:", "      enter:", "      - start_agent"];
+    assert.deepEqual(edited(list, { op: "action", step: "a", ...wf.FOLLOWS, on: true }), [...list, "      turn_end: [use_outcome]"]);
+    assert.deepEqual(edited(["  - id: a", "    agent:", "    - x", "    name: A"], { op: "key", step: "a", key: "agent", value: "bob" }), ["  - id: a", "    agent: bob", "    name: A"]);
+  });
+  check("a text over several lines is the person's, whatever its lines look like: it goes whole, and nothing is written into it", () => {
+    for (const text of [["    prompt: |", "      do it", "      # last"], ["    prompt: |2", "        do it", "      # last"], ["    prompt: \"do it", "      # last\""]]) {
+      const file = ["  - id: a", ...text];
+      assert.deepEqual(edited(file, { op: "key", step: "a", key: "prompt", value: "new" }), ["  - id: a", "    prompt: new"]);
+      assert.deepEqual(edited(file, { op: "add", step: "b", name: "B", category: "done" }), [...file, "", "  - id: b", "    name: B", "    category: done"]);
+    }
+    assert.deepEqual(edited(["  - id: a", "    prompt: \"one", "    two: x\""], { op: "key", step: "a", key: "prompt", value: "new" }), ["  - id: a", "    prompt: new"], "a text in quotes need not be deeper than its key");
+    const names = ["  - id: a", "    prompt: |", "      - {move_to: b}", "      - move_to: b"];
+    assert.deepEqual(edited([...names, "  - id: b"], { op: "remove", step: "b" }), names);
+    assert.deepEqual(edited([...names, "    outcomes:", "      go: b", "", "        # why", "  - id: b"], { op: "drop-outcome", step: "a", word: "go" }), [...names, "  - id: b"], "a comment left behind would be read as the text's");
+  });
+  check("an apostrophe inside a value starts no quotes: the comment after it stays", () => {
+    assert.deepEqual(edited(["  - id: a", "    name: It's here # note"], { op: "key", step: "a", key: "name", value: "New" }), ["  - id: a", "    name: New # note"]);
+    assert.deepEqual(edited(["  - id: a", "    name: 'It''s # here' # note"], { op: "key", step: "a", key: "name", value: "New" }), ["  - id: a", "    name: New # note"]);
+    assert.deepEqual(edited(["  - id: a", "    name: \"two", "      lines\" # note"], { op: "key", step: "a", key: "name", value: "New" }), ["  - id: a", "    name: New # note"]);
+  });
+  check("the first step can be added to a list written empty, and the last one taken away", () => {
+    const first = { op: "add", step: "a", name: "A", category: "done" }, file = "steps:  # none\n  - id: a\n    name: A\n    category: done\n";
+    assert.equal(wf.edit("steps: []  # none\n", first), `start: a\n${file}`);
+    assert.equal(wf.edit(`start: a\n${file}`, { op: "remove", step: "a" }), "steps:  # none\n");
+    assert.throws(() => wf.edit("steps: [{id: b}]\n", first), (e) => e.message === "steps written on one line are changed in the Text tab");
+  });
+  check("a file with Windows line ends keeps them, in what is written too, and the mark some editors put first", () => {
+    assert.equal(wf.edit("\uFEFFname: W\nsteps:\n  - id: a\n", { op: "top", key: "name", value: "N" }), "\uFEFFname: N\nsteps:\n  - id: a\n");
+    const file = "start: a\r\nsteps: # all\r\n  - id: a\r\n    name: A # one\r\n";
+    assert.equal(wf.edit(file, { op: "key", step: "a", key: "name", value: "B" }), file.replace("A #", "B #"));
+    assert.equal(wf.edit(file, { op: "outcome", step: "a", word: "go", to: "a" }), `${file}    outcomes:\r\n      go: a\r\n`);
+  });
+  check("an arrow written on one line, which this view does not change, keeps the step it leads to", () => {
+    for (const o of [{ op: "remove", step: "b" }, { op: "rename-step", step: "b", to: "c" }]) {
+      refused(["  - id: a", "    outcomes: {ok: b}", "  - id: b"], o, "outcomes written on one line are changed in the Text tab");
+      refused(["  - {id: a, outcomes: {ok: b}}", "  - id: b"], o, "steps written on one line are changed in the Text tab");
+    }
+    assert.deepEqual(edited(["  - id: a", "  - id: b", "    outcomes: {again: b}"], { op: "remove", step: "b" }), ["  - id: a"], "its own arrows go with it");
+  });
+  check("a move is changed where the step's actions have it, not where a text or a comment speaks of one", () => {
+    const said = ["  - id: a", "    prompt: \"Write {move_to: b} to go on\" # {move_to: b}", "    on:", "      enter: [{run_command: \"echo {move_to: b}\"}] # was {move_to: b}"];
+    assert.deepEqual(edited([...said, "  - id: b"], { op: "remove", step: "b" }), said);
+    assert.deepEqual(edited([...said, "  - id: b"], { op: "rename-step", step: "b", to: "c" }), [...said, "  - id: c"]);
+    const echo = (rest) => ["  - id: a", "    on:", `      enter: [{run_command: "echo [a, ]"}${rest}]`];
+    assert.deepEqual(edited([...echo(", {move_to: b}"), "  - id: b"], { op: "remove", step: "b" }), echo(""), "only the comma of the move goes with it");
+    const on = (list) => ["  - id: a", "    on:", "      enter: [start_agent]", `      turn_end: ${list}`];
+    assert.deepEqual(edited([...on("[ {\"move_to\": \"b\"} ]"), "  - id: b"], { op: "remove", step: "b" }), on("").slice(0, 3));
+    assert.deepEqual(edited([...on("[{\"move_to\": \"b\"}, { move_to: b }]"), "  - id: b"], { op: "rename-step", step: "b", to: "c" }), [...on("[{\"move_to\": c}, { move_to: c }]"), "  - id: c"]);
+  });
+  check("a key at the top may be in quotes, or have a space before its colon", () => {
+    assert.equal(wf.edit("\"name\": W\nstart : a\n'steps':\n  - id: a\n", { op: "top", key: "name", value: "N" }), "\"name\": N\nstart : a\n'steps':\n  - id: a\n");
+    assert.equal(wf.edit("start : a\n'steps':\n  - id: a\n", { op: "rename-step", step: "a", to: "b" }), "start : b\n'steps':\n  - id: b\n");
+  });
+  check("a value of more than one line keeps the comment after it when it is replaced", () => {
+    for (const about of [["    about: one", "      two # why"], ["    about: [a,", "      b] # why"]]) assert.deepEqual(edited(["  - id: a", ...about], { op: "key", step: "a", key: "about", value: "x" }), ["  - id: a", "    about: x # why"]);
+  });
+  check("a value on the line under its key, or a move over several lines, is refused where a change would miss it", () => {
+    const below = (key) => `a value on the line under ${key} is changed in the Text tab`, gone = { op: "remove", step: "b" };
+    refused(["  - id: a", "    on_cap:", "      b", "  - id: b"], gone, below("on_cap"));
+    refused(["  - id: a", "    outcomes:", "      ok:", "        b", "  - id: b"], gone, below("ok"));
+    refused(["  - id: a", "    outcomes:", "      {ok: b}", "  - id: b"], gone, below("outcomes"));
+    refused(["  - id: a", "    on:", "      enter:", "        [start_agent]"], { op: "action", step: "a", ...wf.STARTS, on: false }, below("enter"));
+    assert.throws(() => wf.edit("start:\n  b\nsteps:\n  - id: b\n", gone), (e) => e.message === below("start"));
+    assert.throws(() => wf.edit("steps:\n  [{id: b}]\n", { op: "add", step: "a", name: "A", category: "done" }), (e) => e.message === "steps written on one line are changed in the Text tab");
+    for (const move of [["      -", "        move_to: b"], ["      - {move_to:", "          b}"]]) refused(["  - id: a", "    on:", "      enter:", ...move, "  - id: b"], gone, "a move_to written over several lines is changed in the Text tab");
+    for (const moves of [["        {move_to: b}"], ["        {move_to: b},", "        # or", "        {move_to: b}"]]) {
+      refused(["  - id: a", "    on:", "      enter: [", ...moves, "      ]", "  - id: b"], gone, "triggers written on one line are changed in the Text tab");
+    }
+    refused(["  - id: a", "    on: {enter: [{move_to: b}]}", "  - id: b"], gone, "triggers written on one line are changed in the Text tab");
+    for (const text of [" steps:\n   - id: a\n", "{steps: [{id: a}]}\n"]) assert.throws(() => wf.edit(text, { op: "top", key: "name", value: "N" }), (e) => e instanceof wf.FlowForm && e.message.startsWith("a file that is indented as a whole"));
+  });
+  check("of two steps with one id, a change is made to the first, in the text and in the model", () => {
+    const m = { name: "", about: "", start: "", steps: [{ id: "a", name: "1" }, { id: "a", name: "2" }] };
+    assert.deepEqual(edited(["  - id: a", "    name: 1", "  - id: a", "    name: 2"], { op: "remove", step: "a" }), ["  - id: a", "    name: 2"]);
+    assert.deepEqual(wf.apply(m, { op: "remove", step: "a" }).steps.map((s) => s.name), ["2"]);
+    assert.deepEqual(wf.apply(m, { op: "rename-step", step: "a", to: "b" }).steps.map((s) => s.id), ["b", "a"]);
+  });
+  check("an outcome's word may be in quotes, and have a colon in it", () => {
+    for (const word of ["\"a: b\"", "'a: b'"]) {
+      assert.deepEqual(edited(["  - id: a", "    outcomes:", `      ${word}: a # back`], { op: "rename-outcome", step: "a", word: "a: b", to: "go" }), ["  - id: a", "    outcomes:", "      go: a # back"]);
+    }
+    assert.deepEqual(edited(["  - id: a", "    outcomes:", "      a:b: a", "      no: a"], { op: "drop-outcome", step: "a", word: "a:b" }), ["  - id: a", "    outcomes:", "      no: a"]);
+  });
+  // Files and changes by chance (workflow_files.mjs), with a YAML reader that knows nothing of the page's.
+  check("whatever the file, a change leaves one that says what the picture says, with every other line's comment, or is refused", () => {
+    const read = (text) => { const doc = yaml.parseDocument(text); if (doc.errors.length) throw doc.errors[0]; return { ...doc.toJS(), steps: doc.toJS().steps ?? [] }; };
+    // Values as text and without those that say nothing, so that what the page has as `undefined` is what a file leaves out.
+    const saysNothing = (x) => x === "" || (typeof x === "object" && !Array.isArray(x) && !Object.keys(x).length);
+    const bare = (x) => Array.isArray(x) ? x.map(bare) : x && typeof x === "object" ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, bare(v)]).filter(([, v]) => !saysNothing(v))) : String(x ?? "");
+    const takesAway = (o) => o.op === "remove" || o.op === "drop-outcome" || o.on === false || (o.op === "key" && (o.value ?? "") === "");
+    const { file, changeTo } = workflowFiles(1);
+    let made = 0, all = 0;
+    for (let n = 0; n < 700; n++) {
+      let text = file();
+      for (let i = 0; i < 4; i++) {
+        const doc = read(text), o = changeTo(doc), before = text;
+        all++;
+        try { text = wf.edit(text, o); } catch (e) { if (e instanceof wf.FlowForm) continue; throw e; }
+        made++;
+        const seen = `${JSON.stringify(o)} made\n${before}\n---- into\n${text}\n----`;
+        let after;
+        try { after = read(text); } catch (e) { assert.fail(`${seen}\nwhich is broken: ${e.message}`); }
+        assert.deepEqual(bare(after), bare(wf.apply({ name: "", about: "", start: "", ...doc }, o)), seen);
+        if (!takesAway(o)) for (const [note] of before.matchAll(/# note \d+\./g)) assert.ok(text.includes(note), `${seen}\nwithout ${note}`);
+        if (before.includes("\r\n")) assert.ok(!/[^\r]\n/.test(text), `${seen}\nwith two kinds of line ends`);
+      }
+    }
+    assert.ok(made > all * 0.8, `only ${made} of ${all} changes were made`);
+  });
+  check("a change to the model says what the same change to the text does, and leaves the model it was given as it was", () => {
+    const freeze = (x) => { if (x && typeof x === "object") { Object.values(x).forEach(freeze); Object.freeze(x); } return x; };
+    const a = { id: "a", name: "A", category: "active", on_cap: "b", stall_after: "3d", on_stall: "b", outcomes: { go: "b", no: "a" }, on: { enter: ["start_agent", { move_to: "b" }], turn_end: [{ move_to: "b" }], comment: [] } };
+    const m = freeze({ name: "N", about: "", start: "b", steps: [a, { id: "b", name: "B", category: "done" }] });
+    const after = (o) => JSON.parse(JSON.stringify(wf.apply(m, o)));
+    assert.deepEqual(after({ op: "remove", step: "b" }), { name: "N", about: "", start: "a", steps: [{ id: "a", name: "A", category: "active", outcomes: { no: "a" }, on: { enter: ["start_agent"], comment: [] } }] });
+    const renamed = after({ op: "rename-step", step: "b", to: "c" });
+    assert.equal(JSON.stringify(renamed), JSON.stringify(m).replaceAll("\"b\"", "\"c\""), "every place that names it");
+    assert.deepEqual(Object.keys(after({ op: "rename-outcome", step: "a", word: "go", to: "on" }).steps[0].outcomes), ["on", "no"], "a renamed word keeps its place");
+    assert.deepEqual(after({ op: "action", step: "a", ...wf.FOLLOWS, on: true }).steps[0].on.turn_end, [{ move_to: "b" }, "use_outcome"]);
+    assert.equal(after({ op: "key", step: "a", key: "on_cap", value: "" }).steps[0].on_cap, undefined);
+    assert.equal(wf.apply(m, { op: "top", key: "id", value: "x" }), m, "a file's id is not the model's");
   });
   const time = await load("time");
   const now = 1_800_000_000;
