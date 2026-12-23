@@ -96,18 +96,33 @@ impl Install {
                 return Some(unusable(why));
             }
         }
+        self.python_problem().map(unusable)
+    }
+
+    /// The name in `/usr/local/bin` that the environment's Python leads to, or `None`. That folder is the one of `/usr`
+    /// the sandbox hides, so a Python there (one built from source, a container image's) is shown by its one file.
+    fn hidden_python(&self) -> Option<PathBuf> {
+        let mut at = self.python.clone();
+        // As many links as the kernel follows.
+        for _ in 0..40 {
+            at = crate::entry::settled(at.parent()?).join(at.file_name()?);
+            if at.starts_with(crate::entry::UNSHOWN_SYSTEM_DIR) {
+                return Some(at);
+            }
+            at = at.parent()?.join(std::fs::read_link(&at).ok()?);
+        }
         None
     }
 
-    /// The read-only binds of the install's folders (source, destination: the same).
+    /// Why that one file may not be shown, or `None`.
+    fn python_problem(&self) -> Option<String> {
+        crate::shown::file_problem(&self.hidden_python()?, &self.home, &self.private)
+    }
+
+    /// The read-only binds that show the install (source, destination: the same): its folders, and its Python when
+    /// that lies where the sandbox hides it.
     pub fn binds(&self) -> Vec<(String, String)> {
-        self.folders
-            .iter()
-            .map(|f| {
-                let s = f.to_string_lossy().into_owned();
-                (s.clone(), s)
-            })
-            .collect()
+        crate::shown::binds(&self.folders, self.hidden_python())
     }
 }
 
@@ -391,13 +406,19 @@ pub fn find(launcher: &Path, home: &Path, private: &[PathBuf]) -> Result<Install
             ));
         }
     }
-    Ok(Install {
+    let install = Install {
         root,
         python,
         folders,
         home: home.to_path_buf(),
         private: private.to_vec(),
-    })
+    };
+    match install.python_problem() {
+        Some(why) => Err(format!(
+            "Hermes' install cannot be shown to the agent: {why}"
+        )),
+        None => Ok(install),
+    }
 }
 
 /// Hermes' managed settings for a task on a model server of the person's own: the server (`base_url`, as the
@@ -642,6 +663,56 @@ mod tests {
         std::fs::remove_file(&got.python).unwrap();
         assert!(got.problem_now().unwrap().contains("is not there any more"));
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_python_where_the_sandbox_hides_programs_is_shown_by_its_one_file() {
+        let base = scratch("hidden-python");
+        let (home, program) = installed(&base);
+        let mut got = find(&program, &home, &[]).unwrap();
+        let folders = got.binds();
+        assert_eq!(folders.len(), got.folders.len(), "one of its own is not");
+        let hidden = "/usr/local/bin/workroom-no-such-python";
+        let link = |to: &str, at: PathBuf| {
+            let _ = std::fs::remove_file(&at);
+            std::os::unix::fs::symlink(to, &at).unwrap();
+        };
+        // Straight, and by a second link whose path goes up and down again.
+        link(hidden, got.python.clone());
+        for step in ["straight", "by a second link"] {
+            let mut want = folders.clone();
+            want.push((hidden.into(), hidden.into()));
+            assert_eq!(got.binds(), want, "{step}");
+            link("python3", got.python.clone());
+            link(
+                &format!(
+                    "/usr/local/lib/../bin/{}",
+                    &hidden["/usr/local/bin/".len()..]
+                ),
+                got.python.with_file_name("python3"),
+            );
+        }
+        link("/bin/sh", got.python.clone());
+        assert_eq!(got.binds(), folders);
+        // Held against the private places, as Pi's runtime is. Seen where this machine has any program there.
+        let there = std::fs::read_dir("/usr/local/bin").ok();
+        if let Some(at) = there.and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.is_file())) {
+            link(&at.to_string_lossy(), got.python.clone());
+            assert_eq!(got.problem_now(), None);
+            got.private = vec![at.clone()];
+            let said = got.problem_now().unwrap_or_default();
+            assert!(said.contains(&format!("{} meets", at.display())), "{said}");
+            let said = find(&program, &home, &got.private).unwrap_err();
+            assert!(said.contains(&format!("{} meets", at.display())), "{said}");
+        }
+        // Its folder of the system's is shown already, and shown again it would bring back what is hidden there.
+        got.folders.push(PathBuf::from("/usr/local"));
+        got.folders.push(PathBuf::from("/usr"));
+        assert_eq!(got.binds()[..folders.len()], folders);
+        assert!(got.binds().len() <= folders.len() + 1);
+        // Links in a ring lead nowhere.
+        link("python", got.python.clone());
+        assert_eq!(got.binds(), folders);
     }
 
     #[test]

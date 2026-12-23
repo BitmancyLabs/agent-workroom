@@ -1,8 +1,8 @@
 //! What of an agent program's own install may be shown in the sandbox. Hermes and Pi are installed as folders, and an
 //! install can lie anywhere: in the home folder, beside sign-ins, over a file with keys. So each folder is
 //! held against the same rules here ([`folder_problem`]), when the install is found and again before every turn. A
-//! rule that only one program needs stays with it and is handed in. Pi's runtime is a single file: it is only kept
-//! out of the private places ([`file_problem`]).
+//! rule that only one program needs stays with it and is handed in. What is shown by its single file (Pi's runtime,
+//! and what of an install lies in `/usr/local/bin`) is only kept out of the private places ([`file_problem`]).
 
 use std::path::{Path, PathBuf};
 
@@ -55,6 +55,26 @@ pub(crate) fn folder_problem(
         )),
         Err(why) => Some(why),
     }
+}
+
+/// The read-only binds (source, destination: the same) that show an install's folders, and its `files` by themselves.
+/// `/usr` or a folder that holds `/usr/local/bin` is left out: the sandbox shows it already, but for what it hides
+/// there, and a second bind would bring that back. A file that lies there is one of the `files`.
+pub(crate) fn binds<'a>(
+    folders: &'a [PathBuf],
+    files: impl IntoIterator<Item = PathBuf> + 'a,
+) -> Vec<(String, String)> {
+    let hidden = Path::new(crate::entry::UNSHOWN_SYSTEM_DIR);
+    folders
+        .iter()
+        .filter(|f| !hidden.starts_with(f))
+        .cloned()
+        .chain(files)
+        .map(|f| {
+            let s = f.to_string_lossy().into_owned();
+            (s.clone(), s)
+        })
+        .collect()
 }
 
 /// Why the file `file` may not be shown by itself, or `None`: neither its name nor its real path may lie in a private
