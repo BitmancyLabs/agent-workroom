@@ -401,7 +401,8 @@ fn tokens_note_of(c: &Connection, sid: i64) -> Result<Option<String>, String> {
     Ok(Some(format!(
         "Your last turn's changes to these files were not kept: {files}. Each held text shaped like a sign-in \
          token (a key or token the program would sign in with), which Workroom never keeps or shows: where you \
-         printed it you saw it replaced. The files are back as they were before that turn, and the rest of that \
+         printed it you saw it replaced. The line and the public beginning of that text are named here, never the \
+         text. The files are back as they were before that turn, and the rest of that \
          turn's work is kept. Make the change to them again without such text; a test that needs a token-shaped \
          value can build it at run time from pieces that are not one on any line."
     )))

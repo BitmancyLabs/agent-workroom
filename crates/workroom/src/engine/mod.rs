@@ -39,7 +39,7 @@ use crate::rows;
 use crate::task_state::TaskState;
 pub use crate::words::{clip, clip_ends};
 use agent::entry::{self, AgentEntry};
-use agent::guards::{has_token, names_sign_in, redact};
+use agent::guards::{has_token, names_sign_in, redact, say_where, tokens_in_file};
 use agent::kinds::{AgentKind, Protocol};
 use agent::rules::{self, Decision};
 use agent::wall;

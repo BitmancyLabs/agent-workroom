@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "02:34",
+  "kind": "fixed",
+  "title": "Ordinary words are no longer taken for a sign-in token",
+  "body": "Workroom never keeps a file in which an agent wrote a key or a sign-in token. Sometimes it took an ordinary name for one and threw good work away. It now tells them apart, and when it does hold a file back, it says which line is the reason.",
+  "open": "",
+  "moved": []
+}

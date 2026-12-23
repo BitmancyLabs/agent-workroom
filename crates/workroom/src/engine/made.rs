@@ -559,9 +559,13 @@ impl Engine {
             let at = dir.join(f);
             let small =
                 std::fs::symlink_metadata(&at).is_ok_and(|m| m.is_file() && m.len() <= (8 << 20));
-            if small && std::fs::read(&at).is_ok_and(|b| has_token(&String::from_utf8_lossy(&b))) {
+            let text = small.then(|| std::fs::read(&at).ok()).flatten();
+            let text = text.unwrap_or_default();
+            let (found, _) = tokens_in_file(&String::from_utf8_lossy(&text), "");
+            if !found.is_empty() {
                 return Err(not(format!(
-                    "{f} holds what looks like a sign-in token, so it was not taken"
+                    "{} holds what looks like a sign-in token, so it was not taken",
+                    say_where(f, &found)
                 )));
             }
         }
