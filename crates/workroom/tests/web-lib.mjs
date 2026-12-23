@@ -443,11 +443,23 @@ try {
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
   });
-  check("a turn kept until Workroom has restarted waits on nobody, and one cut on purpose says why", () => {
-    const kept = { state: "idle", starts_after_restart: true, resumes_at: null, last_turn: { state: "failed" } };
-    assert.equal(words.stageOf(kept), "resting");
-    assert.equal(words.restWords(kept), "starts after the restart");
-    assert.ok(!/usage limit/.test(words.restWhy(kept)) && /usage limit/.test(words.restWhy({ state: "idle", resumes_at: 5 })));
+  check("a turn that waits says its own reason, and only the account's limit is called one", () => {
+    const said = (state, waits, more = {}) => { const t = { state, waits, ...more }; return [words.stageOf(t), words.restWords(t), words.restWhy(t)]; };
+    const why = "Workroom was restarted for an update. This task goes on by itself.";
+    const restart = { for: "restart", words: "goes on after the restart", why, at: null };
+    // A turn a restart cut has a time to start at, as one a limit cut has: that is no limit.
+    assert.deepEqual(said("idle", restart, { resumes_at: 5, last_turn: { state: "interrupted" } }), ["resting", "goes on after the restart", why]);
+    assert.deepEqual(said("new", restart), ["resting", "goes on after the restart", why], "one never started too");
+    assert.deepEqual([["new", restart], ["new", null], ["idle", restart]].map(([state, waits]) => words.notStarted({ state, waits })), [true, true, false]);
+    assert.equal(words.turnCut({ state: "idle", waits: restart, last_turn: { state: "interrupted" } }), null);
+    for (const what of ["consent", "refused"]) assert.deepEqual(said("idle", { for: what, words: "w", why: "y", at: 5 }), ["resting", "w", "y"]);
+    const [, short, long] = said("idle", { for: "limit", words: "w", why: "y", at: 5 });
+    assert.ok(/^resting until/.test(short) && /usage limit/.test(long), `${short} ${long}`);
+    assert.deepEqual(said("new", null), ["new", "", ""], "a task that waits for nothing has no words, and breaks nothing");
+    assert.equal(words.stageOf({ state: "idle", waits: null, last_turn: { state: "failed" } }), "failed");
+    assert.deepEqual(["held", "consent", "restart", "turns", "memory"].map((f) => words.notForRoom({ for: f })), [true, true, true, false, false]);
+  });
+  check("a turn cut on purpose says why", () => {
     const cut = (cut_why) => words.cutWords({ state: "idle", last_turn: { state: "interrupted", cut_why } });
     assert.equal(cut("Workroom was restarted to update it, after it had waited 15 minutes for running turns to end"),
       "Workroom was restarted to update it, after it had waited 15 minutes for running turns to end, and the turn was cut: send a follow-up to go on.");
@@ -772,7 +784,7 @@ try {
     assert.equal(when({ state: "working", report: claude }), "goes in after this step, goes in second, goes now");
     assert.equal(when({ state: "working" }), "goes when this turn ends, goes second, goes now");
     assert.equal(when({ last_turn: brokeDown }), "held: the last turn failed, goes second, goes now");
-    assert.equal(when({ last_turn: brokeDown, resumes_at: 100 }), "waits, goes second, goes now", "a turn its account's limit cut did not fail");
+    assert.equal(when({ last_turn: brokeDown, resumes_at: 100, waits: { for: "limit", words: "w", why: "y", at: 100 } }), "waits, goes second, goes now", "a turn its account's limit cut did not fail");
     assert.equal(when({ last_turn: { state: "stopped" }, report: claude }), "waits, goes second, goes now", "nothing goes in while no turn runs");
     assert.equal(box({}, three).queue.items[1].label, "“b” + 1 attachment");
   });

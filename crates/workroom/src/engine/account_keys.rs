@@ -2,7 +2,7 @@
 //! file is `keys.rs`, and the accounts themselves are in `accounts.rs`.
 
 use super::accounts::Row;
-use super::settings_page::{unusable, SAVING_SETTINGS};
+use super::settings_page::SAVING_SETTINGS;
 use super::*;
 use crate::keys;
 use crate::keys_cli;

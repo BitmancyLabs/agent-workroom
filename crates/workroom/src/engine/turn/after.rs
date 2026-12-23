@@ -108,7 +108,7 @@ impl Engine {
         extra.front = true;
         let start = || self.begin_turn_with(ctx.sid, prompt, by, extra);
         let started = match &ctx.principal {
-            Some(p) => actions::with_principal(p, start),
+            Some(p) => acting::with_principal(p, start),
             None => start(),
         };
         if let Err(e) = started {
