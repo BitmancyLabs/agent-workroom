@@ -27,6 +27,7 @@ def servers(h, kind, chat, view, turn=-1):
     return sorted({s.split(" (")[0] for s in line.removeprefix("mcp servers: ").split(", ")} - {"workroom", "none"})
 
 
+# fits: crates/workroom/src/engine/mcp.rs crates/workroom/src/engine/task_agent.rs crates/workroom/src/consent/*
 # seconds: 20
 def every_agents_tool(base, others):
     """A tool the person gave every agent reaches a task with no named agent, for each kind of agent, and a quick chat;

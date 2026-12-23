@@ -121,15 +121,18 @@ export const useAgentPrograms = (eager: Eager = {}) =>
 
 export type Tool = {
   id: string; kind: "stdio" | "http"; command?: string; args?: string[]; env?: Record<string, string>; url?: string; place?: string;
-  in_sandbox?: string; ok: boolean; problem?: string; agents: { org: string; id: string; name: string }[];
+  in_sandbox?: string; ok: boolean; problem?: string; name: string | null;
+  /** Who may use it: every agent, or the named agents whose files name it (kept beside `every`, for when it is taken back). */
+  every: boolean; agents: { org: string; id: string; name: string }[];
 };
-export type Tools = { tools: Tool[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
+/** `programs_only`: the agent programs offered here that take no tool on the internet. */
+export type Tools = { tools: Tool[]; programs_only: string[]; problems: { file: string; org: string; agent: string; problem: string }[]; problem: string | null; consent_needed: boolean };
 export const useTools = (eager: Eager = {}) => useQuery<Tools>({ queryKey: ["mcp"], queryFn: () => api("GET", "/api/mcp"), ...eager });
 
 /** What every agent can already do with Workroom's own tools, as the settings are now: the words are the server's. */
 export type LedTo = { key: string; label: string; section: string };
 export type Ability = {
-  id: string; name: string; about: string; state: "on" | "ask" | "off" | "some"; said: string; differs: string;
+  id: string; name: string; short: string; about: string; state: "on" | "ask" | "off" | "some"; said: string; differs: string;
   settings: LedTo[]; calls: { name: string; words: string }[];
 };
 export type Abilities = { abilities: Ability[]; note: { text: string; settings: LedTo[] } | null };

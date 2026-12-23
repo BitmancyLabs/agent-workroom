@@ -1053,8 +1053,14 @@ above. What is promised of it:
 A tool (`agent/src/mcp.rs`, `engine/mcp.rs`, [agents.md](agents.md#tools-mcp-servers)) is an MCP server of this
 machine, a table `[mcp.ID]` of the settings file: a program, or a remote server over HTTPS. What is promised of them:
 
-- **A task is given its agent's servers and no other.** A named agent's file names tools by id; the task keeps those
-  ids, and each turn takes what the ids are from the settings as they are then. Claude Code is started with
+- **A task is given the servers for every agent and its named agent's, and no other.** A person gives a tool to every agent
+  (`agents = "every"` of its table) or to named agents, whose files name tools by id. A task keeps its agent's ids;
+  each turn takes from the settings, as they are then, what the ids are and which tools are for every agent, and leaves
+  out one taken back from the agent since (`Engine::tools_of_task`). So a task with no named agent, a quick chat and a
+  task started by a schedule have a tool only when the person gave it to every agent. A turn that only reads the work
+  (`access: read`) is not given a tool for every agent; one its own named agent's file names it still has. A turn
+  that runs keeps the set its sandbox was made with (`Live.given`): giving a tool mid-turn adds nothing to it, and
+  one taken out of the settings refuses its requests. Claude Code is started with
   `--mcp-config` on a list Workroom wrote, shown read-only in the sandbox, and always with `--strict-mcp-config`:
   a `.mcp.json` in the work copy, the program's own lists and a plugin's are not loaded. With no tools there is no
   list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
@@ -1063,22 +1069,28 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 - **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
   when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
   the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
-  request is decided with the task's tools as the settings have them then: one taken out mid-turn refuses them all.
+  request is decided with the turn's tools as the settings have them then: one taken out mid-turn refuses them all.
+  A tool that becomes every agent's, or stops being so, takes out the ACP agents' answers by kind of every task and
+  project, since "other" would now cover it.
 - **An "always allow" answers what already waits.** An agent often asks for several things at once. When the person
   allows one always, the other requests that wait, in the task or in every task of the project as they chose, are
   decided again by the whole gate, on their whole input (`Engine::allow_covered`). Only one that comes out as allowed
   goes ahead, recorded as `permission.rule`; the rest go on waiting for the person.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
-  "Before you start" names each tool and asks again when one is added or changed.
+  "Before you start" names each tool and who may use it, and asks again when one is added, changed or given to more
+  agents (`consent::tool_users_within`). An acceptance without that fact was given when only named agents could have
+  a tool: it covers those, and never "every agent". A test (`a_tool_given_to_more_agents_asks_again_and_one_taken_back_does_not`)
+  fails without it.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the places opened to commands and tool programs (`agent.commands_egress`): the task's list is
   for the agent program itself (step 4 above). Its one file is shown read-only when the sandbox does not show it
   already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
-- **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
-  are added to the network list of the entry built for a task whose agent names it (`AgentEntry::with_mcp`), never
+- **A remote server widens a task's list by one place, and only when the task is given it.** One for every agent opens its
+  place to the agent program of every task that takes remote tools, and to no command. Its host and port
+  are added to the network list of the entry built for a task that is given it (`AgentEntry::with_mcp`), never
   to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
   by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
@@ -1098,7 +1110,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   keys goes by shape. An ACP agent's own lists of MCP servers in the work copy are not kept out: ACP cannot say
   "no other", so a program a repository brings to them runs inside the same sandbox and reaches what a command does. An
   address it brings is reached by the agent program itself: Copilot's files are looked at for that (step 4 above),
-  another program's are not. A test in `crates/workroom/tests/flow_mcp_tools.py` holds the rest: only the agent's servers are passed, a repository's `.mcp.json`
+  another program's are not. `crates/workroom/tests/flow_every_agents_tool.py` holds who is given a tool, for each kind of
+  agent, and `flow_mcp_tools.py` the rest: only the agent's servers are passed, a repository's `.mcp.json`
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 

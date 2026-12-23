@@ -1011,8 +1011,9 @@ not parse, and one whose account or a tool is not in the settings file.
 ## Tools (MCP servers)
 
 A tool is an [MCP](https://modelcontextprotocol.io) server: a program, or a remote service, that gives an agent more
-tools to call (a search of your documents, a tracker, a database). Workroom gives a task exactly the servers its named
-agent lists, and no other. A task with no named agent, and a named agent with no `tools`, gets none.
+tools to call (a search of your documents, a tracker, a database). You add it on the Tools page and say there who may
+use it: every agent, or the named agents you pick. Workroom gives a task the servers for every agent and those its named
+agent lists, and no other; a tool that nobody may use yet is given to no task.
 Besides these, every agent is given Workroom's own server, `workroom`: for reading web pages
 ([messages.md](messages.md#the-web-web_search-and-read_web_page)) and, but for a quick chat's, for messages between
 agents ([messages.md](messages.md)) and for reading other items' sessions
@@ -1033,16 +1034,20 @@ digits and dashes):
 
 ```
 [mcp.docs]
+name = "Company documents"
 command = "/opt/mcp/docs-server"
 args = ["--root", "/srv/docs"]
 env = { DOCS_LANG = "en" }
 
 [mcp.search]
 url = "https://mcp.example.com/mcp"
+agents = "every"
 ```
 
 | Key | What it is |
 |---|---|
+| `name` | What you call it, at most 60 characters. The page and "Before you start" show it; agents and files go by the id. Without one the id is shown |
+| `agents` | `"every"`: every agent gets it. Left out: only the named agents whose files list it. No other word is taken |
 | `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/bin`, `/bin`). The sandbox puts an empty folder of its own over `/usr/local/bin`, so a program there is named by its path, and is then shown by its one file |
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
@@ -1050,7 +1055,10 @@ url = "https://mcp.example.com/mcp"
 
 A table has `command` or `url`, not both.
 
-**The agent's file says which it uses**, by id only:
+**Who may use it** is one of two things. With `agents = "every"`, every task gets the tool, whatever project it is in and
+whichever program runs it, with a named agent or without, and so does every quick chat. A turn of a workflow's step
+that only reads the work ([`access: read`](workflows.md#a-step-that-only-reads)) does not: what a tool changes is outside what Workroom keeps read-only, and
+nobody chose the tool for that step. Otherwise the agent's own file says which it uses, by id only:
 
 ```
 ---
@@ -1062,9 +1070,10 @@ tools: [docs, search]
 
 The file holds nothing else of a tool: no program, no address. An id that is not a table of this machine's settings
 leaves that agent out, with what is wrong said (`GET /api/orgs/ORG/agents`, `GET /api/mcp`, `workroom config orgs`), as a
-missing account does. The task keeps the ids its agent had when it was made; what each id is comes from the settings
-as they are when a turn starts. A task whose tool has gone from the settings, or whose program is not there, does not
-start: it is not run with fewer tools than its agent names.
+missing account does. The task keeps the ids its agent had when it was made, less those you took back from that agent
+since; which tools are for every agent, and what each id is, comes from the settings as they are when a turn starts. A
+turn that runs keeps the tools it started with. A task whose own tool has gone from the settings, or with a tool whose
+program is not there, does not start: it is not run with fewer tools than its agent is given.
 
 **No keys.** A tool's table has no place for a key, a token, a password or a header, and a value that looks like one
 (in `args`, `env` or the address) is refused, so none is written in the settings file or the record. That check goes
@@ -1082,9 +1091,9 @@ Workroom's data folder, any account's login folder) is refused. So is one the sa
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
 into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
 
-**A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
-agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
-it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
+**A remote tool adds one place to the network of the tasks that have it.** Its host and port join the network list of a
+task that is given the tool, and of no other task: not of the same project's other agents, when the tool is only for
+one of them. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
 its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
 the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
 the next turn's sandbox is made for the new place. Only the agent program itself reaches that place: its commands and
@@ -1098,7 +1107,8 @@ no tools it gets `--strict-mcp-config` alone, and so no server. There is no sett
 `.mcp.json` in: a server a project needs is added to the settings by the person, and named by an agent. An ACP agent
 gets the servers as `mcpServers` of `session/new` and `session/load`: a program always, a remote one only when the
 agent said at `initialize` that it takes them (`mcpCapabilities.http`); otherwise the task says that the tool is not
-offered to that program. Pi and Model only get the tools that are programs, not the remote ones.
+offered to that program (once in a task, when the tool is one for every agent). Pi and Model only get the tools that are
+programs, not the remote ones; the page says so beside a remote tool when either is offered here.
 
 **Every call asks first.** A call of an MCP tool comes to the same rules as any other tool. Claude Code names it
 `mcp__ID__TOOL`, which is one of the "other tools" (`rules.other_tools`, `ask` by default): you are asked, with the
@@ -1112,20 +1122,26 @@ changed can be allowed once, not always. A tool taken out of the settings while 
 every request of the agent is refused by rule from then until the turn ends, and the next turn does not start without
 it. An ACP agent's request comes by
 the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
-answers (`acp:...`) of every task that has the tool, and of those tasks' projects. Under the wall, Claude Code's hook is asked before an MCP tool's call
+answers (`acp:...`) of every task that has the tool, and of those tasks' projects; for a tool that is or was every
+agent's, those of every task and project, and giving a tool to every agent takes them out too. A new name alone takes
+out nothing. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 
-**"Before you start" names the tools.** Each tool is in the text, with its program and words or its address. Adding
-one or changing one asks again before the next agent starts; taking one away asks nothing.
+**"Before you start" names the tools, and who may use them.** Each tool is in the text, with its program and words or
+its address, and "for every agent", the named agents, or "for no agent yet". Adding one, changing one or giving one to
+more agents asks again before the next agent starts, on whichever page or in whichever file it was done; taking one
+away, or back from an agent, asks nothing. What you accepted before Workroom named who may use a tool counts for the
+named agents, and never for every agent.
 
 Over the API, each change in the record, by the person (`settings.mcp.add`, `settings.mcp.change`,
-`settings.mcp.remove`):
+`settings.mcp.users`, `settings.mcp.remove`; a named agent's file changed with it has an entry of its own):
 
 | Request | What it does |
 |---|---|
-| `GET /api/mcp` | Every tool: `id`, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), and the named `agents` that use it. `problems` lists each agent file that names a tool this machine does not have |
-| `POST /api/mcp` | Add one: `{"id", "command", "args", "env"}` or `{"id", "url"}` |
-| `POST /api/mcp/ID` | Change one; a key left out stays as it is |
+| `GET /api/mcp` | Every tool: `id`, its `name` or null, `kind` (`stdio` or `http`), its `command`, `args` and `env` or its `url` and `place`, `in_sandbox` (where the sandbox shows a program), `ok` and `problem` (a program that is not found), whether it is for `every` agent, and the named `agents` whose files list it. `programs_only` names the agent programs offered here that take no remote tool. `problems` lists each agent file that names a tool this machine does not have |
+| `POST /api/mcp` | Add one: `{"name", "command", "args", "env"}` or `{"name", "url"}`. With no `id`, one is made from the name. `users` says who may use it, as below; without it, nobody yet |
+| `POST /api/mcp/ID` | Change one; a key left out stays as it is, and who may use it is not changed here |
+| `POST /api/mcp/ID/users` | Who may use it: `{"every": true}`, or `{"agents": [{"org", "id"}]}`, exactly these named agents (an empty list: nobody). Their files are written as the Agents page writes them. With `every`, the files stay as they are, so the same agents are picked when you take it back from the rest |
 | `POST /api/mcp/ID/remove` | Take one out of the file. Refused while a named agent names it |
 
 `workroom config` reads and checks these tables with the rest of the file, and has no command that writes them.
@@ -1159,10 +1175,10 @@ for each ability ("Search the web", "Ask you a question"), not for each call, wi
 is one. A row opens to the calls it is made of. The rows are the server's (`GET /api/abilities`, which only reads:
 `engine/abilities.rs`), and a test holds them to the tools agents are handed (`engine/mcp_server.rs`): one with no row
 fails it, and so does a row with a tool that is gone. A project, an organization or an agent can be set apart from what
-is said there. **Added by you** lists every tool of the settings with the named agents that may use it and what is
-wrong, and adds, changes and removes tools through the requests above; saving one says that "Before you start" asks
-again. The Agents view gives a named agent its tools (a switch for each tool of this machine), written to its file's
-`tools`.
+is said there. **Added by you** lists every tool of the settings with who may use it and what is wrong, and adds,
+changes, gives and removes tools through the requests above; when "Before you start" asks again after that, it says so.
+The Agents view gives a named agent its tools (a switch for each tool of this machine), written to its file's `tools`; a
+tool for every agent is on there and is changed on the Tools page.
 
 Not there yet: a tool that needs a key, a project that narrows the tools its tasks may be given, and a tool
 with several files outside a tool folder.

@@ -309,7 +309,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   if (d.effort && !effortOptions.some((o) => o.value === d.effort)) effortOptions.push({ value: d.effort, label: d.effort, description: "As its file names it" });
 
   const tools: any[] = toolsQ.data?.tools ?? [];
-  const toolPlaces: string[] = tools.filter((t) => d.tools.includes(t.id) && t.place).map((t) => String(t.place).replace(/:443$/, ""));
+  const toolPlaces: string[] = tools.filter((t) => (t.every || d.tools.includes(t.id)) && t.place).map((t) => String(t.place).replace(/:443$/, ""));
   const service: string[] = (prog?.network ?? []).map((x: string) => x.replace(/:443$/, ""));
   const budgets = (budgetsQ.data?.budgets ?? []).filter((b) => b.scope === `account:${d.account || d.kind}` || b.scope === `org:${org}` || b.scope === "item");
   const orgNameOf = (id: string) => (id === org ? orgName : id);
@@ -374,7 +374,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
         </Row>
       </Section>
 
-      <Section id="ag-uses" title="What it can use" icon={Wrench} hint="Tools are MCP servers of this machine. A task started as this agent gets the ones on here, and no other; every call still asks first, as your rules say.">
+      <Section id="ag-uses" title="What it can use" icon={Wrench} hint="The tools you added on the Tools page. A task started as this agent gets the ones on here, and no other; every call still asks first, as your rules say.">
         {toolsQ.isError ? <ErrorState name="agent-tools" title="Tools didn’t load" body={(toolsQ.error as Error).message} onRetry={() => void toolsQ.refetch()} />
           : !toolsQ.data ? <LoadingRows rows={2} label="Reading the tools" />
           : !tools.length && !d.tools.length ? (
@@ -385,16 +385,17 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           ) : (
             <ul className="divide-y">
               {[...tools, ...d.tools.filter((id) => !tools.some((t) => t.id === id)).map((id) => ({ id, missing: true }))].map((t: any) => (
-                <li key={t.id} data-tool={t.id} className="flex min-w-0 items-center gap-3 px-4 py-2.5">
+                <li key={t.id} data-tool={t.id} data-every={t.every || undefined} className="flex min-w-0 items-center gap-3 px-4 py-2.5">
                   <span className="grid size-8 flex-none place-items-center rounded-lg bg-muted text-muted-foreground">{t.kind === "http" ? <Globe className="size-4" /> : <Terminal className="size-4" />}</span>
                   <label htmlFor={`ag-tool-${t.id}`} className="min-w-0 flex-1 cursor-pointer">
-                    <span className="block truncate font-mono text-sm font-semibold">{t.id}</span>
+                    <span className="block truncate text-sm font-semibold">{t.name || t.id}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {t.missing ? "Not in this machine’s settings: switch it off, or add it on Tools"
+                        : t.every ? "For every agent, set on Tools"
                         : t.kind === "http" ? `Remote: adds ${t.place} to its tasks’ network` : `A program, run inside the sandbox: ${t.command}`}
                     </span>
                   </label>
-                  <Switch id={`ag-tool-${t.id}`} aria-label={`Give it ${t.id}`} checked={d.tools.includes(t.id)}
+                  <Switch id={`ag-tool-${t.id}`} aria-label={`Give it ${t.name || t.id}`} checked={t.every || d.tools.includes(t.id)} disabled={!!t.every}
                     onCheckedChange={(on: boolean) => set("tools", on ? [...d.tools, t.id] : d.tools.filter((x) => x !== t.id))} />
                 </li>
               ))}

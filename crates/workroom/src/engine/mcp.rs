@@ -373,7 +373,7 @@ impl Engine {
         )?;
         self.change_agents(&id, &changes)?;
         let consent_needed = self.require_consent().is_err();
-        let mut said = format!("Tool {id} saved to {}.", file.display());
+        let mut said = format!("{} saved to {}.", called(&text, &id), file.display());
         if !text.every && changes.is_empty() {
             said.push_str(" No agent may use it yet: say who may, under Tools.");
         }
@@ -410,7 +410,8 @@ impl Engine {
         )?;
         let consent_needed = self.require_consent().is_err();
         let mut said = format!(
-            "Tool {id} saved to {}. Tasks that use it get it as it is now, from their next turn.",
+            "{} saved to {}. Tasks that use it get it as it is now, from their next turn.",
+            called(&text, id),
             file.display()
         );
         if consent_needed {
@@ -497,9 +498,7 @@ impl Engine {
     pub fn remove_mcp(self: &Arc<Self>, id: &str) -> R<Value> {
         let _one = lock(&SAVING_SETTINGS);
         let before = Settings::load().map_err(unusable)?;
-        if before.mcp_text(id).is_none() {
-            return Err(not_found("tool", id));
-        }
+        let was = before.mcp_text(id).ok_or_else(|| not_found("tool", id))?;
         let named: Vec<String> = users()
             .into_iter()
             .filter(|u| u.tools.iter().any(|t| t == id))
@@ -533,8 +532,16 @@ impl Engine {
         let file = self.save_mcp(&before, &after, "settings.mcp.remove", shown, Some(id))?;
         Ok(json!({
             "ok": true,
-            "said": format!("Tool {id} taken out of {}.", file.display()),
+            "said": format!("{} taken out of {}.", called(&was, id), file.display()),
         }))
+    }
+}
+
+/// What a person calls a tool: its name, else its id.
+fn called(text: &McpText, id: &str) -> String {
+    match text.name.trim() {
+        "" => format!("Tool {id}"),
+        name => name.to_string(),
     }
 }
 
