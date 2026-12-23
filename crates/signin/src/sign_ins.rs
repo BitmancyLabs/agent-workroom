@@ -256,7 +256,7 @@ impl SignIns {
         let from = &counted_as(from);
         // Held to the end, so two browsers with the code cannot both choose.
         let mut setup = lock(&self.setup);
-        if self.password().is_some() {
+        if self.password_hash().is_some() {
             return Err((
                 409,
                 "a page password is already set: sign in with it".into(),
@@ -294,7 +294,7 @@ impl SignIns {
     }
 
     /// The stored hash of the password that is set now; None when there is none.
-    pub fn password(&self) -> Option<String> {
+    pub fn password_hash(&self) -> Option<String> {
         password::stored(self.settings_file.as_deref()) // leak-gate: allow password module call, no secret
     }
 

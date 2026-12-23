@@ -137,7 +137,12 @@ pub(super) fn signed_out(
                 return respond_json(stream, status, &json!({"error": why}));
             }
             let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
-            match gate.sign_in(given["password"].as_str().unwrap_or(""), hash, from, now()) {
+            match gate.sign_in(
+                given["password"].as_str().unwrap_or_default(),
+                hash,
+                from,
+                now(),
+            ) {
                 Ok(token) => {
                     // A sign-in that is not in the record does not count.
                     if let Err(e) =
@@ -197,7 +202,7 @@ pub(super) fn setting_up(
             let given: Value = serde_json::from_slice(&req.body).unwrap_or_default();
             let chosen = gate.set_up(
                 given["code"].as_str().unwrap_or(""),
-                given["password"].as_str().unwrap_or(""),
+                given["password"].as_str().unwrap_or_default(),
                 from,
                 now(),
                 || {

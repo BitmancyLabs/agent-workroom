@@ -111,23 +111,27 @@ fn save(path: &Path, hash: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::made_up;
 
     #[test]
     fn a_hash_matches_its_own_password_and_no_other() {
-        let h = hash("correct horse battery").unwrap();
+        let right = made_up();
+        let near = format!("{}x", &right[..31]);
+        let h = hash(&right).unwrap();
         assert!(h.starts_with("$argon2id$"), "{h}");
-        assert!(verify("correct horse battery", &h));
-        assert!(!verify("correct horse batterY", &h));
-        assert!(!verify("correct horse battery", "not a hash"));
+        assert!(verify(&right, &h));
+        assert!(!verify(&near, &h));
+        assert!(!verify(&right, "not a hash"));
         // a fresh salt each time
-        assert_ne!(h, hash("correct horse battery").unwrap());
+        assert_ne!(h, hash(&right).unwrap());
     }
 
     #[test]
     fn a_short_or_multi_line_password_is_refused() {
-        assert!(acceptable("short").is_err());
-        assert!(acceptable("twelve chars").is_ok());
-        assert!(acceptable("twelve chars\nand more").is_err());
+        let long = made_up();
+        assert!(acceptable(&long[..MIN_LEN - 1]).is_err());
+        assert!(acceptable(&long[..MIN_LEN]).is_ok());
+        assert!(acceptable(&[&long[..MIN_LEN], &long].join("\n")).is_err());
     }
 
     #[test]
@@ -137,14 +141,15 @@ mod tests {
         assert!(!is_set(Some(&cfg)));
         let path = file_for(Some(&cfg)).unwrap();
         assert_eq!(path, dir.join("page-password"));
-        save(&path, &hash("a long enough one").unwrap()).unwrap();
+        let chosen = made_up();
+        save(&path, &hash(&chosen).unwrap()).unwrap();
         assert!(is_set(Some(&cfg)));
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
-        assert!(verify("a long enough one", &stored(Some(&cfg)).unwrap()));
+        assert!(verify(&chosen, &stored(Some(&cfg)).unwrap()));
         std::fs::write(&path, "\n").unwrap();
         assert!(!is_set(Some(&cfg)), "an empty file is no password");
         let _ = std::fs::remove_dir_all(dir);
