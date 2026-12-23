@@ -118,7 +118,16 @@ def first_line(proc, name):
         rest = rest.decode(errors="replace") if isinstance(rest, bytes) else rest
         held = "; something it started still holds its output open"
     said = "".join(before) + line.decode(errors="replace") + rest
-    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}")
+    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}{as_root(said)}")
+
+
+def as_root(said):
+    """What to do about a start that could not run commands where this run is root: in a container root is often
+    not allowed the sandbox an ordinary user of the same container is."""
+    if os.geteuid() != 0 or "can't run commands" not in said:
+        return ""
+    return ("\nThis run is root. In a container a sandbox often starts for an ordinary user and not for root: "
+            "`scripts/as_user.sh COMMAND...` runs the tests as one (with no command, the whole flow test).")
 
 
 class Workroom:
