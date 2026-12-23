@@ -87,6 +87,10 @@ pub const ACTIONS: &[Action] = &[
         "record.repair",
         "finished the record's last entry after a stop cut it short",
     ),
+    a(
+        "record.waiting_damaged",
+        "found {lines} damaged lines among the steps that waited to be written down; the file is kept as {kept_in}",
+    ),
     // The page and "Before you start".
     a("page.password_chosen", "chose the page password"),
     a("page.sign_in", "signed in to the page"),
@@ -562,7 +566,7 @@ mod tests {
     /// that takes the action and hands it on to one of these is listed too, so that its callers are read.
     const WRITERS: &[(&str, usize)] = &[
         ("rec", 1),
-        ("rec_map", 1),
+        ("happened", 1),
         ("note", 2),
         ("append_as_person", 1),
         ("append", 1),

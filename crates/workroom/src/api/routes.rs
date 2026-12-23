@@ -1,6 +1,7 @@
 //! The routes of `/api/`, each handed to the engine, the stream of events, and the files of the page by path.
 
 use super::*;
+use crate::page_reads::reading;
 
 fn id_of(text: &str) -> R<i64> {
     text.parse()
@@ -43,7 +44,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     };
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
-        ("GET", ["api", "state"]) => engine.state().map(|mut state| {
+        // This and a task's own answer are what an open page shows: read without waiting for what is being written.
+        ("GET", ["api", "state"]) => reading(|| engine.state()).map(|mut state| {
             state["page_build"] = json!(page_build());
             state
         }),
@@ -114,13 +116,17 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => match req.query.get("after") {
-            Some(after) => engine.task_view_after(
-                id_of(id)?,
-                after
+            Some(after) => {
+                let after = after
                     .parse()
-                    .map_err(|_| no(400, "after is the number of an event"))?,
-            ),
-            None => engine.task_view(id_of(id)?),
+                    .map_err(|_| no(400, "after is the number of an event"))?;
+                let id = id_of(id)?;
+                reading(|| engine.task_view_after(id, after))
+            }
+            None => {
+                let id = id_of(id)?;
+                reading(|| engine.task_view(id))
+            }
         },
         // Where tasks stand, for a program that follows them (`engine::standing`, docs/task-command.md).
         ("GET", ["api", "tasks"]) => engine.tasks_standing(
@@ -226,7 +232,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         ("GET", ["api", "record", "actions"]) => Ok(crate::record_actions::json()),
         ("GET", ["api", "record", "verify"]) => {
-            engine.verify(req.query.get("fresh").is_some_and(|v| v == "1"))
+            engine.verify_and_waiting(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),

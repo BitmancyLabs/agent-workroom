@@ -91,7 +91,11 @@ impl Engine {
                 Some(bound) => keys_cli::detail(id, bound, last4, "page"),
                 None => json!({"account": id, "via": "page"}),
             },
-            |detail| self.rec("person", "account.key.remove", keys_cli::SUBJECT, detail),
+            // The key is gone by then: what is left to do is to say so.
+            |detail| {
+                self.happened("person", "account.key.remove", keys_cli::SUBJECT, detail);
+                Ok(())
+            },
         )
         .map_err(|why| no(500, why))?;
         if !removed {

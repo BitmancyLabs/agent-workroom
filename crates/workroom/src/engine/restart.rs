@@ -166,9 +166,7 @@ impl Engine {
         if lock(&self.restarting).waiting.take().is_none() {
             return Err(no(409, "no restart of Workroom is waiting"));
         }
-        if let Err(e) = self.rec("person", "workroom.restart_off", "workroom", json!({})) {
-            eprintln!("workroom: NOT RECORDED (workroom.restart_off): {e}");
-        }
+        self.happened("person", "workroom.restart_off", "workroom", json!({}));
         self.start_what_was_held();
         Ok(self.restart_view())
     }

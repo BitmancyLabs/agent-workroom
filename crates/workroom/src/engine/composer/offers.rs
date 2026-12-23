@@ -410,13 +410,12 @@ impl Engine {
         if changed.is_empty() {
             return self.task_view(task_id);
         }
-        self.rec(
+        self.happened(
             "person",
             "task.config",
             &subject(task_id),
             Value::Object(changed),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let running = self.running_session(task_id)?.is_some();
         self.emit(
             task_id,

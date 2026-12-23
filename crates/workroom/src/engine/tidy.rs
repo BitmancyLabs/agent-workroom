@@ -332,7 +332,7 @@ impl Engine {
         }
         self.delete_left_aside();
         if !done.is_empty() || frames > 0 || runs > 0 || views > 0 || quick > 0 {
-            let _ = self.rec(
+            self.happened(
                 "workroom",
                 "workroom.tidy",
                 "workroom",

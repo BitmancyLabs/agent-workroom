@@ -276,18 +276,13 @@ impl Engine {
                 )
             })?;
         }
-        self.rec(
+        self.happened(
             "person",
             "room.make",
             &format!("room/{room}"),
             json!({"name": name, "org": org, "agents": ids, "chats": members}),
-        )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the team chat could not be written to the record: {e}"),
-            )
-        })
+        );
+        Ok(())
     }
 
     /// Every team chat, newest first, with its agents and whether a round is going on.
@@ -887,7 +882,7 @@ impl Engine {
                         params![id],
                     )
                 });
-                let _ = self.rec("workroom", "room.turn", &format!("room/{id}"),
+                self.happened("workroom", "room.turn", &format!("room/{id}"),
                     json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn.as_ref().map_or(Value::Null, |t| json!(t.state)) },
                         "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
             }

@@ -28,8 +28,8 @@ impl Engine {
     }
 
     /// Save a change the person made to a project's row (`sql` with its `values`), then write it to the record as
-    /// `action`, then tell the open pages, and give the project's new row. A change the record does not take is an
-    /// error, and the pages are not told of it. For a change with nothing else to do between these steps.
+    /// `action`, then tell the open pages, and give the project's new row. For a change with nothing else to do between
+    /// these steps.
     pub(super) fn save_project_setting(
         &self,
         project_id: i64,
@@ -39,13 +39,7 @@ impl Engine {
         detail: Value,
     ) -> R<Value> {
         self.db(|c| db::exec(c, sql, values))?;
-        self.rec("person", action, &format!("project/{project_id}"), detail)
-            .map_err(|e| {
-                no(
-                    500,
-                    format!("the change could not be written to the record: {e}"),
-                )
-            })?;
+        self.happened("person", action, &format!("project/{project_id}"), detail);
         self.emit(0, 0, "state", json!({"project": project_id}));
         self.row("projects", project_id)
     }
@@ -191,13 +185,7 @@ impl Engine {
             if paused {
                 detail["stopped"] = json!(stopped);
             }
-            self.rec("person", action, &format!("project/{project_id}"), detail)
-                .map_err(|e| {
-                    no(
-                        500,
-                        format!("the change could not be written to the record: {e}"),
-                    )
-                })?;
+            self.happened("person", action, &format!("project/{project_id}"), detail);
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
         Ok(json!({"ok": true, "paused": paused, "stopped": stopped}))
@@ -243,13 +231,7 @@ impl Engine {
                 detail["stopped"] = json!(stopped);
                 detail["tasks"] = json!(tasks);
             }
-            self.rec("person", action, &format!("project/{project_id}"), detail)
-                .map_err(|e| {
-                    no(
-                        500,
-                        format!("the change could not be written to the record: {e}"),
-                    )
-                })?;
+            self.happened("person", action, &format!("project/{project_id}"), detail);
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
         Ok(json!({"ok": true, "archived": archived, "stopped": stopped, "tasks": tasks}))

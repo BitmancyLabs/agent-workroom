@@ -284,14 +284,13 @@ impl Engine {
             json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": message, "answers": answers, "by": "person",
                 "scope": scope, "prefix": prefix, "goes_next": acp_note}),
         );
-        self.rec(
+        self.happened(
             "person",
             "permission.answer",
             &subject(task_id),
             json!({"permission": perm_id, "tool": tool, "decision": decision, "message": clip(&message, 1000), "answers": answers,
                 "scope": scope, "prefix": prefix, "until": until}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         if tool == rules::PLAN_TOOL && decision != "deny" {
             if self.turn_reads(p["turn_id"].as_i64().unwrap_or(0)) {
                 self.plan_in_reading_turn(task_id);
@@ -368,13 +367,12 @@ impl Engine {
             return Ok(());
         }
         self.put_choice(task_id, "mode", "ask")?;
-        self.rec(
+        self.happened(
             "person",
             "task.config",
             &subject(task_id),
             json!({"mode": {"from": "plan", "to": "ask"}, "why": "the person approved the agent's plan"}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(
             task_id,
             0,
@@ -403,18 +401,12 @@ impl Engine {
                 params![rule_id],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "project.rule_removed",
             &format!("project/{project_id}"),
             json!({"project": project_id, "tool": rule["tool"], "prefix": rule["prefix"]}),
-        )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
+        );
         self.emit(0, 0, "state", json!({"project": project_id}));
         Ok(json!({"ok": true}))
     }
@@ -439,18 +431,12 @@ impl Engine {
                 params![task_id, rule["tool"].as_str(), rule["prefix"].as_str()],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "task.rule_removed",
             &subject(task_id),
             json!({"task": task_id, "tool": rule["tool"], "prefix": rule["prefix"]}),
-        )
-        .map_err(|e| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        })?;
+        );
         self.emit(task_id, 0, "state", json!({"task": task_id}));
         Ok(json!({"ok": true}))
     }

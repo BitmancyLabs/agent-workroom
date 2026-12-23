@@ -641,13 +641,12 @@ impl Engine {
             self.set_task(w.task_id, TaskState::Idle, "");
         }
         if message && w.extra.queued.is_none() {
-            self.rec(
+            self.happened(
                 "person",
                 "prompt.queue",
                 &subject(w.task_id),
                 json!({"queued": queued, "text": clip(w.prompt, 2000), "attachments": w.extra.shown()}),
-            )
-            .map_err(|e| no(500, e))?;
+            );
         }
         if message {
             self.emit(
@@ -913,8 +912,7 @@ impl Engine {
                 params![task_id],
             )
         })?;
-        self.rec("person", "turn.line.first", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.first", &subject(task_id), json!({}));
         self.line_acted(task_id)
     }
 
@@ -931,8 +929,7 @@ impl Engine {
                 params![task_id],
             )
         })?;
-        self.rec("person", "turn.line.now", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.now", &subject(task_id), json!({}));
         self.line_acted(task_id)
     }
 
@@ -971,8 +968,7 @@ impl Engine {
         if !left {
             return Ok(false);
         }
-        self.rec("person", "turn.line.out", &subject(task_id), json!({}))
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "turn.line.out", &subject(task_id), json!({}));
         let kept = !self.queued(task_id)?.is_empty();
         self.tell(
             task_id,
@@ -1442,6 +1438,7 @@ mod tests {
             "room": lock(&e.room),
             "hub": lock(&e.hub),
             "offers": lock(&e.offers),
+            "offered": lock(&e.offered),
             "awaiting": lock(&e.awaiting),
             "live": lock(&e.live),
             "bringing": lock(&e.bringing),

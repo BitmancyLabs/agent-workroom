@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "01:05",
+  "kind": "fixed",
+  "title": "Nothing goes missing from the Record when the computer is slow",
+  "body": "When the computer's disk stood still for a moment, a step could be missing from the Record, and the page froze. Now the step is kept, is written down a little later with the time it happened, and the page goes on working.",
+  "open": "record",
+  "moved": []
+}

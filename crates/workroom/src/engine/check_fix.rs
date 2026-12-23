@@ -999,41 +999,32 @@ impl Engine {
             .filter(|n| project["check_fix"].as_str() != Some(n.as_str()));
         let needs = needs.filter(|n| project["check_needs"].as_str().unwrap_or("") != n);
         let ci = ci.filter(|c| project["check_ci"].as_str().unwrap_or("") != c);
-        let recorded = |e: String| {
-            no(
-                500,
-                format!("the change could not be written to the record: {e}"),
-            )
-        };
         if let Some(rounds) = rounds {
             self.save_project_word(project_id, "check_fix", &rounds)?;
-            self.rec(
+            self.happened(
                 "person",
                 "project.check_fix",
                 &format!("project/{project_id}"),
                 json!({"project": project_id, "rounds": rounds}),
-            )
-            .map_err(recorded)?;
+            );
         }
         if let Some(needs) = needs {
             self.save_project_word(project_id, "check_needs", &needs)?;
-            self.rec(
+            self.happened(
                 "person",
                 "project.check_needs",
                 &format!("project/{project_id}"),
                 json!({"project": project_id, "needs": if needs.is_empty() { "nothing more".to_string() } else { needs.clone() }}),
-            )
-            .map_err(recorded)?;
+            );
         }
         if let Some(ci) = ci {
             self.save_project_word(project_id, "check_ci", &ci)?;
-            self.rec(
+            self.happened(
                 "person",
                 "project.check_ci",
                 &format!("project/{project_id}"),
                 json!({"project": project_id, "where": if ci.is_empty() { "this machine" } else { "the project's CI on GitHub" }}),
-            )
-            .map_err(recorded)?;
+            );
         }
         Ok(())
     }

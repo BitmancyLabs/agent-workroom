@@ -91,13 +91,12 @@ impl Engine {
             Err(_) if body["keep_history"].as_bool() == Some(true) => {
                 let (r, git_dir) = self.start_keeping(&real)?;
                 history = git_dir.to_string_lossy().into_owned();
-                self.rec(
+                self.happened(
                     "person",
                     "project.keep",
                     "page",
                     json!({"path": real.to_string_lossy(), "history": history, "head": r.head}),
-                )
-                .map_err(|e| no(500, e))?;
+                );
                 r
             }
             Err(e) if body["start_tracking"].as_bool() != Some(true) => {
@@ -112,13 +111,12 @@ impl Engine {
                 })?;
                 let r = worktree::start_tracking(&real, "Start tracking with Workroom")
                     .map_err(|e| no(500, e))?;
-                self.rec(
+                self.happened(
                     "person",
                     "project.track",
                     "page",
                     json!({"path": real.to_string_lossy(), "branch": r.branch, "head": r.head}),
-                )
-                .map_err(|e| no(500, e))?;
+                );
                 r
             }
         };
@@ -146,14 +144,13 @@ impl Engine {
                 params![name, shown, repo.branch, now(), history],
             )
         })?;
-        self.rec(
+        self.happened(
             "person",
             "project.add",
             &format!("project/{id}"),
             json!({"name": name, "path": shown, "base_branch": repo.branch, "head": repo.head,
                 "kept": !history.is_empty()}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         self.emit(0, 0, "state", json!({"project": id}));
         self.row("projects", id)
     }
@@ -324,13 +321,12 @@ impl Engine {
                 params![task_id, agent_id, now()],
             )
         })?;
-        self.rec(
+        self.happened(
             actor,
             "task.start",
             &subject(task_id),
             json!({"branch": branch, "worktree": shown, "base": base, "base_sha": base_sha, "session": sid}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let made = if project["kind"] == chats::CHATS {
             "The chat has a scratch folder of its own, empty, in the sandbox.".to_string()
         } else if kept::is_kept(&project) {
@@ -420,13 +416,12 @@ impl Engine {
             }
             units = lock(&live.fence).stop();
         }
-        self.rec(
+        self.happened(
             "person",
             "session.stop",
             &subject(task_id),
             json!({"session": sid, "units_stopped": units, "program_was_running": had_program}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let text = if had_program {
             "Stop asked by a person. The agent's processes were ended."
         } else {
@@ -597,7 +592,7 @@ impl Engine {
             Path::new(project["path"].as_str().unwrap_or("")),
             base,
         );
-        let recorded = self.rec(
+        self.happened(
             "person",
             "task.merge",
             &subject(task_id),
@@ -632,12 +627,6 @@ impl Engine {
         );
         self.set_task(task_id, TaskState::Merged, "merged");
         self.after_finish_start(&task, &project, &sha);
-        recorded.map_err(|e| {
-            no(
-                500,
-                format!("merged, but the record could not be written: {e}"),
-            )
-        })?;
         Ok(json!({"ok": true, "merge_commit": sha}))
     }
 
@@ -838,13 +827,12 @@ impl Engine {
                         })?;
                         // The work copies in the sandboxes are of the files before the update.
                         self.drop_task_lives(task_id);
-                        self.rec(
+                        self.happened(
                             by,
                             "task.update",
                             &subject(task_id),
                             json!({"base": base, "base_sha": base_tip, "merge_commit": sha, "conflicts": []}),
-                        )
-                        .map_err(|e| no(500, e))?;
+                        );
                         self.emit(task_id, 0, "note", wrote.unwrap_or_else(|| json!({"text": if kept::is_kept(&project) {
                             "Your folder's newest files are in this task's copy now, with the task's own changes. The agent's next turn starts from them.".to_string()
                         } else {
@@ -868,13 +856,12 @@ impl Engine {
                             self.keep_due(task_id, &made::Due::default());
                             files
                         };
-                        self.rec(
+                        self.happened(
                             by,
                             "task.update",
                             &subject(task_id),
                             json!({"base": base, "base_sha": base_tip, "conflicts": files}),
-                        )
-                        .map_err(|e| no(500, e))?;
+                        );
                         open = self
                             .open_versions(&task, &project)
                             .map_err(|e| no(500, e))?;
@@ -1094,8 +1081,7 @@ impl Engine {
         if self.reopens_in_place(&task) {
             detail["fresh_round"] = json!(true);
         }
-        self.rec("person", "task.reopen", &subject(task_id), detail)
-            .map_err(|e| no(500, e))?;
+        self.happened("person", "task.reopen", &subject(task_id), detail);
         self.emit(task_id, 0, "note", json!({"text": note, "reopened": true}));
         if state == TaskState::Merged {
             // What comes now is new work on top of what was merged: its commits say what it is, not the old title.
@@ -1168,13 +1154,12 @@ impl Engine {
         }
         self.drop_task_copies(task_id);
         self.clear_versions(task_id);
-        self.rec(
+        self.happened(
             "person",
             "task.discard",
             &subject(task_id),
             json!({"branch": branch, "worktree": worktree, "worktree_removed": removed, "branch_kept": !branch.is_empty()}),
-        )
-        .map_err(|e| no(500, e))?;
+        );
         let text = if branch.is_empty() {
             "Task discarded.".to_string()
         } else {

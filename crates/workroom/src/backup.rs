@@ -227,6 +227,9 @@ impl Copier {
             });
         match copied {
             Ok(()) => Ok(meta.len()),
+            // Gone since it was looked at, as one that went before it was: the record's file of waiting steps goes when
+            // the last of them is in the record.
+            Err(_) if fs::symlink_metadata(path).is_err() => Ok(0),
             Err(e) => self.failed(path, e),
         }
     }
@@ -437,7 +440,10 @@ fn make_with(
             let anchored = anchored_now(&conn)?;
             let mut bytes = 0;
             if record.is_dir() {
-                let mut c = Copier::new("record", &record, vec![root.clone()], u64::MAX, false);
+                // The steps that wait to go into it are taken along, but not a new file of them that is being written.
+                let half = ledger::waiting::new_file_of(&crate::paths::record_file(home));
+                let mut c =
+                    Copier::new("record", &record, vec![root.clone(), half], u64::MAX, false);
                 bytes += c.tree(&record, &partial.join("record"))?;
                 left_out.append(&mut c.left_out);
             }
@@ -604,6 +610,66 @@ mod tests {
             ledger::report::verify(&crate::paths::record_file(&b), Some(&anchors)).unwrap();
         assert!(report.ok, "{:?}", report.problems);
         assert_eq!(anchors.len(), 2);
+    }
+
+    #[test]
+    fn the_steps_that_wait_to_go_into_the_record_are_taken_along_and_the_backups_check_says_so() {
+        use ledger::waiting;
+        let t = testdir::TestDir::new("wr-backup", "waiting");
+        let home = data_folder(t.path());
+        let file = crate::paths::record_file(&home);
+        let mut s = store::Store::open(&crate::paths::db_file(&home)).unwrap();
+        let step = |n: u64| waiting::Step {
+            id: format!("{n:032x}"),
+            at: n,
+            actor: "person".into(),
+            action: "task.archive".into(),
+            subject: "task/1".into(),
+            detail: ledger::json::Map::new(),
+            maybe: None,
+        };
+        // The first is in the record already, and only not yet out of the file: it does not wait.
+        let steps = [step(1), step(2), step(3)];
+        let entry = ledger::NewEntry {
+            org: "local",
+            actor: "person",
+            action: "task.archive",
+            subject: "task/1",
+            detail: steps[0].entry_detail(),
+        };
+        ledger::Record::new(&file).append(entry, &mut s).unwrap();
+        waiting::save(&file, steps.iter()).unwrap();
+        // One that was being written as the backup is made is no part of it.
+        fs::write(waiting::new_file_of(&file), "half").unwrap();
+        let made = make(&home, None, 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        let b = home.join(FOLDER).join(&made.name);
+        let copy = crate::paths::record_file(&b);
+        assert_eq!(waiting::read(&copy), waiting::read(&file));
+        assert!(!waiting::new_file_of(&copy).exists());
+        let check = |json: &[&str]| {
+            let mut args = vec!["verify", "--home", b.to_str().unwrap()];
+            args.extend(json);
+            let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            crate::record::run(&args, &mut std::io::empty())
+        };
+        let said = check(&[]);
+        assert_eq!(said.code, 0, "{}", said.stderr);
+        assert!(
+            said.stdout.contains("WAITING: 2 step(s)"),
+            "{}",
+            said.stdout
+        );
+        assert!(check(&["--json"]).stdout.contains("\"waiting\": 2,"));
+        // A damaged one is named, and the check does not pass.
+        let hurt = fs::read_to_string(waiting::file_of(&copy)).unwrap();
+        fs::write(waiting::file_of(&copy), hurt + "{\n").unwrap();
+        let said = check(&[]);
+        assert_eq!(said.code, 3);
+        assert!(
+            said.stdout.contains("DAMAGED: 1 line(s)"),
+            "{}",
+            said.stdout
+        );
     }
 
     #[test]
