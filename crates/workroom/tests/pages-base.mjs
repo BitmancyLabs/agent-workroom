@@ -66,6 +66,8 @@ try {
   await w.shot("update-while-working.png");
   await b.click("#act-update");
   await b.until("document.querySelector('#act-update')?.textContent === 'Update from main waits for this turn'", "the button to say the update waits", 10000);
+  // The button follows the task and the line follows the conversation: either may reach the page first.
+  await b.until("/Update from main waits for this turn to end/.test(document.querySelector('#stream').innerText)", "the conversation to say the update waits", 10000).catch(() => {});
   ok(/Update from main waits for this turn to end/.test(await b.text("#stream")), "the conversation says the update waits for the turn to end", await b.text("#stream"));
   await waitFor(async () => { const x = await get(`/api/tasks/${r}`); return x.task.state === "idle" && x.task.base_sha === later; }, "the update to be made when the turn ends", 60000);
   await b.until("/Merged main into the task's branch/.test(document.querySelector('#stream').innerText)", "the conversation to say the update was made", 10000);
