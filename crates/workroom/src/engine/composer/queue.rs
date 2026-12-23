@@ -183,8 +183,8 @@ impl Engine {
         preface: &str,
     ) {
         self.send_waiting(task_id, Some((queued, preface)));
-        let none_left = self.queued(task_id).is_ok_and(|q| q.is_empty());
-        if none_left && self.leave_line(task_id) {
+        let none_goes = self.message_goes(task_id).is_ok_and(|goes| !goes);
+        if none_goes && self.leave_line(task_id) {
             self.line_soon();
         }
     }

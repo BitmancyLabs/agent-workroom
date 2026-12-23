@@ -352,6 +352,13 @@ wait in line:
   that only reads does not count and never waits for these: it builds nothing. With a memory limit, turns start one
   after another, 15 seconds apart at least, so that each has taken its memory before the next is let in.
 
+One turn alone always starts, whatever memory is free, so none waits for ever for memory that other programs hold:
+while no turn that counts on this machine runs, the first in line starts. The pause of 15 seconds stays, and a limit by
+number, on an account or on this machine, holds whatever runs. When the first in line has waited for memory for more
+than ten minutes, its task says once how much must be free, how much this computer reports as free, and where the
+setting is. The number is only what the computer reports: some graphics drivers keep memory until a program asks for it,
+and more is free then than was reported before.
+
 There is one line, oldest first, for everything that starts a turn: your message, another agent's, a workflow's step, a
 schedule, a failed check sent back, the coordinator, and a turn a restart cut (which keeps its place, and is put first
 where it must wait). A turn may pass one that waits for another limit; those that wait for the same one keep their
@@ -361,7 +368,8 @@ survives a restart, and starts nothing while Workroom waits to restart.
 The task, the lists and the board say where it stands ("Waiting for room: 2 ahead of it") and what it waits for. On the
 task or its card you can let it go first, start it now anyway, or take it out of the line; Stop and Discard take it out
 too. A message you take out of the line is kept in the task and not sent. A paused project, or an account that rests
-after its usage limit, keeps its tasks' places and holds up nobody behind them. A budget is asked when the task's turn
+after its usage limit, keeps its tasks' places and holds up nobody behind them; nor does a turn that a restart cut while
+its account rests. A turn that waits for your answer still runs, and keeps its room until you answer or stop it. A budget is asked when the task's turn
 comes, and refuses it then as it would any start.
 
 Quick chats, team chats and a project's coordinator never wait, and do not count on the machine. An answer to an

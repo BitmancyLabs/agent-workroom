@@ -6,11 +6,68 @@ from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, unt
 GB = 1024 * 1024  # in the kB of /proc/meminfo
 
 
+def little_memory(base, others):
+    """Less memory is free than must be, and stays so, as when other programs hold it: one turn alone starts, the next
+    waits, and after ten minutes (each a second here) its task says once what holds it. In a Workroom of its own, beside
+    the rest of the part."""
+    try:
+        cfg, clock, memory = base / "tm-config.toml", base / "tm-clock", base / "tm-meminfo"
+        clock.write_text("0")
+        memory.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {5 * GB} kB\n")
+        cfg.write_text('[machine]\nfree_memory = "8"\n')
+        h = Workroom(base / "h-tm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MINUTE_SECS": "1",
+                                     "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
+        project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-tm"))})["id"]
+        line = lambda t: h.task(t)["task"]["line"]
+        running = lambda v: v["task"]["state"] == "working"
+        said = lambda t: [e["data"] for e in h.task(t)["events"] if e["kind"] == "note" and "It has waited for memory" in e["data"].get("text", "")]
+        a, b, c = (h.new_task(project, p, title=p) for p in ("sleep 100", "sleep 101", "say c-ran"))
+
+        for t in (a, b, c):
+            h.ok("POST", f"/api/tasks/{t}/start")
+        h.wait(a, running)
+        l = line(b)
+        check(l and l["for"] == "memory" and "this computer reports 5.0 GB as free" in l["why"] and line(c)["ahead"] == 1 and not h.task(b)["turns"],
+              "too little memory and nothing running: one starts, and the second waits", json.dumps(l))
+        until(lambda: said(b), "the task to say what holds it", 40)
+        time.sleep(3)
+        note = said(b)[0]
+        check(len(said(b)) == 1 and not said(c) and "error" not in note and "warn" not in note
+              and all(w in note["text"] for w in ("more than 10 minutes", "8 GB must be free", "reports 5.0 GB as free", "other programs on this computer", "Memory that must stay free")),
+              "after ten minutes the first in line says once, and not as an error, what holds it", json.dumps([said(b), said(c)]))
+        check(running(h.task(a)) and not h.task(b)["turns"], "too little memory and one running: none starts, however long it waits")
+
+        # A restart in the middle: the cut turn goes on alone, the line stands, and nothing is said a second time.
+        h.kill(signal.SIGTERM)
+        h.start()
+        h.wait(a, running)
+        time.sleep(14)
+        check(running(h.task(a)) and [(line(t) or {}).get("ahead") for t in (b, c)] == [0, 1] and len(said(b)) == 1,
+              "after a restart the cut turn has its place, the rest wait, and it is not said again", str([line(b), line(c), len(said(b))]))
+
+        # The one that ran ends, and the memory is as short as before.
+        h.ok("POST", f"/api/tasks/{a}/stop")
+        h.wait(b, running)
+        check(line(c)["for"] == "memory" and not h.task(c)["turns"], "once none runs the next starts, with no memory come free, and the last waits on")
+
+        # A limit by number that is reached holds the next as ever, and is what the task names.
+        cfg.write_text('[machine]\nturns = "1"\nfree_memory = "8"\n')
+        l = line(c)
+        check(l["for"] == "turns" and l["why"] == "this machine runs 1 turn at once", "a limit by number that is reached holds the next one", json.dumps(l))
+        h.ok("POST", f"/api/tasks/{b}/stop")
+        h.wait(c, lambda v: idle(v) and "c-ran" in says(v))
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the checks of the line with little memory could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
+
+
 # seconds: 55
 def turn_line(base, others):
     """Turns wait in line when the machine or an account is full, and start by themselves, oldest first. A wait is no
     error for whoever started the turn. It survives a restart at its place; a stop, a pause, a budget and Discard hold
     for it. The person lets one go first, starts one anyway, or takes it out. Talking never waits."""
+    beside = threading.Thread(target=little_memory, args=(base, others))
+    beside.start()
     try:
         cfg = base / "tl-settings" / "config.toml"
         (cfg.parent / "agents").mkdir(parents=True)
@@ -166,12 +223,16 @@ def turn_line(base, others):
 
         # Memory: short, it waits; free again, it starts, with no turn ending.
         limits(free_memory=8)
+        free(20)
+        h.prompt(a, "sleep 60"); h.wait(a, running)
         free(5)
         h.prompt(b, "say b-memory")
-        check(line(b)["for"] == "memory" and "5.0 GB is free now" in line(b)["why"], "with too little memory free it waits and says how much there is", json.dumps(line(b)))
+        check(line(b)["for"] == "memory" and "this computer reports 5.0 GB as free" in line(b)["why"], "with too little memory free it waits and says how much there is", json.dumps(line(b)))
         free(20)
         h.wait(b, said("b-memory"))
-        check(True, "it starts once the memory is free")
+        check(running(h.task(a)), "it starts once the memory is free, with no turn ending")
+        stop(a)
+        h.wait(a, idle)
 
         # An update that has to combine clashing files waits like the rest, and its note says that it waits.
         limits()
@@ -273,3 +334,4 @@ def turn_line(base, others):
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the checks of the line for room could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
+    beside.join()

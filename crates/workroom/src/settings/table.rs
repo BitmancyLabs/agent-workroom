@@ -622,13 +622,13 @@ pub const SETTINGS: [Setting; 38] = [
             unit: "GB",
             zero: "no limit",
         },
-        "how many GB of this machine's memory must be free for a turn to start; while less is free, turns wait in line, and they start one after another. Turns that only read, quick chats and coordinators do not wait for it (default 0: no limit)",
+        "how many GB of this machine's memory must be free for a turn to start while another runs; while less is free, turns wait in line, and they start one after another. One alone always starts. Turns that only read, quick chats and coordinators do not wait for it (default 0: no limit)",
     )
     .default("0")
     .page(
         "agent",
         "Memory that must stay free",
-        "GB of this machine's memory that must be free for a turn to start. While less is free, turns wait in line, and they start one after another. A turn that runs is not stopped. Turns that only read, quick chats and coordinators do not wait for it. 0: no limit.",
+        "GB of this machine's memory that must be free for a turn to start while another runs. While less is free, turns wait in line, and they start one after another; one alone always starts. A turn that runs is not stopped. Turns that only read, quick chats and coordinators do not wait for it. 0: no limit.",
     )
     .empty_is_default(),
     // The two limits heavy commands wait for each other by (`engine::check_line`).

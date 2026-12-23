@@ -16,6 +16,11 @@
 //!   asked and starts none. They count on their account and not on the machine, as a turn that only reads does.
 //! - **The next one starts** when a turn ends, when the person changes the line, and with the schedules' look every
 //!   few seconds, which sees a changed limit and memory that came free (`Engine::line_soon`).
+//! - **One alone always starts**, as with the heavy commands (`check_line.rs`): while no turn that counts on this machine
+//!   runs, the first in line starts however little memory is free, so none waits for ever for memory that other
+//!   programs hold. That is the memory limit's rule alone: a limit by number holds whatever runs, and the pause between
+//!   two starts ([`SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
+//!   says once what holds it (`Engine::say_still`).
 //! - A paused project, or an account that rests after its usage limit, keeps its tasks' places without holding up
 //!   those behind them. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
 //!   then leaves the line and says why.
@@ -31,6 +36,8 @@ pub(super) const IN_LINE: i64 = -1;
 /// With a limit on free memory, how long after one turn's start the next one waits: a turn that has just started has
 /// not taken its memory yet, and a whole line would start on what is free only until it has.
 pub(super) const SETTLE: Duration = Duration::from_secs(15);
+/// How long the first in line waits for memory before its task says what holds it, in seconds.
+const STILL: u64 = 10 * 60;
 pub(super) const GB: u64 = 1 << 30;
 /// Between what Workroom asks for itself and the turn that waited already, in one prompt.
 pub(super) const THEN: &str = "\n\nThen go on with this:\n\n";
@@ -75,6 +82,8 @@ enum Short {
     Account,
     Turns,
     Memory,
+    /// A turn has just started, and what it needs does not show in the free memory yet.
+    Settling,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,16 +123,20 @@ fn walk(limits: &Limits, running: &[Use], line: &[Want]) -> Vec<Verdict> {
             } else if full(Some(&limits.turns), machine) {
                 Some(Short::Turns)
             } else if limits.memory > 0
-                && (settling || limits.free.is_some_and(|f| f < limits.memory * GB))
+                // One alone goes whatever is free.
+                && machine > 0
+                && limits.free.is_some_and(|f| f < limits.memory * GB)
             {
                 Some(Short::Memory)
+            } else if limits.memory > 0 && settling {
+                Some(Short::Settling)
             } else {
                 None
             };
             if let Some(short) = short {
                 let same = |(s, a): &&(Short, &str)| match short {
                     Short::Account => *s == Short::Account && *a == account,
-                    Short::Turns | Short::Memory => *s != Short::Account,
+                    Short::Turns | Short::Memory | Short::Settling => *s != Short::Account,
                 };
                 let ahead = waits.iter().filter(same).count();
                 waits.push((short, account));
@@ -135,6 +148,31 @@ fn walk(limits: &Limits, running: &[Use], line: &[Want]) -> Vec<Verdict> {
             Verdict::Goes
         })
         .collect()
+}
+
+/// How long `first`, the first in line that waits for memory, has been that, looked at now. `still` keeps since when;
+/// another one, or none, begins the count again.
+fn stood(still: &mut Option<(i64, Instant)>, first: Option<i64>, now: Instant) -> Duration {
+    *still = first.map(|task| match *still {
+        Some((t, since)) if t == task => (t, since),
+        _ => (task, now),
+    });
+    still.map_or(Duration::ZERO, |(_, since)| {
+        now.saturating_duration_since(since)
+    })
+}
+
+/// What a task is told that has waited for memory for longer than [`STILL`]. Only what the computer reports: memory its
+/// graphics driver keeps until somebody asks for it counts as used too.
+fn still_words(need: u64, free: u64) -> String {
+    format!(
+        "It has waited for memory for more than {} minutes. {need} GB must be free for it to start while another agent \
+         runs, and this computer reports {:.1} GB as free. The rest counts as used by other programs on this computer, \
+         the agents that run among them. It starts by itself once {need} GB is free or no other agent runs. To let it \
+         start sooner, set a lower number in Settings, under Memory that must stay free.",
+        STILL / 60,
+        free as f64 / GB as f64
+    )
 }
 
 /// The machine's memory that is free for a new program, in bytes.
@@ -184,6 +222,8 @@ pub(super) struct Room {
     starting: HashSet<i64>,
     /// When a turn that builds last got its place.
     built: Option<Instant>,
+    /// The first in line that waits for memory, and since when it is that.
+    still: Option<(i64, Instant)>,
 }
 
 /// A place taken for a turn that starts. Dropping it gives it back: a turn that was written is counted from the
@@ -290,9 +330,24 @@ impl Engine {
     }
 
     /// The turns that take room now, by task: those that run, those a restart cut and that go on by themselves (they
-    /// keep their place), and the starts under way.
+    /// keep their place, unless their account rests: they go on at its reset, and hold up nobody until then), and the
+    /// starts under way.
     fn using(&self, room: &Room) -> R<HashMap<i64, Use>> {
         let back: Vec<i64> = lock(&self.bringing).keys().copied().collect();
+        let mut cut = self.db(|c| {
+            db::rows(
+                c,
+                "SELECT r.task_id, '' AS account, \
+                 (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only \
+                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
+                [],
+            )
+        })?;
+        cut.retain(|r| {
+            let task_id = r["task_id"].as_i64().unwrap_or(0);
+            self.resting(&self.agent_id(task_id)).is_none() || self.fallback_to(task_id).is_some()
+        });
+        // Read after the cut ones, so that one that starts between the two reads is in this one.
         let rows = self.db(|c| {
             let mut rows = db::rows(
                 c,
@@ -300,13 +355,7 @@ impl Engine {
                  JOIN sessions s ON s.id = t.session_id LEFT JOIN meter m ON m.turn_id = t.id WHERE t.state = 'running'",
                 [],
             )?;
-            rows.extend(db::rows(
-                c,
-                "SELECT r.task_id, '' AS account, \
-                 (SELECT t.read_only FROM turns t WHERE t.session_id = r.session_id ORDER BY t.id DESC LIMIT 1) AS read_only \
-                 FROM resume_after_limit r WHERE r.why = 'restart' AND r.held = 0 AND r.tries = 0",
-                [],
-            )?);
+            rows.extend(cut);
             for id in &back {
                 rows.extend(db::rows(
                     c,
@@ -672,10 +721,19 @@ impl Engine {
         let for_it = self
             .line_entry(task_id)
             .is_some_and(|e| e.text("how") == "message");
-        if for_it && self.queued(task_id)?.is_empty() {
+        if for_it && !self.message_goes(task_id)? {
             self.leave_line(task_id);
         }
         Ok(())
+    }
+
+    /// Whether a message waits in the task that goes by itself. One kept when the task was taken out of the line does
+    /// not: a place in the line for it alone would never be used, and never given back.
+    pub(super) fn message_goes(&self, task_id: i64) -> R<bool> {
+        let waiting = self.queued(task_id)?;
+        Ok(waiting
+            .iter()
+            .any(|q| q["held"] != json!(1) || q["now"] == json!(1)))
     }
 
     /// Start what has room now, oldest first, in a thread of its own.
@@ -686,7 +744,10 @@ impl Engine {
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
         };
-        let go = me.line_next();
+        let (go, still) = me.line_next();
+        if let Some((task_id, sid, words)) = still {
+            me.say_still(task_id, sid, &words);
+        }
         if go.is_empty() {
             return;
         }
@@ -713,23 +774,57 @@ impl Engine {
         }
     }
 
-    /// The entries that have room now and no start under way, marked as being started.
-    fn line_next(&self) -> Vec<Entry> {
+    /// Said once in the task's wait, a restart in between included: no error, and nothing that asks for the person.
+    fn say_still(&self, task_id: i64, sid: i64, words: &str) {
+        let first = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE turn_line SET still_told = 1 WHERE task_id = ?1 AND still_told = 0",
+                params![task_id],
+            )
+        });
+        if first.is_ok_and(|n| n > 0) {
+            self.tell(task_id, sid, words);
+        }
+    }
+
+    /// The entries that have room now and no start under way, marked as being started; and the task, its session and the
+    /// words when the first has waited for memory for longer than [`STILL`] and has not said so yet.
+    fn line_next(&self) -> (Vec<Entry>, Option<(i64, i64, String)>) {
         let mut room = lock(&self.room);
         // Nothing starts before the person has agreed to what Workroom does: the line waits as it is.
         if self.line_entries().map_or(true, |l| l.is_empty()) || self.require_consent().is_err() {
-            return Vec::new();
+            room.still = None;
+            return (Vec::new(), None);
         }
         let Ok((look, _)) = self.look_along(&room, None) else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
+        let first = look
+            .line
+            .iter()
+            .find(|(_, _, v)| *v == Verdict::Waits(Short::Memory, 0))
+            .map(|(e, _, _)| e);
+        let waited = stood(&mut room.still, first.map(|e| e.task_id), Instant::now());
+        let still = first
+            .filter(|e| {
+                waited > Duration::from_secs(minutes_waited(STILL))
+                    && e.row["still_told"] == json!(0)
+            })
+            .map(|e| {
+                (
+                    e.task_id,
+                    e.row["session_id"].as_i64().unwrap_or(0),
+                    still_words(look.limits.memory, look.limits.free.unwrap_or(0)),
+                )
+            });
         let mut go = Vec::new();
         for (e, _, v) in look.line {
             if v == Verdict::Goes && room.starting.insert(e.task_id) {
                 go.push(e);
             }
         }
-        go
+        (go, still)
     }
 
     fn start_from_line(self: &Arc<Self>, e: &Entry) {
@@ -919,7 +1014,7 @@ impl Engine {
                         let what = match short {
                             Short::Account => "account",
                             Short::Turns => "turns",
-                            Short::Memory => "memory",
+                            Short::Memory | Short::Settling => "memory",
                         };
                         (what, *ahead, self.short_words(*short, e, &look.limits, &agents))
                     }
@@ -951,17 +1046,16 @@ impl Engine {
                 )
             }
             Short::Turns => format!("this machine runs {} at once", turns_words(limits.turns)),
-            Short::Memory => match limits.free.filter(|f| *f < limits.memory * GB) {
-                Some(free) => format!(
-                    "{} GB of memory must stay free, and {:.1} GB is free now",
-                    limits.memory,
-                    free as f64 / GB as f64
-                ),
-                None => format!(
-                    "{} GB of memory must stay free, and a turn that has just started has not taken its own yet",
-                    limits.memory
-                ),
-            },
+            Short::Memory => format!(
+                "another turn is running, and {} GB of memory must be free for one more: this computer reports {:.1} GB \
+                 as free",
+                limits.memory,
+                limits.free.unwrap_or(0) as f64 / GB as f64
+            ),
+            Short::Settling => format!(
+                "{} GB of memory must stay free, and a turn that has just started has not taken its own yet",
+                limits.memory
+            ),
         }
     }
 }
@@ -1003,7 +1097,7 @@ mod tests {
         }
     }
 
-    use Short::{Account, Memory, Turns};
+    use Short::{Account, Memory, Settling, Turns};
     use Verdict::{Goes, Held, Waits};
 
     #[test]
@@ -1050,7 +1144,7 @@ mod tests {
     }
 
     #[test]
-    fn with_little_memory_none_goes_and_with_enough_one_after_another() {
+    fn with_little_memory_none_goes_beside_another_and_with_enough_one_after_another() {
         let mut l = Limits {
             memory: 8,
             free: Some(6 * GB),
@@ -1058,13 +1152,13 @@ mod tests {
         };
         let line = wants(&[on("a"), reads("a"), on("b")]);
         assert_eq!(
-            walk(&l, &[], &line),
+            walk(&l, &[on("c")], &line),
             [Waits(Memory, 0), Goes, Waits(Memory, 1)]
         );
         l.free = Some(9 * GB);
-        assert_eq!(walk(&l, &[], &line), [Goes, Goes, Waits(Memory, 0)]);
+        assert_eq!(walk(&l, &[], &line), [Goes, Goes, Waits(Settling, 0)]);
         l.settling = true;
-        assert_eq!(walk(&l, &[], &line)[0], Waits(Memory, 0));
+        assert_eq!(walk(&l, &[], &line)[0], Waits(Settling, 0));
         // What cannot be read holds nothing up.
         l = Limits {
             free: None,
@@ -1077,6 +1171,71 @@ mod tests {
             Some(2048 * 1024)
         );
         assert_eq!(free_in("MemTotal: 9 kB\n"), None);
+    }
+
+    #[test]
+    fn one_alone_goes_whatever_memory_is_free_and_no_limit_by_number_gives_way() {
+        let mut l = Limits {
+            memory: 8,
+            free: Some(0),
+            ..limits(&[("qwen", 1)], 0)
+        };
+        let two = wants(&[on("a"), on("b")]);
+        assert_eq!(walk(&l, &[], &two), [Goes, Waits(Memory, 0)]);
+        // What only reads or talks does not count on the machine, so nothing runs that the first could wait for.
+        assert_eq!(walk(&l, &[reads("c")], &two), [Goes, Waits(Memory, 0)]);
+        // Held at the front, a task leaves the place to the next.
+        let mut held = two.clone();
+        held[0].held = true;
+        assert_eq!(walk(&l, &[], &held), [Held, Goes]);
+        // The pause between two starts holds for one alone too.
+        l.settling = true;
+        assert_eq!(
+            walk(&l, &[], &two),
+            [Waits(Settling, 0), Waits(Settling, 1)]
+        );
+        l.settling = false;
+        // An account that is full stays full, though what fills it only reads; the next one goes in its place.
+        let line = wants(&[on("qwen"), on("a")]);
+        assert_eq!(walk(&l, &[reads("qwen")], &line), [Waits(Account, 0), Goes]);
+        // And so does the machine, with all the memory there is.
+        l.turns = 1;
+        assert_eq!(walk(&l, &[], &two), [Goes, Waits(Turns, 0)]);
+        l.free = Some(99 * GB);
+        assert_eq!(
+            walk(&l, &[on("c")], &two),
+            [Waits(Turns, 0), Waits(Turns, 1)]
+        );
+    }
+
+    #[test]
+    fn the_wait_for_memory_is_counted_for_the_first_in_line_alone() {
+        let start = Instant::now();
+        let at = |s| start + Duration::from_secs(s);
+        let mut still = None;
+        assert_eq!(stood(&mut still, Some(1), at(0)).as_secs(), 0);
+        assert_eq!(stood(&mut still, Some(1), at(601)).as_secs(), 601);
+        // Another one is first now: its own wait begins.
+        assert_eq!(stood(&mut still, Some(2), at(700)).as_secs(), 0);
+        // Nobody waited for memory in between.
+        assert_eq!(stood(&mut still, None, at(800)).as_secs(), 0);
+        assert_eq!(stood(&mut still, Some(2), at(900)).as_secs(), 0);
+    }
+
+    #[test]
+    fn the_words_of_a_long_wait_name_both_numbers_and_the_setting() {
+        let said = still_words(8, 5 * GB + 6 * GB / 10);
+        for part in [
+            "more than 10 minutes",
+            "8 GB must be free",
+            "this computer reports 5.6 GB as free",
+            "other programs on this computer",
+            crate::settings::setting(crate::settings::MACHINE_FREE_MEMORY)
+                .unwrap()
+                .label,
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
     }
 
     // The same with a real engine and its database.
@@ -1480,5 +1639,86 @@ mod tests {
         assert_eq!(e.queued(a.0).unwrap()[0]["held"], 1);
         e.send_queued(a.0);
         assert_eq!(e.queued(a.0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_place_kept_for_a_message_that_does_not_go_by_itself_is_given_back() {
+        let (_dir, e) = engine("turn-line-kept-message", "[machine]\nturns = \"1\"\n");
+        let (a, b) = (task(&e), task(&e));
+        let message = || composer::Extra {
+            message: true,
+            ..Default::default()
+        };
+        // Taken out of the line, so its message is kept and held; then another is written, and taken back.
+        line_up(&e, a, "the first", "person", message());
+        assert!(e.out_of_line(a.0).unwrap());
+        line_up(&e, a, "the second", "person", message());
+        line_up(&e, b, "b", "workflow:o/w", composer::Extra::default());
+        let second = e.queued(a.0).unwrap()[1]["id"].as_i64().unwrap();
+        e.queued_drop(a.0, second).unwrap();
+        assert_eq!(order(&e), [b.0], "nothing of it goes by itself");
+        assert_eq!(e.queued(a.0).unwrap()[0]["text"], "the first");
+        assert_eq!(e.line_view()[&b.0]["for"], "", "the next one starts");
+    }
+
+    #[test]
+    fn a_long_wait_is_said_once_and_not_as_an_error() {
+        let (_dir, e) = engine("turn-line-still", "");
+        let a = task(&e);
+        let notes = || {
+            e.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT data FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%the words%'",
+                    params![a.0],
+                )
+            })
+            .unwrap()
+        };
+        // Taken out of the line in the moment before: nothing is said of a wait that is over.
+        e.say_still(a.0, a.1, "the words");
+        assert!(notes().is_empty());
+        line_up(&e, a, "a", "workflow:o/w", composer::Extra::default());
+        e.say_still(a.0, a.1, "the words");
+        e.say_still(a.0, a.1, "the words");
+        let said = notes();
+        assert_eq!(said.len(), 1);
+        assert!(!said[0]["data"].as_str().unwrap().contains("error"));
+    }
+
+    #[test]
+    fn a_cut_turn_whose_account_rests_takes_no_room_until_the_reset() {
+        let (_dir, e) = engine("turn-line-cut-rests", "[machine]\nturns = \"1\"\n");
+        let (cut, b) = (task(&e), task(&e));
+        e.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO resume_after_limit (session_id, task_id, at, since, prompt, why) VALUES (?1, ?2, 1, 1, 'go on', 'restart')",
+                params![cut.1, cut.0],
+            )
+        })
+        .unwrap();
+        let ask = || {
+            e.place(b.0, "other", false, &composer::Extra::default())
+                .unwrap()
+                .is_some()
+        };
+        assert!(!ask(), "it goes on at once: its place is kept");
+        // Asked before the database is held below, which it reads itself.
+        let account = e.agent_id(cut.0);
+        let rests = |until: i64| {
+            e.db(|c| {
+                db::exec(
+                    c,
+                    "INSERT OR REPLACE INTO account_rest (account, until, kind, since) VALUES (?1, ?2, '', 1)",
+                    params![account, until],
+                )
+            })
+            .unwrap()
+        };
+        rests(now() + 86_400);
+        assert!(ask(), "it starts no sooner than the reset");
+        rests(now() - 1);
+        assert!(!ask(), "after it, its place is kept again");
     }
 }

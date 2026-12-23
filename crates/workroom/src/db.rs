@@ -404,6 +404,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // 1 for a waiting message whose task the person took out of the line for room (`engine::turn_line`): it is
         // kept and does not go by itself, until the person sends it or the task's next turn has run
         ("queued", "held", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 once a task that waits in line has said what holds it, after a long wait for memory: it says so once
+        // (`engine::turn_line`)
+        ("turn_line", "still_told", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

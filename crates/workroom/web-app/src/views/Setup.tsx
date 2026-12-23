@@ -8,6 +8,7 @@ import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent } from "../lib/acceptConsent";
 import { getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
 import { Icon } from "../lib/icons";
+import { newest } from "../lib/newest";
 import { hide, show } from "../lib/overlay";
 import { FolderGit2, ShieldCheck } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
@@ -241,7 +242,11 @@ export function Setup() {
   const { i, n } = useStep();
   const st = useAppState();
   const consent = useConsent();
-  const [v, setV] = useState<Settings>(null);
+  const [v, showV] = useState<Settings>(null);
+  const [reads] = useState(newest);
+  const readV = () => void reads.read(() => api("GET", "/api/settings"), showV).catch(() => {});
+  // The answer to a change made in a step: newer than any read under way.
+  const setV = (now: Settings) => { reads.passed(); showV(now); };
   const [agree, setAgree] = useState(false);
   const [form, setForm] = useState<TaskForm>({ prompt: "", project: "", kind: "", model: "", mode: "" });
   const [projectN, setProjectN] = useState(0);
@@ -249,7 +254,7 @@ export function Setup() {
   // Each step reads the settings file afresh (and "Before you start", and the project picker's list).
   useEffect(() => {
     if (!n) return;
-    api("GET", "/api/settings").then(setV).catch(() => {});
+    readV();
     if (key === "consent") loadConsent(false).catch((e) => toast(e.message, true));
     if (key === "project") setProjectN((x) => x + 1);
   }, [n]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -310,7 +315,7 @@ export function Setup() {
           <section data-step="accounts" hidden={key !== "accounts"}>
             <h1 className="text-balance">What your agents run as</h1>
             <p className="dim">An account is a login you already have (Claude Code, Copilot, Antigravity), an API key, or a model server on this machine, such as llama.cpp's. Pick the one new work runs as when nobody chooses, or add one.</p>
-            {key === "accounts" ? <AccountsStep key={n} onSaved={() => void api("GET", "/api/settings").then(setV).catch(() => {})} /> : null}
+            {key === "accounts" ? <AccountsStep key={n} onSaved={readV} /> : null}
           </section>
           <section data-step="consent" hidden={key !== "consent"}>
             <h1 className="text-balance">Before you start</h1>
