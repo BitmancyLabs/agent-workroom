@@ -16,8 +16,8 @@ def stat(pid):
     return fields[0], int(fields[1]), int(fields[11]) + int(fields[12])
 
 
-# seconds: 60
 # fits: crates/fence/src/pause.rs
+# seconds: 60
 def memory_watch(base, others):
     """While memory is short (machine.pause_below) commands are paused where they are, the youngest first and never the
     oldest: one an agent runs from its shell, whatever program it is, and Workroom's own. The agent goes on, nothing is
