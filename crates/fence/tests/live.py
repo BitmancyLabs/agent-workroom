@@ -22,6 +22,9 @@ check, in folders of this suite's own) and judges from the host side.
   layout     a login folder inside the work copy is refused and nothing starts
   read-only  a work copy asked read-only (`--work-read-only`) is read by the fenced program and cannot be changed
              by it. Control: without the option the same folder is written.
+  same-place a work copy asked at the same place (`--work-same-place`) is found and written at /workroom/work, is
+             not at its own path as well, and nothing beside it can be written. Control: without the option it is
+             at its own path and nothing is at /workroom
   userns     what `workroom-fence describe` says about nested user namespaces is what a fenced program finds.
              On a bubblewrap without --disable-userns the namespace can be made: reported as a KNOWN GAP
 
@@ -277,6 +280,15 @@ def main():
         c = run(binary, ["--work-copy", str(ro)], ["/bin/sh", "-c", "echo new > added; ls"])
         check(kept and r.stdout.split() == ["original", "marker", "sub"] and "Read-only file system" in r.stderr and c.returncode == 0 and (ro / "added").exists(),
               f"read-only: a work copy asked read-only is read and not changed by the fenced program (inside: {r.stdout.split()}); without the option the same folder is written (control: {'written' if (ro / 'added').exists() else 'not written'})")
+
+        # --- same-place: the one folder under another name, and nothing more.
+        same = base / "same"; same.mkdir(); (same / "marker").write_text("original\n")
+        looks = f"pwd; cat marker; echo new > added; ls {same} 2>/dev/null; ls /workroom"
+        r = run(binary, ["--work-copy", str(same), "--work-same-place"], ["/bin/sh", "-c", looks])
+        c = run(binary, ["--work-copy", str(same)], ["/bin/sh", "-c", looks])
+        check(r.stdout.split() == ["/workroom/work", "original", "work"] and (same / "added").read_text() == "new\n"
+              and c.stdout.split() == [str(same), "original", "added", "marker"],
+              f"same-place: a work copy asked at the same place is there and nowhere else (inside: {r.stdout.split()}); without the option it is at its own path (control: {c.stdout.split()})")
 
         # --- userns
         said = subprocess.run([binary, "describe"], capture_output=True, text=True).stdout

@@ -76,6 +76,8 @@ pub struct Start {
     /// Show the work copy read-only inside the fence. Nothing the fenced program does changes it then, so
     /// there is nothing to take back from such a session.
     pub work_read_only: bool,
+    /// Show the work copy at the one place that is the same for every session (`bwrap::SANDBOX_WORK`).
+    pub work_same_place: bool,
     /// Reserve `sock/` for a relay socket named `relay.sock` and bind it into the fence. Without it the fenced
     /// program has no way out to the network at all.
     pub relay: bool,
@@ -117,6 +119,7 @@ impl Start {
             fence_bin: fence_bin.to_path_buf(),
             login_dir: None,
             work_read_only: false,
+            work_same_place: false,
             relay: false,
             socat_bridge: false,
             workroom_port: false,
@@ -256,6 +259,7 @@ impl Session {
                     .map_err(Error::Refused)?;
                 if start.relay
                     || start.login_dir.is_some()
+                    || start.work_same_place
                     || start.scope.is_some()
                     || !start.ro_binds.is_empty()
                 {
@@ -342,6 +346,7 @@ impl Session {
         let spec = Spec {
             work_copy: work.clone(),
             work_read_only: start.work_read_only,
+            work_same_place: start.work_same_place,
             login_dir: start.login_dir,
             relay: start.relay.then(|| Relay {
                 dir: start.dir.join("sock"),
@@ -601,6 +606,12 @@ impl Session {
                         "work copy: read-only in this session; the program cannot change, add or remove a file in it"
                             .to_string(),
                     );
+                }
+                if self.spec.work_same_place {
+                    lines.push(format!(
+                        "work copy: shown at {}, the same place in every such session",
+                        bwrap::SANDBOX_WORK
+                    ));
                 }
                 if let Some(login) = &self.spec.login_dir {
                     lines.push(format!(
