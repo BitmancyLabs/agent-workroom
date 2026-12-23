@@ -68,7 +68,7 @@ RULES = [
     (ENGINE + "setup.rs", "flow:task_setup page:task-setup flow:check_fix"),
     (ENGINE + "publish.rs", "flow:check_ci flow:harder page:plain-words"),
     (ENGINE + "push_refused.rs", "page:plain-words"),
-    (ENGINE + "tidy.rs", "flow:harder"),
+    (ENGINE + "tidy.rs", "flow:harder flow:disk_room"),
     (ENGINE + "kept.rs", "page:folders"),
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.

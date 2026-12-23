@@ -429,6 +429,34 @@ on in the background and hears of its end all the same, but a limit the model se
 Stop works on a paused command as on any other. The pauses need Linux 5.3 or newer; on an older one Workroom says at
 its start that it makes none.
 
+### Room on the disk
+
+What the test runs of a task's agent build is kept, so that the next run builds only what changed. That can be gigabytes
+for each open task. So that a disk does not fill with files that can be made again, Workroom removes them by itself:
+
+- **When there is too little room**: `machine.free_disk` says how many GB are to stay free. When you set nothing it is a
+  tenth of the disk, at least 5 GB and at most 50 GB, and never more than a quarter of it. While less is free, Workroom
+  removes what it kept for the task that has been still the longest, then the next, and stops as soon as there is enough.
+  A task must have been still for an hour, or for ten minutes when less than half of that room is left. 0 switches it off.
+- **When nobody has worked on a task for a while**: after `machine.builds_days` days (7; 0: never), also with room left.
+- **When a task has ended or was archived**: at once, or at the next daily look when Workroom was stopped in the middle of
+  a run. The copy of a finished task that stays for a file that is in no commit keeps that file. Its build folders are
+  moved out, kept for one day, and deleted after it; until then a button in the task puts them back.
+
+A task that works, is being checked, waits in a line or is acted on by its workflow is never touched. What goes is only
+what Workroom's own runs made in Workroom's own data folder: not a task's work, its branch or its conversation, nor what
+an agent has not saved yet. The next run in the task builds it again and takes longer. The task says in one line what went
+and how much, and so does the record (`builds.cleared`).
+
+When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
+the most, each with a button that removes the build files there, those in the task's own copy of the project too
+(`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and makes again
+with no network. They are deleted whole and at once, also a file that you put inside one yourself. The new task starts
+all the same.
+
+Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
+nobody used for 7 days. Workroom's numbers follow them.
+
 ### API keys
 
 An account can have an API key in place of a login: a provider's, or the key of a gateway of your own. The agent

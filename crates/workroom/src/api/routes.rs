@@ -215,6 +215,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         }
         // Delete one of the big parts of a copy that no sandbox takes any more, as its conversation offered it.
         ("POST", ["api", "tasks", id, "clear"]) => engine.clear_big(id_of(id)?, &body),
+        // Delete all that a run in the task makes again, where the disk is short of room.
+        ("POST", ["api", "tasks", id, "clear-builds"]) => engine.clear_builds(id_of(id)?),
         // Put a build folder that Workroom moved out of the copy back, while it is kept.
         ("POST", ["api", "tasks", id, "put-back"]) => engine.put_back(id_of(id)?, &body),
         // Run the project's command for after Finish again, on the merge of the task's last Finish.

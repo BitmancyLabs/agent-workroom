@@ -193,6 +193,7 @@ prints it as it is. Another document that names an action names one of these.
 | `work.takeback` | brought back {written} files | Workroom |
 | `work.left_out` | left build output out of the commit | Workroom |
 | `work.cleared` | cleared from the task's copy of the project: {paths} | Workroom |
+| `builds.cleared` | removed files that a run builds again ({size}) | Workroom |
 | `work.put_back` | put back into the task's copy of the project: {paths} | Workroom |
 | `work.read_only` | the turn only read: nothing to bring back | Workroom |
 | `work.token_removed` | removed files that held what looks like a sign-in token: {files} | Workroom |

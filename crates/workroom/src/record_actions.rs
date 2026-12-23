@@ -427,6 +427,10 @@ pub const ACTIONS: &[Action] = &[
         "cleared from the task's copy of the project: {paths}",
     ),
     a(
+        "builds.cleared",
+        "removed files that a run builds again ({size})",
+    ),
+    a(
         "work.put_back",
         "put back into the task's copy of the project: {paths}",
     ),
