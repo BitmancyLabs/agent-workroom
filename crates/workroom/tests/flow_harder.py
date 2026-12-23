@@ -71,7 +71,7 @@ def harder(base, others):
         heard = [x for x in says(v) if x.startswith("heard: ")]
         check(v["turns"][-1]["state"] == "done" and (wt / "leak.txt").read_text() == "fixed\n"
               and "leak.txt" in git(wt, "ls-files")
-              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt." in heard[-1],
+              and heard and "[Workroom] Your last turn's changes to these files were not kept: leak.txt (line 1: sk-ant-\u2026)." in heard[-1],
               "a file put back for a token is written again in the next turn and kept, and the agent is told why first",
               str(v["turns"][-1]) + str(heard))
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "heard"}); v = h.wait(t, idle)
