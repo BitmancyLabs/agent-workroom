@@ -125,6 +125,11 @@ impl AcpTurn {
         self.session.is_empty()
     }
 
+    /// The agent used a tool in the turn.
+    pub(super) fn ran_a_tool(&self) -> bool {
+        !self.tools.is_empty()
+    }
+
     /// What a kept program's next turn goes on from.
     pub(super) fn kept(&self) -> AcpKept {
         AcpKept {
@@ -444,14 +449,14 @@ impl Engine {
         // Every agent is given Workroom's own tools: over HTTP, or as a program where it takes no remote tools
         // (`agent::mcp::acp_servers`).
         end.acp.workroom_tools = self.workroom_server_for(ctx.task_id);
-        self.acp_preamble(ctx, &agent.told_reaches(), end);
+        self.acp_preamble(ctx, &agent.told_network(), end);
         argv
     }
 
     /// The note and project instructions Claude Code is given as its system prompt; ACP has no such place, so they go
     /// ahead of the first prompt of a conversation. What it is told of Workroom's own tools (memory, project files,
     /// `run_check`) is said only when it has them (`end.acp.workroom_tools`): an agent promised a tool it lacks plans around it.
-    fn acp_preamble(&self, ctx: &TurnCtx, reaches: &[String], end: &mut TurnEnd) {
+    fn acp_preamble(&self, ctx: &TurnCtx, network: &ToldNetwork, end: &mut TurnEnd) {
         let tools = end.acp.workroom_tools;
         let note = format!(
             "{}{}{}{}",
@@ -460,7 +465,7 @@ impl Engine {
                     &for_folder(AUTHOR_NOTE_ACP, self.task_is_kept(ctx.task_id)),
                     tools && self.asks_here(ctx.task_id),
                 ),
-                reaches,
+                network,
                 self.web_for(ctx.task_id).filter(|_| tools).as_ref(),
             ),
             if ctx.read_only { READER_NOTE } else { "" },
@@ -583,6 +588,13 @@ impl Engine {
             end.error = Some(why);
             self.close_after_result(live, ctx);
         };
+        // Before the prompt, at each answer that comes ahead of it, a refusal too: a program that cannot connect says
+        // that it is not signed in, and the reason is that Workroom started only its launcher (`launchers.rs`).
+        if !end.acp.prompted {
+            if let Some(why) = launchers::before_the_prompt(live) {
+                return fail(end, why);
+            }
+        }
         match v["id"].as_i64() {
             Some(INIT) => {
                 if let Some(e) = error {
@@ -683,6 +695,9 @@ impl Engine {
                         "why": "the agent program did not say it takes MCP servers over HTTP (mcpCapabilities.http)"}));
                 }
                 end.acp.mcp = servers;
+                if let Some(why) = Self::own_list_refuses(live, ctx) {
+                    return fail(end, why);
+                }
                 let next = if !ctx.resume.is_empty() && can_load {
                     end.acp.replaying = true;
                     request(
@@ -983,7 +998,24 @@ impl Engine {
         self.acp_next(live, ctx, end);
     }
 
+    /// A file of the project would make Copilot itself connect to one of its places with somebody's sign-in
+    /// (`own_lists.rs`): looked at before a conversation is opened or loaded, since an earlier turn may have written
+    /// it, and before each prompt, since a kept conversation goes on.
+    fn own_list_refuses(live: &Live, ctx: &TurnCtx) -> Option<String> {
+        if ctx.kind != AgentKind::Copilot {
+            return None;
+        }
+        let work = lock(&live.fence).work_copy().to_path_buf();
+        let why = own_lists::refused(&work, &live.started.alone)?;
+        live.remake.store(true, Ordering::SeqCst);
+        Some(why)
+    }
+
     fn acp_prompt(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
+        if let Some(why) = Self::own_list_refuses(live, ctx) {
+            end.error = Some(why);
+            return self.close_after_result(live, ctx);
+        }
         let mut text = std::mem::take(&mut end.acp.preamble);
         // A command of the agent's own (`/compact`) is one only at the start of the prompt: nothing goes ahead of it,
         // and the note it would have carried goes with the next prompt of words instead.

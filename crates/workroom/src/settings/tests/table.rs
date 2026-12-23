@@ -45,6 +45,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "agent.args",
             "agent.login_file",
             "agent.egress",
+            "agent.commands_egress",
             "agent.tools",
             "agent.extra_ro",
             "rules.edits",
@@ -61,8 +62,8 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
     );
     assert_eq!(
         PROJECT_KEYS.join(", "),
-        "agent.kind, agent.program, agent.args, agent.egress, agent.tools, agent.extra_ro, rules.edits, \
-         rules.commands, rules.read_commands, rules.other_tools"
+        "agent.kind, agent.program, agent.args, agent.egress, agent.commands_egress, agent.tools, agent.extra_ro, \
+         rules.edits, rules.commands, rules.read_commands, rules.other_tools"
     );
     assert_eq!(
         FOLLOW_THE_KIND,

@@ -16,6 +16,7 @@ import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { api, send } from "@/lib/api";
+import { useLiveReread } from "@/lib/soon";
 import { useProgramRun, type What } from "./program-run";
 
 // Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own: the
@@ -27,6 +28,8 @@ type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: strin
 
 export default function AccountsPage() {
   const q = useAccounts({ refetchOnMount: "always" });
+  // A program was asked what it offers, as after a change here: its row may say now that it only starts another one.
+  useLiveReread([["accounts"]], (e) => e.kind === "agent_offer", { ms: 300, mode: "debounce" });
   const programs = useAgentPrograms();
   const agents = useNamedAgents();
   const [dialog, confirm] = useConfirm();
@@ -318,7 +321,10 @@ function Detail({ a, way, shared }: { a: Account; way: Way; shared?: Shared }) {
 
 function StateBadge({ a }: { a: Account }) {
   const r = readiness(a);
-  return <Pill tone={r.tone} icon={r.icon} title={r.why || undefined}>{r.words}</Pill>;
+  return <>
+    <Pill tone={r.tone} icon={r.icon} title={r.why || undefined}>{r.words}</Pill>
+    {a.launcher ? <p className="mt-1 text-xs text-pretty break-words text-muted-foreground" data-launcher>{r.why}</p> : null}
+  </>;
 }
 
 function UsedBy({ users }: { users: NamedAgent[] }) {

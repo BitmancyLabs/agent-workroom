@@ -50,13 +50,18 @@
 //! `web_search` or `read_web_page` was allowed. It is beside the proxy because it stands on the proxy's checks of an
 //! address ([`is_inner`], [`is_this_machine`]) and of a certificate; what it adds to them is in `web.rs`.
 //!
+//! Who may have a tunnel ([`Proxy::start_checked`], `opener.rs`): the agent program itself, the very process that was
+//! started, and nothing it started, except to a place that is open to commands and tool programs too. A list says
+//! where a session may connect and not whose account is used there, so a command with somebody else's login could
+//! send files to that account at a listed place.
+//!
 //! - The list is compared as text, name and port together. A listed name is looked up outside the fence, at each request.
 //! - A listed name is never joined to an address of this machine, a link-local one (a cloud's metadata service) or a
 //!   multicast one ([`is_inner`]), whatever DNS says it is: only a listed address, or `localhost`, reaches those. A
 //!   page on this machine trusts this user's programs, and this proxy is one.
 //! - Every refusal is counted. The fenced program chooses the names it asks for, so the number of names kept is
 //!   limited ([`MAX_PLACES`]), and so are the length of a request and the number of open tunnels.
-//! - What this is not: a check of what is sent. A fenced program can send anything it can read to a listed place.
+//! - What this is not: a check of what is sent. A program that may have a tunnel can send anything it can read there.
 //! - The socket file is made in a folder that must already be this user's alone.
 //! - Dropping the [`Proxy`] ends the listening. A tunnel that is open ends when one of its two sides closes it, so stop
 //!   the session too.
@@ -75,6 +80,9 @@ mod keyed;
 pub use keyed::*;
 mod local;
 pub use local::*;
+mod opener;
+use opener::{join_checked, Checked};
+pub use opener::{launched_by, Stranger, HELLO};
 mod server;
 pub use server::*;
 mod web;
@@ -139,6 +147,8 @@ pub struct Proxy {
     /// The places a tunnel may go to. It only grows ([`Proxy::allow_also`]); each connection reads it once, when
     /// it is taken.
     allow: Arc<RwLock<Vec<(String, u16)>>>,
+    /// Who may have a tunnel. None: any program that reaches the socket (tests of the fence).
+    checked: Arc<Option<Checked>>,
 }
 
 /// The device and inode of the file at `path`, without following a link.
@@ -329,6 +339,7 @@ fn serve_one(
     allow: &[(String, u16)],
     server: Option<&Way>,
     local: Option<&Local>,
+    checked: Option<&Checked>,
     counts: &Counts,
 ) {
     let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
@@ -351,6 +362,14 @@ fn serve_one(
     }
     let text = String::from_utf8_lossy(&head);
     let line = text.split("\r\n").next().unwrap_or_default();
+    if let Some(checked) = checked.filter(|_| line.split(' ').next() == Some(HELLO)) {
+        return match checked.hello(&conn, line) {
+            Ok(()) => {
+                let _ = (&conn).write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+            }
+            Err(why) => refuse(&conn, "403 Forbidden", &format!("refused: {why}")),
+        };
+    }
     if local_path_of(line).is_some() {
         return match local {
             Some(local) => serve_local(conn, head, local, counts),
@@ -387,6 +406,14 @@ fn serve_one(
             &format!("refused: {place} is not on this session's list"),
         );
     }
+    let checked = checked.filter(|c| !c.is_open(&host, port));
+    if let Some(checked) = checked {
+        if let Err(no) = checked.is_agents(&conn, &place) {
+            checked.remember(&no);
+            count(counts, &place, false);
+            return refuse(&conn, "403 Forbidden", &no.said(&place));
+        }
+    }
     let far = match reach_listed(&host, port) {
         Ok(far) => far,
         Err(why) => {
@@ -408,7 +435,10 @@ fn serve_one(
     {
         return;
     }
-    join(conn, far);
+    match checked {
+        Some(checked) => join_checked(conn, far, checked, &place, counts),
+        None => join(conn, far),
+    }
 }
 
 /// A lock that a thread which panicked while holding it does not poison for the others: what it guards is still
@@ -481,7 +511,25 @@ impl Proxy {
             Some(keyed) => Some(Way::Keyed(keyed)),
             None => server.map(Way::Plain),
         };
-        Proxy::start_way_local(sock, allow, way, local)
+        Proxy::start_way_local(sock, allow, way, local, None)
+    }
+
+    /// The same for a session of an agent: a tunnel is given to the agent program itself alone, but to a place in
+    /// `open` to any program of the sandbox (`opener.rs`). The fence must have been asked to say who its bridge is
+    /// (`fence::session::Start::say_bridge`), or every other tunnel is refused.
+    pub fn start_checked(
+        sock: &Path,
+        allow: Vec<(String, u16)>,
+        open: Vec<(String, u16)>,
+        server: Option<Server>,
+        keyed: Option<Keyed>,
+        local: Option<Local>,
+    ) -> std::io::Result<Proxy> {
+        let way = match keyed {
+            Some(keyed) => Some(Way::Keyed(keyed)),
+            None => server.map(Way::Plain),
+        };
+        Proxy::start_way_local(sock, allow, way, local, Some(Checked::new(open)))
     }
 
     fn start_way(
@@ -489,7 +537,7 @@ impl Proxy {
         allow: Vec<(String, u16)>,
         server: Option<Way>,
     ) -> std::io::Result<Proxy> {
-        Proxy::start_way_local(sock, allow, server, None)
+        Proxy::start_way_local(sock, allow, server, None, None)
     }
 
     fn start_way_local(
@@ -497,7 +545,10 @@ impl Proxy {
         allow: Vec<(String, u16)>,
         server: Option<Way>,
         local: Option<Local>,
+        checked: Option<Checked>,
     ) -> std::io::Result<Proxy> {
+        let checked = Arc::new(checked);
+        let checked2 = checked.clone();
         let _ = std::fs::remove_file(sock);
         let listener = UnixListener::bind(sock)?;
         use std::os::unix::fs::PermissionsExt;
@@ -529,6 +580,7 @@ impl Proxy {
                         let allow = allow.read().unwrap_or_else(|e| e.into_inner()).clone();
                         let (counts, open) = (counts2.clone(), open.clone());
                         let (server, local) = (server.clone(), local.clone());
+                        let checked = checked2.clone();
                         open.fetch_add(1, Ordering::Relaxed);
                         std::thread::spawn(move || {
                             serve_one(
@@ -536,6 +588,7 @@ impl Proxy {
                                 &allow,
                                 server.as_ref().as_ref(),
                                 local.as_ref().as_ref(),
+                                checked.as_ref().as_ref(),
                                 &counts,
                             );
                             open.fetch_sub(1, Ordering::Relaxed);
@@ -553,7 +606,28 @@ impl Proxy {
             made,
             counts,
             allow: allowed,
+            checked,
         })
+    }
+
+    /// The connections to listed places that were refused because another program than the agent opened them, each
+    /// program once for a place.
+    pub fn strangers(&self) -> Vec<Stranger> {
+        (*self.checked)
+            .as_ref()
+            .map(Checked::strangers)
+            .unwrap_or_default()
+    }
+
+    /// Was the agent program that runs now given a tunnel itself, to a place that is checked?
+    pub fn agent_passed(&self) -> bool {
+        (*self.checked).as_ref().is_some_and(Checked::agent_passed)
+    }
+
+    /// The program that speaks in the agent program's place, when what was started is only a launcher
+    /// ([`launched_by`]).
+    pub fn launched(&self) -> Option<Stranger> {
+        (*self.checked).as_ref().and_then(Checked::launched)
     }
 
     /// More places a tunnel may go to, from the next connection on: a place that is known only once the program
