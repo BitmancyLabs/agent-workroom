@@ -7,7 +7,8 @@
 //   path, javascript:, data:) shows as its words.
 // - Pictures are not fetched (the page's rules forbid other sites, and a fetch would tell that site the page is open):
 //   a picture shows as a link to it, named by its alt text.
-// - A single line break is kept as a break, as the text used to show before it was Markdown.
+// - A single line break is kept as a break, as the text used to show before it was Markdown. In a file, one that is only
+//   there because its lines are kept to a width is not: the sentence goes on (`wrapped`).
 // - Where a file is shown that points to files beside it (a project's notes), the place that shows it says what opens
 //   such a link (`open`); anywhere else it stays words.
 // - A wide code block or table scrolls in its own box, so the conversation never scrolls sideways on a phone.
@@ -19,7 +20,7 @@ import { splitHead } from "./frontMatter";
 
 type Node = {
   type: string; value?: string; children?: Node[]; url?: string; title?: string | null; alt?: string | null; lang?: string | null; meta?: string | null;
-  align?: (string | null)[]; identifier?: string; label?: string | null; position?: { start: { offset?: number }; end: { offset?: number } };
+  align?: (string | null)[]; identifier?: string; label?: string | null; position?: { start: { offset?: number; line?: number }; end: { offset?: number; line?: number } };
 };
 
 // HTML in the Markdown becomes plain text, so `<div>` in a sentence shows as written instead of vanishing.
@@ -29,6 +30,29 @@ function htmlAsText() {
     n.children?.forEach(walk);
   };
   return (tree: Node) => walk(tree);
+}
+
+// A file's lines are often kept to a width, by an agent or an editor: such a break falls in the middle of a sentence, and
+// shown as one it leaves a word or two alone on a line. It is taken for such a one where the next word would not have
+// fitted within NARROWEST characters; a break after a short line was meant ("Monday: closed").
+const NARROWEST = 60;
+function wrapped() {
+  return (tree: Node, file: { value: unknown }) => {
+    const lines = String(file.value).split(/\r\n|\n|\r/);
+    const goesOn = (line: number) => {
+      const next = (lines[line + 1] ?? "").replace(/^[\s>]+/, "").split(/\s/)[0] ?? "";
+      return (lines[line] ?? "").trimEnd().length + 1 + next.length > NARROWEST;
+    };
+    // Where the walk stands: a piece of text that was cut in two around an address no longer knows its own place.
+    let line = 0;
+    const walk = (n: Node) => {
+      line = n.position ? (n.position.start.line ?? 1) - 1 : line;
+      if (n.type === "text") n.value = n.value?.replace(/[ \t]*(\r\n|\n|\r)[ \t]*/g, (at) => (goesOn(line++) ? " " : at));
+      n.children?.forEach(walk);
+      line = n.position?.end.line ? n.position.end.line - 1 : line;
+    };
+    walk(tree);
+  };
 }
 
 // For a card the person answers: Markdown leaves some of what was written out of sight (where a link leads, a note no
@@ -91,24 +115,27 @@ const keep = (url: string) => url;
 
 const PLUGINS = [remarkGfm, remarkBreaks, htmlAsText];
 const ALL_SEEN = [remarkGfm, remarkBreaks, htmlAsText, nothingHidden];
+const OF_A_FILE = [remarkGfm, wrapped, remarkBreaks, htmlAsText];
 
-/** `answered`: the text is on a card that waits for the person's answer, so nothing of it may be out of sight. */
-export const Markdown = memo(function Markdown({ text, className, id, answered }: { text: string; className?: string; id?: string; answered?: boolean }) {
+/** `answered`: the text is on a card that waits for the person's answer, so nothing of it may be out of sight.
+ *  `file`: it stands in a file, whose lines may be kept to a width. */
+export const Markdown = memo(function Markdown({ text, className, id, answered, file }: { text: string; className?: string; id?: string; answered?: boolean; file?: boolean }) {
   return (
     <div className={`md${className ? ` ${className}` : ""}`} id={id}>
-      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
+      <ReactMarkdown remarkPlugins={answered ? ALL_SEEN : file ? OF_A_FILE : PLUGINS} components={parts} urlTransform={keep}>{text}</ReactMarkdown>
     </div>
   );
 });
 
 /** A Markdown file read whole: the names and values it begins with, when it has such a head, as a quiet list, then its
- *  text. `open` is what a link to a file beside it does. */
-export function MarkdownFile({ text, className, id, open }: { text: string; className?: string; id?: string; open?: OpenBeside }) {
+ *  text. `open` is what a link to a file beside it does; `typed` says that it is no file but text typed into a box, whose
+ *  every line break shows. */
+export function MarkdownFile({ text, className, id, open, typed }: { text: string; className?: string; id?: string; open?: OpenBeside; typed?: boolean }) {
   const { head, body } = splitHead(text);
   return (
     <div id={id} className={className}>
       {head.length ? <dl className="md-head">{head.map(([name, value], i) => <div key={i}>{name ? <dt>{name}</dt> : null}<dd>{value}</dd></div>)}</dl> : null}
-      <Beside value={open}><Markdown text={body} /></Beside>
+      <Beside value={open}><Markdown text={body} file={!typed} /></Beside>
     </div>
   );
 }
