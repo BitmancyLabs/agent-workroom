@@ -1178,9 +1178,12 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
-  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  a folder in the system's `/usr`, by its name and by its real path, is not looked through: the sandbox shows it
+  anyway) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
-  turn, since a folder bound by its path shows what was written into it since. The rules Hermes and Pi share are
+  turn, since a folder bound by its path shows what was written into it since. A Python in `/usr/local/bin` is shown by
+  its one file, and `/usr` or `/usr/local` is not shown a second time for it: that would bring back what the fence
+  hides there. The rules Hermes and Pi share are
   written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `crates/workroom/tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
@@ -1191,7 +1194,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
 Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adapter, and adds to it:
 
 - **Only its install is shown.** The folder of the launcher's package, the adapter's, and the runtime the launcher
-  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; `~/.pi`, where
+  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; what of it lies
+  in `/usr/local/bin` is shown by its one file, as Hermes' Python is; `~/.pi`, where
   Pi keeps sign-ins and keys, is a private folder for every agent. A folder that is or holds the home folder, meets a
   private folder, a login folder or Workroom's data folder, or holds a `.env` or an `auth.json` (looked for as for
   Hermes) is refused, when the settings are read and again before every turn. A test in

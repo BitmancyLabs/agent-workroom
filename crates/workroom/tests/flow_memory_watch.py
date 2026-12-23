@@ -130,8 +130,11 @@ def memory_watch(base, others):
     until(lambda: stat(stopped) is None, "the stopped command to be gone")
     check(v["turns"][-1]["state"] == "stopped" and runs(first), "a stop ends a paused command, and the other goes on")
 
-    # Workroom is killed while one is paused: nothing of it is left, paused or not.
+    # Workroom is killed while one is paused: nothing of it is left, paused or not. There is room until it has its
+    # memory: paused before that, it would never have it.
+    free(60)
     t = asks("cut", 60, "Cut"); allow(t); cut = up("cut")
+    free(3)
     until(lambda: held(cut), "the command to be paused")
     h.kill(signal.SIGKILL)
     until(lambda: stat(cut) is None and stat(first) is None, "the sandboxes to end with Workroom")

@@ -5,7 +5,8 @@
 //! - `/tmp` and `/var/tmp` on the disk when the request names a scratch folder (`scratch`); the home stays in memory
 //!   there, unless the request says it may go to the disk too and nothing it hands the program can hold a secret
 //!   ([`Spec::gets_a_secret`])
-//! - `/usr` read-only with the merged-`/usr` links; `/usr/local/bin` holding only `node`; `/usr/bin/gh` masked
+//! - `/usr` read-only with the merged-`/usr` links; `/usr/local/bin` holding only `node` and what the request shows
+//!   there by a name in it; `/usr/bin/gh` masked
 //! - a minimal `/etc`: the loader cache and four files handed over as descriptors (passwd, group, nsswitch, hosts)
 //! - the network reachable only through `relay.sock`, bound at `/run/workroom/relay.sock` by a relative name (the
 //!   launcher's working directory is the socket's folder, which keeps clear of the 108-byte socket path limit)
@@ -1065,6 +1066,17 @@ fn check_scratch(spec: &Spec, work: &Path, login: Option<&Path>) -> Result<Optio
     Ok(Some(dir))
 }
 
+/// The folder of `/usr` that a fence shows empty, but for what it is asked to show there.
+const LOCAL_BIN: &str = "/usr/local/bin";
+
+fn bind_read_only(argv: &mut Vec<OsString>, binds: Vec<&(String, String)>) {
+    for (src, dst) in binds {
+        argv.push("--ro-bind".into());
+        argv.push(src.into());
+        argv.push(dst.into());
+    }
+}
+
 fn push(argv: &mut Vec<OsString>, items: &[&str]) {
     argv.extend(items.iter().map(OsString::from));
 }
@@ -1218,13 +1230,23 @@ pub fn build_argv(
     if Path::new("/usr/lib64").is_dir() {
         push(&mut argv, &["--symlink", "usr/lib64", "/lib64"]);
     }
-    push(&mut argv, &["--tmpfs", "/usr/local/bin"]);
+    push(&mut argv, &["--tmpfs", LOCAL_BIN]);
     if let Some(node) = &spec.node_bin {
         argv.push("--ro-bind".into());
         argv.push(node.clone().into_os_string());
         argv.push("/usr/local/bin/node".into());
     }
-    push(&mut argv, &["--remount-ro", "/usr/local/bin"]);
+    // What is shown by a name in that folder is put there while it can still be written. From the first bind that
+    // covers the folder on, the request's binds keep their order: what comes after it is shown in what it brought.
+    let covers = |(_, dst): &(String, String)| within(Path::new(LOCAL_BIN), Path::new(dst));
+    let binds = &spec.extra_ro_binds;
+    let (before, after) = binds.split_at(binds.iter().position(covers).unwrap_or(binds.len()));
+    let (in_bin, mut others): (Vec<_>, Vec<_>) = before
+        .iter()
+        .partition(|(_, dst)| within(Path::new(dst), Path::new(LOCAL_BIN)));
+    others.extend(after);
+    bind_read_only(&mut argv, in_bin);
+    push(&mut argv, &["--remount-ro", LOCAL_BIN]);
     if Path::new("/usr/bin/gh").exists() {
         push(&mut argv, &["--ro-bind", "/dev/null", "/usr/bin/gh"]);
     }
@@ -1280,11 +1302,7 @@ pub fn build_argv(
         bind_folder(&mut argv, caps, fds.login, &login, "login_dir")?;
     }
 
-    for (src, dst) in &spec.extra_ro_binds {
-        argv.push("--ro-bind".into());
-        argv.push(src.into());
-        argv.push(dst.into());
-    }
+    bind_read_only(&mut argv, others);
 
     push(
         &mut argv,
