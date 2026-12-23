@@ -1158,14 +1158,18 @@ impl Engine {
             Some(id) => workflow_id(id)?.to_string(),
             None => default.clone(),
         };
-        let tasks = self.db(|c| {
-            db::rows(
-                c,
-                "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
-                 step_ts, flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
-                params![project_id],
-            )
+        // The cards and which of them a workflow is acting on, as one moment (`with_acted_on`).
+        let (tasks, acted_on) = self.with_acted_on(|| {
+            self.db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id, title, state, note, org, workflow, workflow_sha, step, visits, named_agent, agent_name, created_ts, \
+                     step_ts, flow, parent_id, own_agent FROM tasks WHERE project_id = ?1 ORDER BY id",
+                    params![project_id],
+                )
+            })
         })?;
+        crate::test_hooks::wait(test_hook!("WORKROOM_TEST_VIEW_HOLD"));
         // A task from before organizations has none written, and is in the built-in one.
         let org_of = |t: &Value| match t["org"].as_str() {
             Some("") | None => crate::orgs::DEFAULT.to_string(),
@@ -1213,7 +1217,7 @@ impl Engine {
                 card["step_ts"] = t["created_ts"].clone();
             }
             // Whether it waits for the person and why, the words offered, and what the workflow does on it now.
-            card["status"] = self.flow_status(t);
+            card["status"] = self.flow_status(t, acted_on.has(t));
             // The card names the item's own agent; the one a step put on it is `agent_on`.
             actions::show_own_agent(&mut card);
             if let Some(o) = card.as_object_mut() {
