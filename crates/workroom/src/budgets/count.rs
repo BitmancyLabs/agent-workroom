@@ -34,7 +34,7 @@ impl Total {
     pub fn of_result(v: &Value) -> Total {
         let mut tokens: Option<Tokens> = None;
         for m in v["modelUsage"].as_object().into_iter().flatten() {
-            let n = |key: &str| m.1[key].as_i64().unwrap_or(0).max(0);
+            let n = |key: &str| count_of(&m.1[key]);
             if m.1["inputTokens"].is_i64() {
                 tokens = Some(tokens.unwrap_or_default().plus(Tokens {
                     input: n("inputTokens"),
@@ -99,7 +99,9 @@ impl Total {
     pub fn read(text: &str) -> Total {
         let mut words = text.split_whitespace();
         let cost = words.next().and_then(|c| c.parse().ok());
-        let counts: Vec<i64> = words.map_while(|n| n.parse().ok()).collect();
+        let counts: Vec<i64> = words
+            .map_while(|n| n.parse().ok().filter(|n| *n >= 0))
+            .collect();
         let tokens = match counts[..] {
             [input, output, cache_read, cache_write] => Some(Tokens {
                 input,
@@ -248,15 +250,24 @@ impl Count {
     }
 
     /// The total to keep for the conversation's next turn: the last exact one, with the kept cost where the turn said
-    /// none. Rounded words are not kept.
+    /// none. Rounded words are not kept, nor the tokens of a program that counts from its own start: they are the
+    /// program's, not the conversation's ([`Count::program_stands`]).
     pub fn to_keep(&self) -> Option<Total> {
-        let exact = self
-            .exact
-            .filter(|n| n.cost.is_some() || n.tokens.is_some())?;
-        Some(Total {
+        let exact = self.exact?;
+        let tokens = exact.tokens.filter(|_| self.from.is_none());
+        (exact.cost.is_some() || tokens.is_some()).then(|| Total {
             cost: exact.cost.or(self.known.cost),
-            tokens: exact.tokens,
+            tokens,
         })
+    }
+
+    /// Where the count of a program that counts from its own start stands after the turn, for its next turn in the same
+    /// program. After a turn whose use it did not say, what is known is less than where it stands, and the next turn has
+    /// that turn's use with its own: the sum of the two is right.
+    pub fn program_stands(&self) -> Option<Tokens> {
+        let from = self.from?;
+        let said = self.exact.and_then(|t| t.tokens);
+        Some(said.unwrap_or_else(|| from.plus(self.calls.unwrap_or_default())))
     }
 
     /// Where the total stood before the turn: as the program said, else as Workroom kept it, unless what came since
@@ -285,9 +296,15 @@ impl Count {
         before
     }
 
+    /// What the turn used until now, as [`Count::said`], in numbers its row can hold.
+    pub fn used(&self) -> (Option<f64>, Option<Tokens>) {
+        let (cost, tokens) = self.said();
+        (cost, tokens.map(Tokens::held))
+    }
+
     /// What the turn used until now: a cost and tokens, each none when nothing says it. A turn that was not answered
     /// and of which nothing was counted yet is not known, not 0: its first call was under way.
-    pub fn used(&self) -> (Option<f64>, Option<Tokens>) {
+    fn said(&self) -> (Option<f64>, Option<Tokens>) {
         let (now, before) = (self.now(), self.before());
         let cost = now.cost.map(|now| match before.cost {
             Some(before) if now >= before => now - before,
@@ -554,6 +571,21 @@ mod tests {
         assert_eq!(c.used().1, Some(t(21, 4800, 748_700, 9200)));
     }
 
+    #[test]
+    fn a_number_too_large_to_add_up_is_held_to_one_that_can_be() {
+        let huge = json!({"input_tokens": i64::MAX, "output_tokens": i64::MAX, "inputTokens": i64::MAX,
+            "outputTokens": i64::MAX, "cachedReadTokens": i64::MAX, "totalTokens": i64::MAX, "cacheReadInputTokens": i64::MAX});
+        let mut c = Count::new(Total::default());
+        for n in 0..3 {
+            c.call(&n.to_string(), &huge);
+            c.answered(&json!({"usage": huge, "modelUsage": {"a": huge, "b": huge}}));
+        }
+        c.turn_stands_at(Tokens::of_acp(&huge).unwrap());
+        let used = c.used().1.unwrap();
+        // Ten thousand such turns are still added up.
+        assert!(used.sum() > 0 && used.sum().checked_mul(10_000).is_some());
+    }
+
     fn tokens(t: Tokens) -> Total {
         Total {
             cost: None,
@@ -569,9 +601,15 @@ mod tests {
         c.stands_at(tokens(t(100, 500, 10_000, 0)));
         c.answered(&json!({}));
         assert_eq!(c.used(), (None, Some(t(100, 500, 10_000, 0))));
-        let kept = Total::read(&c.to_keep().unwrap().text());
+        assert_eq!(
+            c.to_keep(),
+            None,
+            "the program's own, not the conversation's"
+        );
+        let stands = c.program_stands().unwrap();
+        let kept = Total::default();
         let mut c = Count::new(kept);
-        c.program_starts_at(kept.tokens.unwrap());
+        c.program_starts_at(stands);
         c.stands_at(tokens(t(150, 700, 25_000, 0)));
         c.answered(&json!({}));
         assert_eq!(c.used().1, Some(t(50, 200, 15_000, 0)));
@@ -597,8 +635,16 @@ mod tests {
         let mut c = Count::new(known);
         c.program_starts_at(Tokens::default());
         c.stands_at(tokens(t(5, 5, 5, 0)));
-        assert_eq!(c.to_keep().unwrap().cost, Some(0.5));
+        assert_eq!(c.to_keep(), None, "the kept cost stays as it is");
         assert_eq!(c.used().0, None);
+        // A turn in a kept program that said nothing of its use, and the turn after it, whose total has both.
+        let mut quiet = Count::new(Total::default());
+        quiet.program_starts_at(stands);
+        quiet.answered(&json!({}));
+        assert_eq!(quiet.program_stands(), Some(stands));
+        // One whose requests were counted, though its answer named no total.
+        quiet.used_more(t(1, 2, 3, 0));
+        assert_eq!(quiet.program_stands(), Some(stands.plus(t(1, 2, 3, 0))));
         // Cut before it said anything: not known.
         let mut c = Count::new(known);
         c.program_starts_at(Tokens::default());

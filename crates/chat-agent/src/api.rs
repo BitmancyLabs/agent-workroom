@@ -39,37 +39,51 @@ impl Style {
 /// to it, stands beside `input` and is not part of it.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(super) struct Used {
+    /// What was sent, the cached ones with it, from a server that says it so.
+    sent: Option<u64>,
     pub(super) input: Option<u64>,
     pub(super) output: Option<u64>,
     pub(super) cache_read: Option<u64>,
     pub(super) cache_write: Option<u64>,
 }
 
+/// More tokens than any request has: a larger number of a server's is taken for this one.
+const MOST: u64 = 1_000_000_000_000;
+
+fn count(v: &Value) -> Option<u64> {
+    v.as_u64().map(|n| n.min(MOST))
+}
+
 impl Used {
     /// `prompt_tokens` has the cached ones in it. How many they are is said in one of two places.
     fn openai(u: &Value) -> Used {
         let details = &u["prompt_tokens_details"];
-        let cache_read = details["cached_tokens"]
-            .as_u64()
-            .or(u["prompt_cache_hit_tokens"].as_u64());
-        let cache_write = details["cache_write_tokens"].as_u64();
-        let cached = cache_read.unwrap_or(0) + cache_write.unwrap_or(0);
         Used {
-            input: u["prompt_tokens"]
-                .as_u64()
-                .map(|all| all.saturating_sub(cached)),
-            output: u["completion_tokens"].as_u64(),
-            cache_read,
-            cache_write,
+            sent: count(&u["prompt_tokens"]),
+            input: None,
+            output: count(&u["completion_tokens"]),
+            cache_read: count(&details["cached_tokens"]).or(count(&u["prompt_cache_hit_tokens"])),
+            cache_write: count(&details["cache_write_tokens"]),
         }
+        .parted()
+    }
+
+    /// Of what was sent with the cached ones in it, those that were not cached.
+    fn parted(mut self) -> Used {
+        if let Some(sent) = self.sent {
+            let cached = self.cache_read.unwrap_or(0) + self.cache_write.unwrap_or(0);
+            self.input = Some(sent.saturating_sub(cached));
+        }
+        self
     }
 
     fn anthropic(u: &Value) -> Used {
         Used {
-            input: u["input_tokens"].as_u64(),
-            output: u["output_tokens"].as_u64(),
-            cache_read: u["cache_read_input_tokens"].as_u64(),
-            cache_write: u["cache_creation_input_tokens"].as_u64(),
+            sent: None,
+            input: count(&u["input_tokens"]),
+            output: count(&u["output_tokens"]),
+            cache_read: count(&u["cache_read_input_tokens"]),
+            cache_write: count(&u["cache_creation_input_tokens"]),
         }
     }
 
@@ -77,11 +91,13 @@ impl Used {
     /// or those of the request at its start and those of the answer at its end.
     pub(super) fn and(self, later: Used) -> Used {
         Used {
+            sent: self.sent.max(later.sent),
             input: self.input.max(later.input),
             output: self.output.max(later.output),
             cache_read: self.cache_read.max(later.cache_read),
             cache_write: self.cache_write.max(later.cache_write),
         }
+        .parted()
     }
 
     /// How many tokens the conversation holds with this answer.
@@ -381,23 +397,39 @@ mod tests {
             &json!({"choices": [{"delta": {}, "finish_reason": "length"}], "usage": {"prompt_tokens": 7, "completion_tokens": 3}}),
         );
         let of = |input, output, cache_read, cache_write| Used {
+            sent: None,
             input,
             output,
             cache_read,
             cache_write,
         };
-        assert_eq!(p, vec![Part::Usage(of(Some(7), Some(3), None, None))]);
+        let whole = |sent, used: Used| Used {
+            sent: Some(sent),
+            ..used
+        };
+        let first = whole(7, of(Some(7), Some(3), None, None));
+        assert_eq!(p, vec![Part::Usage(first)]);
         assert_eq!(s, Some("max_tokens"));
         // The cached ones are part of `prompt_tokens`.
         for usage in [
             json!({"prompt_tokens": 100, "completion_tokens": 3, "prompt_tokens_details": {"cached_tokens": 60}}),
             json!({"prompt_tokens": 100, "completion_tokens": 3, "prompt_cache_hit_tokens": 60, "prompt_cache_miss_tokens": 40}),
         ] {
-            let used = of(Some(40), Some(3), Some(60), None);
+            let used = whole(100, of(Some(40), Some(3), Some(60), None));
             let (p, _) = event_parts(Style::OpenAi, &json!({"choices": [], "usage": usage}));
             assert_eq!(p, vec![Part::Usage(used)]);
             assert_eq!(used.in_all(), 103);
         }
+        // Said with every piece, and how many were cached only with the last.
+        let early = Used::openai(&json!({"prompt_tokens": 100, "completion_tokens": 1}));
+        let last = Used::openai(&json!({"prompt_tokens": 100, "completion_tokens": 3,
+            "prompt_tokens_details": {"cached_tokens": 60}}));
+        assert_eq!(early.and(last), last);
+        // No number of a server's is too large to be added up.
+        let all = u64::MAX;
+        let huge = Used::anthropic(&json!({"input_tokens": all, "output_tokens": all,
+            "cache_read_input_tokens": all, "cache_creation_input_tokens": all}));
+        assert_eq!(huge.and(huge).in_all(), 4 * MOST);
         // They stand beside `input_tokens`, and the answer is counted at its end.
         let (start, _) = event_parts(
             Style::Anthropic,

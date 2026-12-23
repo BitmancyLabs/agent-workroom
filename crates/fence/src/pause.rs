@@ -104,6 +104,15 @@ impl Processes {
         self.0.get(&id.pid).is_some_and(|s| s.started == id.started)
     }
 
+    /// Whether the process is there and has not ended: one that has may wait, as a zombie, for its parent to ask.
+    fn lives(&self, id: Id) -> bool {
+        self.has(id)
+            && self
+                .0
+                .get(&id.pid)
+                .is_some_and(|s| !matches!(s.state, 'Z' | 'X' | 'x'))
+    }
+
     fn id(&self, pid: u32) -> Option<Id> {
         self.0.get(&pid).map(|s| Id {
             pid,
@@ -283,11 +292,22 @@ fn signal(pid: u32, root: Id, tree: &HashSet<u32>, sig: Signal) -> bool {
 }
 
 /// Stop `root` and every process below it, and wait until each is stopped and no new one has come, for at most
-/// `wait`. Returns how many processes are held. When the tree could not be held in time, what was stopped is let go
+/// `wait`. Returns the processes held that live ([`all_live`]). When the tree could not be held in time, what was stopped is let go
 /// again ([`release`]) and the reason is returned: the caller then ends the program instead of keeping it.
-pub fn hold(root: u32, wait: Duration) -> Result<usize, String> {
+pub fn hold(root: u32, wait: Duration) -> Result<Vec<Id>, String> {
     let id = Id::of(root).ok_or("the program has ended")?;
-    hold_tree(id, id, wait, |all, pid| all.still(pid)).map(|held| held.len())
+    let mut held = hold_tree(id, id, wait, |all, pid| all.still(pid))?;
+    let all = Processes::now();
+    held.retain(|id| all.lives(*id));
+    Ok(held)
+}
+
+/// Whether each of `held` ([`hold`]) still lives. A held process runs nothing and so cannot end by itself: one that is
+/// gone was ended from outside, by a person or by a system short of memory. What is above it does not notice before it
+/// is let go.
+pub fn all_live(held: &[Id]) -> bool {
+    let all = Processes::now();
+    held.iter().all(|id| all.lives(*id))
 }
 
 /// The same for a part of the tree of `root`: `top`, a process in it, and every process below that one, so that it
@@ -524,7 +544,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let held = hold(child.id(), Duration::from_secs(5)).unwrap();
-        assert!(held >= 3, "the shell and its two writers: {held}");
+        assert!(held.len() >= 3, "the shell and its two writers: {held:?}");
+        assert!(all_live(&held));
         // A write that was under way when the tree stopped may still land; after that, nothing.
         std::thread::sleep(Duration::from_millis(100));
         let before = size(&ticks);
@@ -535,8 +556,17 @@ mod tests {
         assert!(release(child.id()) >= 3);
         grows("after it was let go");
         // Held again and ended while held: a stopped process still ends on a kill.
-        hold(child.id(), Duration::from_secs(5)).unwrap();
+        let held = hold(child.id(), Duration::from_secs(5)).unwrap();
         let members = tree(child.id());
+        // One of its writers is ended from outside: the shell, held still, has not noticed, and the tree looks whole.
+        let writer = held.iter().find(|id| id.pid != child.id()).unwrap();
+        let writer = Pid::from_raw(writer.pid as i32).unwrap();
+        rustix::process::kill_process(writer, Signal::KILL).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while all_live(&held) {
+            assert!(Instant::now() < until, "the one that was ended is missed");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         for pid in &members {
             let _ =
                 rustix::process::kill_process(Pid::from_raw(*pid as i32).unwrap(), Signal::KILL);
@@ -583,7 +613,7 @@ mod tests {
             assert!(Instant::now() < until, "it waits for the one it starts");
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(hold(child.id(), Duration::from_secs(5)), Ok(2));
+        assert_eq!(hold(child.id(), Duration::from_secs(5)).unwrap().len(), 2);
         assert_eq!(state(), 'D', "it is held in the middle of its wait");
         assert_eq!(release(child.id()), 2);
         // Both go on: with somebody to write to the pipe the new one begins, and the first sees it end.

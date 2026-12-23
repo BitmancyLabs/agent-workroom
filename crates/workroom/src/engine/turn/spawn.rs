@@ -359,12 +359,20 @@ impl Engine {
             return end;
         }
         // A program kept from the last turn, started with what this one would be. One that was not is ended.
-        let kept = match &key {
+        let taken = match &key {
             Some(key) => warm::take(live, key, &ctx.resume, acp),
             None => {
                 warm::end_kept(live);
-                None
+                warm::Taken::None
             }
+        };
+        let (kept, late) = match taken {
+            warm::Taken::Kept(kept, late) => (Some(*kept), late),
+            warm::Taken::Gone => {
+                self.kept_gone(ctx, "");
+                (None, Vec::new())
+            }
+            warm::Taken::None => (None, Vec::new()),
         };
         let again = kept.is_some();
         end.kept = again;
@@ -534,15 +542,21 @@ impl Engine {
                 user_message(),
             ],
         };
+        if !acp {
+            for line in &late {
+                let line = String::from_utf8_lossy(line);
+                self.on_line(live, ctx, line.trim_end_matches(['\n', '\r']), &mut end);
+            }
+        }
         for message in &first {
             if let Err(e) = self.send(live, ctx, message) {
                 end.error = Some(e);
                 break;
             }
         }
-        Self::acp_starts_at(ctx, acp_kept.is_some(), &mut end);
+        Self::acp_starts_at(ctx, acp_kept.as_ref().and_then(|k| k.stands), &mut end);
         if let Some(kept) = acp_kept {
-            self.acp_again(live, ctx, &mut end, kept);
+            self.acp_again(live, ctx, &mut end, kept, &late);
         }
         // Nothing is sent into a kept program after its prompt before it has said something: it may have ended.
         let mut steers = !acp && end.error.is_none();
@@ -637,7 +651,7 @@ impl Engine {
                 .ok()
                 .and_then(|s| s["agent_session"].as_str().map(str::to_string))
                 .unwrap_or_default();
-            let acp_kept = acp.then(|| end.acp.kept(&end.model));
+            let acp_kept = acp.then(|| end.acp.kept(&end.model, end.count.program_stands()));
             let secs = self.agents().warm_secs;
             match warm::keep(
                 live,
@@ -678,11 +692,12 @@ impl Engine {
             run,
             scratch,
         };
-        // It died while it was kept ready (its machine short of memory, say, or somebody ended it), which shows only
-        // now that it was let go on: it takes nothing, or takes the prompt and ends without a word. Nobody has read
-        // the prompt, so a new program is started for the turn as if none had been kept.
+        // It ended as it was let go on (one that was gone before is found by `warm::take`): it takes nothing any more, so
+        // nobody has read the prompt, and a new program is started for the turn as if none had been kept. Claude Code is
+        // asked where its total stands ahead of the prompt, and answers that at once: without a word it has read
+        // neither. Another agent may work on a prompt it has read and say nothing for a while: it is not sent twice.
         let unread = match &end.error {
-            None => true,
+            None => !acp,
             Some(why) => why.starts_with(NOT_WRITTEN),
         };
         let gone = again
@@ -697,24 +712,29 @@ impl Engine {
         }
         match self.agent_in_turn(ctx.task_id, live) {
             Ok(agent) => {
-                self.emit(
-                    ctx.task_id,
-                    ctx.sid,
-                    "note",
-                    json!({"text": "The agent that was kept ready had ended meanwhile, so it is started again. Nothing is lost."}),
-                );
-                self.note(
-                    ctx.task_id,
-                    "workroom",
-                    "agent.kept_gone",
-                    json!({"session": ctx.sid, "turn": ctx.turn_id, "stderr": clip(&ended.stderr, 600)}),
-                );
+                self.kept_gone(ctx, &ended.stderr);
                 // The one that is gone may have asked to be kept after this turn: the new one has not answered yet.
                 live.park.store(0, Ordering::SeqCst);
                 self.run_turn(live, ctx, &agent)
             }
             Err(_) => ended,
         }
+    }
+
+    /// Say that the program kept ready had ended, and that another is started for the turn.
+    fn kept_gone(&self, ctx: &TurnCtx, stderr: &str) {
+        self.emit(
+            ctx.task_id,
+            ctx.sid,
+            "note",
+            json!({"text": "The agent that was kept ready had ended meanwhile, so it is started again. Nothing is lost."}),
+        );
+        self.note(
+            ctx.task_id,
+            "workroom",
+            "agent.kept_gone",
+            json!({"session": ctx.sid, "turn": ctx.turn_id, "stderr": clip(stderr, 600)}),
+        );
     }
 
     /// Start the turn's program behind the session's fence.

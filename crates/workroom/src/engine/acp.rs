@@ -118,6 +118,8 @@ pub(super) struct AcpKept {
     workroom_tools: bool,
     mode_start: Option<String>,
     model: String,
+    /// Where the program's own count of tokens stands, for one that counts from its start.
+    pub(super) stands: Option<crate::budgets::Tokens>,
 }
 
 impl AcpTurn {
@@ -142,7 +144,7 @@ impl AcpTurn {
     }
 
     /// What a kept program's next turn goes on from.
-    pub(super) fn kept(&self, model: &str) -> AcpKept {
+    pub(super) fn kept(&self, model: &str, stands: Option<crate::budgets::Tokens>) -> AcpKept {
         AcpKept {
             tells_work: self.tells_work,
             session: self.session.clone(),
@@ -152,6 +154,7 @@ impl AcpTurn {
             workroom_tools: self.workroom_tools,
             mode_start: self.mode_start.clone(),
             model: model.to_string(),
+            stands,
         }
     }
 }
@@ -1129,6 +1132,7 @@ impl Engine {
         ctx: &TurnCtx,
         end: &mut TurnEnd,
         kept: AcpKept,
+        late: &[Vec<u8>],
     ) {
         end.init_seen = true;
         end.acp.session = kept.session;
@@ -1150,6 +1154,15 @@ impl Engine {
         self.work_note_again(ctx, end);
         end.acp.choices.clear();
         end.acp.sent_choices = 0;
+        // What the program said after its last answer is read before the prompt goes, so that none of it is taken for
+        // this turn's use. An answer to a request of that turn is nobody's any more.
+        for line in late {
+            let line = String::from_utf8_lossy(line);
+            let line = line.trim_end_matches(['\n', '\r']);
+            if serde_json::from_str::<Value>(line).is_ok_and(|v| v["method"].is_string()) {
+                self.on_acp_line(live, ctx, line, end);
+            }
+        }
         self.acp_prompt(live, ctx, end);
     }
 

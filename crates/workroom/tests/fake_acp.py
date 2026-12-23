@@ -51,6 +51,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            total since the program was started, the cached ones part of the input), `hermes` (that
                            answer alone), `antigravity` (the turn's total in a usage_update, and in the answer),
                            `pi` (a marked line of Workroom's extension) or `turn` (the turn's own, in the answer)
+  after                    what `used antigravity` said last is said once more after the answer, with a new title
+  vanish FILE              write one more line to FILE, say nothing, and end at once, as one the system ended
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
@@ -575,6 +577,12 @@ def run_prompt(msg):
         elif verb == "used":
             way, *tokens = rest.split()
             used(sid, way, [int(n) for n in tokens])
+        elif verb == "after":
+            run["after"] = run["prompts"]
+        elif verb == "vanish":
+            with open(rest, "a") as f:
+                f.write("done\n")
+            os.kill(os.getpid(), 9)
         elif verb == "cost":
             amount, _, unit = rest.partition(" ")
             conversation["cost"] = round(conversation.get("cost", 0) + float(amount), 6)
@@ -623,6 +631,9 @@ def run_prompt(msg):
     update(sid, report)
     said = {"usage": usage()} if run.get("turn") == run["prompts"] and run["way"] != "pi" else {}
     out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn", **said}})
+    if run.get("after") == run["prompts"]:
+        update(sid, {"sessionUpdate": "session_info_update", "title": "Said late"})
+        update(sid, {"sessionUpdate": "usage_update", "used": 1, "size": 128_000, "_meta": {"antigravity": {"turnUsage": usage()}}})
 
 
 def commands():

@@ -565,10 +565,10 @@ fn forget_unit(unit: &str) {
         .status();
 }
 
-/// Write one line to the program's input. Only the input's own lock is held while the write may block.
 /// How the words begin that say that the agent's program takes nothing any more.
 const NOT_WRITTEN: &str = "could not write to the agent";
 
+/// Write one line to the program's input. Only the input's own lock is held while the write may block.
 fn write_line(stdin: &Mutex<Option<ChildStdin>>, line: &str) -> Result<(), String> {
     let mut guard = lock(stdin);
     let pipe = guard.as_mut().ok_or("the agent's input is closed")?;

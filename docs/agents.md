@@ -1539,7 +1539,9 @@ A kept program is ended, and the next turn starts one afresh, when:
 - the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
   settings file for itself that Workroom removed;
 - it was not used for `agent.warm_minutes`, more than four programs are kept (the one kept longest goes), or
-  Workroom stops.
+  Workroom stops;
+- a process of it was ended meanwhile, by you or by a system short of memory: the page says so. This is looked at before
+  your message is sent, so a message an agent has read is never sent a second time.
 
 A turn that fails, is stopped, ends on a usage limit or leaves a request waiting never keeps its program.
 

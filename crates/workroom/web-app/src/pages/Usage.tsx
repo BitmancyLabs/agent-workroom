@@ -158,7 +158,7 @@ function NotKnownList({ rows }: { rows: NotKnown[] }) {
   if (!rows.length) return null;
   return (
     <ListCard id="usage-not-known" title="Not known, and why">
-      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">The sums above are too low by what these turns used.</p>
+      <p className="-mt-1 px-5 pb-3 text-sm text-muted-foreground">What these turns used is not in the sums above.</p>
       <ul className="divide-y border-t">
         {rows.map((r) => (
           <li key={`${r.what} ${r.account} ${r.why}`} data-what={r.what} data-account={r.account} className="px-5 py-3 text-sm">

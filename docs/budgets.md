@@ -65,7 +65,9 @@ The other programs' tokens are counted by the same rule, each from the numbers i
 since it was started is asked nothing: Workroom keeps where the total stood when the turn began, and a program started
 anew begins from nothing. Tokens in, tokens out, and tokens read from and written to the cache are kept apart: where a
 program's tokens in have the cached ones in them, those are taken out, so nothing is counted twice. A program that
-sends only zeros for a turn in which its model answered has said nothing: that is unknown, not 0.
+sends only zeros for a turn in which its model answered has said nothing: that is unknown, not 0. When a program kept
+ready between turns said nothing of one turn, and its total the next time has both, the later turn is counted with both.
+A number no turn can reach (above a million million) is taken for that one, so that one false line stops no budget.
 
 **When a turn is cut**, each kind has what its program had said by then: Claude Code, Antigravity, Pi and Model only
 all but the answer under way, Copilot what its notes of the session hold, and Hermes and other ACP agents nothing,

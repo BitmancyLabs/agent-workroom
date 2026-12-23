@@ -23,12 +23,21 @@ pub struct Tokens {
     pub cache_write: i64,
 }
 
+/// More tokens than any turn has. A larger number is taken for this one: what a program says is only a number in a line,
+/// and one that no sum can hold would stop every turn its budget counts.
+const MOST_TOKENS: i64 = 1_000_000_000_000;
+
+/// A count of tokens as a program said it; 0 when it said none.
+pub fn count_of(v: &Value) -> i64 {
+    v.as_i64().unwrap_or(0).clamp(0, MOST_TOKENS)
+}
+
 impl Tokens {
     /// From the `usage` of a result message of Claude Code. None when it has no `input_tokens`.
     pub fn of_claude(usage: &Value) -> Option<Tokens> {
-        let n = |key: &str| usage[key].as_i64().unwrap_or(0).max(0);
-        usage["input_tokens"].as_i64().map(|input| Tokens {
-            input: input.max(0),
+        let n = |key: &str| count_of(&usage[key]);
+        usage["input_tokens"].is_i64().then(|| Tokens {
+            input: n("input_tokens"),
             output: n("output_tokens"),
             cache_read: n("cache_read_input_tokens"),
             cache_write: n("cache_creation_input_tokens"),
@@ -39,7 +48,7 @@ impl Tokens {
     /// from a cache are part of `inputTokens` (Copilot, Hermes) or stand beside it, nor whether the thinking is part
     /// of `outputTokens`; `totalTokens` tells. All 0 is a program that was told nothing by its model's service.
     pub fn of_acp(usage: &Value) -> Option<Tokens> {
-        let n = |key: &str| usage[key].as_i64().unwrap_or(0).max(0);
+        let n = |key: &str| count_of(&usage[key]);
         let (input, output) = (n("inputTokens"), n("outputTokens"));
         let (cache_read, cache_write) = (n("cachedReadTokens"), n("cachedWriteTokens"));
         let (cached, thought) = (cache_read + cache_write, n("thoughtTokens"));
@@ -57,10 +66,21 @@ impl Tokens {
 
     pub fn plus(self, more: Tokens) -> Tokens {
         Tokens {
-            input: self.input + more.input,
-            output: self.output + more.output,
-            cache_read: self.cache_read + more.cache_read,
-            cache_write: self.cache_write + more.cache_write,
+            input: self.input.saturating_add(more.input),
+            output: self.output.saturating_add(more.output),
+            cache_read: self.cache_read.saturating_add(more.cache_read),
+            cache_write: self.cache_write.saturating_add(more.cache_write),
+        }
+    }
+
+    /// As a turn's row holds them: each no more than [`MOST_TOKENS`], so that the rows add up.
+    pub fn held(self) -> Tokens {
+        let most = MOST_TOKENS;
+        Tokens {
+            input: self.input.min(most),
+            output: self.output.min(most),
+            cache_read: self.cache_read.min(most),
+            cache_write: self.cache_write.min(most),
         }
     }
 
@@ -93,7 +113,10 @@ impl Tokens {
     }
 
     pub fn sum(self) -> i64 {
-        self.input + self.output + self.cache_read + self.cache_write
+        self.input
+            .saturating_add(self.output)
+            .saturating_add(self.cache_read)
+            .saturating_add(self.cache_write)
     }
 }
 

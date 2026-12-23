@@ -18,10 +18,12 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use super::*;
-use crate::budgets::{Tokens, Total};
+use crate::budgets::{count_of, Tokens, Total};
 
 /// The most read of Copilot's file in one look. A longer piece without a line's end is passed over.
 const ONE_LOOK: u64 = 8 << 20;
+/// The most looks one after another, where the file grew by more than one.
+const MOST_LOOKS: usize = 8;
 /// The longest name of a model that is taken from a program's own file.
 const MODEL_NAME: usize = 100;
 
@@ -57,7 +59,7 @@ fn record(line: &[u8]) -> Option<(Tokens, String)> {
         return None;
     }
     let usage = &v["data"]["usage"];
-    let n = |key: &str| usage[key].as_i64().unwrap_or(0).max(0);
+    let n = |key: &str| count_of(&usage[key]);
     let t = Tokens {
         input: (n("inputTokens") - n("cacheReadTokens") - n("cacheWriteTokens")).max(0),
         output: n("outputTokens"),
@@ -82,20 +84,21 @@ impl Records {
         self.0 = Some(len);
     }
 
-    /// The requests written since the last look. A line whose end is not there yet waits for the next.
-    fn new_ones(&mut self, login: &Path, conversation: &str) -> Vec<(Tokens, String)> {
+    /// The requests written since the last look, and whether there is more to read. A line whose end is not there yet
+    /// waits for the next.
+    fn new_ones(&mut self, login: &Path, conversation: &str) -> (Vec<(Tokens, String)>, bool) {
         let mut found = Vec::new();
         let Some(at) = self.0.as_mut() else {
-            return found;
+            return (found, false);
         };
         let Some(mut file) = open_records(login, conversation) else {
-            return found;
+            return (found, false);
         };
         let mut held = Vec::new();
         if file.seek(SeekFrom::Start(*at)).is_err()
             || file.take(ONE_LOOK).read_to_end(&mut held).is_err()
         {
-            return found;
+            return (found, false);
         }
         let whole = match held.iter().rposition(|b| *b == b'\n') {
             Some(end) => end + 1,
@@ -104,14 +107,15 @@ impl Records {
         };
         *at += whole as u64;
         found.extend(held[..whole].split(|b| *b == b'\n').filter_map(record));
-        found
+        (found, held.len() as u64 == ONE_LOOK)
     }
 }
 
 /// A name for the model a turn runs with, from what the program says of itself.
 fn named(model: &Value) -> Option<String> {
     let name = model.as_str()?.trim();
-    (!name.is_empty() && name.len() <= MODEL_NAME).then(|| name.to_string())
+    let plain = name.len() <= MODEL_NAME && !name.chars().any(char::is_control);
+    (!name.is_empty() && plain).then(|| name.to_string())
 }
 
 impl Engine {
@@ -119,12 +123,11 @@ impl Engine {
         self.home.join("login").join(format!("s{sid}"))
     }
 
-    /// Where the program's own count of tokens stands as the turn begins, for one that counts from its start. `kept`: it
-    /// runs since an earlier turn, whose total was kept with the conversation.
-    pub(super) fn acp_starts_at(ctx: &TurnCtx, kept: bool, end: &mut TurnEnd) {
+    /// Where the program's own count of tokens stands as the turn begins, for one that counts from its start: where it
+    /// stood after its last turn (`kept`), or at nothing.
+    pub(super) fn acp_starts_at(ctx: &TurnCtx, kept: Option<Tokens>, end: &mut TurnEnd) {
         if ctx.kind.tokens_since_start() {
-            let stands = ctx.total_before.tokens.filter(|_| kept);
-            end.count.program_starts_at(stands.unwrap_or_default());
+            end.count.program_starts_at(kept.unwrap_or_default());
         }
     }
 
@@ -139,14 +142,23 @@ impl Engine {
     /// What Copilot wrote down since the last look. True when there was something.
     pub(super) fn acp_records(&self, ctx: &TurnCtx, end: &mut TurnEnd) -> bool {
         let conversation = end.acp.conversation().to_string();
-        let new = end.records.new_ones(&self.login_of(ctx.sid), &conversation);
-        for (t, model) in &new {
-            end.count.used_more(*t);
-            if !model.is_empty() {
-                end.model.clone_from(model);
+        let login = self.login_of(ctx.sid);
+        let mut any = false;
+        // Look by look until nothing is left, and no more looks than a turn's file could ever need.
+        for _ in 0..MOST_LOOKS {
+            let (new, more) = end.records.new_ones(&login, &conversation);
+            any |= !new.is_empty();
+            for (t, model) in new {
+                end.count.used_more(t);
+                if !model.is_empty() {
+                    end.model = model;
+                }
+            }
+            if !more {
+                break;
             }
         }
-        !new.is_empty()
+        any
     }
 
     /// A `usage_update`, or a line of Workroom's extension in Pi: what the turn used until now, or in one more request.
@@ -173,9 +185,10 @@ impl Engine {
         }
     }
 
-    /// What Workroom's extension in Pi says one request used.
+    /// What Workroom's extension in Pi says one request used. Counted also when it comes after the answer of the turn
+    /// before (Pi shortens a long conversation then): each is said once, so the sum of the turns has it.
     pub(super) fn pi_used(&self, ctx: &TurnCtx, said: &Value, end: &mut TurnEnd) {
-        let n = |key: &str| said[key].as_i64().unwrap_or(0).max(0);
+        let n = |key: &str| count_of(&said[key]);
         let t = Tokens {
             input: n("input"),
             output: n("output"),
@@ -231,12 +244,10 @@ mod tests {
         let file = dir.join("events.jsonl");
         std::fs::write(&file, format!("{}\n", line(9, 0, 9))).unwrap();
         let mut r = Records::default();
-        assert!(r.new_ones(login.path(), "c-1").is_empty(), "no prompt yet");
+        let ones = |r: &mut Records| r.new_ones(login.path(), "c-1").0;
+        assert!(ones(&mut r).is_empty(), "no prompt yet");
         r.begin(login.path(), "c-1");
-        assert!(
-            r.new_ones(login.path(), "c-1").is_empty(),
-            "an earlier turn's"
-        );
+        assert!(ones(&mut r).is_empty(), "an earlier turn's");
         let mut f = std::fs::OpenOptions::new()
             .append(true)
             .open(&file)
@@ -257,10 +268,10 @@ mod tests {
             cache_read: 400,
             cache_write: 0,
         };
-        assert_eq!(r.new_ones(login.path(), "c-1"), [(t, "m-1".to_string())]);
-        assert!(r.new_ones(login.path(), "c-1").is_empty());
+        assert_eq!(ones(&mut r), [(t, "m-1".to_string())]);
+        assert!(ones(&mut r).is_empty());
         writeln!(f, "{}", &third[20..]).unwrap();
-        assert_eq!(r.new_ones(login.path(), "c-1").len(), 1);
+        assert_eq!(ones(&mut r).len(), 1);
     }
 
     #[test]

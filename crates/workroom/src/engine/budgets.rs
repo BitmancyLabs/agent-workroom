@@ -90,8 +90,8 @@ fn no_acp_tokens(kind: AgentKind) -> String {
             "{name} did not say how many tokens the turn used: its model server counts none, or its adapter \
              (pi-acp) is older than 0.0.32"
         ),
-        AgentKind::Acp => "the agent's program did not say how many tokens the turn used: the Agent Client \
-                           Protocol leaves that to each program"
+        AgentKind::Acp => "the agent's program did not say how many tokens the turn used, and not every \
+                           program does"
             .to_string(),
         _ => format!("{name} did not say how many tokens the turn used"),
     }
@@ -1006,7 +1006,7 @@ mod tests {
             (AgentKind::Copilot, "Copilot CLI did not say how many"),
             (AgentKind::Pi, "its model server counts none"),
             (AgentKind::Model, "its model server did not say"),
-            (AgentKind::Acp, "leaves that to each program"),
+            (AgentKind::Acp, "not every program does"),
         ] {
             let r = reported(kind, false, "", &answered());
             assert!(r.no_tokens.contains(said), "{r:?}");

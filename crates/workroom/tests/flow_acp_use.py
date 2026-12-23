@@ -62,7 +62,28 @@ def acp_use(base, others):
                       f"each turn has its own tokens, once, {where} (said as {way} says them)", f"{got} {last}")
                 if way == "copilot":
                     check(all(r["model"] == "stand-in-gpt" for r in rows(t)), "and the model that its own lines name", str([r["model"] for r in rows(t)]))
+        t = turns("antigravity", ["used antigravity 1000 100 50\nafter\nsay one", "used antigravity 7 8 9\nsay two\npid"])
+        got, last = [tokens(r) for r in rows(t)], says(h.task(t))[-1]
+        check(got == [(1000, 100, 50, 0), (7, 8, 9, 0)] and "prompt 2 of this run" in last,
+              "what a kept program says of a turn after its answer is not taken for the next turn's", f"{got} {last}")
+        t = turns("copilot", ["used copilot 100 10 1000", "say nothing of it", "used copilot 5 6 7\npid"])
+        h.prompt(t, "used copilot 1 2 3"); h.wait(t, lambda v: idle(v) and len(v["turns"]) == 4)
+        got = [tokens(r) for r in rows(t)]
+        check(got == [(100, 10, 1000, 0), (None,) * 4, (5, 6, 7, 0), (1, 2, 3, 0)],
+              "a turn in a kept program that said nothing of its use changes no other turn's", str(got))
         h.ok("POST", "/api/settings", {"key": "agent.warm_minutes", "value": "0"})
+
+    def too_large():
+        """numbers no sum can hold: the turn is counted, and the pages and the next turn go on"""
+        most = 2**63 - 1
+        h.ok("POST", "/api/budgets", {"id": "many", "scope": "account:mine", "measure": "tokens", "limit": 10**15, "period": "day"})
+        t = turns("mine", [f"used turn {most} {most} {most}\nsay one", f"used turn {most} {most} {most}\nsay two"])
+        states = [turn["state"] for turn in h.task(t)["turns"]]
+        budget = next(b for b in h.ok("GET", "/api/budgets")["budgets"] if b["id"] == "many")
+        row = next(r for r in h.ok("GET", "/api/usage?by=account")["usage"] if r["account"] == "mine")
+        check(states == ["done", "done"] and 0 < budget["spent"] < 10**14 and row["turns_without_tokens"] == 0,
+              "a number too large to add up stops no turn, no budget and no page", f"{states} {budget} {row}"[:900])
+        h.ok("POST", "/api/budgets/many/remove", {})
 
     def cut():
         """a turn cut before its answer, by a stop and by a restart, keeps the requests that were made"""
@@ -87,11 +108,11 @@ def acp_use(base, others):
         t = turns("mine", two("turn"))
         check([tokens(r) for r in rows(t)] == want, "the answer's `usage` of any other agent is the turn's own", str([tokens(r) for r in rows(t)]))
         r = rows(turns("mine", ["say nothing of it"]))[0]
-        check(r["input_tokens"] is None and "leaves that to each program" in r["no_tokens"], "one that names none is not known, with why", str(r)[:500])
+        check(r["input_tokens"] is None and "not every program does" in r["no_tokens"], "one that names none is not known, with why", str(r)[:500])
         r = rows(turns("copilot", ["say nothing of it"]))[0]
         check(r["input_tokens"] is None and r["output_tokens"] is None and "Copilot" in r["no_tokens"] and "did not say how many" in r["no_tokens"],
               "a turn whose program names no tokens for once is not known, never 0", str(r)[:500])
 
-    for one in (each_turn_its_own, cut, not_said):
+    for one in (each_turn_its_own, too_large, cut, not_said):
         part(one)
     check(h.ok("GET", "/api/record/verify?fresh=1")["ok"], "the record still verifies after all of it")
