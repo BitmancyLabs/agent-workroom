@@ -26,13 +26,15 @@ let going: { org: string; arrive: () => void; left: () => void } | null = null;
  *  was asked for meanwhile, or the person stays. */
 export function goToState(org: string, open: () => void): Promise<boolean> {
   return new Promise((done, failed) => {
-    stay();
+    leave();
     const mine = going = { org, arrive: () => { going = null; open(); done(true); }, left: () => done(false) };
-    loadState().catch((e) => { if (going === mine) going = null; failed(e); });
+    loadState().catch((e) => { failed(e); if (going === mine) stay(); });
   });
 }
-/** The person stays where they are after all. */
-export const stay = () => { going?.left(); going = null; };
+const leave = () => { going?.left(); going = null; };
+/** The person stays where they are after all, or the other one could not be read. What was read meanwhile was the other
+ *  one's, so this one is read again. */
+export const stay = () => { if (going) { leave(); reloadSoon(); } };
 /** Whether another organization is being opened. */
 export const isGoing = () => going !== null;
 export async function loadState(): Promise<AppState> {

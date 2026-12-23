@@ -449,10 +449,10 @@ fn answer(
         ("GET", ["api", "accounts"]) => {
             engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
-        ("POST", ["api", "accounts"]) => engine.add_account(&body),
-        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
-        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body),
-        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id),
+        ("POST", ["api", "accounts"]) => engine.add_account(&body, org),
+        ("POST", ["api", "accounts", id]) => engine.change_account(id, &body, org),
+        ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id, &body, org),
+        ("GET", ["api", "accounts", id, "users"]) => engine.account_users_view(id, org),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
         // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
         ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
@@ -477,7 +477,7 @@ fn answer(
         // Tools: what agents can do with Workroom's own, and the MCP servers of this machine, which a named agent's file names by their ids.
         ("GET", ["api", "abilities"]) => Ok(engine.abilities_view()),
         ("GET", ["api", "mcp"]) => engine.mcp_view(),
-        ("POST", ["api", "mcp"]) => engine.add_mcp(&body),
+        ("POST", ["api", "mcp"]) => engine.add_mcp(&body, org),
         ("POST", ["api", "mcp", id]) => engine.change_mcp(id, &body),
         ("POST", ["api", "mcp", id, "users"]) => engine.set_mcp_users(id, &body, org),
         ("POST", ["api", "mcp", id, "remove"]) => engine.remove_mcp(id, org),

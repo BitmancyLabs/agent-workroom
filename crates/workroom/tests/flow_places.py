@@ -138,9 +138,59 @@ def places(base, others):
           "each task, project and team chat is where the record's part for an organization has it", f"{odd} of {lists}")
 
     lists_apart(h, pa, pb)
+    answers_apart(h, pb)
 
     names = json.dumps(h.ok("GET", "/api/places"))
     check("Asks" not in names and "press-hook" not in names and str(base) not in names, "what is counted names no thing", names[:300])
+
+
+def answers_apart(h, pb):
+    """What a change of something the organizations share answers, refused or made, names nothing of another one."""
+    ours = {"workroom-org": "default"}
+    def said(path, body, status):
+        got, answer = h.call("POST", path, body, headers=ours)
+        text = json.dumps(answer)
+        check(got == status and "walrus" not in text.lower() and "press" not in text.lower(), f"POST {path} {json.dumps(body)[:60]} names nothing of the other", f"{got} {text[:600]}")
+        return answer
+    login = lambda n: {"id": n, "kind": "claude", "login_dir": f"~/logins/{n}"}
+    h.ok("POST", "/api/accounts", {**login("lent"), "offer": True})
+    accept(h)
+    for org, name in (("default", "Heron"), ("press", "Walrus")):
+        h.ok("POST", f"/api/orgs/{org}/agents", {"name": f"{name} clerk", "kind": "claude", "account": "lent"})
+    busy = h.new_task(pb, "sleep 60", start=True, title="Walrus works as it", kind="lent")
+    h.wait(busy, lambda v: v["task"]["state"] == "working" and v["sessions"])
+    users = h.ok("GET", "/api/accounts/lent/users?org=default")["users"]
+    check(sorted(map(json.dumps, users), key=len)[:2] == ['{"elsewhere": true, "working": true}', '{"elsewhere": true, "working": false}'] and len(users) == 3,
+          "who uses an account is counted where it is another organization's, with whether it works", str(users))
+    named = "\"the named agent heron-clerk\", \"2 items and agents of other organizations\""
+    refused = said("/api/accounts/lent", {"kind": "copilot"}, 409)
+    check(named in json.dumps(refused["api"]), "a switch that is asked about first says who uses it", str(refused))
+    refused = said("/api/accounts/lent", {"kind": "copilot", "fresh": True}, 409)
+    check("an item or agent of another organization is working now" in refused["error"], "and one that works stops it", str(refused))
+    everyone = json.dumps(h.call("POST", "/api/accounts/lent", {"kind": "copilot"})[1])
+    check("Walrus works as it" in everyone and "press/walrus-clerk" in everyone, "one that names no organization hears all of them", everyone)
+    # Every answer that has the settings in it.
+    h.ok("POST", "/api/accounts", {**login("walrus-login"), "label": "Walrus login", "offer": True, "orgs": ["press"]})
+    accept(h)
+    for path, body in (("/api/accounts/lent/offer", {"offer": False}), ("/api/settings", {"key": "agent.kinds", "value": "lent"})):
+        got = h.call("POST", path, body, headers=ours)[1]
+        rows = [c for c in got["agent_choices"] if c["word"] == "walrus-login"]
+        check(rows and "name" not in rows[0] and rows[0]["elsewhere"] and "Walrus login" not in json.dumps(got), f"POST {path} answers with the other's account as one elsewhere", str(rows))
+    accept(h)
+    gone = said("/api/accounts/lent/remove", {"anyway": True}, 200)
+    check("an item or agent of another organization was stopped" in gone["said"], "an account taken away says that it stopped something elsewhere", gone["said"])
+    refused = said("/api/accounts", login("lent"), 409)
+    check("the named agent heron-clerk and 2 items and agents of other organizations" in refused["error"], "its id is not given again while it is used", refused["error"])
+    # A tool the other's agent names already: its file is left as it is, and the answer says so.
+    late = lambda: next(a for a in h.ok("GET", "/api/orgs/press/agents")["agents"] if a["id"] == "ben")
+    h.ok("POST", "/api/mcp", {"id": "latertool", "command": "/bin/cat"})
+    h.ok("POST", "/api/mcp/latertool/users", {"agents": [{"org": "press", "id": "ben"}]})
+    config = h.ok("GET", "/api/settings")["file"]
+    kept = open(config, encoding="utf-8").read()
+    with open(config, "w", encoding="utf-8") as f:
+        f.write(re.sub(r"(?ms)^\[mcp\.latertool\]\n.*?(?=^\[|\Z)", "", kept))
+    made = said("/api/mcp", {"id": "latertool", "command": "/bin/cat", "users": {"agents": [{"org": "default", "id": "ben"}]}}, 200)
+    check("latertool" in json.dumps(late()) and "An agent of another organization has it too" in made["said"], "a tool added under an id the other's agent names leaves its file, and says so", f"{made} {late()}")
 
 
 def accept(h):

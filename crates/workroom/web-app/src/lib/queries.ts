@@ -4,6 +4,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api, at, EVERY } from "./api";
+import { openNow } from "./call";
 import { queryClient } from "./query";
 import type { Accounts, KindFacts } from "./accounts";
 
@@ -114,12 +115,15 @@ export const useAccounts = (eager: Eager = {}, every = false) =>
     refetchInterval: (q) => (q.state.data?.accounts.some((a) => a.usage.asking) ? 3000 : false), ...eager });
 
 /** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
- *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. */
+ *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. They are the
+ *  organization's that was open: with another one open when they come, they are dropped. */
 export async function checkAgain() {
+  const org = openNow();
   const [accounts, programs] = await Promise.allSettled([
     api<Accounts>("GET", "/api/accounts?fresh=1"),
     api<{ agents: Program[]; kinds: KindFacts[] }>("GET", "/api/agent-programs?fresh=1"),
   ]);
+  if (org !== openNow()) return;
   if (accounts.status === "fulfilled") queryClient.setQueryData(["accounts"], accounts.value);
   void queryClient.invalidateQueries({ queryKey: ["accounts", EVERY] });
   if (programs.status === "fulfilled") queryClient.setQueryData(["agent-programs"], programs.value);

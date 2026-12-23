@@ -774,7 +774,9 @@ or a project of another organization keeps only the fields listed there, and a f
 it is listed too; what cannot be placed is left out. The live updates pass the same place: one about another
 organization's task is sent with its number, its time and its kind, so that a page can tell that it missed none, and counts
 anew. The page test `pages-org-apart` reads every answer and every live update the browser gets, and searches them for
-the other organization's words. `GET /api/places` counts, since the last
+the other organization's words. What the organizations share (an account, a tool) can be used by all of them, so what a
+change of it says, refused or made, names who uses it here and only counts the others: `told` in `account_users.rs`,
+`agents_to_change` and the answers in `mcp.rs`; the flow part `places` asks for each. `GET /api/places` counts, since the last
 start, the requests that name none or were about another one, by their first word and by the program that sent them, and
 names no thing.
 

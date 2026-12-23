@@ -236,8 +236,12 @@ pub(super) fn cut(
     let ["api", ask @ ..] = parts else {
         return Ok(answer);
     };
-    // A change answers with the thing it changed, which is here, but for a restart, which answers with all it waits for.
-    if method != "GET" && ask.first() != Some(&"restart") {
+    // A change answers with the thing it changed, which is here. These answer with a whole view.
+    let view = matches!(
+        ask,
+        ["restart", ..] | ["settings"] | ["accounts", _, "offer"]
+    );
+    if method != "GET" && !view {
         return Ok(answer);
     }
     let seen = || engine.placed().map(|at| Seen { at, open });
@@ -278,25 +282,23 @@ pub(super) fn cut(
             keep(&mut answer, "accounts", |a| usable(&a["orgs"], open));
             used_elsewhere(&mut answer, open);
         }
-        // Each still counts, and whether it works now: removing the account stops it.
-        ["accounts", _, "users"] => {
-            let seen = seen()?;
-            for user in answer["users"].as_array_mut().into_iter().flatten() {
-                let here = match user["agent"]["org"].as_str() {
-                    Some(org) => org == open,
-                    None => seen.holds_task(user, "item"),
-                };
-                if !here {
-                    *user = bare(user, &["working"]);
-                }
-            }
+        // By the account whose program it is.
+        ["program-runs"] => {
+            let limited = engine.orgs_of_accounts();
+            keep(&mut answer, "runs", |r| {
+                let orgs = limited.get(r["account"].as_str().unwrap_or(""));
+                orgs.is_none_or(|orgs| usable(&json!(orgs), open))
+            });
         }
         ["mcp"] => tools(&mut answer, open),
         ["orgs"] => orgs(&mut answer, open),
         ["orgs", _, "workflows"] => answer["elsewhere"] = json!(workflows_elsewhere(open)),
         // What `agent.kinds` can name: the setting is the computer's and holds the words of all.
-        ["settings"] => {
-            for choice in answer["agent_choices"].as_array_mut().into_iter().flatten() {
+        ["settings"] | ["accounts", _, "offer"] => {
+            let choices = answer
+                .get_mut("agent_choices")
+                .and_then(Value::as_array_mut);
+            for choice in choices.into_iter().flatten() {
                 if !usable(&choice["orgs"], open) {
                     *choice = bare(choice, &["word", "account", "orgs"]);
                 }
