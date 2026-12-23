@@ -47,6 +47,20 @@ try {
     assert.equal(ownToolWords("mcp__docs__run_check", {}), null);
     assert.equal(ownToolWords("Bash", {}), null);
   });
+  const { newest } = await load("newest");
+  const reads = newest(), shown = [], answer = [];
+  const ask = () => reads.read(() => new Promise((give, fail) => answer.push({ give, fail })), (a) => shown.push(a));
+  const asked = [ask(), ask(), ask(), ask()];
+  answer[1].give("second"); answer[0].give("first"); answer[2].fail(new Error("no answer"));
+  await asked[1]; await asked[0]; await asked[2].catch(() => {});
+  reads.passed();
+  answer[3].give("fourth");
+  asked.push(ask()); answer[4].give("fifth");
+  const which = await Promise.all(asked.map((a) => a.catch(() => "failed")));
+  check("of reads that overlap, an answer older than what is shown is left out, and one that failed holds nothing back", () => {
+    assert.deepEqual(shown, ["second", "fifth"]);
+    assert.deepEqual(which, [false, true, "failed", false, true]);
+  });
   const wf = await load("workflowText");
   const long = "Read every change the agent made and say what it broke";
   check("a new id from a long name is at most 40 characters, as the program takes ids", () => {

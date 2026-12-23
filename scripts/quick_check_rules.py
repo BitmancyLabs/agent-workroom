@@ -198,6 +198,8 @@ RULES = [
         "Choose.tsx", "Markdown.tsx", "api.ts", "appState.ts", "call.ts", "chats.ts", "consent.ts", "figures.ts", "icons.tsx",
         "no-markdown-writer.ts", "openTask.ts", "overlay.ts", "queries.ts", "query.ts", "record.ts", "recordWords.ts", "route.ts",
         "sonner-shim.ts", "soon.ts", "theme.ts", "time.ts", "toast.ts", "utils.ts")],
+    (APP + "lib/newest.ts", "web-lib.mjs page:live page:setup"),
+    (APP + "lib/appState.ts", "page:live"),
     (APP + "lib/acc*", "page:accounts page:local-models"),
     (APP + "lib/openSettings.ts", "page:settings-search page:tools"),
     (APP + "lib/setting*", "page:settings-search"),

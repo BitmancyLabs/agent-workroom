@@ -36,7 +36,8 @@ function onEvent(e: LiveEvent) {
   // What an agent offers, asked when Workroom starts: the menus of a task that has no report of its own fill now.
   const st = getAppState();
   if (e.kind === "agent_offer" && e.data?.agent && st) setAppState({ ...st, agent_reports: { ...(st.agent_reports ?? {}), [e.data.agent]: e.data.report } });
-  if (["state", "ask", "answer", "check", "message", "message_state"].includes(e.kind)) reloadSoon();
+  // Read again after an offer too: a read under way since before it would take it away.
+  if (["state", "ask", "answer", "check", "message", "message_state", "agent_offer"].includes(e.kind)) reloadSoon();
   // Whatever happened to a task, what the page read of it is out of date, also where it does not show now.
   if (typeof e.task_id === "number" && e.task_id > 0) taskChanged(e.task_id);
   // A line for room moved: it names no task, and any task may wait in it.
