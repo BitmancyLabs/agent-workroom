@@ -70,7 +70,7 @@ function useTask(id: number) {
     const off = live.listen({
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
-        if (e.kind === "state" && e.data?.line) { soon(); return; } // a line for room moved: it names no task
+        if (e.kind === "state" && (e.data?.line || e.data?.restart)) { soon(); return; } // a line for room moved, a restart was asked for: neither names a task
         if (e.task_id !== id) return;
         if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
         if (e.kind === "quick_check") { setQuickSaid(String(e.data?.output ?? "")); return; }
@@ -161,6 +161,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const now = useNow(1000, v?.task?.state === "working") / 1000;
   const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
+  // "Before you start" was accepted, or asks again: what the task waits for is another thing, and no event says so.
+  useEffect(() => { void queryClient.invalidateQueries({ queryKey: ["task", id] }); }, [id, st?.consent_needed]);
   // A quick chat has no Messages tab: asked for it, the conversation shows.
   useEffect(() => { if (v?.chat && tab === "messages") setTab("session"); }, [v?.chat, tab]);
   // The details beside the conversation, as Claude's app has its side panel: where the page is wide enough for both,

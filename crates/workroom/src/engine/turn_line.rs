@@ -398,11 +398,6 @@ impl Engine {
         .map(Entry::of)
     }
 
-    /// Does the task wait in line for room?
-    pub(super) fn in_line(&self, task_id: i64) -> bool {
-        self.line_entry(task_id).is_some()
-    }
-
     /// Why something else than room keeps a task of the line from starting now.
     fn line_held(&self, e: &Entry) -> Option<String> {
         if let Some(why) = self.task_held(e.task_id) {
@@ -602,7 +597,7 @@ impl Engine {
                 (_, Some(a)) => ("restart", a.clone()),
                 _ => ("", rest::AfterLimit::default()),
             };
-            let principal = actions::acting_for().unwrap_or_default();
+            let principal = acting::acting_for().unwrap_or_default();
             self.db(|c| {
                 db::exec(
                     c,
@@ -852,7 +847,7 @@ impl Engine {
                 let start = || self.begin_turn_with(sid, e.text("prompt"), e.text("by"), extra);
                 match e.text("principal") {
                     "" => start(),
-                    p => actions::with_principal(p, start),
+                    p => acting::with_principal(p, start),
                 }
             }
         };

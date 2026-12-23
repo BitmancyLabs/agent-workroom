@@ -152,7 +152,7 @@ impl Engine {
             senders.join(", ")
         );
         let started = self.author_session(task_id).and_then(|s| {
-            actions::with_principal(&format!("message:{first}"), || {
+            acting::with_principal(&format!("message:{first}"), || {
                 self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "workroom", extra)
             })
         });
@@ -180,6 +180,11 @@ impl Engine {
             )
         })
         .unwrap_or_default()
+    }
+
+    /// Whether a message that waits for the item starts its agent, once nothing keeps it (`wake`).
+    pub(in crate::engine) fn message_wakes(&self, task_id: i64) -> bool {
+        self.receives(task_id) && self.waiting_for(task_id).iter().any(|m| self.wakes(m))
     }
 
     /// Several messages as one text for an agent.

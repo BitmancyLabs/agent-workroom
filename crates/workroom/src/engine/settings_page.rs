@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
-use super::{lock, no, Engine, R};
+use super::{lock, no, unusable, Engine, R};
 use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
 
 /// Is the setting one the page does not change ([`Setting::terminal_only`])? The data folder holds the tasks and the
@@ -181,13 +181,6 @@ pub(super) struct SettingsChange<'a> {
     pub action: &'a str,
     pub subject: &'a str,
     pub detail: Value,
-}
-
-pub(super) fn unusable(why: String) -> super::Refusal {
-    no(
-        409,
-        format!("the settings file cannot be used: {why}. Fix it in a text editor or with `workroom config`."),
-    )
 }
 
 impl Engine {

@@ -198,19 +198,6 @@ impl Engine {
             .collect()
     }
 
-    /// Whether a task (a row with its `state`, `step` and `workflow_sha`) has ended: it is in a final step of its
-    /// workflow, or was merged or discarded.
-    pub(in crate::engine) fn has_ended(&self, t: &Value) -> bool {
-        TaskState::is_closed(t)
-            || self
-                .version(t["workflow_sha"].as_str().unwrap_or(""))
-                .ok()
-                .and_then(|p| {
-                    step_of(&p, t["step"].as_str().unwrap_or("")).map(|s| s["final"] == json!(true))
-                })
-                .unwrap_or(false)
-    }
-
     /// A task has ended. When another made it, that one may have `children_done` to carry out; a task it blocks
     /// may have `unblocked`.
     pub(in crate::engine) fn child_ended(&self, task_id: i64) {
