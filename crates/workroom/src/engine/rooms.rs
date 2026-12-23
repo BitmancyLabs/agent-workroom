@@ -819,12 +819,14 @@ impl Engine {
                 return;
             };
             let turn = self.turn(turn_id).ok();
-            // Whether or not it answered, and also after a Stop, its files are the team's now.
-            let files = match &turn {
-                Some(t) if t.by == format!("room:{id}") => {
-                    self.team_files_from(id, task_id, turn.as_ref())
-                }
-                _ => Vec::new(),
+            // Whether or not it answered, its files are the team's now: also after a Stop, when the room waits for no
+            // answer any more.
+            let rooms_own = room["current"].as_i64() == Some(task_id)
+                || turn.as_ref().is_some_and(|t| t.by == format!("room:{id}"));
+            let files = if rooms_own {
+                self.team_files_from(id, task_id, turn.as_ref())
+            } else {
+                Vec::new()
             };
             // The agent's turn the room started, or the one Workroom started again in its place (a retry): either
             // way it is the room's answer. A message the person wrote to the agent's own chat meanwhile waits for
@@ -918,6 +920,12 @@ impl Engine {
     /// After a restart no turn is running: a room that was waiting for one goes on with the next in its line.
     /// With `only`, after that task's cut turn is brought back: only a room it was answering in lost its answer.
     pub(super) fn rooms_after_restart(self: &Arc<Self>, only: Option<i64>) {
+        // What a turn wrote before it was cut is the team's, also when it was stopped just before.
+        let cut = only.and_then(|t| self.task(t).ok());
+        if let Some((room, t)) = cut.and_then(|t| Some((t.room.parse().ok()?, t.id))) {
+            let _one = lock(&TURNING);
+            self.team_files_from(room, t, None);
+        }
         let rooms = self
             .db(|c| db::rows(c, "SELECT id, current FROM rooms WHERE current != 0", []))
             .unwrap_or_default();
@@ -936,7 +944,6 @@ impl Engine {
                 "Workroom started again while this agent was answering; its answer was lost.",
                 json!({"kind": "failed"}),
             );
-            self.team_files_from(id, current, None);
             let _ = self.db(|c| {
                 db::exec(
                     c,

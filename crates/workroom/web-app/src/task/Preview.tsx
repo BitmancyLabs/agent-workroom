@@ -48,7 +48,7 @@ export const filePlace = (of: Whose) => ("room" in of ? `/api/rooms/${of.room}/f
 
 function useSide(of: Whose, path: string, side: "old" | "new", head: string) {
   const place = filePlace(of);
-  return useQuery({ queryKey: ["task-file", place, path, side, head], queryFn: () => api("GET", `${place}?path=${encodeURIComponent(path)}&side=${side}`), enabled: side === "new" || !("room" in of) });
+  return useQuery({ queryKey: ["task-file", place, path, side, head], queryFn: () => api("GET", `${place}?path=${encodeURIComponent(path)}${"room" in of ? `&at=${head}` : `&side=${side}`}`), enabled: side === "new" || !("room" in of) });
 }
 
 function Table({ text, before, sep }: { text: string; before: string | null; sep: string }) {

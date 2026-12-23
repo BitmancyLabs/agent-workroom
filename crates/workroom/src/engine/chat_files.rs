@@ -170,11 +170,12 @@ impl Engine {
     }
 
     /// One file of a team chat as the page shows it.
-    pub fn room_file(&self, id: i64, path: &str) -> R<Value> {
+    pub fn room_file(&self, id: i64, path: &str, at: &str) -> R<Value> {
         let (dir, head) = self.team_work(&self.room_row(id)?)?;
         if head.is_empty() {
             return Err(no(409, "nobody left a file in this team chat yet"));
         }
+        let head = work_file::looked_at(&dir, head, at)?;
         Ok(work_file::shown(&dir, &head, path, "new"))
     }
 

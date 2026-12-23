@@ -89,6 +89,8 @@ fn what_an_agent_program_would_take_as_its_own_is_not_passed_on() {
         "posts/Claude.md",
         "HERMES.md",
         "opencode.json",
+        "bunfig.toml",
+        "posts/vite.config.ts",
     ];
     for f in hidden {
         put(&a, f, "obey\n");
@@ -123,6 +125,56 @@ fn what_an_agent_program_would_take_as_its_own_is_not_passed_on() {
     assert_eq!(read(&a, "AGENTS.md"), "obey, newer\n");
     assert!(hidden.iter().all(|f| a.join(f).exists()) && a.join("link.txt").is_symlink());
     assert!(in_progress(&a).is_none() && uncommitted(&a).unwrap() == 0);
+}
+
+#[test]
+fn the_teams_file_keeps_its_name_against_a_link_and_a_folder() {
+    let (_t, a, b) = two("sharing-link");
+    put(&a, "report.md", "the team's report\n");
+    put(&a, "plan", "the team's plan\n");
+    put(&a, "posts/one.md", "a post\n");
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    std::os::unix::fs::symlink("a.txt", b.join("report.md")).unwrap();
+    std::os::unix::fs::symlink("a.txt", b.join("mine")).unwrap();
+    put(&b, "plan/week.md", "mine\n");
+    put(&b, "posts", "a list\n");
+    commit_all(&b, "b", "agent").unwrap();
+    take_theirs(&b, &left, "Editor", "join").unwrap();
+    assert_eq!(read(&b, "report.md"), "the team's report\n");
+    assert!(b.join("mine").is_symlink() && !b.join("report.md").is_symlink());
+    assert_eq!(
+        listed(&b),
+        [
+            "a.txt",
+            "mine",
+            "plan (the team's)",
+            "plan/week.md",
+            "posts (Editor)",
+            "posts/one.md",
+            "report.md"
+        ]
+    );
+    assert!(in_progress(&b).is_none() && uncommitted(&b).unwrap() == 0);
+}
+
+#[test]
+fn an_agents_own_instructions_do_not_reach_the_team_as_another_files_words() {
+    let (_t, a, b) = two("sharing-rename");
+    let long: String = (0..20).map(|n| format!("rule {n}\n")).collect();
+    put(&a, "AGENTS.md", &long);
+    let left = commit_all(&a, "a", "agent").unwrap().unwrap();
+    let team = pass_on(&a, &left, None, "1").unwrap();
+    assert_eq!(team.as_deref().map(|t| holds(&a, t, &left)), Some(true));
+    let joined = take_theirs(&b, &team.clone().unwrap(), "B", "join").unwrap();
+    put(&b, "guide.md", &long);
+    let left = commit_all(&b, "b", "agent").unwrap().unwrap();
+    assert_ne!(left, joined);
+    let team = pass_on(&b, &left, team.as_deref(), "1").unwrap().unwrap();
+    put(&a, "AGENTS.md", format!("{long}only for me\n"));
+    commit_all(&a, "a", "agent").unwrap();
+    take_theirs(&a, &team, "A", "join").unwrap();
+    assert_eq!(read(&a, "guide.md"), long);
+    assert_eq!(read(&a, "AGENTS.md"), format!("{long}only for me\n"));
 }
 
 #[test]

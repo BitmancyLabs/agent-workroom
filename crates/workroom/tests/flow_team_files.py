@@ -97,6 +97,11 @@ def team_files(base, others):
     check("signed" in said[0]["text"] and any("begun" in str(e["data"]) for e in h.task(chats["beta"])["events"]),
           "what an agent wrote before a Stop is the team's, and the next one finds it", str(said)[:400])
 
+    # An answer that Workroom starts again after a lost sign-in is the agent's answer all the same, with its files.
+    v, said = ask("@alpha\nauthfail\nwritenow retried.md again")
+    check("retried.md" in [f["path"] for f in v["files"]] and said and said[-1]["extra"].get("files") == ["retried.md"],
+          "the files of an answer that was started again are the team's, and named under it", str([v["lines"][-4:], v["files"]])[:900])
+
     # Into a plain folder. What is there under the same name stays until the person says what to do.
     folder = base / "launch-folder"; folder.mkdir()
     (folder / "plan.md").write_text("the person's own plan\n")

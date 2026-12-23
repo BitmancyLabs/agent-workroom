@@ -60,7 +60,8 @@ pub fn brought_between(dir: &Path, from: &str, to: &str) -> Result<Vec<String>, 
     Ok(files)
 }
 
-/// Names of files that agent programs take as instructions or settings by themselves, wherever they lie. In lower case.
+/// Names of files that agent programs, or what runs them (Node, Bun, Deno, Python), take as instructions or settings by
+/// themselves, wherever they lie. In lower case.
 const TAKEN_BY_PROGRAMS: &[&str] = &[
     "agents.md",
     "agents.override.md",
@@ -77,14 +78,31 @@ const TAKEN_BY_PROGRAMS: &[&str] = &[
     "opencode.json",
     "opencode.jsonc",
     "crush.json",
+    "package.json",
+    "tsconfig.json",
+    "jsconfig.json",
+    "deno.json",
+    "deno.jsonc",
+    "sitecustomize.py",
+    "usercustomize.py",
 ];
 
+/// Endings of files that say how a program works, and are nobody's document (`bunfig.toml`, `pyvenv.cfg`).
+const SETTINGS_ENDINGS: &[&str] = &["toml", "ini", "cfg", "conf", "lock"];
+
 /// Whether a file of this name goes from one agent of a team to the next. A hidden one (it, or a folder it is in, begins
-/// with a dot) and one that agent programs take as instructions or settings by themselves do not: with them one agent
-/// could change what another's program does, under that one's sign-in.
+/// with a dot) and one that holds instructions or settings for a program do not: with them one agent could change what
+/// another's program does, under that one's sign-in.
 pub fn is_passed_on(path: &str) -> bool {
     !path.split('/').any(|part| {
-        part.starts_with('.') || TAKEN_BY_PROGRAMS.contains(&part.to_lowercase().as_str())
+        let part = part.to_lowercase();
+        part.starts_with('.')
+            || TAKEN_BY_PROGRAMS.contains(&part.as_str())
+            // `vite.config.ts`, `mcp.config.json`.
+            || part.contains(".config.")
+            || part
+                .rsplit_once('.')
+                .is_some_and(|(_, end)| SETTINGS_ENDINGS.contains(&end))
     })
 }
 
@@ -133,32 +151,45 @@ pub fn take_theirs(
             unsaved.join(", ")
         ));
     }
-    let joined = if is_ancestor(worktree, &here, theirs)? {
-        forward(worktree, &here, theirs).and_then(|()| head(worktree))
+    // What is not passed on is set aside meanwhile, so that it is no side of the merge: it can neither take the name of
+    // a file of the team's nor find its way into one.
+    let own = held_back(worktree, &here)?;
+    let plain = if own.is_empty() {
+        here.clone()
+    } else {
+        let without: String = own.iter().map(|(p, (_, object))| gone(p, object)).collect();
+        let plain = commit_of(
+            worktree,
+            &here,
+            &without,
+            "Without the agent's own settings",
+        )?;
+        forward(worktree, &here, &plain)?;
+        plain
+    };
+    let joined = if is_ancestor(worktree, &plain, theirs)? {
+        forward(worktree, &plain, theirs).map(|()| theirs.to_string())
     } else {
         join_theirs(worktree, theirs, label, message)
     };
-    if joined.is_err() {
-        drop_merge(worktree);
-    }
-    let joined = joined?;
-    let (own, now) = (held_back(worktree, &here)?, held_back(worktree, &joined)?);
-    if own == now {
-        return Ok(joined);
-    }
-    let mut entries: String = now
-        .iter()
-        .filter(|(path, _)| !own.contains_key(*path))
-        .map(|(path, (_, object))| gone(path, object))
-        .collect();
-    for (path, (mode, object)) in own.iter().filter(|(path, was)| now.get(*path) != Some(was)) {
-        // The team may have a file by now where this one's folder was: the team's stays.
-        let in_the_way = Path::new(path)
-            .ancestors()
-            .skip(1)
-            .filter_map(|up| up.to_str())
-            .any(|up| version_at(worktree, &joined, up).is_some_and(|v| !v.is_folder()));
-        if !in_the_way && version_at(worktree, &joined, path).is_none_or(|v| !v.is_folder()) {
+    let joined = match joined {
+        Ok(joined) => joined,
+        Err(why) => {
+            drop_merge(worktree);
+            let _ = forward(worktree, &plain, &here);
+            return Err(why);
+        }
+    };
+    let mut entries = String::new();
+    for (path, (mode, object)) in &own {
+        // The team may have a file, or a folder, of that name or in the way by now: then the team's stays.
+        let free = version_at(worktree, &joined, path).is_none()
+            && !Path::new(path)
+                .ancestors()
+                .skip(1)
+                .filter_map(|up| up.to_str())
+                .any(|up| version_at(worktree, &joined, up).is_some_and(|v| !v.is_folder()));
+        if free {
             entries.push_str(&format!("{mode} {object}\t{path}\0"));
         }
     }
@@ -167,7 +198,7 @@ pub fn take_theirs(
     }
     let kept = commit_of(worktree, &joined, &entries, "The agent's own settings stay")?;
     forward(worktree, &joined, &kept)?;
-    head(worktree)
+    Ok(kept)
 }
 
 /// The merge of [`take_theirs`].
@@ -179,16 +210,11 @@ fn join_theirs(
 ) -> Result<String, String> {
     let files = match merge_commit_in(worktree, theirs, message)? {
         Updated::UpToDate => return head(worktree),
-        Updated::Merged(to) => return Ok(to),
+        Updated::Merged(to) => return in_plain_names(worktree, &to, theirs, label),
         Updated::Conflicts(files) => files,
     };
     for file in &files {
-        let choice = if is_passed_on(file) {
-            Choice::Both(label.into())
-        } else {
-            Choice::Agents
-        };
-        settle_update(worktree, file, &choice)?;
+        settle_update(worktree, file, &Choice::Both(label.into()))?;
     }
     let (name, mail) = (format!("user.name={NAME}"), format!("user.email={EMAIL}"));
     let commit = ["commit", "-q", "--no-verify", "--no-edit"];
@@ -196,7 +222,48 @@ fn join_theirs(
         worktree,
         &[&["-c", &name, "-c", &mail][..], &commit].concat(),
     )?;
-    head(worktree)
+    in_plain_names(worktree, &head(worktree)?, theirs, label)
+}
+
+/// Where one side has a file and the other a folder of the same name, git calls the file `NAME~HEAD` or `NAME~COMMIT`.
+/// Here it gets a name a person can read. Gives the commit the worktree is at then.
+fn in_plain_names(
+    worktree: &Path,
+    joined: &str,
+    theirs: &str,
+    label: &str,
+) -> Result<String, String> {
+    let mut entries = String::new();
+    for path in git(
+        worktree,
+        &["ls-tree", "-r", "-z", "--name-only", "--full-tree", joined],
+    )?
+    .split('\0')
+    {
+        let renamed = [("HEAD", label), (theirs, "the team's")]
+            .iter()
+            .find_map(|(side, whose)| Some((path.strip_suffix(&format!("~{side}"))?, *whose)));
+        let Some((was, whose)) = renamed else {
+            continue;
+        };
+        if [theirs, &format!("{joined}^1")]
+            .iter()
+            .any(|c| version_at(worktree, c, path).is_some())
+        {
+            continue;
+        }
+        if let Some(v) = version_at(worktree, joined, path) {
+            let to = beside(worktree, was, whose);
+            entries.push_str(&gone(path, &v.object));
+            entries.push_str(&format!("{} {}\t{to}\0", v.mode(), v.object));
+        }
+    }
+    if entries.is_empty() {
+        return Ok(joined.to_string());
+    }
+    let named = commit_of(worktree, joined, &entries, "Names a person can read")?;
+    forward(worktree, joined, &named)?;
+    Ok(named)
 }
 
 /// The commit the team goes on from after this worktree's agent, whose folder is at `here`: its files without what is

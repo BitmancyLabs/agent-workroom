@@ -214,9 +214,11 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "rooms"]) => engine.create_room(&body),
         ("GET", ["api", "rooms", id]) => engine.room_view(id_of(id)?),
         // A file of a team chat, shown, or whole for the person to save.
-        ("GET", ["api", "rooms", id, "file"]) => {
-            engine.room_file(id_of(id)?, req.query.get("path").map_or("", |q| q.as_str()))
-        }
+        ("GET", ["api", "rooms", id, "file"]) => engine.room_file(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("at").map_or("", |q| q.as_str()),
+        ),
         ("GET", ["api", "rooms", id, "file", "whole"]) => engine.room_file_whole(
             id_of(id)?,
             req.query.get("path").map_or("", |q| q.as_str()),

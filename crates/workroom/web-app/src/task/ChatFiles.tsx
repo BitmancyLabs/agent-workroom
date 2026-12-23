@@ -66,8 +66,9 @@ export function ChatFiles({ of, org, files, more, at, file, setFile, onClose }: 
   );
 }
 
-// Files that say how a folder or a program works, not work of their own (`.gitignore`, `.config/…`).
-const isHidden = (path: string) => path.split("/").some((part) => part.startsWith("."));
+// Files that say how a folder or an agent works, not work of their own (`.gitignore`, `.config/…`, `AGENTS.md`): not
+// picked unless the person does, since each later agent of the project would go by them.
+const isHidden = (path: string) => path.split("/").some((part) => part.startsWith(".") || /^(agents?|claude|gemini|hermes|qwen|crush|soul|warp)(\.\w+)?\.md$/i.test(part));
 // How many the server puts at once (AT_ONCE in chat_files.rs).
 const AT_ONCE = 200;
 
@@ -83,6 +84,7 @@ export function PutInProject({ of, org, at, files: now, onClose }: { of: Whose; 
   // An agent may go on meanwhile: what is offered and what is put stay what the person saw.
   const [{ files, head }] = useState({ files: now, head: at });
   const folders = (org ? projectsIn(state, org) : state?.projects ?? []).filter((p: any) => p.history && !p.archived_ts);
+  const orgOf = (p: any) => { const o = orgs.find((x) => x.id === (p.org || "default")); return o ? orgName(o) : ""; };
   const [picked, setPicked] = useState<string[]>(files.length === 1 ? files : files.filter((f) => !isHidden(f)).slice(0, AT_ONCE));
   const [chosen, setChosen] = useState("");
   const [taken, setTaken] = useState<string[]>([]);
@@ -136,7 +138,7 @@ export function PutInProject({ of, org, at, files: now, onClose }: { of: Whose; 
       ) : (<>
         <Field label="Project">{() => (
           <Choose id="put-project" name="put-project" label="Project" variant="field" value={String(project.id)} onChange={(v) => { setChosen(v); asAnew(); }}
-            options={folders.map((p: any) => [String(p.id), p.name, p.path])} />)}
+            options={folders.map((p: any) => [String(p.id), p.name, !org && orgs.length > 1 ? `${orgOf(p)}: ${p.path}` : p.path])} />)}
         </Field>
         {files.length > 1 ? (
           <fieldset className="m-0 grid gap-1 border-0 p-0">

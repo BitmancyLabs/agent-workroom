@@ -46,10 +46,11 @@ same Save and Put in a project.
   the agent's is put beside it, as `plan (Writer).md`. Changes to different lines of a text come together in one file.
 - An agent that cannot be brought up to the team's files answers with the ones it has, and the team chat says so. The team
   keeps its files. What an agent had written when you pressed Stop is the team's too.
-- Hidden files (the name, or a folder's, begins with a dot), links, and files that agent programs take as instructions or
-  settings by themselves (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `opencode.json` and the like) stay with the agent that wrote
+- Hidden files (the name, or a folder's, begins with a dot), links, and files that programs take as instructions or
+  settings by themselves (`AGENTS.md`, `CLAUDE.md`, `package.json`, `NAME.config.ts`, any `.toml`, `.ini`, `.cfg`, `.conf` and
+  the like) stay with the agent that wrote
   them. They are not in the list, and are not handed to the next one: with them, one agent could change what another's
-  program does. That goes by the names of the programs Workroom knows; a program you add yourself may read others. A
+  program does. That goes by the names Workroom knows; a program you add yourself may read others. A
   teammate's other files can still lead an agent that reads them, as its words can.
 - A team chat made before Workroom had this shares what its agents have from your next message on.
 
