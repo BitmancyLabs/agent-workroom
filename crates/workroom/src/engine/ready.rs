@@ -26,6 +26,7 @@
 //! while it is made, `aN` for task N's copy. A task keeps at most one, as it did before, and it goes with the task.
 
 use std::collections::{BTreeMap, HashSet as Set};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::time::{Instant, SystemTime};
 
@@ -161,7 +162,8 @@ fn hash_of(at: &Path) -> std::io::Result<String> {
 /// Gives the list for the next run, and whether what was built can be used with these files at all. It cannot where a
 /// link leads elsewhere than it did: tools go by the time of the file it leads to, which says nothing of that.
 ///
-/// `source` is the folder the work was copied from: a copy's folders have the time of the copying. `touched`: from when
+/// `source` is the folder the work was copied from: a copy's folders have the time of the copying. The agent may be at
+/// work in there, so no link in it is followed: the sandbox would learn the time of a folder of this machine. `touched`: from when
 /// on the agent may have written in `source`; none where no agent does. What has a later time is new also when its
 /// content is as listed: the agent may have changed it, built in that folder itself, and put it back, and what it built
 /// is in the work too, made from the content between. The list of such a folder's files is only compared with; the one
@@ -174,7 +176,6 @@ fn settle(
 ) -> std::io::Result<(Files, bool)> {
     struct Walk<'a> {
         top: &'a Path,
-        source: &'a Path,
         old: &'a Files,
         touched: Option<Time>,
         now: Time,
@@ -232,7 +233,7 @@ fn settle(
             Ok(())
         }
 
-        fn folder(&mut self, rel: &str) -> std::io::Result<()> {
+        fn folder(&mut self, rel: &str, source: Option<OwnedFd>) -> std::io::Result<()> {
             let mut names = Vec::new();
             for entry in std::fs::read_dir(self.top.join(rel))? {
                 let Ok(name) = entry?.file_name().into_string() else {
@@ -247,7 +248,9 @@ fn settle(
                 let (rel, at) = (format!("{rel}{name}"), self.top.join(rel).join(name));
                 let meta = std::fs::symlink_metadata(&at)?;
                 if meta.is_dir() {
-                    self.folder(&format!("{rel}/"))?;
+                    let source = source.as_ref();
+                    let source = source.and_then(|s| fence::sys::pin_at(s, name.as_ref()).ok());
+                    self.folder(&format!("{rel}/"), source)?;
                 } else if meta.is_file() {
                     self.see(rel, &at, seen(meta.len(), time_of(&meta), "-".into()))?;
                 } else if meta.is_symlink() {
@@ -257,8 +260,9 @@ fn settle(
             // A tool that looks at a whole folder goes by the folder's time too. The top one is left alone: the kept
             // build is moved into it after this.
             if !rel.is_empty() {
-                let was = std::fs::symlink_metadata(self.source.join(rel.trim_end_matches('/')))
-                    .map_or(self.now, |m| time_of(&m));
+                let was = source
+                    .and_then(|s| fence::sys::meta_of(s).ok())
+                    .map_or(self.now, |m| m.mtime);
                 let sha = ledger::hex::sha256_hex(names.join("\0"));
                 self.see(rel.to_string(), &self.top.join(rel), seen(0, was, sha))?;
             }
@@ -275,7 +279,6 @@ fn settle(
     }
     let mut walk = Walk {
         top: work,
-        source,
         old,
         touched,
         // Later than the last run's end, also where the clock was set back since.
@@ -286,20 +289,48 @@ fn settle(
         links: Vec::new(),
         usable: true,
     };
-    walk.folder("")?;
-    // A new link is new, and so is the file that a tool finds behind it.
+    let from = std::fs::canonicalize(source)
+        .and_then(|s| fence::sys::open_dir_no_links(&s))
+        .ok();
+    walk.folder("", from)?;
+    // A new link is new, and so is what a tool finds behind it: the file, or all of a folder, and what the links in
+    // that folder lead to.
     let (top, now) = (std::fs::canonicalize(work)?, walk.now);
-    for link in std::mem::take(&mut walk.links) {
+    let (mut links, mut done) = (std::mem::take(&mut walk.links), Set::new());
+    while let Some(link) = links.pop() {
         let Ok(to) = std::fs::canonicalize(link) else {
             continue;
         };
-        let listed = to
-            .strip_prefix(&top)
-            .ok()
-            .and_then(|rel| walk.new.get_mut(rel.to_str()?));
-        if let Some(file) = listed {
-            file.given = now;
-            set_time(&to, now)?;
+        let Some(rel) = to.strip_prefix(&top).ok().and_then(|rel| rel.to_str()) else {
+            continue;
+        };
+        if !done.insert(rel.to_string()) {
+            continue;
+        }
+        let folder = to.is_dir();
+        let from = match rel {
+            rel if folder && !rel.is_empty() => format!("{rel}/"),
+            rel => rel.to_string(),
+        };
+        let behind = |path: &str| {
+            if folder {
+                path.starts_with(&from)
+            } else {
+                path == from
+            }
+        };
+        for (path, seen) in walk
+            .new
+            .range_mut(from.clone()..)
+            .take_while(|(p, _)| behind(p))
+        {
+            match path.strip_suffix("//") {
+                Some(link) => links.push(top.join(link)),
+                None => {
+                    seen.given = now;
+                    set_time(&top.join(path.as_str()), now)?;
+                }
+            }
         }
     }
     let files = Files {
@@ -351,6 +382,8 @@ pub(super) struct Kept {
     touched: Option<Time>,
     /// What was kept could not be used with the files as they are, so the run builds from nothing.
     from_nothing: bool,
+    /// When the run before this one ended.
+    before: Option<Time>,
 }
 
 impl Kept {
@@ -365,12 +398,13 @@ impl Kept {
             files: files.or(touched.is_none().then(Files::default)),
             touched,
             from_nothing: false,
+            before: None,
         }
     }
 
     /// Does the agent's work copy, `copy`, have a folder of its own for each one that is kept? Then it has built there
-    /// itself, at its own place, and the run is as it is in a project without a ready-made build: it finds that build
-    /// at that place, and what is kept waits for a run that needs it.
+    /// itself, at its own place. The run finds that build there, with the files' own times, as in a project without a
+    /// ready-made build; what is kept waits for a run that needs it, and nothing is added to it.
     pub(super) fn waits(&self, copy: &Path) -> bool {
         let (kept, own) = (check::top_names(&self.folder), check::top_names(copy));
         self.files.is_some()
@@ -394,6 +428,7 @@ impl Kept {
         let Some(old) = self.files.take() else {
             return;
         };
+        self.before = old.ended;
         // Files with times nobody can vouch for: nothing that was built is used with them.
         let (new, usable) = settle(work, source, &old, self.touched).unwrap_or_default();
         if !usable {
@@ -408,7 +443,10 @@ impl Kept {
     /// The run has ended.
     pub(super) fn ended(&mut self) {
         if let Some(mut files) = self.files.take() {
-            files.ended = Some(clock());
+            // Never before what it was given, nor before the end of the run before: a clock may be set back meanwhile, and
+            // what is built is as new as that.
+            let given = files.files.values().map(|f| f.given).max();
+            files.ended = Some(clock()).max(self.before).max(given);
             self.write(&files);
             self.files = Some(files);
         }
@@ -442,7 +480,7 @@ fn command_of(project: &Value) -> Option<&str> {
     (!c.is_empty() && used).then_some(c)
 }
 
-/// All that decides what the command makes, beside the commit: another of these, and it is made anew.
+/// What the person set that decides what the command makes: another of these, and it is made anew.
 fn made_by(project: &Value) -> String {
     let word = |key: &str| project[key].as_str().unwrap_or("").trim().to_string();
     [
@@ -991,6 +1029,16 @@ mod tests {
             one(old, (20, 0));
             assert!(task.time("src") > ended, "it holds another name");
         }
+        // A link in its place is not followed, or the time of a folder of this machine would show in the sandbox.
+        let host = Folder::new("names-host");
+        std::fs::create_dir_all(host.work().join("src/deep")).unwrap();
+        std::fs::create_dir_all(task.work().join("src/deep")).unwrap();
+        let later = (ended.0 + 9000, 5);
+        set_time(&host.work().join("src/deep"), later).unwrap();
+        std::fs::remove_dir_all(from.work().join("src")).unwrap();
+        from.link("src", host.work().join("src").to_str().unwrap());
+        settle(&task.work(), &from.work(), &built, Some((30, 0))).unwrap();
+        assert!(task.time("src/deep") != later);
     }
 
     #[test]
@@ -1026,6 +1074,59 @@ mod tests {
         assert!(task.settle(&built, touched).1);
         assert!(task.time("two") > built.ended.unwrap());
         assert_eq!(task.time("one"), base.time("one"));
+    }
+
+    #[test]
+    fn all_that_a_new_link_leads_to_is_new() {
+        let (base, task) = (Folder::new("new-link"), Folder::new("new-link-task"));
+        for f in [&base, &task] {
+            std::fs::create_dir_all(f.work().join("v2/deep")).unwrap();
+            for name in ["src/a", "v2/x", "v2/deep/y", "other"] {
+                f.put(name, "x", (10, 0));
+            }
+            f.link("v2/out", "../other");
+        }
+        let built = base.built(clock());
+        task.link("current", "v2");
+        // Round and round.
+        task.link("v2/deep/again", "..");
+        assert!(task.settle(&built, Some((30, 0))).1);
+        for name in ["v2/x", "v2/deep/y", "other"] {
+            assert!(task.time(name) > built.ended.unwrap(), "{name}");
+        }
+        assert_eq!(task.time("src/a"), base.time("src/a"));
+    }
+
+    #[test]
+    fn a_clock_that_was_set_back_makes_no_changed_file_old() {
+        let t = testdir::TestDir::new("workroom-ready", "clock");
+        let (keep, f) = (t.path().join("a1"), Folder::new("clock-task"));
+        std::fs::create_dir_all(keep.join("out")).unwrap();
+        for name in ["same", "first", "second"] {
+            f.put(name, "one", (10, 0));
+        }
+        // The build ended an hour from now, as the clock says it.
+        let ended = (clock().0 + 3600, 0);
+        std::fs::write(list_of(&keep), f.built(ended).text()).unwrap();
+        let mut built = ended;
+        for (name, text) in [
+            ("first", "two"),
+            ("second", "two"),
+            ("first", "six"),
+            ("", ""),
+        ] {
+            if !name.is_empty() {
+                f.put(name, text, clock());
+            }
+            let mut kept = Kept::at(keep.clone(), Some((30, 0)));
+            kept.settle(&f.work(), &f.work());
+            if !name.is_empty() {
+                assert!(f.time(name) > built, "{name} {text}");
+            }
+            kept.ended();
+            built = kept.files.unwrap().ended.unwrap();
+            assert!(built >= ended);
+        }
     }
 
     #[test]

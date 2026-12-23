@@ -45,7 +45,7 @@ that has a link lead elsewhere than it did when the build was made: the time of 
 that, so nothing of the copy is used.
 
 An agent that builds by itself in its own work copy, in the same folders, has its test runs use that build and not the
-copy, as in a project without a ready one. Give your command a folder of its own (as this repository does) where you
+copy. What those runs build in other folders is not kept then. Give your command a folder of its own (as this repository does) where you
 want the copy to be used all the same.
 
 ## This repository's own
