@@ -588,6 +588,7 @@ impl Engine {
             subject: "agents",
         };
         self.record_org_file(at, None, a.json())?;
+        self.agent_was_added(org, &a);
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
@@ -643,6 +644,7 @@ impl Engine {
             subject: "agents",
         };
         self.record_org_file(at, Some(&before), a.json())?;
+        self.agent_file_now(org, &a);
         Ok(json!({"ok": true, "agent": a.json()}))
     }
 
@@ -661,6 +663,7 @@ impl Engine {
             subject: "agents",
         };
         self.remove_org_file(at, id, &before)?;
+        self.agent_was_removed(org, id);
         Ok(json!({"ok": true}))
     }
 }

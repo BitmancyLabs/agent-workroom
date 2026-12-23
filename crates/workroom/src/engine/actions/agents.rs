@@ -55,6 +55,7 @@ impl Engine {
             now_is = BTreeMap::from([
                 ("kind", kind),
                 ("named_agent", a.id.clone()),
+                ("agent_file", self.agent_file_now(&org, &a)),
                 ("agent_name", a.name.clone()),
                 ("agent_notes", a.instructions.clone()),
                 ("agent_tools", a.tools.join(",")),
