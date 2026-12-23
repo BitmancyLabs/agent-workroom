@@ -31,7 +31,8 @@ def view_moment(base, others):
                       on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "mine"}),
             step_yaml("mine", "Waiting for me", "waiting", on={"enter": ["wait_for_person"]}, outcomes={"go": "finished"}),
             step_yaml("finished", "Finished", "done"))})
-        stops = lambda file: until(lambda: file.read_text() == "waits", f"the Workroom to stop at {file.name}", every=0.02)
+        # A request that is held is open meanwhile and is given 30 seconds: two stops in a row stay under that.
+        stops = lambda file: until(lambda: file.read_text() == "waits", f"the Workroom to stop at {file.name}", secs=10, every=0.02)
 
         def read_in_the_move(task, read):
             """What `read` answers when it has read the task between the workflow's move to `mine` and that step's
@@ -89,7 +90,14 @@ def view_moment(base, others):
         asker.start()
         stops(stood)       # the task is at rest, and its row is not read yet
         moved.write_text("")
-        mover = threading.Thread(target=lambda: h.call("POST", f"/api/tasks/{t}/move", {"step": "mine"}), daemon=True)
+        moving = []
+
+        def moves():
+            try:
+                moving.append(h.call("POST", f"/api/tasks/{t}/move", {"step": "mine"})[0])
+            except Exception as e:
+                moving.append(repr(e)[:300])
+        mover = threading.Thread(target=moves, daemon=True)
         mover.start()
         stops(moved)       # the task is in its new step, and the step has asked nobody yet
         stood.unlink()
@@ -101,7 +109,8 @@ def view_moment(base, others):
         moved.unlink()
         mover.join(60)
         said = until(lambda: (lambda s: s["needs_you"] and s)(status()), "the task to need the person", secs=20, every=0.05)
-        check(said["standing"] == "decide", "and asked once the move has ended, it waits for the person's word", str(said.get("standing")))
+        check(moving == [200] and said["standing"] == "decide", "and asked once the move has ended, it waits for the person's word",
+              f"the move was answered {moving}; it stands as {said.get('standing')}")
     except Exception as e:
         check(False, "the view_moment part ran to its end", repr(e)[:600])
     finally:
