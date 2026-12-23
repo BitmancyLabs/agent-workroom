@@ -1658,6 +1658,9 @@ mod tests {
         ended("failed");
         e.db(|c| composer::queue_message(c, a.0, "held back", "", false))
             .unwrap();
+        // Written before the turn failed, also when a second goes by just here.
+        e.db(|c| db::exec(c, "UPDATE queued SET created_ts = created_ts - 5", []))
+            .unwrap();
         let sent = add("sent now");
         assert!(e.message_goes(a.0).unwrap(), "the one its place is for");
         e.queued_drop(a.0, sent).unwrap();
