@@ -100,17 +100,20 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 
+pub mod budget_table;
+pub mod web_search;
+
 mod file;
 pub use file::*;
 
 mod table;
 pub use table::*;
 
-use crate::budget_table::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 use agent::accounts::Account;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
 use agent::mcp::McpServer;
+use budget_table::{Budget, BudgetText, BUDGETS, BUDGET_KEYS};
 
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
@@ -142,7 +145,7 @@ pub const SESSIONS_REACH: &str = "sessions.reach";
 /// person's own server, at [`WEB_SEARXNG`]) or `off`. A search leaves this machine, so a change of it asks "Before you
 /// start" again. It says nothing of `read_web_page`, which reads the address itself and asks no service.
 pub const WEB_SEARCH: &str = "web.search";
-pub const WEB_SEARXNG: &str = "web.searxng";
+pub(crate) const WEB_SEARXNG: &str = "web.searxng";
 
 /// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
 /// `engine::rest`). None by default: an item waits for its own account's reset.
@@ -176,10 +179,10 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
 /// How long an agent's program is kept, held still, after its turn, so that the next turn in the same task goes on in
 /// it instead of starting the sandbox's program again ([`Settings::warm_secs`], `engine::warm`). 0, the default: off.
-pub const WARM_MINUTES: &str = "agent.warm_minutes";
+pub(crate) const WARM_MINUTES: &str = "agent.warm_minutes";
 
 /// How long a restart of Workroom waits for running work to end ([`Settings::restart_wait_secs`], `engine::restart`).
-pub const RESTART_WAIT_MINUTES: &str = "restart.wait_minutes";
+pub(crate) const RESTART_WAIT_MINUTES: &str = "restart.wait_minutes";
 
 /// How many days an "always allow" given for a project holds before it lapses and Workroom asks again
 /// ([`Settings::project_allow_secs`], `engine::lapses`). 0, the default: until the person takes it back.
@@ -229,7 +232,7 @@ const HOOKS: &str = "hooks";
 pub const HOOK_KEYS: [&str; 4] = ["project", "workflow", "org", "title"];
 
 /// The table of the file that holds the accounts, one table per account id.
-pub(crate) const ACCOUNTS: &str = "accounts";
+pub const ACCOUNTS: &str = "accounts";
 
 /// What an account's table may hold. `login_dir` is for a kind whose folder can be moved (claude, copilot).
 /// `base_url` and `model` make a local-model account (`agent::server`), of Claude Code only. `api`, or `base_url`
@@ -308,11 +311,10 @@ fn turns_words(v: &str) -> Result<Vec<(String, u64)>, String> {
 }
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
-pub(crate) const CONTEXT_TOKENS: &str = "context_tokens";
+pub const CONTEXT_TOKENS: &str = "context_tokens";
 
 /// Names a person might give a key in an account's table. Each is refused with where a key is kept instead.
-pub(crate) const NOT_IN_THE_FILE: [&str; 6] =
-    ["key", "api_key", "apikey", "token", "secret", "password"];
+pub const NOT_IN_THE_FILE: [&str; 6] = ["key", "api_key", "apikey", "token", "secret", "password"];
 
 /// The table of the file that holds the tools (MCP servers), one table per id.
 const MCP: &str = "mcp";
@@ -336,7 +338,7 @@ fn key_of_env(var: &str) -> Option<&'static str> {
     SETTINGS.iter().find(|s| s.var == var).map(|s| s.key)
 }
 
-pub(crate) fn env_of_key(key: &str) -> Option<&'static str> {
+pub fn env_of_key(key: &str) -> Option<&'static str> {
     setting(key).map(|s| s.var)
 }
 
@@ -605,8 +607,8 @@ impl Settings {
     /// Where an agent's web searches go ([`WEB_SEARCH`]); none when they are off, for a word that is not one of the
     /// setting's, and for a server of the person's own whose address is not there or cannot be read: never another
     /// service in its place.
-    pub fn searches(&self) -> Option<crate::web::Service> {
-        use crate::web::{own_address, Service};
+    pub fn searches(&self) -> Option<web_search::Service> {
+        use web_search::{own_address, Service};
         match self.word(WEB_SEARCH)? {
             "exa" => Some(Service::Exa),
             "parallel" => Some(Service::Parallel),
@@ -636,7 +638,7 @@ impl Settings {
     }
 
     /// Change the file: a value for `key`, or none.
-    pub(crate) fn put(&mut self, key: &str, new: Option<&str>) {
+    pub fn put(&mut self, key: &str, new: Option<&str>) {
         let (table, name) = match key.split_once('.') {
             Some((t, n)) => (Some(t), n),
             None => (None, key),
@@ -673,7 +675,7 @@ impl Settings {
     }
 
     /// Write the file in one step: a new file beside it, then a rename.
-    pub(crate) fn save(&self) -> Result<PathBuf, String> {
+    pub fn save(&self) -> Result<PathBuf, String> {
         let path = self
             .path
             .clone()
@@ -684,10 +686,10 @@ impl Settings {
             std::fs::create_dir_all(dir)
                 .map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         }
-        crate::fsutil::write_atomic(
+        basics::fsutil::write_atomic(
             &path,
             self.doc.to_string().as_bytes(),
-            crate::fsutil::WriteOpts::PLAIN,
+            basics::fsutil::WriteOpts::PLAIN,
         )
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         Ok(path)
@@ -713,7 +715,7 @@ pub fn home_folder(given: Option<String>, settings: &Settings) -> Option<PathBuf
 /// The data folder as `start` uses it: the one `given` or the settings name ([`home_folder`]), made when it
 /// is not there, by its real path.
 pub fn data_folder(given: Option<String>, settings: &Settings) -> Result<PathBuf, String> {
-    let home = home_folder(given, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
+    let home = home_folder(given, settings).ok_or(basics::paths::NO_DATA_FOLDER)?;
     std::fs::create_dir_all(&home).map_err(|e| format!("cannot make {}: {e}", home.display()))?;
     std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))
 }
@@ -755,7 +757,7 @@ pub fn host(given: Option<String>, settings: &Settings) -> Result<IpAddr, String
     parse_host(&text).map_err(|why| format!("{from}: {why}"))
 }
 
-pub(crate) fn parse_host(text: &str) -> Result<IpAddr, String> {
+pub fn parse_host(text: &str) -> Result<IpAddr, String> {
     let bare = text.trim_start_matches('[').trim_end_matches(']');
     match bare {
         "localhost" => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),
@@ -768,7 +770,7 @@ pub(crate) fn parse_host(text: &str) -> Result<IpAddr, String> {
 /// The words of the settings that are none of their setting's words, each with what it reads as (its narrowest:
 /// `off`, `wait`), in words for the person; none when every word is one. [`check_all`] refuses such a word only
 /// where it is being set.
-pub(crate) fn word_warnings(settings: &Settings) -> Option<String> {
+pub fn word_warnings(settings: &Settings) -> Option<String> {
     let said: Vec<String> = SETTINGS
         .iter()
         .filter_map(|s| {
@@ -782,7 +784,7 @@ pub(crate) fn word_warnings(settings: &Settings) -> Option<String> {
             Some(format!(
                 "{} is {}, not {v:?}, so it reads as {}",
                 s.key,
-                crate::words::or_list(words),
+                basics::words::or_list(words),
                 narrowest(s.key)
             ))
         })
@@ -807,7 +809,7 @@ fn narrowest(key: &str) -> &'static str {
 /// Would the program start with these settings? The same checks `start` makes, without starting anything. The
 /// value of `file_key`, when given, is taken from the file even where the environment has one: it is the value
 /// being saved.
-pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(), String> {
+pub fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(), String> {
     let pick = |key: &str| -> Option<String> {
         if Some(key) == file_key {
             settings.file_value(key)
@@ -833,7 +835,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
     if matches!(file_key, Some(WEB_SEARCH | WEB_SEARXNG)) {
         let at = pick(WEB_SEARXNG).filter(|v| !v.is_empty());
         if let Some(at) = &at {
-            crate::web::own_address(at).map_err(|why| format!("{WEB_SEARXNG}: {why}"))?;
+            web_search::own_address(at).map_err(|why| format!("{WEB_SEARXNG}: {why}"))?;
         } else if pick(WEB_SEARCH).as_deref() == Some("searxng") {
             return Err(format!(
                 "searches cannot go to your own SearXNG server without its address: set {WEB_SEARXNG} (Your SearXNG \
@@ -852,7 +854,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             home.display()
         ));
     }
-    let user_home = crate::paths::user_home();
+    let user_home = basics::paths::user_home();
     let global = |name: &str| match key_of_env(name) {
         Some(key) => pick(key),
         None => env(name),
@@ -894,4 +896,4 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

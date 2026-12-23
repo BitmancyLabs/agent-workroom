@@ -8,7 +8,6 @@ mod agent_files;
 mod api;
 mod ask;
 mod backup;
-mod budget_table;
 mod budgets;
 mod checks;
 mod clock;
@@ -24,7 +23,6 @@ mod doctor;
 mod engine;
 mod first_project;
 mod folders;
-mod fsutil;
 mod goals;
 mod hooks;
 mod https;
@@ -32,11 +30,9 @@ mod installed;
 mod keys;
 mod keys_cli;
 mod machine_checks;
-mod names;
 mod orgs;
 mod page_reads;
 mod password;
-mod paths;
 mod pinned;
 mod project_folder;
 mod record;
@@ -48,7 +44,6 @@ mod run_check_cli;
 mod runtimes;
 mod sandbox_tools;
 mod service;
-mod settings;
 mod settings_checks;
 mod setup;
 mod task_cli;
@@ -59,12 +54,15 @@ mod tools_bridge;
 mod track;
 mod usage_cli;
 mod web;
-mod words;
 mod workflows;
 mod yaml;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
+
+// Crates of their own, named here so that every part reads them as `crate::settings` or `crate::paths`.
+use basics::{fsutil, names, paths, words};
+extern crate settings;
 
 /// Where the data is: the folder named with `--home`, else the setting `home` (`WORKROOM_HOME`, then the settings
 /// file), else `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.

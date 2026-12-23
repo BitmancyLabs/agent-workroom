@@ -601,6 +601,7 @@ pub fn json() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_script::{name_in_source, sources};
     use std::collections::{BTreeMap, BTreeSet};
     use std::path::{Path, PathBuf};
 
@@ -863,13 +864,12 @@ mod tests {
         }
     }
 
-    /// Every action written by this crate's source and by Model only's program, with where.
+    /// Every action written by the program's source ([`sources`]), with where.
     fn written() -> BTreeMap<String, Vec<String>> {
-        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let chat = Path::new(env!("CARGO_MANIFEST_DIR")).join("../chat-agent/src");
         let mut files = Vec::new();
-        rust_files(&src, &mut files);
-        rust_files(&chat, &mut files);
+        for folder in sources() {
+            rust_files(&folder, &mut files);
+        }
         let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in files {
             if f.ends_with("record_actions.rs") {
@@ -877,8 +877,7 @@ mod tests {
             }
             let text = std::fs::read_to_string(&f).unwrap();
             for (action, line) in written_in(&text) {
-                let name = f.strip_prefix(&src).or_else(|_| f.strip_prefix(&chat));
-                let at = format!("{}:{line}", name.unwrap().display());
+                let at = format!("{}:{line}", name_in_source(&f));
                 all.entry(action).or_default().push(at);
             }
         }

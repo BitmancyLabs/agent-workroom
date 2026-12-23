@@ -34,7 +34,7 @@ impl Settings {
 
     /// Write an account's table, or take it out. Values that are empty are left out; the last account takes the
     /// table of accounts with it.
-    pub(crate) fn put_account(&mut self, id: &str, new: Option<&AccountText>) {
+    pub fn put_account(&mut self, id: &str, new: Option<&AccountText>) {
         // The context size is written as a number when it is one; what is not is refused when the accounts are
         // checked, before the file is saved.
         let item = |key: &str, v: &str| match v.parse::<i64>() {
@@ -46,7 +46,7 @@ impl Settings {
     }
 
     /// The ids of the budgets in the file, in the file's order.
-    pub fn budget_ids(&self) -> Vec<String> {
+    pub(crate) fn budget_ids(&self) -> Vec<String> {
         entries::names(&self.doc, BUDGETS)
     }
 
@@ -68,7 +68,7 @@ impl Settings {
 
     /// Write a budget's table, or take it out. Values that are empty are left out, numbers are written as
     /// numbers, and the last budget takes the table of budgets with it.
-    pub(crate) fn put_budget(&mut self, id: &str, new: Option<&BudgetText>) {
+    pub fn put_budget(&mut self, id: &str, new: Option<&BudgetText>) {
         let number = |v: &str| {
             let whole = v.parse::<i64>().map(value);
             whole.or_else(|_| v.parse::<f64>().map(value))
@@ -82,7 +82,7 @@ impl Settings {
     }
 
     /// The ids of the hooks in the file, in the file's order.
-    pub fn hook_ids(&self) -> Vec<String> {
+    pub(crate) fn hook_ids(&self) -> Vec<String> {
         entries::names(&self.doc, HOOKS)
     }
 
@@ -108,13 +108,13 @@ impl Settings {
 
     /// Write a hook's table, or take it out. Values that are empty are left out; the last hook takes the table of
     /// hooks with it.
-    pub(crate) fn put_hook(&mut self, id: &str, new: Option<&HookText>) {
+    pub fn put_hook(&mut self, id: &str, new: Option<&HookText>) {
         let keys = new.map(|h| h.pairs().map(|(key, v)| (key, entries::text(v))));
         entries::put(&mut self.doc, HOOKS, id, keys);
     }
 
     /// The ids of the tools (MCP servers) in the file, in the file's order.
-    pub fn mcp_ids(&self) -> Vec<String> {
+    pub(crate) fn mcp_ids(&self) -> Vec<String> {
         entries::names(&self.doc, MCP)
     }
 
@@ -166,7 +166,7 @@ impl Settings {
 
     /// Write a tool's table, or take it out. What is empty is left out; the last tool takes the table of tools
     /// with it.
-    pub(crate) fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
+    pub fn put_mcp(&mut self, id: &str, new: Option<&McpText>) {
         let list = |args: &[String]| match args {
             [] => Item::None,
             _ => value(args.iter().map(String::as_str).collect::<Array>()),

@@ -304,7 +304,7 @@ impl Engine {
             unmeasured,
             ..
         } = &mut pass;
-        for b in all.iter().filter(|b| b.scope.matches(&turn)) {
+        for b in all.iter().filter(|b| budgets::counts(&b.scope, &turn)) {
             let item = (b.scope == budgets::Scope::Item).then_some(task_id);
             let s = self.db(|c| budgets::status(c, b, item, now)).map_err(|e| {
                 // A budget that cannot be worked out stops the turn: it is not passed over as if there were none.

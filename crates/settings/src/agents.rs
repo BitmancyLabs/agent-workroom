@@ -5,7 +5,7 @@ use super::*;
 
 /// `agent.default` names what every project runs, or one that `agent.kinds` offers: a word that is neither is
 /// refused, not skipped, since a task would quietly run as something else.
-pub fn default_ok(
+pub(crate) fn default_ok(
     every: &dyn Fn(&str) -> Option<String>,
     accounts: &[Account],
 ) -> Result<(), String> {
@@ -13,7 +13,7 @@ pub fn default_ok(
         return Ok(());
     };
     let word = word.trim();
-    let own = agent::entry::default_kind(crate::paths::user_home().as_deref(), every)?;
+    let own = agent::entry::default_kind(basics::paths::user_home().as_deref(), every)?;
     let offered: Vec<String> = std::iter::once(own.word().to_string())
         .chain(chosen(every, accounts)?.into_iter().map(|c| match c {
             Chosen::Kind(k) => k.word().to_string(),
@@ -60,7 +60,7 @@ pub fn accounts_of(
         if let Some(bad) = text
             .org_ids()
             .into_iter()
-            .find(|o| !crate::names::file_id_ok(o))
+            .find(|o| !basics::names::file_id_ok(o))
         {
             return Err(at(format!(
                 "orgs names organizations by their ids, split at commas: {bad:?} is not one"
@@ -493,7 +493,7 @@ pub struct Agents {
     /// `sessions.reach`: `goal`, `project`, `family` or `off`.
     pub sessions_reach: &'static str,
     /// `web.search`: where an agent's web searches go; none when they are off.
-    pub searches: Option<crate::web::Service>,
+    pub searches: Option<crate::web_search::Service>,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
     /// `agent.warm_minutes`, in seconds: how long an agent's program is kept ready after its turn; 0 for not at all.
@@ -644,7 +644,7 @@ impl Agents {
 
     /// Whether the projects of organization `org` may run as the account (or kind) `id`: every account may be used
     /// by every organization, unless its `orgs` names some.
-    pub fn may_use(&self, id: &str, org: &str) -> bool {
+    pub(crate) fn may_use(&self, id: &str, org: &str) -> bool {
         self.account_orgs
             .get(id)
             .is_none_or(|only| only.iter().any(|o| o == org))
@@ -737,7 +737,7 @@ impl Agents {
     pub fn org_of(&self, dir: &str) -> &str {
         self.orgs
             .get(dir)
-            .map_or(crate::names::DEFAULT_ORG, String::as_str)
+            .map_or(basics::names::DEFAULT_ORG, String::as_str)
     }
 
     /// The agent for work on the project in `dir`: with the project's own settings, when it has some.
@@ -748,7 +748,7 @@ impl Agents {
 
 /// The agent for each project that has settings of its own, as `start` runs it: the project's values in place of the
 /// ones every other project gets.
-pub fn project_agents(
+pub(crate) fn project_agents(
     settings: &Settings,
     user_home: Option<&Path>,
     data: &Path,
@@ -829,7 +829,7 @@ pub fn chosen(
 /// agent (`acp`) is another program than the one `agent.kind = "acp"` sets these for, and gets no sign-in file, no
 /// words and no network list. An account with a login
 /// folder is given that folder's sign-in file and no other, whether or not the file is there.
-pub fn value_for_account(
+pub(crate) fn value_for_account(
     account: &Account,
     name: &str,
     base: &dyn Fn(&str) -> Option<String>,
@@ -889,7 +889,7 @@ pub fn value_for_account(
 /// project runs and `every` those of every project. The program, its words, its sign-in and its network list are set
 /// for one kind of agent: another kind takes none of them, so it gets that kind's own, unless the settings of every
 /// project are for that kind. The rest (tool folders, folders shown, rules) are the project's, whichever kind runs.
-pub fn value_for_kind(
+pub(crate) fn value_for_kind(
     kind: AgentKind,
     name: &str,
     base: &dyn Fn(&str) -> Option<String>,
@@ -899,7 +899,7 @@ pub fn value_for_kind(
         return Some(kind.word().into());
     }
     if FOLLOW_THE_KIND.contains(&name) {
-        let home = crate::paths::user_home();
+        let home = basics::paths::user_home();
         let of = |var: &dyn Fn(&str) -> Option<String>| {
             agent::entry::default_kind(home.as_deref(), var).ok()
         };
@@ -1037,7 +1037,7 @@ pub fn task_agents(
 }
 
 /// Model only runs Workroom's own chat agent: this program, wherever it is.
-pub(crate) fn model_only_program(kind: AgentKind) -> Option<String> {
+pub fn model_only_program(kind: AgentKind) -> Option<String> {
     (kind == AgentKind::Model)
         .then(|| {
             std::env::current_exe()

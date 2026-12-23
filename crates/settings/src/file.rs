@@ -6,7 +6,7 @@ use super::*;
 /// Settings that earlier versions had and this one no longer has. A file that still holds one is read, and the line
 /// does nothing: what it set is gone from the program, so no default is quietly taken in its place. Setting one again
 /// is refused like any key this program does not know.
-pub const RETIRED: [&str; 1] = ["rules.finish_unreviewed"];
+pub(crate) const RETIRED: [&str; 1] = ["rules.finish_unreviewed"];
 
 /// A file with a key this program does not know, or a value that is not plain, is refused as a whole: a typo
 /// must not quietly leave a setting at its default.
@@ -67,7 +67,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
         for (group, item) in table.iter() {
             if group == PROJECT_ORG {
                 match item.as_str() {
-                    Some(id) if crate::names::file_id_ok(id) => continue,
+                    Some(id) if basics::names::file_id_ok(id) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_ORG} in [{PROJECTS}.\"{dir}\"] must be an organization's id: lower-case letters, digits and dashes, in quotes"
@@ -77,7 +77,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             }
             if group == PROJECT_WORKFLOW {
                 match item.as_str() {
-                    Some(id) if crate::names::word_ok(id) => continue,
+                    Some(id) if basics::names::word_ok(id) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_WORKFLOW} in [{PROJECTS}.\"{dir}\"] must be a workflow's id: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
@@ -87,7 +87,7 @@ pub(super) fn check_projects(item: &Item, path: &Path) -> Result<(), String> {
             }
             if group == PROJECT_INTAKE {
                 match item.as_str() {
-                    Some(word) if crate::names::word_ok(word) => continue,
+                    Some(word) if basics::names::word_ok(word) => continue,
                     _ => {
                         return Err(format!(
                             "{at}: {PROJECT_INTAKE} in [{PROJECTS}.\"{dir}\"] must be the word schedules name this project by: a lower-case letter, then lower-case letters, digits and dashes, in quotes"
@@ -225,7 +225,7 @@ pub(super) fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
         "{at}: {HOOKS} is a table of webhooks, as [{HOOKS}.inbox]"
     ))?;
     for (id, item) in hooks.iter() {
-        if !crate::names::word_ok(id) {
+        if !basics::names::word_ok(id) {
             return Err(format!(
                 "{at}: [{HOOKS}.{id}]: a hook's id is a lower-case letter, then lower-case letters, digits and dashes"
             ));
@@ -242,9 +242,9 @@ pub(super) fn check_hooks(item: &Item, path: &Path) -> Result<(), String> {
                     ))
                 }
                 ("project", Some(v)) => v.starts_with('/'),
-                ("workflow", Some(v)) => crate::names::word_ok(v),
-                ("org", Some(v)) => crate::names::file_id_ok(v),
-                ("title", Some(v)) => crate::names::pointer_ok(v),
+                ("workflow", Some(v)) => basics::names::word_ok(v),
+                ("org", Some(v)) => basics::names::file_id_ok(v),
+                ("title", Some(v)) => basics::names::pointer_ok(v),
                 _ => {
                     return Err(format!(
                         "{at}: {key} in [{HOOKS}.{id}] is not something a hook has ({})",
@@ -394,7 +394,7 @@ impl AccountText {
         out
     }
 
-    pub(crate) fn pairs(&self) -> [(&'static str, &str); 13] {
+    pub fn pairs(&self) -> [(&'static str, &str); 13] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
