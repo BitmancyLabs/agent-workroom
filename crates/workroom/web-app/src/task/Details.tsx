@@ -8,7 +8,7 @@ import { NOT_KNOWN, taskCost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName } from "../lib/runsAs";
 import { taskAgentName } from "./chatView";
-import type { DiffFile } from "./Review";
+import type { DiffFile } from "./Diff";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
 import { Links } from "./Links";
