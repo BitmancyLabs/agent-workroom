@@ -121,9 +121,7 @@ impl Engine {
         if project["kind"] == chats::CHATS {
             return DEFAULT.into();
         }
-        self.agents()
-            .org_of(project["path"].as_str().unwrap_or(""))
-            .to_string()
+        self.agents().org_of(project.folder()).to_string()
     }
 
     /// The organization a task was made in. A task from before there were organizations was made in the built-in
@@ -164,7 +162,7 @@ impl Engine {
 
     /// The person's projects that are in an organization, by their ids.
     pub(super) fn projects_in(&self, org: &str) -> R<Vec<Value>> {
-        let all = self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))?;
+        let all = self.db(project_folder::all)?;
         Ok(all
             .into_iter()
             .filter(|p| p["kind"] != chats::CHATS && self.org_of_project(p) == org)
@@ -422,7 +420,7 @@ impl Engine {
         if project.is_chats() {
             return Err(no(400, "quick chats are not a project of an organization"));
         }
-        let dir = project.path.clone();
+        let dir = project.folder().to_string();
         let org = if org.trim().is_empty() {
             DEFAULT
         } else {

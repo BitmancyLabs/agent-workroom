@@ -17,7 +17,7 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .map_err(|r| r.text)?;
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.folder();
         let org = self.org_of_task(task_id);
         let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
         let was = (text("kind"), text("named_agent"));
@@ -179,7 +179,7 @@ impl Engine {
         let dir = self
             .row("projects", task.project_id)
             .ok()
-            .and_then(|p| p["path"].as_str().map(str::to_string))
+            .map(|p| p.folder().to_string())
             .unwrap_or_default();
         let step_name = self
             .version(&task.workflow_sha)
@@ -295,7 +295,7 @@ impl Engine {
         let dir = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .ok()
-            .and_then(|p| p["path"].as_str().map(str::to_string))
+            .map(|p| p.folder().to_string())
             .unwrap_or_default();
         let account = |kind: &str| {
             self.agent_of_kind(&dir, kind)

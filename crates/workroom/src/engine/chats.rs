@@ -49,7 +49,7 @@ impl Engine {
         let shown = dir.to_string_lossy().into_owned();
         let id = self.db(|c| {
             // A project row for the same folder (an earlier build's, or one the person added by hand) becomes it.
-            if let Some(row) = db::one(c, "SELECT id FROM projects WHERE path = ?1", params![shown])? {
+            if let Some(row) = project_folder::at(c, &shown)? {
                 let id = row["id"].as_i64().unwrap_or(0);
                 db::exec(
                     c,
@@ -58,11 +58,14 @@ impl Engine {
                 )?;
                 return Ok(id);
             }
-            db::insert(
-                c,
-                "INSERT INTO projects (name, path, base_branch, created_ts, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params!["Quick chats", shown, repo.branch, now(), CHATS],
-            )
+            let new = project_folder::New {
+                name: "Quick chats",
+                folder: &shown,
+                base_branch: &repo.branch,
+                history: "",
+                kind: CHATS,
+            };
+            project_folder::add(c, &new)
         })?;
         self.happened(
             "workroom",

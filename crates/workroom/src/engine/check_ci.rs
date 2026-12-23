@@ -295,14 +295,14 @@ impl Engine {
             output: String::new(),
             why,
         };
-        let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let dir = PathBuf::from(project.folder());
         if entry::find_program("gh").is_none() {
             return error(
                 "the check runs in the project's CI, which Workroom reads with gh, and gh is not on this machine's PATH"
                     .into(),
             );
         }
-        let base = project["base_branch"].as_str().unwrap_or("").to_string();
+        let base = project.base_branch().to_string();
         if !publish::plain(&base) {
             return error(
                 "the project's base branch has a name that cannot be pushed safely".into(),

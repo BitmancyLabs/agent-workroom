@@ -351,8 +351,7 @@ impl Engine {
     /// Every agent program Workroom knows, as the Agents page shows it. Each program is asked its version and, where
     /// it can say, whether it is signed in; the programs are asked at the same time.
     pub fn agents_view(&self, fresh: bool) -> R<Value> {
-        let projects =
-            self.db(|c| db::rows(c, "SELECT id, name, path FROM projects ORDER BY id", []))?;
+        let projects = self.db(project_folder::all)?;
         let reports = self.reports_by_agent();
         // The agents as the settings file says now.
         let now = self.agents();
@@ -368,9 +367,7 @@ impl Engine {
                     .projects
                     .iter()
                     .filter(|(_, a)| a.kind == kind)
-                    .filter_map(|(dir, _)| {
-                        projects.iter().find(|p| p["path"].as_str() == Some(dir))
-                    })
+                    .filter_map(|(dir, _)| projects.iter().find(|p| p.folder() == dir))
                     .map(|p| p["name"].clone())
                     .collect();
                 let home = user_home.clone();

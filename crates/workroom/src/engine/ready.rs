@@ -962,9 +962,9 @@ impl Engine {
     /// The projects whose ready-made build is to be made now.
     fn ready_due(&self) -> Vec<i64> {
         self.db(|c| {
-            db::rows(
+            project_folder::rows(
                 c,
-                "SELECT * FROM projects WHERE ready_build != '' AND archived_ts = 0 AND paused_ts = 0 ORDER BY id",
+                "WHERE ready_build != '' AND archived_ts = 0 AND paused_ts = 0 ORDER BY id",
                 [],
             )
         })
@@ -979,11 +979,7 @@ impl Engine {
     fn ready_wanted(&self, project: &Value) -> Option<String> {
         command_of(project)?;
         let id = project["id"].as_i64()?;
-        let tip = worktree::head_of(
-            Path::new(project["path"].as_str()?),
-            project["base_branch"].as_str()?,
-        )
-        .ok()?;
+        let tip = worktree::head_of(Path::new(project.folder()), project.base_branch()).ok()?;
         let said: Value =
             serde_json::from_str(project["ready_said"].as_str().unwrap_or("")).unwrap_or_default();
         let tried = said["commit"].as_str() == Some(&tip)
@@ -996,9 +992,7 @@ impl Engine {
     /// name: `s3`, `s3.new` and `s3.old` in `check-builds`, `b3` (the files of the commit) in `check-copies`. None of it
     /// is in use: nothing is being made now (`making_ready`), and a copy of `s3` holds `ready`.
     fn ready_unwanted(&self) -> Vec<String> {
-        let Ok(projects) =
-            self.db(|c| db::rows(c, "SELECT * FROM projects WHERE archived_ts = 0", []))
-        else {
+        let Ok(projects) = self.db(|c| project_folder::rows(c, "WHERE archived_ts = 0", [])) else {
             return Vec::new();
         };
         let wanted: Vec<i64> = projects
@@ -1079,7 +1073,7 @@ impl Engine {
     fn make_ready_now(&self, project: &Value, commit: &str) -> Value {
         let failed = |why: String, output: &str| json!({"state": "failed", "why": why, "output": tail(&redact(output), SAID)});
         let id = project["id"].as_i64().unwrap_or(0);
-        let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let repo = PathBuf::from(project.folder());
         let ready = self.ready_dir(id);
         let (new, old) = (
             self.builds().join(format!("s{id}.new")),

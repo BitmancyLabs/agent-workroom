@@ -180,7 +180,7 @@ impl Engine {
         let (project_kind, project_model, project_effort) =
             Self::new_task_defaults(&project, asked.body, named.is_some());
         let choices = choices_of(asked, named.as_ref(), project_model, project_effort)?;
-        let dir = project["path"].as_str().unwrap_or("");
+        let dir = project.folder();
         let (kind, agent) = self.who_runs(asked, dir, &project_kind, named.as_ref())?;
         if choices.mode == "accept-edits" && agent.rules.edits == agent::rules::Answer::Deny {
             return Err(no(

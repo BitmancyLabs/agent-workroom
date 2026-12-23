@@ -497,6 +497,10 @@ the engine. A command such as `workroom config` is a file of its own (`config_cl
 the module whose data it shows.
 `tests/checks/test_module_loops.py` refuses any loop.
 
+Where a project's work is (its folder, its base branch, the history Workroom keeps for a plain folder) is known in one
+file, `project_folder.rs`: everything else asks the project, and `tests/checks/test_project_folder.py` refuses a read
+of those columns anywhere else.
+
 ### Claude Code's sandbox inside Workroom's
 
 Workroom starts every agent program in a sandbox. Claude Code then puts each command it runs in a second, smaller one

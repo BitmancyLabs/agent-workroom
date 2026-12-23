@@ -697,7 +697,7 @@ impl Engine {
         let project = self
             .row("projects", task["project_id"].as_i64().unwrap_or(0))
             .unwrap_or(Value::Null);
-        let folder = PathBuf::from(project["path"].as_str().unwrap_or(""));
+        let folder = PathBuf::from(project.folder());
         let limits = limits();
         let tree = Tree {
             worktree,
@@ -732,7 +732,7 @@ impl Engine {
         let enough = !offered.is_empty() && without.share(&limits) <= 1.0;
 
         let kept = kept::is_kept(&project);
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         let new = task["state"] == TaskState::New;
         let again = if new {
             "press “Start the agent” again"

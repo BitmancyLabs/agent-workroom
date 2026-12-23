@@ -162,10 +162,7 @@ pub(super) struct Placed {
 impl Engine {
     /// The workflow a project names for its new tasks, when it names one.
     fn workflow_named_by(&self, project: &Value) -> Option<String> {
-        self.agents()
-            .workflows
-            .get(project["path"].as_str().unwrap_or(""))
-            .cloned()
+        self.agents().workflows.get(project.folder()).cloned()
     }
 
     /// The workflow a new task of a project gets where the task names none: the project's own, else its
@@ -375,7 +372,7 @@ impl Engine {
 
     /// The person's projects of an organization that name a workflow, by their ids.
     fn projects_naming(&self, org: &str, id: &str) -> R<Vec<Value>> {
-        let all = self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))?;
+        let all = self.db(project_folder::all)?;
         Ok(all
             .into_iter()
             .filter(|p| {
@@ -688,7 +685,7 @@ impl Engine {
         if project["kind"] == chats::CHATS {
             return Err(no(400, "quick chats are on the built-in workflow"));
         }
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let org = self.org_of_project(&project);
         let new = Some(workflow.trim()).filter(|w| !w.is_empty());
         if let Some(id) = new {
