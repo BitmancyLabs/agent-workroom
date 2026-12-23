@@ -20,6 +20,8 @@ ENGINE = "crates/workroom/src/engine/"
 SRC = "crates/workroom/src/"
 APP = "crates/workroom/web-app/src/"
 TESTS = "crates/workroom/tests/"
+# Every place of the page at many window widths, a file for each two or three of them (layout-check.mjs).
+LAYOUT = "page:layout-phone page:layout-narrow page:layout-tablet page:layout-small page:layout-laptop page:layout-wide"
 
 RULES = [
     # The engine: turns, tasks and what they run behind.
@@ -58,7 +60,11 @@ RULES = [
     # Checks, setup and what follows a finish.
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
-    (ENGINE + "quick_check.rs", "flow:check_fix"),
+    (ENGINE + "quick_check.rs", "flow:check_fix flow:own_words"),
+    # A quick check made from the person's own sentences: Workroom's part, and the reader it puts in the project.
+    (ENGINE + "own_words.rs", "flow:own_words page:own-words"),
+    (ENGINE + "own_words/ask.rs", "flow:own_words page:own-words"),
+    (ENGINE + "own_words/look.py", "checks:own_words flow:own_words"),
     # How every part of a command counts, wherever one is run.
     (ENGINE + "parts/*", "flow:every_part page:every-part flow:check_fix"),
     (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
@@ -74,6 +80,7 @@ RULES = [
     (ENGINE + "push_refused.rs", "page:plain-words"),
     (ENGINE + "tidy.rs", "flow:harder flow:disk_room"),
     (ENGINE + "kept.rs", "page:folders"),
+    (ENGINE + "unkeep.rs", "flow:kept flow:own_words page:folders"),
     (ENGINE + "adding.rs", "flow:walk flow:kept page:folders"),
     # Agent programs, accounts and models.
     (ENGINE + "acp.rs", "flow:acp_flow flow:hermes_flow flow:pi_flow flow:same_tools"),
@@ -195,6 +202,7 @@ RULES = [
     ("crates/settings/src/*", "flow:project_controls page:settings-search page:network"),
     ("crates/settings/src/budget_table.rs", "flow:budgets"),
     ("crates/settings/src/web_search.rs", "flow:search_stalls page:web"),
+    ("crates/signin/src/*", "flow:walk page:sign-in"),
     ("crates/testdir/*", "unit:testdir"),
     ("crates/worktree/src/*", "flow:walk flow:harder"),
     ("crates/worktree/src/history.rs", "flow:kept"),
@@ -213,7 +221,7 @@ RULES = [
     # The page. Every file of its source also gets `types` (WIDE), and its build before anything else runs.
     (APP + "main.tsx", "page:frame page:panels"),
     (APP + "live.ts", "page:live page:restart"),
-    (APP + "*.css", "page:frame page:layout-narrow page:layout-wide"),
+    (APP + "*.css", "page:frame " + LAYOUT),
     (APP + "chat/*", "page:send page:attach"),
     (APP + "chat/attach*", "page:attach"),
     (APP + "chat/screenshot.ts", "page:attach"),
@@ -242,6 +250,7 @@ RULES = [
     (APP + "lib/notices.ts", "page:bell"),
     (APP + "lib/org.ts", "page:orgs"),
     (APP + "lib/ownTools.ts", "page:check-fix page:quick-check page:messages"),
+    (APP + "lib/ownWords.ts", "page:own-words page:quick-check"),
     (APP + "lib/plain.ts", "page:plain-words"),
     (APP + "lib/runsAs.ts", "page:switch-agent"),
     (APP + "lib/workflow*", "page:workflows page:workflow-edits page:flow"),
@@ -270,6 +279,7 @@ RULES = [
     (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),
     (APP + "task/Asks.tsx", "page:plan page:allowed page:shares"),
     (APP + "task/Details.tsx", "page:allowed page:links page:check-fix"),
+    (APP + "task/OwnWords.tsx", "page:own-words"),
     (APP + "task/WhyThis.tsx", "page:allowed"),
     (APP + "task/FlowBar.tsx", "page:flow"),
     (APP + "task/AgentOff.tsx", "page:switch-agent"),
@@ -286,6 +296,7 @@ RULES = [
     (APP + "views/settings/CommandCards.tsx", "page:task-setup page:after-finish page:settings-search"),
     (APP + "views/settings/cards.tsx", "page:check-fix page:quick-check page:task-setup page:after-finish page:made-files page:leads page:settings-search"),
     (APP + "views/settings/ProjectCheck.tsx", "page:check-fix page:quick-check"),
+    (APP + "views/settings/ProjectOwnWords.tsx", "page:own-words page:settings-search"),
     (APP + "views/settings/ProjectPackages.tsx", "page:task-setup"),
     (APP + "views/settings/ProjectInstructions.tsx", "page:settings-search"),
     (APP + "views/settings/ProjectCoordinator.tsx", "page:settings-search"),
@@ -314,6 +325,7 @@ RULES = [
     (TESTS + "flow_adding.py", "flow:walk"),
     (TESTS + "flowlib.py","flow:walk flow:kept flow:quick_check"),
     (TESTS + "fake_claude.py", "flow:walk flow:check_fix flow:quick_check flow:links page:live"),
+    (TESTS + "own_words_samples.py", "checks:own_words flow:own_words"),
     (TESTS + "few_namespaces.py", "flow:first_install page:commands page:trial"),
     (TESTS + "hanging_sandbox.py", "flow:first_install page:trial"),
     (TESTS + "fake_acp.py", "flow:acp_flow flow:hermes_flow flow:pi_flow"),
@@ -324,8 +336,8 @@ RULES = [
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
     (TESTS + "workflow_files.mjs", "web-lib.mjs"),
-    (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
-    (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
+    (TESTS + "overlap.mjs", "page:frame " + LAYOUT),
+    (TESTS + "layout-check.mjs", LAYOUT),
     # Everything else in the repository.
     ("Cargo.*", "unit:workroom flow:walk checks:check_licences"),
     ("crates/*/Cargo.toml", "unit:workroom flow:walk checks:check_licences checks:module_loops"),
@@ -382,7 +394,7 @@ NEEDS = {
 
 # Never picked, each with why: said with what was left out. A test file here that the change touches counts as not run.
 NEVER = {
-    TESTS + "page.mjs": "one walk of about two minutes",
+    TESTS + "page.mjs": "the first section of the walk through the page: about 45 s",
     TESTS + "phone.mjs": "every place of the page at phone sizes: minutes",
     "clippy": "it builds everything a second time; the check runs it",
     "crates/fence/tests/live.py": "make test-fence",

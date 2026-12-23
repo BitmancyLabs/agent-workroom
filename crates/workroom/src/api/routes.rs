@@ -58,6 +58,10 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }
+        ("POST", ["api", "projects", id, "own-words"]) => engine.ask_own_words(id_of(id)?, &body),
+        ("POST", ["api", "projects", id, "own-words", "yes"]) => {
+            engine.yes_to_own_words(id_of(id)?, &body)
+        }
         ("POST", ["api", "projects", id, "instructions"]) => {
             engine.set_instructions(id_of(id)?, &body)
         }

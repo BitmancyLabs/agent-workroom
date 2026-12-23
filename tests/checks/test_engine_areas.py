@@ -34,12 +34,12 @@ AREAS = [
         launchers model_server offers probe program_runs rest runs_as serving task_agent track who_runs plan_usage/"""),
     ("Project setup", """adding examples goals guidance instructions kept lead_choices levels links memory
         org_examples orgs packages project_controls project_files prompts settings_page shares web"""),
-    ("Checks", "check check_ci check_fix check_line memory_watch quick_check ready setup verdict"),
+    ("Checks", "check check_ci check_fix check_line memory_watch own_words quick_check ready setup verdict"),
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy disk_room finish_combine finish_command finish_line made moved
-        publish tasks tidy update_waits versions"""),
-    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests same_files session_reading
-        wait_for messages/"""),
+        publish tasks tidy unkeep update_waits versions"""),
+    ("Team", """chats leads mcp mcp_server new_task own_words/ask proposals reach referred requests same_files
+        session_reading wait_for messages/"""),
     ("Workflow", "chat_files intake rooms starts_after workflows writer actions/"),
     ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
         composer/"""),

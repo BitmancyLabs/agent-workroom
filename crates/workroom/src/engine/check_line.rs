@@ -26,6 +26,24 @@ use std::time::Instant;
 /// How long a call stays open for something that may take longer, before it comes back without it: long enough for a
 /// short command to give its result at once, short enough that what the agent asked for beside it hardly waits.
 pub(super) const HELD: Duration = Duration::from_secs(3);
+
+/// [`HELD`], or the milliseconds of `WORKROOM_TEST_HELD_MS` (`test_hooks.rs`), for the flow check.
+fn held_for() -> Duration {
+    crate::test_hooks::number(test_hook!("WORKROOM_TEST_HELD_MS"))
+        .map_or(HELD, Duration::from_millis)
+}
+
+/// With a limit on free memory, how long after one start the next one waits, of a heavy command here and of a turn
+/// (`turn_line.rs`): what has just started has not taken its memory yet, and a whole line would start on what is free
+/// only until it has.
+pub(super) const SETTLE: Duration = Duration::from_secs(15);
+
+/// [`SETTLE`], or the milliseconds of `WORKROOM_TEST_SETTLE_MS` (`test_hooks.rs`), for the flow check.
+pub(super) fn settle() -> Duration {
+    crate::test_hooks::number(test_hook!("WORKROOM_TEST_SETTLE_MS"))
+        .map_or(SETTLE, Duration::from_millis)
+}
+
 /// The most runs of one task that may wait behind the one that goes.
 pub(super) const MOST_WAITING: usize = 4;
 /// How many ended runs of a task keep their result for `wait_for`.
@@ -63,8 +81,9 @@ struct Run {
     /// The project's quick check (`quick_check.rs`), not a check.
     quick: bool,
     stage: Stage,
-    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. Only a
-    /// quick check is ended so ([`Lines::stop_quick`]).
+    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. A
+    /// quick check is ended so with its turn ([`Lines::stop_quick`]), any run when a person stops the task's work
+    /// ([`Lines::stop_every`]).
     stop: Arc<AtomicBool>,
 }
 
@@ -157,7 +176,8 @@ fn short(has: &Has, going: &[Duration]) -> Option<Short> {
         return Some(Short::Places);
     }
     let free = has.free.filter(|_| has.need > 0)?;
-    let new = going.iter().filter(|g| **g < turn_line::SETTLE).count() as u64;
+    let settle = settle();
+    let new = going.iter().filter(|g| **g < settle).count() as u64;
     if free < has.need {
         Some(Short::Memory)
     } else if free < has.need.saturating_mul(1 + new) {
@@ -295,9 +315,18 @@ impl Lines {
 
     /// End the quick check of `task` that goes, if one does, however short a time ago it began.
     pub(super) fn stop_quick(&self, task: i64) {
+        self.stop_going(task, |r| r.quick);
+    }
+
+    /// End the run of `task` that goes, whichever it is.
+    pub(super) fn stop_every(&self, task: i64) {
+        self.stop_going(task, |_| true);
+    }
+
+    fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if r.quick && matches!(r.stage, Stage::Going { .. }) {
+                if which(r) && matches!(r.stage, Stage::Going { .. }) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -550,7 +579,7 @@ impl Lines {
                 });
             let left = match (&seen, copied) {
                 (Seen::Going(_), None) => LOOK,
-                (Seen::Going(_), Some(at)) => HELD.saturating_sub(at.elapsed()),
+                (Seen::Going(_), Some(at)) => held_for().saturating_sub(at.elapsed()),
                 _ => return seen,
             };
             if left.is_zero() {
@@ -682,6 +711,11 @@ mod tests {
     use super::*;
 
     const GB: u64 = turn_line::GB;
+
+    #[test]
+    fn a_call_for_a_long_run_comes_back_after_3_seconds() {
+        assert_eq!(held_for(), Duration::from_secs(3));
+    }
 
     #[test]
     fn a_heavy_command_starts_beside_another_only_when_there_is_room_for_it() {
@@ -916,6 +950,9 @@ mod tests {
         lines.stop_quick(2);
         assert!(lines.stop_of(1, quick).load(Ordering::SeqCst));
         assert!(!lines.stop_of(2, check).load(Ordering::SeqCst));
+        // A person's stop ends any run that goes.
+        lines.stop_every(2);
+        assert!(lines.stop_of(2, check).load(Ordering::SeqCst));
         // The task's next one is not stopped with it.
         lines.end(1, quick, passed("quick"));
         let next = lines.join_as(1, "quick", true).unwrap();

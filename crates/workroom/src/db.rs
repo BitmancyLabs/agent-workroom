@@ -457,6 +457,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // a command of the person's that looks at what a task changed, for its agent while it works; never the
         // project's check; empty is none (`engine/quick_check.rs`)
         ("projects", "quick_check"),
+        // the sentences the person asked a quick check from, the task that makes it, what its trial gave and their yes,
+        // as JSON; empty until they ask for one (`engine/own_words.rs`)
+        ("projects", "own_words"),
         // a command of the person's that builds the project; Workroom runs it on each new commit of the base branch, and
         // a task's own test runs start from what it made; empty is none (`engine/ready.rs`)
         ("projects", "ready_build"),

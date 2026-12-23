@@ -1,22 +1,26 @@
-"""The flow check's `turn_line` part, in a Workroom of its own: `flow.py WORKROOM --only turn_line` runs it alone.
-What the parts share is in flowlib.py."""
+"""The flow check's parts about the line that turns wait in for room, each in a Workroom of its own: `flow.py WORKROOM --only
+turn_line` runs the first alone. What the parts share is in flowlib.py."""
 import http.client, json, pathlib, signal, threading, time
-from flowlib import answer_all, check, git, idle, new_repo, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import answer_all, check, GATE, git, idle, new_repo, open_gate, at_gate, says, step_yaml, until, workflow_yaml, Workroom
 
 GB = 1024 * 1024  # in the kB of /proc/meminfo
+# How long a turn that has just started keeps the next one waiting when memory is limited, in milliseconds: 15 seconds
+# for a person.
+SETTLE = "500"
 
 
+# fits: crates/workroom/src/engine/turn_line.rs
+# seconds: 14
 def little_memory(base, others):
     """Less memory is free than must be, and stays so, as when other programs hold it: one turn alone starts, the next
-    waits, and after ten minutes (each a second here) its task says once what holds it. In a Workroom of its own, beside
-    the rest of the part."""
+    waits, and after ten minutes (each a fifth of a second here) its task says once what holds it."""
     try:
         cfg, clock, memory = base / "tm-config.toml", base / "tm-clock", base / "tm-meminfo"
         clock.write_text("0")
         memory.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {5 * GB} kB\n")
         cfg.write_text('[machine]\nfree_memory = "8"\n')
-        h = Workroom(base / "h-tm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MINUTE_SECS": "1",
-                                     "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
+        h = Workroom(base / "h-tm", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock), "WORKROOM_TEST_MINUTE_SECS": "0.2",
+                                     "WORKROOM_TEST_MEMINFO_FILE": str(memory), "WORKROOM_TEST_SETTLE_MS": SETTLE}).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-tm"))})["id"]
         line = lambda t: h.task(t)["task"]["line"]
         running = lambda v: v["task"]["state"] == "working"
@@ -41,7 +45,7 @@ def little_memory(base, others):
         h.kill(signal.SIGTERM)
         h.start()
         h.wait(a, running)
-        time.sleep(14)
+        time.sleep(3)  # past SETTLE and more looks at the line: give a start that must NOT come the time to show
         check(running(h.task(a)) and [(line(t) or {}).get("ahead") for t in (b, c)] == [0, 1] and len(said(b)) == 1,
               "after a restart the cut turn has its place, the rest wait, and it is not said again", str([line(b), line(c), len(said(b))]))
 
@@ -61,44 +65,64 @@ def little_memory(base, others):
         check(False, "the checks of the line with little memory could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
 
 
-# seconds: 55
+class Bench:
+    """A Workroom whose limits and free memory a part sets, a project, and two tasks of it at rest, `a` and `b`."""
+    def __init__(self, base, others, name):
+        self.cfg = base / f"{name}-settings" / "config.toml"
+        (self.cfg.parent / "agents").mkdir(parents=True)
+        (self.cfg.parent / "prompts").mkdir()
+        (self.cfg.parent / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n")
+        (self.cfg.parent / "prompts" / "work.md").write_text("say worked\noutcome done\n")
+        clock, self.memory = base / f"{name}-clock", base / f"{name}-meminfo"
+        clock.write_text("0")  # the look that starts what has room is each second
+        self.free(32)
+        self.cfg.write_text("")
+        self.h = h = Workroom(base / f"h-{name}", {"WORKROOM_CONFIG": str(self.cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock),
+                                                   "WORKROOM_TEST_MEMINFO_FILE": str(self.memory), "WORKROOM_TEST_SETTLE_MS": SETTLE}).start()
+        others.append(h)
+        self.repo = new_repo(base / f"repo-{name}-a")
+        self.pa = h.ok("POST", "/api/projects", {"path": str(self.repo)})["id"]
+        self.a, self.b = (h.new_task(self.pa, "say made", title=t, start=True) for t in ("A", "B"))
+        for t in (self.a, self.b):
+            h.wait(t, lambda v: idle(v) and v["turns"])
+
+    def free(self, gb):
+        new = self.memory.with_suffix(".new")
+        new.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {gb * GB} kB\n")
+        new.replace(self.memory)
+
+    def limits(self, agent="", **machine):
+        self.cfg.write_text((f'[agent]\nturns_at_once = "{agent}"\n' if agent else "")
+                            + "[machine]\n" + "".join(f'{k} = "{v}"\n' for k, v in machine.items()))
+
+    def line(self, t):
+        return self.h.task(t)["task"]["line"]
+
+    def ahead(self, *tasks):
+        return [(self.line(t) or {}).get("ahead") for t in tasks]
+
+    def stop(self, t):
+        self.h.ok("POST", f"/api/tasks/{t}/stop")
+
+    def act(self, t, what):
+        return self.h.call("POST", f"/api/tasks/{t}/line/{what}")
+
+
+running = lambda v: v["task"]["state"] == "working"
+said = lambda what: lambda v: idle(v) and what in says(v)
+
+
+# seconds: 19
 def turn_line(base, others):
     """Turns wait in line when the machine or an account is full, and start by themselves, oldest first. A wait is no
     error for whoever started the turn. It survives a restart at its place; a stop, a pause, a budget and Discard hold
     for it. The person lets one go first, starts one anyway, or takes it out. Talking never waits."""
-    beside = threading.Thread(target=little_memory, args=(base, others))
-    beside.start()
     try:
-        cfg = base / "tl-settings" / "config.toml"
-        (cfg.parent / "agents").mkdir(parents=True)
-        (cfg.parent / "prompts").mkdir()
-        (cfg.parent / "agents" / "builder.md").write_text("---\nname: Builder\nkind: claude\nmode: accept-edits\n---\nbuild-rule\n")
-        (cfg.parent / "prompts" / "work.md").write_text("say worked\noutcome done\n")
-        clock, memory = base / "tl-clock", base / "tl-meminfo"
-        clock.write_text("0")  # the look that starts what has room is each second
-        free = lambda gb: memory.write_text(f"MemTotal: {64 * GB} kB\nMemAvailable: {gb * GB} kB\n")
-        free(32)
-
-        def limits(agent="", **machine):
-            cfg.write_text((f'[agent]\nturns_at_once = "{agent}"\n' if agent else "")
-                           + "[machine]\n" + "".join(f'{k} = "{v}"\n' for k, v in machine.items()))
-
-        cfg.write_text("")
-        h = Workroom(base / "h-tl", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_CLOCK_FILE": str(clock),
-                                     "WORKROOM_TEST_MEMINFO_FILE": str(memory)}).start(); others.append(h)
-        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-tl-a"))})["id"]
+        w = Bench(base, others, "tl")
+        h, pa, a, b, free, limits, line, ahead, stop, act = w.h, w.pa, w.a, w.b, w.free, w.limits, w.line, w.ahead, w.stop, w.act
         pb = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-tl-b"))})["id"]
-        line = lambda t: h.task(t)["task"]["line"]
-        ahead = lambda *tasks: [(line(t) or {}).get("ahead") for t in tasks]
-        running = lambda v: v["task"]["state"] == "working"
-        said = lambda what: lambda v: idle(v) and what in says(v)
-        stop = lambda t: h.ok("POST", f"/api/tasks/{t}/stop")
-        act = lambda t, what: h.call("POST", f"/api/tasks/{t}/line/{what}")
 
         # Nothing set: two run at once and nobody waits.
-        a, b = (h.new_task(pa, "say made", title=t, start=True) for t in ("A", "B"))
-        for t in (a, b):
-            h.wait(t, idle)
         for t in (a, b):
             h.prompt(t, "sleep 60")
         check(all(running(h.wait(t, running)) for t in (a, b)) and not h.entries("turn.line"), "with no limit set turns run side by side and none waits")
@@ -176,12 +200,14 @@ def turn_line(base, others):
         # Two that race for the last place: one gets it, the other waits and goes after it.
         h.wait(a, idle)
         got = {}
-        race = [threading.Thread(target=lambda t=t: got.update({t: h.call("POST", f"/api/tasks/{t}/prompt", {"text": "sleep 2\nsay raced"})})) for t in (a, c)]
+        race = [threading.Thread(target=lambda t=t: got.update({t: h.call("POST", f"/api/tasks/{t}/prompt", {"text": "waitfor go\nsay raced"})})) for t in (a, c)]
         for t in race: t.start()
         for t in race: t.join()
         waits = [t for t in (a, c) if got[t][1]["task"]["line"]]
         check([got[t][0] for t in (a, c)] == [200, 200] and len(waits) == 1, "of two that race for the last place one gets it", str([got[t][0] for t in got]))
-        for t in (a, c):
+        for t in sorted((a, c), key=lambda t: t in waits):  # the one that got the place first
+            h.wait(t, running)
+            h.go(t)
             h.wait(t, said("raced"))
         spans = sorted((h.task(t)["turns"][-1]["started_ts"], h.task(t)["turns"][-1]["ended_ts"]) for t in (a, c))
         check(spans[0][1] <= spans[1][0], "and the other one after it", str(spans))
@@ -234,9 +260,24 @@ def turn_line(base, others):
         stop(a)
         h.wait(a, idle)
 
+        ran = [x["detail"] for x in h.entries("turn.line")]
+        check(len(ran) >= 6 and {"turn.line.first", "turn.line.now", "turn.line.out"} <= {x["action"] for x in h.entries(prefix="turn.line")},
+              "the waits and what the person did are in the record")
+        h.kill(signal.SIGTERM)
+    except Exception as e:
+        check(False, "the checks of the line for room could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
+
+
+# fits: crates/workroom/src/engine/turn_line.rs crates/workroom/src/engine/made.rs crates/workroom/src/engine/update_waits.rs
+# seconds: 18
+def turn_line_held(base, others):
+    """What Workroom starts itself waits in line as well: the turn that combines clashing files, and the one that sees to
+    files a command writes. While Workroom waits to restart, or that command runs, the line starts nothing."""
+    try:
+        w = Bench(base, others, "th")
+        h, pa, a, b, repo, limits, line, ahead, stop, act = w.h, w.pa, w.a, w.b, w.repo, w.limits, w.line, w.ahead, w.stop, w.act
+
         # An update that has to combine clashing files waits like the rest, and its note says that it waits.
-        limits()
-        repo = base / "repo-tl-a"
         e = h.new_task(pa, "onclash both.txt both-sides\nwritenow both.txt task-side", title="Clashes", start=True)
         h.wait(e, lambda v: idle(v) and v["turns"])
         (repo / "both.txt").write_text("main-side\n")
@@ -296,8 +337,7 @@ def turn_line(base, others):
         git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "sources")
         pm = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         command = lambda c: h.ok("POST", f"/api/projects/{pm}/made-files", {"files": "out.txt", "command": c})
-        making = lambda: list((base / "h-tl" / "made").iterdir())
-        command("sleep 4; exit 4")
+        command(f"{GATE}; exit 4")
         m = h.new_task(pm, "onclash both.txt both-sides\nwritenow both.txt task-side\nwritenow src/b.txt b1\nwritenow out.txt b1 only", title="Made", start=True)
         h.wait(m, lambda v: idle(v) and v["turns"])
         for name, text in (("both.txt", "main-side\n"), ("src/a.txt", "a1\n"), ("out.txt", "a1 only\n")):
@@ -305,21 +345,24 @@ def turn_line(base, others):
         git(repo, "commit", "-qam", "main: all of them")
         h.prompt(a, "sleep 90"); h.wait(a, running)
         h.ok("POST", f"/api/tasks/{m}/update")
-        until(lambda: len(h.task(m)["turns"]) == 2 and making(), "the command to run at the end of the combining turn", 40, 0.05)
+        at_gate(h, f"m{m}", "setups")  # the command runs at the end of the combining turn
         limits(turns=1)
+        open_gate(h, f"m{m}", "setups")
         until(lambda: line(m), "the turn that sees to the command to stand in line")
+        command("exit 4")
         h.ok("POST", f"/api/tasks/{m}/update")
         check(line(m) and [n for n in notes(m) if "sees to out.txt when its turn comes" in n] and len(h.task(m)["turns"]) == 2,
               "an update whose command fails again says that the agent waits in line to see to it", str(notes(m)))
-        command("sleep 5; cat src/*.txt > out.txt")
+        command(f"{GATE}; cat src/*.txt > out.txt")
         updating = threading.Thread(target=lambda: h.call("POST", f"/api/tasks/{m}/update"), daemon=True)
         updating.start()
-        until(making, "the command to run", 20, 0.05)
+        at_gate(h, f"m{m}", "setups")
         h.prompt(m, "say made-after")
         l = line(m)
         check(l and l["for"] == "held" and "a command writes" in l["why"] and len(h.task(m)["queued"]) == 1,
               "while the command runs the task's turn starts not, and a message waits", json.dumps(l))
         limits(turns=9)
+        open_gate(h, f"m{m}", "setups")
         updating.join(30)
         v = h.wait(m, said("made-after"))
         time.sleep(2)
@@ -328,11 +371,6 @@ def turn_line(base, others):
               and not any("It did not work" in t["prompt"] for t in v["turns"]),
               "written by Workroom, nothing of it stands in the line, and the message goes to the result", str([t["prompt"][:80] for t in v["turns"]]))
         stop(a)
-
-        ran = [x["detail"] for x in h.entries("turn.line")]
-        check(len(ran) >= 6 and {"turn.line.first", "turn.line.now", "turn.line.out"} <= {x["action"] for x in h.entries(prefix="turn.line")},
-              "the waits and what the person did are in the record")
         h.kill(signal.SIGTERM)
     except Exception as e:
-        check(False, "the checks of the line for room could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")
-    beside.join()
+        check(False, "the checks of what the line holds could not run to their end", f"{type(e).__name__}: {str(e)[:600]}")

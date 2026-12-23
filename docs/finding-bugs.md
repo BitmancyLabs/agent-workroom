@@ -50,10 +50,10 @@ The person actions covered so far, and their tests:
 
 | Action | Test |
 | --- | --- |
-| Attach a file from the reply box's + menu | `crates/workroom/tests/page.mjs` (reply box attachments) |
-| Paste a picture into the reply box | `crates/workroom/tests/page.mjs` (reply box attachments) |
+| Attach a file from the reply box's + menu | `crates/workroom/tests/pages-reply-box.mjs` (reply box attachments) |
+| Paste a picture into the reply box | `crates/workroom/tests/pages-reply-box.mjs` (reply box attachments) |
 | Attach, paste or drop files in New task | `crates/workroom/tests/pages-attach.mjs` |
-| Make a task from a chat without saying what to do | `crates/workroom/tests/page.mjs` (carried chat) |
+| Make a task from a chat without saying what to do | `crates/workroom/tests/pages-more-tasks.mjs` (carried chat) |
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
 | Finish a task when newer work changed the same file: let the agent combine the two, then finish | `crates/workroom/tests/pages-base.mjs` |
@@ -122,5 +122,5 @@ Flaky checks with no cause found yet:
 | Check | What it printed | Seen |
 | --- | --- | --- |
 | `crates/workroom/tests/pages-bell.mjs` | `append failed: anchor copy: database is locked` | once, passed on a second run |
-| `crates/workroom/tests/page.mjs`, the context ring | the ring's numbers missing or not yet `/ 400K` when read | several times; a wait was added, cause not found |
-| `crates/workroom/tests/page.mjs`, a quick chat answering | `page: timed out waiting for the chat to answer` (40 s); the failure now prints the task's state | twice in merge queue runs (Dec 20), never locally |
+| `crates/workroom/tests/pages-reply-box.mjs`, the context ring | the ring's numbers missing or not yet `/ 400K` when read | several times; a wait was added, cause not found |
+| `crates/workroom/tests/pages-more-tasks.mjs`, a quick chat answering | `page: timed out waiting for the chat to answer` (40 s); the failure now prints the task's state | twice in merge queue runs (Dec 20), never locally |

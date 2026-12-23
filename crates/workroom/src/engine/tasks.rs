@@ -416,7 +416,7 @@ impl Engine {
         // The flag first: a turn whose program does not exist yet reads it before and after starting the program.
         live.stop_asked.store(true, Ordering::SeqCst);
         *lock(&live.steerable) = None;
-        self.end_runs(task_id);
+        self.stop_runs(task_id);
         // The program is ended through its own handle. Its input is not touched here: a write to a program that
         // does not read may be holding the input's lock, and ending the program is what frees that write.
         let handle = lock(&live.turn)
@@ -686,6 +686,8 @@ impl Engine {
             );
             self.set_task(task_id, TaskState::Merged, "merged");
         }
+        // Done a second time, after a stop, it finds nothing left to do.
+        self.own_words_went_in(task_id, sha);
         self.finish_cut_here("merged");
         if !again.is_some_and(|since| self.after_finish_began(task_id, since)) {
             self.after_finish_start(task, project, sha);
@@ -1264,6 +1266,7 @@ impl Engine {
         }
         self.not_while_flowing(task_id)?;
         self.finish_not_owed(task_id)?;
+        self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         let (branch, worktree) = (

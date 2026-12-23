@@ -229,7 +229,7 @@ impl Engine {
         // Asked with the clock of this moment: a tick that began the second before the reset, and so did not count
         // the account as just reset, must not find it free here and send the message at the reset itself. A message
         // that did not wait for the rest is not held by it.
-        if after_rest && self.just_reset(&account, crate::engine::now()) {
+        if after_rest && self.just_reset(&account, crate::clock::clock()) {
             return;
         }
         if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {

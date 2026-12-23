@@ -84,6 +84,9 @@ prints it as it is. Another document that names an action names one of these.
 | `project.check_ci` | set where the check runs to {where} | Workroom |
 | `check.tried` | ran {command} in the check's sandbox, on its work copy | Workroom |
 | `project.quick_check` | set the quick check to {command} | Workroom |
+| `project.own_words` | asked for a quick check made from {count} sentences of their own | Workroom |
+| `check.shown` | tried the quick check made from the person's sentences, before they were asked: {state} | Workroom |
+| `project.own_words_yes` | said yes to the quick check made from their sentences | Workroom |
 | `project.ready_build` | set the build made ready for new tasks to {command} | Workroom |
 | `project.ready_made` | built the project ahead of its tasks with {command}: {state} | Workroom |
 | `check.quick` | ran the project's quick check {command} on what the task changed: {state} | Workroom |

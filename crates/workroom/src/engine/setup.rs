@@ -51,7 +51,8 @@ fn setup_end(followed: &parts::Followed, ran: Fenced) -> SetupEnd {
         FencedEnd::Unread => (false, None, "its end could not be read".to_string()),
         FencedEnd::Stopped => (false, None, "it was stopped by a person".to_string()),
         FencedEnd::DiskFull(why) => (false, None, format!("Workroom stopped it: {why}")),
-        FencedEnd::TimedOut => (
+        // Only an agent's run is ended for its silence.
+        FencedEnd::TimedOut | FencedEnd::Silent => (
             false,
             None,
             format!(

@@ -297,6 +297,98 @@ pub fn blob_at(dir: &Path, commit: &str, path: &str, max: usize) -> Option<(Vec<
     Some((out, cut))
 }
 
+/// How a folder on the disk compares with a git tree ([`folder_against`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Against {
+    Same,
+    /// The tree's files, all as they are there, and this one more (its path in the folder).
+    More(String),
+    Other,
+}
+
+/// Whether the folder `at` on the disk holds exactly the files of the git tree `tree`, byte for byte: none changed, none
+/// missing and none more, a link or anything else that is no plain file counted as another. Two things are no change:
+/// line ends, which git itself writes as `.gitattributes` says (a CR LF for a LF, and nothing else), and Python's own
+/// compiled copies (`__pycache__`), which who runs the files must not read. `repo` is where the tree is looked up.
+pub fn folder_against(repo: &Path, tree: &str, at: &Path) -> Result<Against, String> {
+    use std::collections::BTreeMap;
+    if !matches!(tree.len(), 40 | 64) || !tree.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(Against::Other);
+    }
+    let mut want = BTreeMap::new();
+    for entry in git(repo, &["ls-tree", "-r", "-z", "--full-tree", tree])?.split('\0') {
+        let Some((meta, name)) = entry.split_once('\t') else {
+            continue;
+        };
+        let words: Vec<&str> = meta.split(' ').collect();
+        match words[..] {
+            [mode, "blob", object] if mode.starts_with("100") => {
+                want.insert(name.to_string(), object.to_string())
+            }
+            _ => return Ok(Against::Other),
+        };
+    }
+    let (mut files, mut more) = (Vec::new(), Vec::new());
+    let mut folders = vec![(at.to_path_buf(), String::new())];
+    while let Some((dir, before)) = folders.pop() {
+        if !std::fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()) {
+            return Ok(Against::Other);
+        }
+        for e in std::fs::read_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+            let e = e.map_err(|e| format!("{}: {e}", dir.display()))?;
+            let kind = e
+                .file_type()
+                .map_err(|e| format!("{}: {e}", dir.display()))?;
+            let Some(name) = e.file_name().to_str().map(|n| format!("{before}{n}")) else {
+                return Ok(Against::Other);
+            };
+            if kind.is_dir() {
+                if e.file_name() != "__pycache__" {
+                    folders.push((e.path(), format!("{name}/")));
+                }
+            } else if !want.contains_key(&name) {
+                more.push(name);
+            } else if kind.is_file() {
+                files.push(name);
+            } else {
+                return Ok(Against::Other);
+            }
+        }
+    }
+    if files.len() != want.len() {
+        return Ok(Against::Other);
+    }
+    for name in files {
+        let path = at.join(&name);
+        let path = path
+            .to_str()
+            .ok_or("a folder's name could not be read as text")?;
+        // Without the project's filters: what runs is what lies there.
+        let now = one_line(repo, &["hash-object", "--no-filters", "--", path])?;
+        if want[&name] != now && !only_line_ends_differ(repo, &want[&name], Path::new(path))? {
+            return Ok(Against::Other);
+        }
+    }
+    Ok(more.into_iter().min().map_or(Against::Same, Against::More))
+}
+
+/// Whether a file is a blob with CR LF where that has LF, and nothing else changed.
+fn only_line_ends_differ(repo: &Path, blob: &str, file: &Path) -> Result<bool, String> {
+    let was = command(repo, &["cat-file", "blob", blob])
+        .output()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    // Every byte of it a line end, it is twice as long: no larger file is read.
+    let long = std::fs::metadata(file).map_or(u64::MAX, |m| m.len());
+    if !was.status.success() || long > 2 * was.stdout.len() as u64 {
+        return Ok(false);
+    }
+    let mut now = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let next: Vec<u8> = now.iter().skip(1).copied().chain([0]).collect();
+    let mut after = next.iter();
+    now.retain(|b| !(after.next() == Some(&b'\n') && *b == b'\r'));
+    Ok(now == was.stdout)
+}
+
 /// What the person has under way in this folder that a merge must not walk into, in words.
 pub fn in_progress(dir: &Path) -> Option<&'static str> {
     if merge_head(dir).is_some() {

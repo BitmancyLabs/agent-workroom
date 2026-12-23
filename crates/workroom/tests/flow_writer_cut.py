@@ -84,7 +84,8 @@ def writer_cut(base, others):
     resets, n = v["task"]["resumes_at"], len(v["turns"])
     h.ok("POST", f"/api/tasks/{t}/update")
     h.wait(t, lambda v: v["task"].get("line"))
-    v = h.wait(t, lambda v: len(v["turns"]) > n)
+    # The turn is there a moment before the line of the conversation that names its agent.
+    v = h.wait(t, lambda v: len(v["turns"]) > n and len(by(v)) > n)
     check(time.time() < resets - 5 and by(v)[-1] == by(v)[1], "in line for room, the writer waits for room and not for the reviewer's account", said(v))
     v = h.wait(t, ready, secs=90)
     check(states(v)[2:] == ["failed", "done", "done"] and by(v)[-1] == by(v)[2], "and the review follows after its own reset", said(v))

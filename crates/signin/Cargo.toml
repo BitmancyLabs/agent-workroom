@@ -1,0 +1,16 @@
+[package]
+name = "signin"
+description = "Signing in to the page: the password, the kept sign-ins, the limit on wrong guesses, the setup code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "password-hash"] }
+basics = { path = "../basics" }
+ledger = { path = "../ledger" }
+sha2 = "0.11.3"
+
+[dev-dependencies]
+testdir = { path = "../testdir" }

@@ -74,6 +74,8 @@ impl Engine {
                 if !self.update_comes(ctx.task_id) {
                     self.check_after_turn(ctx.task_id);
                 }
+                // The task that makes a quick check from the person's sentences: what it made is tried.
+                self.own_words_after_turn(ctx.task_id);
                 // The task's workflow, when its step says what follows a turn.
                 self.flow_turn_end(ctx.task_id, ctx.turn_id, said, silence);
                 // A team chat's agent: its answer goes into the room, and the next one speaks.
