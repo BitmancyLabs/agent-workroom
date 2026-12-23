@@ -37,6 +37,8 @@ pub(super) enum Look {
     Update,
     /// Update from the base found the task already had the project's local base.
     UpdateUpToDate,
+    /// The task's finished work is about to go into the base.
+    Finish,
 }
 
 /// The note a task gets when its project's base is `n` commits behind its remote branch. "Online" is that branch.
@@ -49,6 +51,7 @@ fn behind_words(look: Look, n: u64) -> String {
         Look::Start => format!("{head} This task started from the older copy."),
         Look::Update => format!("{head} This task was updated from the older copy."),
         Look::UpdateUpToDate => format!("{head} This task has everything the older copy has."),
+        Look::Finish => format!("{head} Finished work goes into the copy here all the same."),
     }
 }
 
@@ -156,7 +159,8 @@ impl Engine {
     }
 
     /// With `base.check_remote = "update"`: bring the project's base up to date with its remote branch before a task's
-    /// worktree is made (`look` Start) or Update from the base merges it (`look` Update), and say in the task what
+    /// worktree is made (`look` Start), Update from the base merges it (`look` Update) or finished work goes into it
+    /// (`look` Finish, `finish_line.rs`), and say in the task what
     /// came of it. Called before the task's session may exist: the note is given back to be said once it does. `None`
     /// when the setting is not `update`, or the project has no base that follows a remote branch: then the look of
     /// [`Engine::look_at_base_remote`] is made as before.
@@ -193,7 +197,7 @@ impl Engine {
                 self.base_changed(task_id, project_id, base, &upstream, &moved, "workroom");
                 let starts = match look {
                     Look::Start => " This task starts from it.",
-                    Look::Update | Look::UpdateUpToDate => "",
+                    Look::Update | Look::UpdateUpToDate | Look::Finish => "",
                 };
                 json!({"text": format!("{}{starts}", came_in(&moved, false)),
                     "output": moved_git_words(base, &upstream, &moved)})

@@ -382,13 +382,41 @@ pub(crate) fn merge_in(
     merge_with(repo, base, commit, message, again, How::Merge)
 }
 
+/// Whether the project's own folder has `base` checked out, and nothing of the person's in progress. `again`: what they
+/// are told to do once it is so.
+pub fn is_free(repo: &Path, base: &str, again: &str) -> Result<(), String> {
+    let current = one_line(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
+    if current != base {
+        return Err(format!(
+            "the project folder has {} checked out, not the base branch {base}; check out {base} there and {again}",
+            if current.is_empty() { "no branch" } else { &current }
+        ));
+    }
+    // The project folder is the person's. Whatever they have under way there is not this program's to end.
+    if let Some(what) = in_progress(repo) {
+        return Err(format!(
+            "the project folder has {what} of its own in progress; finish or abort it there, then {again}. Nothing was changed"
+        ));
+    }
+    Ok(())
+}
+
+/// The files with a change that is staged in `repo` and in no commit.
+pub fn staged(repo: &Path) -> Result<Vec<String>, String> {
+    names(
+        repo,
+        &["diff", "--cached", "--name-only", "--no-renames", "-z"],
+    )
+}
+
 /// Whether the project's own folder can take `commit` onto `base` now: the base is checked out there, and nothing of
 /// the person's is in progress or in the way. `again`: what they are told to do once it is clear.
 pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Result<(), NotMerged> {
-    takes(repo, base, commit, How::Merge, again)
+    takes(repo, base, commit, How::Merge, None, again)
 }
 
-/// [`takes_a_merge`] for what [`merge`] would put there of `commit`, a task's work counted from `was`.
+/// [`takes_a_merge`] for what [`merge`] would put there of `commit`, a task's work counted from `was`, and whether
+/// nothing is staged there. It only looks: asked again and again, it leaves nothing in the repository.
 pub fn takes_a_finish(
     repo: &Path,
     base: &str,
@@ -396,41 +424,61 @@ pub fn takes_a_finish(
     commit: &str,
     again: &str,
 ) -> Result<(), NotMerged> {
-    match own_change(repo, was, base, commit)? {
-        Some(own) => takes(repo, base, &own, How::Pick, again),
-        None => takes(repo, base, commit, How::Squash, again),
+    let tip = head_of(repo, base)?;
+    if base_let_go_of(repo, was, &tip, commit)? {
+        // The same files as in the commit of [`own_change`], which is not made for a question.
+        let own = format!("{was}..{commit}");
+        return takes(repo, base, commit, How::Pick, Some(own), again);
     }
+    takes(repo, base, commit, How::Squash, None, again)
 }
 
-fn takes(repo: &Path, base: &str, commit: &str, how: How, again: &str) -> Result<(), NotMerged> {
+/// Whether a plain folder whose history Workroom keeps can take `commit` now ([`keep_work`]). The person's edits are in
+/// nobody's way there, as they are saved first; a file that is left out of what is saved is.
+pub fn takes_a_keep(folder: &Path, base: &str, commit: &str, again: &str) -> Result<(), String> {
+    is_free(folder, base, again)?;
+    let unsaved = never_saved(folder, &format!("HEAD...{commit}"))?;
+    if unsaved.is_empty() {
+        return Ok(());
+    }
+    Err(never_saved_words(folder, &unsaved, again))
+}
+
+/// `range`: what is written, as two commits for `git diff`, where that is not what `commit` changed since it left the
+/// base. For a pick it is: counted from where the two sides parted, it would leave out what the base let go of, and add
+/// to it.
+fn takes(
+    repo: &Path,
+    base: &str,
+    commit: &str,
+    how: How,
+    range: Option<String>,
+    again: &str,
+) -> Result<(), NotMerged> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit").into());
     }
-    let current = one_line(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
-    if current != base {
-        return Err(format!(
-            "the project folder has {} checked out, not the base branch {base}; check out {base} there and {again}",
-            if current.is_empty() { "no branch" } else { &current }
-        ).into());
-    }
-    // The project folder is the person's. Whatever they have under way there is not this program's to end.
-    if let Some(what) = in_progress(repo) {
-        return Err(format!(
-            "the project folder has {what} of its own in progress; finish or abort it there, then {again}. Nothing was changed"
-        ).into());
-    }
+    is_free(repo, base, again)?;
     // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
     // person is told which files, and how to go on, before anything is tried.
-    // What the incoming side changed since it left the base is what the merge writes. A pick writes the one commit's own
-    // change: counted from where the two sides parted, it would leave out what the base let go of, and add to it.
-    let writes = match how {
-        How::Pick => format!("{commit}^1..{commit}"),
-        How::Merge | How::Squash => format!("HEAD...{commit}"),
-    };
+    let writes = range.unwrap_or_else(|| format!("HEAD...{commit}"));
     if let Some(why) = in_the_way(repo, &writes, again)? {
         return Err(NotMerged::Other(why));
     }
-    Ok(())
+    if how == How::Merge {
+        return Ok(());
+    }
+    // One new commit takes in all that is staged: git itself refuses a squash then, but not one of work that started
+    // from the newest base, nor a pick.
+    let staged = staged(repo)?;
+    if staged.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "the project folder has changes that are staged and in no commit: {}. Commit them or unstage them there, then {again}. Nothing was changed",
+        some_paths(&staged)
+    )
+    .into())
 }
 
 /// [`merge`] (one new commit on the base) or [`merge_in`] (a merge commit).
@@ -442,15 +490,11 @@ fn merge_with(
     again: &str,
     how: How,
 ) -> Result<String, NotMerged> {
-    takes(repo, base, commit, how, again)?;
+    // A pick writes the one commit's own change.
+    let range = (how == How::Pick).then(|| format!("{commit}^1..{commit}"));
+    takes(repo, base, commit, how, range, again)?;
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
-    // A pick goes onto what is staged and would commit that with it, where a merge refuses: so it is refused here.
-    if how == How::Pick && run(repo, &["diff", "--cached", "--quiet", "HEAD"])?.0 != 0 {
-        return Err(format!(
-            "the project folder has changes that are staged and in no commit; commit them or unstage them there, then {again}. Nothing was changed"
-        ).into());
-    }
     let squash = how != How::Merge;
     let result = if squash {
         // The change is staged by git's own merge (so a conflict is found as git finds it), then committed once.

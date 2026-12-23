@@ -266,10 +266,13 @@ def made_files(base, others):
     h.kill()
     check(head(two) == at and tip() == was and git(repo, "status", "--porcelain") == "", "cut in the middle of a finish, nothing went in")
     h.start()
-    check(idle(h.task(two)) and any("Nothing went into the project: finish it again" in n.get("text", "") for n in notes(two)), "the person is told to finish again", notes(two))
+    h.wait(two, lambda v: v["task"]["state"] == "merged", secs=60)
+    check((repo / "out.txt").read_text() == "a10 b10 " and git(repo, "log", "--format=%s").count(f"Merge task T{two}:") == 1
+          and any("it starts again by itself" in n.get("text", "") for n in notes(two))
+          and not any("finish it again" in n.get("text", "") for n in notes(two)),
+          "started again, it keeps its place in the line of finished work and goes in by itself, once", notes(two))
     quiet()
     says_made(p, "out.txt\nlist.txt", "sh gen.sh")
-    check(h.finish(two)[0] == 200 and (repo / "out.txt").read_text() == "a10 b10 ", "and it goes in then")
 
     # ------------------------------------------------------------------ a plain folder
     folder = base / "Made folder"

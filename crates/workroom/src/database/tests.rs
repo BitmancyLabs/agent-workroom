@@ -748,3 +748,38 @@ fn a_damaged_page_elsewhere_keeps_the_anchors() {
         json!(true)
     );
 }
+
+#[test]
+fn finished_work_that_waited_to_go_in_does_not_and_a_folder_is_as_it_is_now() {
+    let t = TestDir::new("wr-database", "finish-line");
+    let home = data(&t);
+    let line = |task: i64, state: &str| {
+        format!("INSERT INTO finish_line (task_id, project_id, pos, since, run, state, seen) VALUES ({task}, 1, {task}, 1, 1, '{state}', 'c');")
+    };
+    let half = |project: i64, seen: &str| {
+        format!("INSERT INTO finish_half (project_id, task_id, seen, was, tip) VALUES ({project}, 1, '{seen}', 'w', 't');")
+    };
+    let rows = [
+        line(1, "going"),
+        line(2, "waits"),
+        line(3, "left"),
+        line(4, "in"),
+    ]
+    .concat();
+    raw(&home)
+        .execute_batch(&(rows + &half(1, "gone since") + &half(2, "then")))
+        .unwrap();
+    let copy = went_on(&home);
+    raw(&home)
+        .execute_batch(&("DELETE FROM finish_half;".to_string() + &half(2, "now")))
+        .unwrap();
+    put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+    assert_eq!(
+        all(&home, "SELECT task_id, state FROM finish_line"),
+        [json!({"task_id": 3, "state": "left"})]
+    );
+    assert_eq!(
+        all(&home, "SELECT project_id, seen FROM finish_half"),
+        [json!({"project_id": 2, "seen": "now"})]
+    );
+}

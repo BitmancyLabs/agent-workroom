@@ -435,8 +435,18 @@ fn permissions_as_now(conn: &Connection, then: &str, present: bool) -> Result<()
 /// server was changed (an answer given for the tool before it does not hold for the one after).
 const COUNTS: &[&str] = &["meter", "budget_marks", "hook_seen", "mcp_changes"];
 
+/// What is not about the work but about the projects' own folders, which going back does not touch: there it says what
+/// is so now. (What a finish that was cut half way left in one.)
+const OF_THE_DISK: &[&str] = &["finish_half"];
+
 fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
-    for table in COUNTS {
+    for table in OF_THE_DISK {
+        if !shared(conn, then, table)?.is_empty() {
+            conn.execute(&format!("DELETE FROM {then}.{table}"), [])
+                .map_err(err)?;
+        }
+    }
+    for table in OF_THE_DISK.iter().chain(COUNTS) {
         let both = shared(conn, then, table)?.join(", ");
         if !both.is_empty() {
             conn.execute(
@@ -453,6 +463,12 @@ fn keep_counts(conn: &Connection, then: &str) -> Result<(), String> {
 const STOPPED: &[(&str, &[&str], &str)] = &[
     ("resume_after_limit", &[], "DELETE FROM {t}"),
     ("turn_line", &[], "DELETE FROM {t}"),
+    // Finished work goes in when the person presses Finish again. One that was sent back waits for them already.
+    (
+        "finish_line",
+        &["state"],
+        "DELETE FROM {t} WHERE state != 'left'",
+    ),
     ("queued", &["held"], "UPDATE {t} SET held = 1"),
     ("messages", &["state"], "UPDATE {t} SET state = 'held' WHERE state = 'waiting'"),
     (

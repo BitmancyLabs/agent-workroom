@@ -48,6 +48,18 @@ export const isResting = (t: any) => t.state === "idle" && (!!t.resumes_at || !!
 // itself, so nothing waits on the person.
 export type TaskLine = { ahead: number; for: string; words: string; why: string; since: number };
 export const lineOf = (t: any): TaskLine | null => t?.line ?? null;
+// A finished task's place in the line of finished work (the server's finish_line.rs), which says in what order work goes
+// into the project: it waits, goes in now, or left without going in (`kind`: why). `still`: the line stands still for
+// something only the person can put right; `cut`: what a restart left half done in their folder is theirs to judge;
+// `order`: the lower goes in first.
+export type FinishPlace = { state: "waits" | "going" | "left"; ahead: number; order: number; words: string; why: string; still: boolean; cut: boolean; kind: string };
+export const finishPlace = (t: any): FinishPlace | null => t?.finish_line ?? null;
+/** Finished, and it goes in by itself: nothing to finish again meanwhile. */
+export const finishWaits = (t: any) => ["waits", "going"].includes(finishPlace(t)?.state ?? "");
+/** Finished, and it did not go in: what the person looks at next. */
+export const finishBack = (t: any) => t?.state === "idle" && !isResting(t) && !t.line && finishPlace(t)?.state === "left";
+/** It did not go in because newer work changed the same: the agent combines them next. */
+export const finishClash = (t: any) => finishBack(t) && finishPlace(t)?.kind === "clash";
 // A heavy command of the task (its check, its setup, its workflow's command) that waits until the machine has room beside
 // other tasks' (the server's check_line.rs): whose it is, its place, and what it waits for, in words.
 export type CommandWaits = { what: string; ahead: number; words: string; why: string; since: number };
@@ -96,6 +108,8 @@ export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
   if (lineOf(t)) return "line";
+  // Finished, and waiting for its turn to go in. Where the line stands still for the person, it is theirs.
+  if (finishWaits(t) && t.state !== "working") return finishPlace(t)!.still ? "yours" : "finishing";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
   // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
   // own status asks the same: open and waiting).
@@ -104,6 +118,7 @@ export function stageOf(t: any) {
   if (t.state === "working") return "running";
   if (isResting(t)) return "resting";
   if (turnFailed(t)) return "failed";
+  if (finishBack(t)) return "yours";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
   if (t.chat && t.state === "idle") return "chat";
   if (finishLeft(t)) return "finish";

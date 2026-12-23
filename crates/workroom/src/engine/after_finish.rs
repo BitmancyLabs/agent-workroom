@@ -183,6 +183,21 @@ impl Engine {
             })
     }
 
+    /// Whether a run of this task's command began at `since` or later: its folder (`tN-TIME`) says when.
+    pub(super) fn after_finish_began(&self, task_id: i64, since: i64) -> bool {
+        let prefix = format!("t{task_id}-");
+        std::fs::read_dir(self.home.join("after-finish"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                let time = name.strip_prefix(&prefix)?.split('-').next()?.to_string();
+                time.parse::<i64>().ok()
+            })
+            .any(|began| began >= since)
+    }
+
     fn after_finish_launch(
         &self,
         task_id: i64,

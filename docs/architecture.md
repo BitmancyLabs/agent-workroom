@@ -409,6 +409,26 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow action or agent tool starts them, and an agent cannot reach the page. Each run is written to the record
    (`task.push`, `task.draft_pr`) with the commands, how they ended and the end of what they printed. Nothing asks a
    question (a sign-in that needs one fails), and a run is ended after 10 minutes.
+   Finished work goes into a project one task at a time (`engine/finish_line.rs`, table `finish_line`). With nothing
+   ahead a Finish goes in at once. Else the task takes a place, kept in the database, and goes in by itself: the line
+   is looked along when something about it changes, at the end of every turn and with the clock's look. It goes in only
+   as the commit the person read. A changed commit, a check that fails or is not known to have passed, a clash or a
+   versions choice sends it back with the reason (`finish.line.left`), and the next one passes it; one whose check runs
+   is passed meanwhile. A message, a Stop or Discard takes it out; a paused project's line stands still, and so does
+   one with an edit of the person's own in the way. This line is not the one of turns that wait for room
+   (`engine/turn_line.rs`). Only the page's requests and `workroom task finish` put work in it or move it (`POST
+   /api/tasks/N/finish-line/first|out|take-back`): no agent tool and no workflow action does, which a test in
+   `engine/finish_line_tests.rs` holds. While something stands in the way, a look only asks whether it still does.
+   After a restart, and after any error of a finish, the commit in the project is the proof of what went in: it is
+   looked for among the commits made since the place kept just before, so nothing goes in twice and what follows a
+   finish happens once. What follows and cannot be written to the database is tried again until it is done; the command
+   after Finish starts only then, and nobody else goes in before. The entry `task.merge` holds nothing up: while the
+   record cannot take it, it waits beside it, where it is looked for too before another is written. A finish refuses a
+   project with a staged change, so none ever goes into a task's commit. A file of the person's that an ignore rule
+   leaves out stops the line like an edit of theirs, in a plain folder too. What a cut finish left staged is kept with
+   the project (table `finish_half`), whatever becomes of its task. It is taken back when it is exactly what that
+   finish staged (`worktree::half_done`); when that cannot be told from an edit of the person's, nothing is touched,
+   and the line stands still and asks, on whichever task is next. `crates/workroom/tests/flow_finish_line.py` walks it.
    A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
    project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
    this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge

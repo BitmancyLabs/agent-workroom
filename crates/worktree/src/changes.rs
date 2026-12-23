@@ -15,7 +15,7 @@ pub fn same_files(dir: &Path, a: &str, b: &str) -> bool {
 }
 
 /// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).
-fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(super) fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     Ok(split_names(&git(dir, args)?))
 }
 
