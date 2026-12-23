@@ -889,7 +889,7 @@ impl Engine {
         self.check_line.stop_quick(task_id);
     }
 
-    /// A person stopped the agent, or gave the task up: nobody waits for what its runs say any more, so the one that
+    /// A person stopped the agent, or finished the task or gave it up: nobody waits for what its runs say any more, so the one that
     /// goes ends too, and with it its hold on the machine.
     pub(super) fn stop_runs(&self, task_id: i64) {
         self.end_runs(task_id);

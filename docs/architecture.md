@@ -324,8 +324,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    and 3 more seconds passed, with the result or with the run's number, and the agent gets the result with `wait_for`.
    Runs of one task use the same folders, so they go one after the other; one asked for while another goes waits in
    line, and the agent is told so at once, and behind which. A run that still waits when the turn ends is not made; one
-   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent or discards the
-   task, it is ended too.
+   that goes ends by itself, and the next turn can still ask for its result. When a person stops the agent, or finishes or
+   discards the task, it is ended too.
    Just before its sandbox starts, a run takes a place on the machine (`Lines::place`), and so do the project's check,
    its setup, the command that writes its made files and a workflow's command: with too little memory free for one more they wait, oldest first, before their
    time begins (`flow_heavy_commands.py`; [agents.md](agents.md#heavy-commands-wait-for-each-other)).

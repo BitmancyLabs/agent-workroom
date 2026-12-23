@@ -638,6 +638,8 @@ impl Engine {
                 params![sha, head, task_id],
             )
         })?;
+        // Nobody waits for what a run of its agent's says any more, and it holds a place on the machine.
+        self.stop_runs(task_id);
         self.drop_task_lives(task_id);
         // Its check copy's build output seeds the first check of the project's next tasks.
         self.keep_as_seed(task_id);
