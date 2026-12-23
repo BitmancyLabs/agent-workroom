@@ -210,8 +210,8 @@ impl Engine {
     }
 
     /// What a call of `start_task` chose, checked as things are now: `agent`, `workflow` and `goal` by their ids, each
-    /// with its name (`agent_name`, ...) for the person's card, `summaries`, the tasks whose summaries go with it, and
-    /// `after`, those it is to start after.
+    /// with its name (`agent_name`, ...) for the person's card, `summaries`, the tasks whose summaries go with it,
+    /// `after`, those it is to start after, and `changes`, what it is expected to change.
     /// Only what was chosen is in it.
     pub(super) fn lead_chosen(&self, project: &Value, args: &Value) -> R<Value> {
         let org = self.org_of_project(project);
@@ -281,6 +281,10 @@ impl Engine {
         if !after.is_empty() {
             chosen["after"] = json!(after);
         }
+        let changes = named_files::expected(&args["changes"])?;
+        if !changes.is_empty() {
+            chosen["changes"] = json!(changes);
+        }
         Ok(chosen)
     }
 
@@ -296,8 +300,10 @@ impl Engine {
                 body[key] = json!(id);
             }
         }
-        if chosen["after"].is_array() {
-            body["after"] = chosen["after"].clone();
+        for key in ["after", "changes"] {
+            if chosen[key].is_array() {
+                body[key] = chosen[key].clone();
+            }
         }
         if let Some(tasks) = chosen["summaries"].as_array() {
             body["attachments"] = tasks.iter().map(|n| json!({ "task": n })).collect();

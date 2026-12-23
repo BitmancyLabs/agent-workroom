@@ -170,6 +170,20 @@ fn entry_line(
     Some(format!("#{id} {} {words}", crate::cron::utc_text(ts)))
 }
 
+/// Does this event tell of another task that the reader, who may read `seen`, may not? Workroom's word that another
+/// task changed the same file (`same_files.rs`) names that task and its files: the person sees it on the page, an agent
+/// only where it may read that task.
+fn of_unseen(data: &Value, seen: &HashSet<i64>) -> bool {
+    data["same_files"]
+        .as_i64()
+        .is_some_and(|other| !seen.contains(&other))
+}
+
+/// The numbers of these items.
+fn numbers(items: &[(Value, &'static str)]) -> HashSet<i64> {
+    items.iter().filter_map(|(t, _)| t["id"].as_i64()).collect()
+}
+
 /// The kinds of events a conversation is read from.
 const KINDS: &str =
     "'prompt', 'say', 'result', 'note', 'workflow', 'check', 'think', 'tool', 'tool_result'";
@@ -301,7 +315,9 @@ impl Engine {
         let part = args["part"].as_str().unwrap_or("conversation");
         let title = task["title"].as_str().unwrap_or("");
         let (body, range, more) = match part {
-            "conversation" => self.conversation_of(item, args)?,
+            "conversation" => {
+                self.conversation_of(item, &numbers(&self.readable(task_id)?), args)?
+            }
             "record" => self.record_of_item(item, args)?,
             "summary" => {
                 let s = self.task_summary(item)?;
@@ -329,8 +345,14 @@ impl Engine {
         Ok(enveloped(item, title, how, part, &state, &body, &more))
     }
 
-    /// An item's conversation, as the page keeps it: the entries asked for, the range read, and how to read more.
-    fn conversation_of(&self, item: i64, args: &Value) -> R<(String, (i64, i64), String)> {
+    /// An item's conversation, as the page keeps it, for an agent that may read the items `seen`: the entries asked
+    /// for, the range read, and how to read more.
+    fn conversation_of(
+        &self,
+        item: i64,
+        seen: &HashSet<i64>,
+        args: &Value,
+    ) -> R<(String, (i64, i64), String)> {
         let tools = args["tools"].as_bool().unwrap_or(false);
         let thinking = args["thinking"].as_bool().unwrap_or(false);
         let limit = number(args, "limit", 80, MAX_ENTRIES);
@@ -356,6 +378,9 @@ impl Engine {
                 .as_str()
                 .and_then(|s| serde_json::from_str(s).ok())
                 .unwrap_or(Value::Null);
+            if of_unseen(&data, seen) {
+                continue;
+            }
             let id = r["id"].as_i64().unwrap_or(0);
             let Some(line) = entry_line(
                 id,
@@ -458,6 +483,7 @@ impl Engine {
         }
         let limit = number(args, "limit", 10, MAX_HITS);
         let mut items: Vec<(Value, &'static str)> = self.readable(task_id)?;
+        let seen = numbers(&items);
         if let Some(only) = args["item"].as_i64() {
             items.retain(|(t, _)| t["id"].as_i64() == Some(only));
             if items.is_empty() {
@@ -500,6 +526,9 @@ impl Engine {
                     .as_str()
                     .and_then(|s| serde_json::from_str(s).ok())
                     .unwrap_or(Value::Null);
+                if of_unseen(&data, &seen) {
+                    continue;
+                }
                 let text = redact(data["text"].as_str().unwrap_or("")).into_owned();
                 let Some(at) = text.to_lowercase().find(&lower) else {
                     continue;

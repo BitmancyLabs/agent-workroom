@@ -27,7 +27,7 @@ ENGINE = Path(__file__).resolve().parents[2] / "crates" / "workroom" / "src" / "
 
 # From the bottom up. `NAME/` is a folder with every file in it.
 AREAS = [
-    ("Base", """acting glance mod office org_files per_turn push_refused repeats said shell starting task_facts work_file
+    ("Base", """acting glance mod named_files office org_files per_turn push_refused repeats said shell starting task_facts work_file
         parts/"""),
     ("Sandboxes", "git_view scratch"),
     ("Accounts and agents", """account_keys account_runs account_users accounts agents_page budgets copilot_login
@@ -38,9 +38,9 @@ AREAS = [
     ("Views", "abilities health news notices reading"),
     ("Finish", """after_finish base_remote big_copy disk_room finish_line made publish tasks tidy update_waits
         versions"""),
-    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests session_reading wait_for
+    ("Team", """chats leads mcp mcp_server new_task proposals reach referred requests same_files session_reading wait_for
         messages/"""),
-    ("Workflow", "chat_files intake rooms workflows actions/"),
+    ("Workflow", "chat_files intake rooms starts_after workflows actions/"),
     ("Turns", """acp asking gate lapses own_lists recover restart session standing turn_line warm waits turn/
         composer/"""),
     ("Upkeep", "archive backups clock opening space"),
@@ -84,12 +84,14 @@ examples Engine::add_workflow
 finish_line turn_line::place_words
 guidance Engine::reading_for
 health Engine::bringing_back_count
+lead_choices Engine::after_of_new_task
 lead_choices Engine::load_workflow
 lead_choices Engine::project_workflow_view
 lead_choices Engine::with_referred
 lead_choices Engine::workflows_view
-leads Engine::line_view
 leads Engine::starts_no_turns
+leads Engine::waits_view
+links Engine::after_soon
 links Engine::unblocked_soon
 made Engine::flow_claim
 made Engine::flow_starts
@@ -116,8 +118,12 @@ mod Engine::org_of_subject
 mod Engine::read_settled_notices
 mod web::WebTools::note
 mod workflows::follow_builtin
+new_task Engine::after_claim
+new_task Engine::after_of_new_task
+new_task Engine::after_soon
 new_task Engine::flow_after
 new_task Engine::flow_hold
+new_task Engine::flow_waits_after
 new_task Engine::place_new_task
 new_task actions::Cause::event
 new_task actions::Cause::person
@@ -137,12 +143,13 @@ project_controls Engine::stop_running
 project_controls composer::valid_choice
 quick_check Engine::remove_kept
 reading Engine::flow_view
-reading Engine::line_view
 reading Engine::open_proposals
 reading Engine::requests_now
 reading Engine::restart_view
+reading Engine::same_files_view
 reading Engine::say_line
 reading Engine::waits_for
+reading Engine::waits_view
 reading actions::show_own_agent
 reading composer::Extra::stored_in
 reading composer::queue::queued_in
@@ -178,6 +185,8 @@ settings_page Engine::set_project_workflow
 shares Engine::prompt_or_queue
 shares Engine::versions_bind
 shares Engine::versions_note
+starts_after Engine::line_view
+starts_after Engine::starts_no_turns
 task_agent Engine::org_limits
 task_agent Engine::org_of_task
 task_agent Engine::packages_bind
@@ -194,6 +203,7 @@ tasks Engine::not_while_flowing
 tasks Engine::out_of_line
 tasks Engine::reopen_in_workflow
 tasks Engine::reopens_in_place
+tasks Engine::start_before
 tasks Engine::stop_bringing_back
 tasks Engine::stop_command
 tasks actions::Flow::of

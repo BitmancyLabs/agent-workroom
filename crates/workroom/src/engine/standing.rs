@@ -182,6 +182,7 @@ impl Engine {
             return Ok(word);
         }
         if task["state"] == TaskState::New && self.waits_for_tasks(task_id) {
+            task["line"] = self.waits_view().remove(&task_id).unwrap_or(Value::Null);
             return Ok("waits_for_tasks");
         }
         if !flow.waiting_for_person().is_empty() {
@@ -283,7 +284,6 @@ impl Engine {
             "note": task["note"],
             "command_waits": self.heavy_view().remove(&id),
             "finish_line": self.finish_view().remove(&id),
-            "line": self.waits_view().remove(&id),
             "queued": self.queued(id)?.len(),
             "proposals": proposals,
             "branch": task["branch"], "head": task["head_sha"],

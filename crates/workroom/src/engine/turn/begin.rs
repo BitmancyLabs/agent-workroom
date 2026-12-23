@@ -188,6 +188,7 @@ impl Engine {
         self.say_who_took_it(asked, &chosen);
         self.meter_begin(begun.turn_id, &chosen.task, &chosen.agent, by);
         let handed = self.hand_messages(task_id, begun.turn_id, &mut extra);
+        let same_files = self.same_files_for_turn(task_id, chosen.read_only, &mut extra);
         let ctx = Self::turn_ctx(asked, role, &chosen, &begun, head, extra);
         self.say_begun(&ctx);
 
@@ -200,6 +201,7 @@ impl Engine {
         // What the budgets let through is used and said now that the turn runs.
         self.budget_passed(&budget);
         self.messages_told(task_id, ctx.turn_id, &handed);
+        self.same_files_told(task_id, &same_files);
         Ok(ctx.turn_id)
     }
 

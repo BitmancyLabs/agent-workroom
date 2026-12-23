@@ -163,6 +163,8 @@ CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT 
   kind TEXT NOT NULL, by TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS links_from ON links (from_task);
 CREATE INDEX IF NOT EXISTS links_to ON links (to_task);
+CREATE TABLE IF NOT EXISTS same_files (task INTEGER NOT NULL, other INTEGER NOT NULL, path TEXT NOT NULL,
+  told INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL, PRIMARY KEY (task, other, path)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
   from_goal TEXT NOT NULL DEFAULT '', to_goal TEXT NOT NULL, org TEXT NOT NULL, wait INTEGER NOT NULL DEFAULT 1,
   state TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,
@@ -553,6 +555,9 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // the files a command writes that are still to be written again once the task's agent has combined the others,
         // as JSON (`engine::made`); empty is none
         ("tasks", "made_due"),
+        // the files and folders the task is expected to change, as JSON, as its maker named them; empty is none
+        // (`engine/same_files.rs`)
+        ("tasks", "changes"),
         // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
         // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
         // the branch is still there
@@ -606,6 +611,8 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // of a `blocks` link: 1 while the blocked task is to start by itself once the other is finished
         // (`engine::starts_after`)
         ("links", "starts", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 while it is said that two open tasks of the project have changed the same file (`engine/same_files.rs`)
+        ("projects", "same_files", "INTEGER NOT NULL DEFAULT 1"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the project's coordinator: 1 while it is on; its conversation (a quick chat whose `lead_of` is the

@@ -85,6 +85,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    `flow_turn_line.py`; [agents.md](agents.md#how-many-turns-run-at-once)). A task that is to start after others does
    not come here before they are finished: until then it has no session and no copy (`engine/starts_after.rs`,
    `flow_starts_after.py`; [links.md](links.md#starting-after-other-tasks)).
+   Once a turn's work is committed, the files it changed are held against those of the project's other open tasks, and
+   what two of them share is said once to the person and to each agent (`engine/same_files.rs`, `flow_same_files.py`;
+   [links.md](links.md#tasks-that-change-the-same-file)).
    Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
    of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
    repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at

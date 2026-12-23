@@ -15,7 +15,7 @@ import { useHere } from "../lib/here";
 import { ShareAskCards } from "./Shares";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
-import { readTask, withEvents } from "../lib/queries";
+import { namesTask, readTask, withEvents } from "../lib/queries";
 import { later, reread } from "../lib/soon";
 import { spentWords, timeSpent, useNow } from "../lib/time";
 import { agentName, checkWaits, choiceWaits, choiceWords, commandWaits, CUT_FINISH, cutWords, failWords, finishClash, finishLabel, finishLeft, finishPlace, finishTitle, finishWaits, finishWords, isResting, lineOf, restWhy, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
@@ -71,7 +71,9 @@ function useTask(id: number) {
       event: (e: LiveEvent) => {
         if (e.kind === "agent_offer") return; // the state's reports change; the page's state comes again
         if (e.kind === "state" && (e.data?.line || e.data?.restart)) { soon(); return; } // a line for room moved, a restart was asked for: neither names a task
-        if (e.task_id !== id) return;
+        if (e.kind === "state" && e.data?.project) { soon(); return; } // what the project's settings show of a task
+        // Another task that changed the same files: it is named no more once it has ended.
+        if (e.task_id !== id) { if (e.kind === "state" && namesTask(queryClient.getQueryData(["task", id]), e.task_id ?? 0)) soon(); return; }
         if (e.kind === "preparing") { setPreparing(String(e.data?.text ?? "")); return; }
         if (e.kind === "quick_check") { setQuickSaid(String(e.data?.output ?? "")); return; }
         if (quickRan(e)) setQuickSaid("");

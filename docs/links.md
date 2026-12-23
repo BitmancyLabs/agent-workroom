@@ -41,6 +41,28 @@ builds on other work, or that changes the same files: the price list first, then
 
 It stays inside one project, and a task starts after at most 10 others when it is made.
 
+## Tasks that change the same file
+
+Two unfinished tasks of a project can change the same file. Nothing goes wrong by it: the two changes come together when
+both are finished. That is easier when the agents know of it while they work, so Workroom says it early:
+
+- When a turn's work is kept and an open task of the project has changed one of the same files, both conversations say so,
+  once for each file. The task's Details name the other task and the files beside its changes, for as long as both are
+  open.
+- Each agent hears it at the start of its next turn, once, if it may see the other task in `list_peers`
+  ([messages.md](messages.md)). No turn starts for it, and nothing is held up. In a step whose agent only reads the work,
+  the word waits for the next turn that may change it. An agent that reads conversations finds the line only where it may
+  read the other task too.
+- The project's coordinator is told when it made or messaged one of the two.
+
+Whoever makes a task can say beforehand which files or folders it is to change (`changes`, at most 10). The task's
+Details show them, `list_peers` and `project_status` give them to the agents, and a coordinator that makes a task hears
+which open tasks change the same, so that it can let the new one start after them. It is a word to the others, never a
+limit: the task may change any file.
+
+The project's files that a command writes are left out. The project's settings turn it off under **Tasks that change
+the same file**; a new project has it on.
+
 ## Making and removing links
 
 On a task's page, Details has **Links**: each link from that task's side (Waits on, Starts after, Blocks, Related to,
@@ -57,7 +79,9 @@ on itself through others. **Starts after** is also refused on a task that has st
 |---|---|
 | `GET /api/tasks/N/links` | The task's links, each from its side (`as`: `blocks`, `blocked_by`, `relates`, `uses`, `used_by`) with the other task (`task`: `id`, `title`, `state`, `step`, `project_id`, `project`, `ended`), and whether it also starts the task it blocks (`starts`); `blocked` is whether a task that blocks it has not ended |
 | `POST /api/tasks/N/links` | Make one: `{"task": M, "as": "blocked_by"}`, from task N's side; `after` is `blocked_by` that also starts task N |
-| `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it |
+| `POST /api/tasks` | With `"after": [M, ...]`, the new task starts by itself once those are finished. A `start` of it starts it at once. With `"start": false` they only block it. `"changes": ["prices.txt", "plans/"]` says which files or folders it is to change |
+| `GET /api/tasks/N` | Its `task` has `same_files`, the open tasks that changed the same files (`task`, `title`, `files`, `count`), and `changes`, what it is to change |
+| `POST /api/projects/N/same-files` | `{"on": false}`: nothing is said of tasks that change the same file |
 | `POST /api/links/ID/remove` | Take one away |
 
 `GET /api/state` has `links`: every link between tasks that are not discarded (`id`, `from`, `to`, `kind`), each
@@ -69,7 +93,7 @@ A task that waits to start after others has `line` in `/api/state` and in its ow
 
 ## The record
 
-`link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
+`project.same_files` when you turn the word on tasks that change the same file on or off. `link.add` and `link.remove`, with the link's tasks and kind, and `starts` for one that starts a task. The start itself is
 `task.start`, by whoever asked for the wait, with `principal` `links`; `task.after_gone` says why a task will not start by
 itself any more. A workflow's `unblocked` list is recorded as every
 workflow action is, with `principal` `links`.

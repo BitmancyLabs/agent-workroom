@@ -57,6 +57,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   ticker PATH              start a process of its own, in a session of its own, that adds a line to PATH every tenth of a
                            second until it is ended, as a dev server an agent leaves running would
   heard                    say the first line of the message it was sent (where Workroom puts a note of its own)
+  told                     say all of what Workroom put before the message, or the message itself where it put nothing
   authfail [always]        the first time (or always): end as the real program does when its sign-in was revoked
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
@@ -849,6 +850,8 @@ while True:
             last = f"ticking into {rest}"; say(last)
         elif verb == "heard":
             last = "heard: " + prompt.split("\n", 1)[0]; say(last)
+        elif verb == "told":
+            last = "told: " + " | ".join(prompt.split("\n\n[What started this turn]\n\n")[0].split("\n")); say(last)
         elif verb == "leak":
             # Put together here, so the made-up token is in no prompt and no file of the test itself.
             token = "sk-ant-" + "oat01-" + "Zz9_" * 10

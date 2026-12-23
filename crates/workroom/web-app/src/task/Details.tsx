@@ -17,6 +17,7 @@ import { SharedFolders } from "./Shares";
 import { WhyThis } from "./WhyThis";
 import { grantWords } from "./Asks";
 import { act, api } from "../lib/api";
+import { openTask } from "../lib/openTask";
 import { dateTime, rel } from "../lib/time";
 import { Button } from "@/components/ui/button";
 import { LeadOverview } from "../pages/Project";
@@ -118,11 +119,19 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, on
         <h4 id="d-changes-h" className="d-card-h">{chat ? "Files" : "Changes"}</h4>
         <KV id="d-status" className="kv small" pairs={[
           ["Changes", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "none yet"],
-          !chat && ["Check", checkWords, checkTone]]} />
+          !chat && ["Check", checkWords, checkTone],
+          // Named by whoever made the task: a word to the others, not a limit.
+          task.changes?.length ? ["Is to change", <span id="d-will-change">{task.changes.join(", ")}</span>] : null]} />
         {files.length ? <div id="d-files" className="files mono small">
           {files.slice(0, 8).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)}
           {files.length > 8 ? <div className="dim">{`and ${files.length - 8} more`}</div> : null}
         </div> : <div id="d-files" hidden />}
+        {/* Other unfinished tasks that changed the same files: known before one of them is finished. */}
+        {task.same_files?.length ? <ul id="d-same" className="mt-2 grid list-none gap-1 p-0 text-xs text-muted-foreground" aria-label="Also changed by other tasks">
+          {task.same_files.map((s: any) => <li key={s.task} className="wrap-anywhere">
+            <button type="button" className="link" data-task={s.task} onClick={() => openTask(s.task)}>{`“${s.title}”`}</button>
+            {` has changed ${s.files.join(", ")}${s.count > s.files.length ? ` and ${s.count - s.files.length} more` : ""} too`}</li>)}
+        </ul> : null}
       </section>
 
       <section className="d-card" aria-labelledby="d-agent-h">

@@ -41,6 +41,31 @@ fn seen_from(kind: &str, from_here: bool) -> &'static str {
 }
 
 impl Engine {
+    /// The links of a task that is being made: all of them or none. `starts`: it starts by itself after them, else they
+    /// only block it. The entry that records the task (`task.create`) names them.
+    pub(super) fn links_of_new_task(
+        &self,
+        task_id: i64,
+        after: &[i64],
+        starts: bool,
+        by: &str,
+    ) -> R<()> {
+        if after.is_empty() {
+            return Ok(());
+        }
+        self.db(|c| {
+            let tx = db::write_tx(c)?;
+            for other in after {
+                db::exec(
+                    &tx,
+                    "INSERT INTO links (from_task, to_task, kind, starts, by, ts) VALUES (?1, ?2, 'blocks', ?3, ?4, ?5)",
+                    params![other, task_id, starts, by, now()],
+                )?;
+            }
+            tx.commit().map_err(|e| format!("database: {e}"))
+        })
+    }
+
     /// A task that can be linked: one that is there, is not a quick chat, and was not discarded.
     fn linkable(&self, task_id: i64) -> R<rows::Task> {
         let task = self.task(task_id)?;

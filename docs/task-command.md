@@ -94,7 +94,7 @@ In both:
 | `runs_as`, `runs_as_name` | The agent program or account that runs it: `claude`, `Claude Code` |
 | `agent`, `model` | The named agent and the model, empty when none was chosen |
 | `waits` | Why its next turn has not started, when it starts by itself: `for` (`limit`, `consent`, `restart`, `refused`), `words` (the reason, in short), `why` in whole sentences, and `at`, when it starts, if that is known. `null` otherwise |
-| `line` | The same for a task in line: `for`, `ahead` (how many are before it), `words` (its place, in short), `why`, and `since`, when it joined. `null` when it is in none |
+| `line` | The same for a task in line: `for`, `ahead` (how many are before it), `words` (its place, in short), `why`, and `since`, when it joined. One that starts once other tasks are finished is told the same way, with `for` of `after`. `null` otherwise |
 | `state` | The state Workroom stores. Use `standing`: `idle` alone does not say whether the work is done |
 
 For one task also:
@@ -105,7 +105,6 @@ For one task also:
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn |
 | `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
-| `line` | What the task itself waits for, for room or for other tasks: `for`, `words`, `why`. `null` when it waits for neither |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |

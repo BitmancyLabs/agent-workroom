@@ -110,6 +110,7 @@ impl Engine {
             disk_room: disk_room::Room::default(),
             lead_settling: Mutex::new(HashSet::new()),
             after_looking: Mutex::new(HashSet::new()),
+            changed_files: Mutex::new(HashMap::new()),
         });
         let _ = engine.me.set(Arc::downgrade(&engine));
         let me = Arc::downgrade(&engine);

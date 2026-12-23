@@ -25,7 +25,8 @@ function chosenWords(c: any): string {
   ].filter(Boolean);
   const how = parts.length ? `Started, it ${c.agent ? "" : "runs "}${parts.join(", ")}.` : "";
   const when = after.length ? `It begins by itself once ${after.length > 1 ? "tasks" : "task"} ${after.join(", ")} ${after.length > 1 ? "are" : "is"} finished.` : "";
-  return [how, when].filter(Boolean).join(" ");
+  const what = c?.changes?.length ? `It is to change ${c.changes.join(", ")}.` : "";
+  return [how, when, what].filter(Boolean).join(" ");
 }
 
 export function ProposalCard({ p, st }: { p: any; st: any }) {

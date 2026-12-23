@@ -46,6 +46,8 @@ struct Asked<'a> {
     step: Option<&'a str>,
     /// The tasks it is to start after, by number (`starts_after.rs`); null for none.
     after: &'a Value,
+    /// The files and folders it is expected to change (`same_files.rs`); null for none.
+    changes: &'a Value,
     /// Not with `"start": false`: those tasks then only block it, and it waits for the person's Start.
     by_itself: bool,
 }
@@ -72,6 +74,7 @@ impl<'a> Asked<'a> {
             workflow: said("workflow"),
             step: said("step"),
             after: &body["after"],
+            changes: &body["changes"],
             by_itself: body["start"] != json!(false),
         })
     }
@@ -112,6 +115,8 @@ struct NewTask<'a> {
     /// The tasks it is to start after, and whether it does so by itself.
     after: Vec<i64>,
     by_itself: bool,
+    /// The files and folders it is expected to change.
+    changes: Vec<String>,
 }
 
 impl Engine {
@@ -219,6 +224,7 @@ impl Engine {
             return Err(no(400, "a quick chat does not wait for tasks"));
         }
         let after = self.after_of_new_task(asked.project_id, asked.after)?;
+        let changes = named_files::expected(asked.changes)?;
         // The workflow the task is on: the one it names, else its project's, as the file is now. The task keeps
         // that version; it starts in the workflow's first step.
         let placed = self.place_new_task(
@@ -244,6 +250,7 @@ impl Engine {
             placed,
             after,
             by_itself: asked.by_itself,
+            changes,
         })
     }
 
@@ -446,12 +453,13 @@ impl Engine {
             let id = db::insert(
                 &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes, runs_program, agent_file, changes) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27, ?28)",
                 params![new.project_id, new.title, new.prompt, choices.model, choices.effort, choices.mode, new.kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.map_or(0, |m| m.parent),
                     made.map_or("", |m| m.source), agent_tools, agent_messages, goal.id, goal.name, goal.notes,
-                    who_runs::program_of(&new.agent), agent_file],
+                    who_runs::program_of(&new.agent), agent_file,
+                    if new.changes.is_empty() { String::new() } else { json!(new.changes).to_string() }],
             )?;
             if new.attached.attached() {
                 let stored = new.attached.stored().to_string();
@@ -531,6 +539,9 @@ impl Engine {
         if !goal.id.is_empty() {
             // The goal, and its notes in full as the task was given them: its agent is told them.
             detail["goal"] = json!({"id": goal.id, "name": goal.name, "notes": goal.notes});
+        }
+        if !new.changes.is_empty() {
+            detail["changes"] = json!(new.changes);
         }
         if !new.after.is_empty() {
             let how = if new.by_itself { "after" } else { "blocked_by" };

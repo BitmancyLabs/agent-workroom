@@ -12,7 +12,7 @@ import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState"
 import { getConsent, loadConsent, showConsent } from "./lib/consent";
 import { readOrgs } from "./lib/org";
 import { queryClient } from "./lib/query";
-import { taskChanged } from "./lib/queries";
+import { taskChanged, tasksNamingChanged } from "./lib/queries";
 import { getRoute } from "./lib/route";
 import { setTheme, themeChoice } from "./lib/theme";
 import { toast } from "./lib/toast";
@@ -40,9 +40,10 @@ function onEvent(e: LiveEvent) {
   // Read again after an offer too: a read under way since before it would take it away.
   if (["state", "ask", "answer", "check", "message", "message_state", "agent_offer"].includes(e.kind)) reloadSoon();
   // Whatever happened to a task, what the page read of it is out of date, also where it does not show now.
-  if (typeof e.task_id === "number" && e.task_id > 0) taskChanged(e.task_id);
-  // A line for room moved, or a restart was asked for or called off: it names no task, and any task may wait for it.
-  else if (e.kind === "state" && (e.data?.line || e.data?.restart)) taskChanged();
+  if (typeof e.task_id === "number" && e.task_id > 0) { taskChanged(e.task_id); if (e.kind === "state") tasksNamingChanged(e.task_id); }
+  // A line for room moved, a restart was asked for or called off, or a project's settings: it names no task, and any
+  // task may wait for it or be shown by them.
+  else if (e.kind === "state" && (e.data?.line || e.data?.restart || e.data?.project)) taskChanged();
   // A message between agents sent, given, released or dropped: that item's messages are read again, now where they
   // show, and when they next show where they do not (task/Messages.tsx).
   if ((e.kind === "message" || e.kind === "message_state") && e.task_id) messagesChanged(e.task_id);

@@ -71,6 +71,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.task_setup` | set the setup run before an agent starts to {command} | Workroom |
 | `project.made_files` | set the files a command writes to {files}, and the command to {command} | Workroom |
+| `project.same_files` | turned {on} the word that two tasks changed the same file | Workroom |
 | `project.packages` | downloaded the project's Python packages ({count} files) | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |

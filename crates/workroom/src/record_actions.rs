@@ -143,6 +143,10 @@ pub const ACTIONS: &[Action] = &[
         "set the files a command writes to {files}, and the command to {command}",
     ),
     a(
+        "project.same_files",
+        "turned {on} the word that two tasks changed the same file",
+    ),
+    a(
         "project.packages",
         "downloaded the project's Python packages ({count} files)",
     ),

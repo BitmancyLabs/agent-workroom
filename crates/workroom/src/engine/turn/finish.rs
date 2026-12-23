@@ -198,6 +198,9 @@ impl Engine {
                 "cut_off": end.cut_off,
             }),
         );
+        if !commit.is_empty() {
+            self.same_files_found(task_id);
+        }
         self.follows(
             ctx,
             Settled {
