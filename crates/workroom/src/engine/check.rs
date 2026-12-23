@@ -591,12 +591,21 @@ impl Engine {
 
     /// Whether an item's workflow waits for the check of it that has just ended. The check of a turn's work runs beside
     /// what the workflow does after that turn, and a quick one ends before the item is in the step that waits for it: so
-    /// while the workflow acts on the item, this gives it a moment to get there.
+    /// while the workflow acts on the item, or is about to as its turn has just ended, this gives it a moment to get there.
     pub(super) fn check_is_followed(&self, task_id: i64) -> bool {
+        if !self
+            .row("tasks", task_id)
+            .is_ok_and(|t| Self::on_own_workflow(&t))
+        {
+            return false;
+        }
         let until = std::time::Instant::now() + LIST_WAIT;
         loop {
-            // Looked up in this order: a list that ends in between has left its wait in the row.
-            let acts = lock(&self.flowing).contains(&task_id);
+            // Looked up in this order: what follows a turn hands over to the list before it is done, and a list that ends
+            // in between has left its wait in the row.
+            let turn_ended = lock(&self.following).contains_key(&task_id)
+                && matches!(self.running_session(task_id), Ok(None));
+            let acts = turn_ended || lock(&self.flowing).contains(&task_id);
             if self.waits_for_check(task_id) {
                 return true;
             }
