@@ -13,8 +13,11 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
    follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
-   is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
-   remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
+   is behind it, the task says so in its conversation (`task.base_behind`). It says nothing when all that is online is
+   here already, as other commits: whether bringing it in would change a file is tried out among git's objects
+   (`worktree::online_brings`, `git merge-tree`; git before 2.38 cannot, and every commit counts then). The number it
+   gives is that of the changes that are new here, and there is none where that cannot be told. The fetch writes only
+   that branch's remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
    forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
    while a rebase or bisect is on it, or where a change not committed would be overwritten; moved in the worktree that

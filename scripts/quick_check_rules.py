@@ -181,6 +181,7 @@ RULES = [
     ("crates/worktree/src/never_saved.rs", "flow:kept flow:combine flow:base_remote"),
     ("crates/worktree/src/remote.rs", "flow:base_remote page:base"),
     ("crates/worktree/src/aside.rs", "flow:base_remote page:base"),
+    ("crates/worktree/src/online.rs", "flow:base_remote"),
     ("crates/worktree/src/worktrees.rs", "flow:tidy flow:archive"),
     ("crates/worktree/src/in_name.rs", "flow:check_ci"),
     # The page. Every file of its source also gets `types` (WIDE), and its build before anything else runs.

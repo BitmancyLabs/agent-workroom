@@ -6,7 +6,7 @@ from pathlib import Path
 from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 
-# seconds: 18
+# seconds: 22
 def base_remote(base, others):
     """A task's first turn looks at the remote the project's base branch follows: Workroom fetches that one branch
     into its remote-tracking ref (never into the person's own branch) and, when the base is behind it, says so in the
@@ -313,6 +313,33 @@ def base_remote(base, others):
               and any("The work finished here is in it already. This task starts from it." in n.get("text", "") for n in notes(t_sq))
               and git(squashed, "rev-parse", f"kept/main-{squashed_main[:7]}").strip() == squashed_main,
               "work that origin has already, squashed, does not hold the base back: it moves by itself", json.dumps(notes(t_sq))[:800])
+
+        # The same, with work finished here that is not online yet, so the base cannot move there. All that is online is
+        # here already: nothing is said, neither with update nor with the look alone. One change that is really new is.
+        back = clone("br-back")
+        for n in (3, 4):
+            (back / f"part{n}.txt").write_text(f"part {n}\n"); git(back, "add", "-A"); git(back, "commit", "-q", "-m", f"part {n}")
+        (seed / "part3.txt").write_text("part 3\n"); git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "part 3 (#2)")
+        git(seed, "push", "-q", str(origin), "main")
+        back_main = git(back, "rev-parse", "main").strip()
+        pid_back = h.ok("POST", "/api/projects", {"path": str(back)})["id"]
+        for setting in ("update", "on"):
+            h.ok("POST", "/api/settings", {"key": "base.check_remote", "value": setting})
+            t_back = h.new_task(pid_back, "say hello", title=f"Came back, {setting}", start=True)
+            h.wait(t_back, idle, secs=60)
+            until(lambda: git(back, "rev-parse", "refs/remotes/origin/main") == git(origin, "rev-parse", "main"), "the look", secs=20)
+            time.sleep(1)  # nothing may follow the look: give it time
+            check(behind_notes(t_back) == [] and not any(n.get("warn") for n in notes(t_back)) and h.entries("task.base_behind", task=t_back) == []
+                  and h.entries("task.base_fetch_failed", task=t_back) == [] and git(back, "rev-parse", "main").strip() == back_main,
+                  f"work finished here that came back as another commit is no newer version: nothing is said ({setting})", json.dumps(notes(t_back))[:800])
+        push(1)
+        h.ok("POST", "/api/settings", {"key": "base.check_remote", "value": "update"})
+        t_new = h.new_task(pid_back, "say hello", title="And one more", start=True)
+        h.wait(t_new, idle, secs=60)
+        said = behind_notes(t_new)
+        check(len(said) == 1 and "online, with 1 change that the copy here does not have" in said[0]["text"]
+              and "main is 2 commits behind origin/main" in said[0]["output"],
+              "with one that is new beside it, that one alone is counted; git's count stays under Details", json.dumps(said))
 
         # The setting turns the look off.
         off = clone("br-off")

@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "04:20",
+  "kind": "fixed",
+  "title": "No more warning about a newer version you already have",
+  "body": "Workroom sometimes said that a newer version of your project was online when everything in it was here already, because you had finished that work here and sent it yourself. Now it says so only when something is really missing here.",
+  "open": "",
+  "moved": []
+}

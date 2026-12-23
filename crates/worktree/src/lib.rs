@@ -338,6 +338,8 @@ mod merge;
 pub use merge::*;
 mod never_saved;
 pub(crate) use never_saved::*;
+mod online;
+pub use online::*;
 mod remote;
 pub use remote::*;
 mod tracking;
