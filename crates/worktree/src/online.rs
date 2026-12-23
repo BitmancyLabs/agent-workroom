@@ -312,6 +312,10 @@ pub fn online_brings(repo: &Path, base: &str, up: &Upstream) -> Result<Online, S
             Taken::Clash => return Ok(Online::Something),
         }
     }
+    // Not every file could be merged: which changes are here was told by the others alone.
+    if left.get() == 0 {
+        return Ok(Online::Something);
+    }
     Ok(match (whole, new) {
         (Taken::Clash, 0) => Online::Nothing,
         (_, 0) => Online::Something,
