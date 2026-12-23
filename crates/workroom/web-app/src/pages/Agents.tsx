@@ -244,8 +244,11 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   useEffect(() => {
     if (start && file !== JSON.stringify(stoodOn.current)) return;
     const mineOnly = changes(first, d);
-    // What a new agent runs as follows the accounts as they answer until the person picks it.
-    if (!start && !chose) { delete mineOnly.kind; delete mineOnly.account; }
+    // What a new agent runs as follows the accounts as they answer until the person picks it, or a model of it.
+    if (!start) {
+      if (chose || d.model || d.effort) Object.assign(mineOnly, { kind: d.kind, account: d.account });
+      else { delete mineOnly.kind; delete mineOnly.account; }
+    }
     if (Object.keys(mineOnly).length) unsaved.set(mine, mineOnly); else unsaved.delete(mine);
   }, [mine, d, file, chose]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {

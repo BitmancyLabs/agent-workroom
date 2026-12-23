@@ -17,9 +17,11 @@ const ROWS: usize = 500;
 const COLUMNS: usize = 60;
 /// The most text one file is read as, in bytes: a small file can name one long string in every cell.
 const TEXT: usize = 4 << 20;
-/// The most a workbook's sheets may unzip to together, and the most strings its cells share.
-const SHEET_PARTS: usize = 2 * PART;
+/// The most a workbook's list of sheets may unzip to, the most strings its cells share, and the longest name of a sheet
+/// in bytes (Excel's own limit is 31 characters).
+const LISTS: usize = 8 << 20;
 const STRINGS: usize = 1 << 20;
+const NAME: usize = 200;
 
 /// Which kind of office file a path is, by its name.
 pub(super) fn kind_of(path: &str) -> Option<&'static str> {
@@ -75,8 +77,7 @@ pub(super) fn text(path: &str, bytes: &[u8]) -> Option<String> {
 
 /// The paragraphs of a .docx's main text, empty ones left out. A tab is a tab and a line break a new line.
 fn document(bytes: &[u8]) -> Option<Vec<String>> {
-    let xml = unzip(bytes, "word/document.xml")?;
-    let xml = String::from_utf8_lossy(&xml);
+    let xml = part(bytes, "word/document.xml", PART)?;
     let mut out = Vec::new();
     let mut para = String::new();
     let mut room = TEXT;
@@ -117,11 +118,9 @@ fn document(bytes: &[u8]) -> Option<Vec<String>> {
 
 /// The sheets of an .xlsx, in the workbook's order, each as rows of cell text from A1.
 fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
-    let book = String::from_utf8_lossy(&unzip(bytes, "xl/workbook.xml")?).into_owned();
-    let rels = unzip(bytes, "xl/_rels/workbook.xml.rels")
-        .map(|r| String::from_utf8_lossy(&r).into_owned());
-    let strings =
-        unzip(bytes, "xl/sharedStrings.xml").map(|s| shared_strings(&String::from_utf8_lossy(&s)));
+    let book = part(bytes, "xl/workbook.xml", LISTS)?;
+    let rels = part(bytes, "xl/_rels/workbook.xml.rels", LISTS);
+    let strings = part(bytes, "xl/sharedStrings.xml", PART).map(|s| shared_strings(&s));
     let strings = strings.unwrap_or_default();
     // Each relationship's id and where its part is, relative to xl/ (or from the zip's root when it starts with /).
     let targets: Vec<(String, String)> = rels
@@ -136,7 +135,7 @@ fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
         })
         .unwrap_or_default();
     let mut sheets = Vec::new();
-    let (mut room, mut parts) = (TEXT, SHEET_PARTS);
+    let mut room = TEXT;
     for (i, t) in Tokens::new(&book)
         .filter_map(|t| match t {
             Token::Open("sheet", a, _) => Some(a),
@@ -159,15 +158,11 @@ fn workbook(bytes: &[u8]) -> Option<Vec<Value>> {
                 None => format!("xl/{p}"),
             })
             .unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", i + 1));
-        let Some(xml) = unzip(bytes, &part) else {
+        let Some(xml) = self::part(bytes, &part, PART) else {
             continue;
         };
-        if xml.len() > parts {
-            break;
-        }
-        parts -= xml.len();
-        let (rows, more) = sheet(&String::from_utf8_lossy(&xml), &strings, &mut room);
-        sheets.push(json!({"name": name, "rows": rows, "more_rows": more}));
+        let (rows, more) = sheet(&xml, &strings, &mut room);
+        sheets.push(json!({"name": clip(&name, NAME), "rows": rows, "more_rows": more}));
     }
     Some(sheets)
 }
@@ -282,9 +277,14 @@ fn cell_place(r: &str) -> Option<(usize, usize)> {
     Some((row, col))
 }
 
-/// One file out of a zip, unzipped: stored or deflated, at most [`PART`] bytes. None when the zip or the entry is not
+/// One part of an office file as text, at most `most` bytes: it is UTF-8 as Word and Excel write it, else none.
+fn part(zip: &[u8], name: &str, most: usize) -> Option<String> {
+    String::from_utf8(unzip(zip, name, most)?).ok()
+}
+
+/// One file out of a zip, unzipped: stored or deflated, at most `most` bytes. None when the zip or the entry is not
 /// one this reads (zip64, encrypted, another method).
-fn unzip(zip: &[u8], name: &str) -> Option<Vec<u8>> {
+fn unzip(zip: &[u8], name: &str, most: usize) -> Option<Vec<u8>> {
     let u16_at = |i: usize| {
         zip.get(i..i + 2)
             .map(|b| u16::from_le_bytes([b[0], b[1]]) as usize)
@@ -313,14 +313,14 @@ fn unzip(zip: &[u8], name: &str) -> Option<Vec<u8>> {
         if entry != name.as_bytes() {
             continue;
         }
-        if flags & 1 != 0 || size > PART || u32_at(local)? != 0x0403_4b50 {
+        if flags & 1 != 0 || size > most || u32_at(local)? != 0x0403_4b50 {
             return None;
         }
         let start = local + 30 + u16_at(local + 26)? + u16_at(local + 28)?;
         let data = zip.get(start..start.checked_add(packed)?)?;
         return match method {
             0 => Some(data.to_vec()),
-            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, PART).ok(),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, most).ok(),
             _ => None,
         };
     }
@@ -630,6 +630,14 @@ pub(super) mod tests {
         let said = text("big.xlsx", &zip_of(&files)).unwrap();
         assert!(said.len() < TEXT + (1 << 20), "{}", said.len());
         assert!(said.contains("more rows"), "what is left out is said");
+
+        // A sheet's name is no way round it, and a part that is not UTF-8 is not one of Excel's.
+        let book = format!(r#"<workbook><sheets><sheet name="{long}"/></sheets></workbook>"#);
+        let named = zip_of(&[
+            ("xl/workbook.xml", &book),
+            ("xl/worksheets/sheet1.xml", "<worksheet/>"),
+        ]);
+        assert!(text("named.xlsx", &named).unwrap().len() < 1000);
 
         let amps = format!(
             "<w:document><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:document>",
