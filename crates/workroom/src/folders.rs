@@ -219,26 +219,8 @@ pub struct Contents {
 /// task's copy holds it, and git keeps every version of it for good.
 pub const BIG_FILE: u64 = 50 << 20;
 
-/// Names that usually hold a password, a key or a token. Their examples (`.env.example`) do not count.
-pub fn secret_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    let example = [".example", ".sample", ".template", ".dist"]
-        .iter()
-        .any(|e| lower.ends_with(e));
-    (lower == ".env" || lower.starts_with(".env.")) && !example
-        || [".pem", ".key", ".p12", ".pfx", ".kdbx"]
-            .iter()
-            .any(|e| lower.ends_with(e))
-        || ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"].contains(&lower.as_str())
-        || [
-            ".netrc",
-            ".npmrc",
-            ".pypirc",
-            "credentials",
-            "credentials.json",
-        ]
-        .contains(&lower.as_str())
-}
+/// The names are the fence's, which goes by them too (`bwrap::Spec::gets_a_secret`).
+pub use fence::env::secret_name;
 
 pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
     let started = Instant::now();

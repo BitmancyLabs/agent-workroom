@@ -46,6 +46,8 @@ pub(super) struct Program {
     pub tail: Arc<Mutex<String>>,
     pub errors: Option<std::thread::JoinHandle<()>>,
     pub run: fence::session::Run,
+    /// The look at the disk for its scratch files (`scratch.rs`); none until the turn that started it asks for it.
+    pub scratch: Option<Arc<scratch::Watched>>,
 }
 
 /// Start `run` (its streams and process settings already set) on a thread of its own, which reads its output into
@@ -137,6 +139,7 @@ pub(super) fn start(run: fence::session::Run) -> Result<Program, String> {
         tail,
         errors: Some(errors),
         run,
+        scratch: None,
     })
 }
 
@@ -191,6 +194,21 @@ pub(super) fn end(kept: Kept) {
         kill_unit(unit);
         forget_unit(unit);
     }
+    scratch::clear_later(kept.program.run, kept.program.scratch);
+}
+
+/// End the program `child` when `live` keeps it ready. False when a turn has it, or it has ended.
+pub(super) fn end_if_kept(live: &Live, child: &Arc<Mutex<Child>>) -> bool {
+    let mut slot = lock(&live.warm);
+    if !slot
+        .as_ref()
+        .is_some_and(|k| Arc::ptr_eq(&k.program.child, child))
+    {
+        return false;
+    }
+    let kept = slot.take();
+    drop(slot);
+    kept.map(end).is_some()
 }
 
 /// End the program `live` keeps, if any.
@@ -213,6 +231,9 @@ pub(super) fn keep(
 ) -> Result<u64, Box<(Program, String)>> {
     if let Err(why) = fence::pause::hold(root_of(&program), HOLD_WAIT) {
         return Err(Box::new((program, why)));
+    }
+    if let Some(watched) = &program.scratch {
+        watched.held_still(true);
     }
     let id = KEPT_IDS.fetch_add(1, Ordering::SeqCst) as u64;
     let old = lock(&live.warm).replace(Kept {
@@ -251,6 +272,9 @@ pub(super) fn take(live: &Live, key: &str, conversation: &str, acp: bool) -> Opt
     let kept = lock(&live.warm).take()?;
     let alive = matches!(lock(&kept.program.child).try_wait(), Ok(None));
     if alive && kept.key == key && kept.conversation == conversation && kept.acp.is_some() == acp {
+        if let Some(watched) = &kept.program.scratch {
+            watched.held_still(false);
+        }
         fence::pause::release(root_of(&kept.program));
         return Some(kept);
     }

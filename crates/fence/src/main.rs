@@ -27,7 +27,7 @@
 //!                --relay-sock-name NAME
 //!                --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --nested  --node-bin PATH
 //!                --claude-commands  --bwrap PATH
-//!                --status-file FILE (once)
+//!                --status-file FILE (once)  --scratch DIR  --home-on-disk  --memory-dir DIR
 //!                --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N  --scope-prop NAME=VALUE
 //! ARGV-OPTIONS:  --etc-fds A,B,C,D (needed)  --work-fd N  --login-fd N  --status-fd N
 //!                --assume-caps LIST    (bind-fd, disable-userns, json-status-fd; without it the bubblewrap is asked)
@@ -36,6 +36,12 @@
 //! `--node-bin PATH` shows that file inside the fence as `/usr/local/bin/node`; PATH is the file's real, absolute
 //! path. Without the option no node is put there: nothing is looked for on `PATH`. `--setenv` is not for a secret
 //! (its value is on this command's line and on bubblewrap's).
+//!
+//! `--scratch DIR` puts the fence's `/tmp` and `/var/tmp` on the disk: DIR is this user's alone and holds two empty
+//! folders, `tmp` and `var-tmp`, made for this one start; the caller removes it afterwards. The home (`/tmp/home`)
+//! and each `--memory-dir` (a folder right below `/tmp`) stay in memory. `--home-on-disk` lets the home go to the disk
+//! too, and is not followed when anything in the request can hold a key or a sign-in. Without `--scratch` all of it is
+//! in memory.
 //!
 //! With `--sock-dir` the relay socket in that folder is bound into the fence and the folder becomes the working
 //! directory of the launcher (the socket is named by a relative path, which keeps clear of the socket path limit).
@@ -125,12 +131,12 @@ fn number(arg: &OsString, option: &str) -> Result<i32, Fail> {
 fn values_after(option: &OsStr) -> Option<usize> {
     Some(match option.to_str()? {
         "--socat-bridge" | "--workroom-port" | "--nested" | "--claude-commands" | "--scope"
-        | "--work-read-only" => 0,
+        | "--work-read-only" | "--home-on-disk" => 0,
         "--ro-bind" | "--setenv" => 2,
         "--work-copy" | "--login-dir" | "--sock-dir" | "--relay-sock-name" | "--node-bin"
         | "--bwrap" | "--status-file" | "--scope-unit" | "--memory-max" | "--tasks-max"
         | "--scope-prop" | "--etc-fds" | "--work-fd" | "--login-fd" | "--status-fd"
-        | "--assume-caps" => 1,
+        | "--assume-caps" | "--scratch" | "--memory-dir" => 1,
         _ => return None,
     })
 }
@@ -192,6 +198,12 @@ fn parse_fence(args: &[OsString]) -> Result<FenceArgs, Fail> {
             "--nested" => out.spec.nested = true,
             "--claude-commands" => out.spec.claude_commands = true,
             "--work-read-only" => out.spec.work_read_only = true,
+            "--scratch" => out.spec.scratch = Some(PathBuf::from(&take(&mut i, &name)?[0])),
+            "--home-on-disk" => out.spec.home_on_disk = true,
+            "--memory-dir" => out
+                .spec
+                .memory_dirs
+                .push(text(&take(&mut i, &name)?[0], "a folder")?),
             "--scope" => {
                 scope.get_or_insert_with(Scope::default);
             }
@@ -751,7 +763,7 @@ fn dispatch(args: &[OsString]) -> Result<u8, Fail> {
             println!("  --ro-bind SRC DST  --setenv NAME VALUE  --socat-bridge  --workroom-port  --node-bin PATH");
             println!("  --bwrap PATH");
             println!("  --status-file FILE  --scope  --scope-unit UNIT  --memory-max SIZE  --tasks-max N");
-            println!("  --scope-prop NAME=VALUE");
+            println!("  --scope-prop NAME=VALUE  --scratch DIR  --home-on-disk  --memory-dir DIR");
             println!("argv only: --etc-fds A,B,C,D  --work-fd N  --login-fd N  --status-fd N  --assume-caps LIST");
             println!("exit 2 = called wrongly, 70 = refused, 71 = launcher not started; else the fenced command's");
             println!("workroom-fence copy-in --from HOST-DIR --to WORK-COPY --list FILE [--max-files N] [--max-bytes N]");
@@ -871,6 +883,9 @@ mod tests {
             node_bin: Some(PathBuf::from("/usr/bin/node")),
             bwrap: Some(PathBuf::from("/usr/bin/bwrap")),
             status_file: Some(PathBuf::from("/w/status/1")),
+            scratch: Some(PathBuf::from("/w/scratch/1")),
+            home_on_disk: true,
+            memory_dirs: vec!["/tmp/a".into(), "/tmp/b c".into()],
         };
         let least = Spec {
             work_copy: PathBuf::from("/w/work"),
