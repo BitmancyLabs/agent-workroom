@@ -774,6 +774,8 @@ impl Engine {
         // Files with two versions and no marks in them, and as the agent is told of them.
         let mut open: Vec<versions::TwoVersions> = Vec::new();
         let mut unmarked = String::new();
+        // Files with no mark left that no turn which ended well combined: the turn at them was cut, or failed.
+        let mut unsure: Vec<String> = Vec::new();
         // Who changed the files too, or what is left of them, as the conversation says it.
         let mut who = String::new();
         let (base, files, again) = 'merged: {
@@ -817,16 +819,16 @@ impl Engine {
                     self.check_after_turn(task_id);
                     return self.task_view(task_id);
                 }
-                let texts = without(all, &open);
-                let marked = turn::still_marked(wt).unwrap_or_default();
-                let left = if marked.is_empty() { texts } else { marked };
+                let mut left = without(all, &open);
+                let marked = worktree::still_marked(wt).map_err(|e| no(500, e))?;
+                unsure = left.clone();
+                unsure.retain(|f| !marked.contains(f));
                 if left.is_empty() && !open.iter().any(versions::TwoVersions::both_have_it) {
                     self.ask_which_version(task_id, 0, &open);
                     return self.task_view(task_id);
                 }
                 self.put_versions(&task, &open).map_err(|e| no(500, e))?;
                 unmarked = Self::told_of_versions(wt, &open);
-                let mut left = left;
                 left.extend(open.iter().map(|t| t.file.clone()));
                 who = format!("Not combined yet: {}", left.join(", "));
                 (base.to_string(), left, true)
@@ -981,7 +983,20 @@ impl Engine {
             }
         };
         let git = "Do not run git: Workroom concludes the merge when your turn ends.";
-        let marked = without(files.clone(), &open);
+        let mut marked = without(files.clone(), &open);
+        marked.retain(|f| !unsure.contains(f));
+        if !unsure.is_empty() {
+            let told = format!(
+                "These files have no marker line left, but no turn that ended well combined them: {}. Read each of them \
+                 whole. Where it does not keep what both sides meant, put that right; where it does, leave it.",
+                unsure.join(", ")
+            );
+            unmarked = if unmarked.is_empty() {
+                told
+            } else {
+                format!("{told}\n\n{unmarked}")
+            };
+        }
         let not_yet = if again {
             "it is not concluded yet: "
         } else {

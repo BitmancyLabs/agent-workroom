@@ -416,3 +416,51 @@ fn the_three_tools_take_only_what_they_say() {
         ["list_peers", "read_messages"]
     );
 }
+
+/// One message cannot be taken: the others are told all the same, not marked as given and lost, and that one waits on.
+#[test]
+fn messages_read_are_told_even_when_one_of_them_cannot_be_taken() {
+    let dir = testdir::TestDir::new("messages", "read-one-fails");
+    let eng = crate::engine::tests::engine_in(dir.path(), "");
+    eng.db(|c| {
+        c.execute_batch(
+            "INSERT INTO projects (id, name, path, base_branch, created_ts) VALUES (1, 'p', '/tmp/no-such-p', 'main', 1);
+             INSERT INTO tasks (id, project_id, title, prompt, state, created_ts) VALUES
+               (1, 1, 'sends', '', 'idle', 1), (2, 1, 'reads', '', 'working', 1);
+             CREATE TRIGGER held BEFORE UPDATE ON messages WHEN NEW.text = 'held' AND NEW.state = 'delivered'
+               BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+        )
+        .map_err(|e| e.to_string())?;
+        for text in ["first", "held", "last"] {
+            let mut m = message_to(2);
+            m["text"] = json!(text);
+            write_message(c, &m)?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let me = Caller {
+        task_id: 2,
+        turn_id: 7,
+        actor: String::new(),
+        name: String::new(),
+        call: Default::default(),
+    };
+    let told = eng.read_messages(&me).unwrap();
+    assert!(
+        told.contains("first") && told.contains("last") && !told.contains("held"),
+        "{told}"
+    );
+    // Alone it is no message that is not there: the reading fails, and it still waits.
+    assert!(eng
+        .read_messages(&me)
+        .unwrap_err()
+        .text
+        .contains("the disk is full"));
+    let waits: String = eng
+        .waiting_for(2)
+        .iter()
+        .map(|m| m["text"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(waits, "held");
+}
