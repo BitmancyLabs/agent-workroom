@@ -936,16 +936,17 @@ waits for no writer. Each call of it reads as of one moment. With the database h
 to 30 seconds before and 0.05 now. Changes, and the page's other answers, still wait.
 
 **Finding what was said** (`engine/find_said.rs`) is one search, for the person's Ctrl K (`GET /api/find?q=WORDS`) and
-for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what they
-may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in every
-task and quick chat the page lists: archived and finished ones too, discarded ones not. What they wrote includes each
-task's own text, also while the task waits or where a workflow started its agent: once per task, and not when a message
-of theirs says the same text. It includes what they wrote with a move of an item or to a step of a workflow, of which
-Workroom's note keeps the first 2,000 characters: words after those are not found. The search leaves out what Workroom
-told an agent, tool calls, thinking, and what the person wrote in a team chat (its agents' words are found in the chat
-each answers in). Sign-in tokens are blanked before a text is looked at, so none is shown and none is found by its
-letters. `%` and `_` are signs like any other. Words are matched as they were written: words with Markdown's signs or a
-line break between them are not found together. It gives at most 20 places, 3 of one task.
+for the agents' `search_sessions` ([messages.md](messages.md#reading-other-sessions)). The two differ only in what
+they may see. The person's looks through what they wrote, what agents said and asked, and the answers they picked, in
+every task and quick chat the page lists: archived and finished ones too, discarded ones not. With `&org=ID`, as the
+page asks, it looks through [that organization's](agents.md#organizations-on-the-page) alone. What they wrote includes
+each task's own text, also while the task waits or where a workflow started its agent: once per task, and not when a
+message of theirs says the same text. It includes what they wrote with a move of an item or to a step of a workflow,
+of which Workroom's note keeps the first 2,000 characters: words after those are not found. The search leaves out what
+Workroom told an agent, tool calls, thinking, and what the person wrote in a team chat (its agents' words are found in
+the chat each answers in). Sign-in tokens are blanked before a text is looked at, so none is shown and none is found
+by its letters. `%` and `_` are signs like any other. Words are matched as they were written: words with Markdown's
+signs or a line break between them are not found together. It gives at most 20 places, 3 of one task.
 
 Each search reads on a connection of its own that cannot write, opened for it and closed after it, so neither an open
 page's reads nor another search wait for it; it does use the disk and a processor while it runs. A newer search from the

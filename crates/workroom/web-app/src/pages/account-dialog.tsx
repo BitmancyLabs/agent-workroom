@@ -15,8 +15,16 @@ import { Field, FormDialog, NAME_FIRST, Refusal, Segmented, TextInput } from "@/
 import { api, ApiError, send } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 import { Button } from "@/components/ui/button";
+import { useHere, type Here } from "@/lib/here";
 import { useOrgs } from "@/lib/org";
 import { useQuery } from "@tanstack/react-query";
+
+// Who uses an account, as the page says it: those of the open organization by name, and of the others only how many.
+function usersSaid(users: AccountUser[], here: Here | null) {
+  const named = users.filter((u) => !here || (u.agent ? here.holdsOrg(u.agent.org) : u.item === null || here.holdsTask(u.item)));
+  const more = users.length - named.length;
+  return { named, more, elsewhere: more ? `${more} ${more === 1 ? "agent or task" : "agents and tasks"} in other organizations` : "" };
+}
 
 // Which organizations' projects may run as the account: none chosen is every one. Shown once there is more than the
 // built-in organization; a login is a shared resource, as a credential "can use" share is elsewhere.
@@ -28,9 +36,12 @@ function OrgsField({ value, onChange, id }: { value: string; onChange: (v: strin
   useEffect(() => { void refetch(); }, [refetch]);
   // Who uses it now, for an account that is there: its named agents and the open items that run as it.
   const users = useQuery({ queryKey: ["account-users", id], enabled: !!id,
-    queryFn: () => api<{ users: { words: string }[] }>("GET", `/api/accounts/${encodeURIComponent(id ?? "")}/users`) }).data?.users;
-  const usedBy = users ? <span id="account-used-by" className="text-xs text-muted-foreground">{users.length
-    ? `Used now by ${users.slice(0, 4).map((u) => u.words).join(", ")}${users.length > 4 ? ` and ${users.length - 4} more` : ""}.` : "Nothing uses it now."}</span> : null;
+    queryFn: () => api<{ users: AccountUser[] }>("GET", `/api/accounts/${encodeURIComponent(id ?? "")}/users`) }).data?.users;
+  const here = useHere();
+  const said = users && usersSaid(users, here);
+  const usedBy = said ? <span id="account-used-by" className="text-xs text-muted-foreground">{said.named.length || said.more
+    ? `Used now by ${[...said.named.slice(0, 4).map((u) => u.words), ...(said.named.length > 4 ? [`${said.named.length - 4} more`] : []), ...(said.elsewhere ? [said.elsewhere] : [])].join(", ")}.`
+    : "Nothing uses it now."}</span> : null;
   const chosen = value.split(",").map((x) => x.trim()).filter(Boolean);
   if (orgs.length < 2 && !chosen.length) return usedBy;
   const flip = (id: string) => onChange((chosen.includes(id) ? chosen.filter((x) => x !== id) : [...chosen, id]).join(","));
@@ -471,12 +482,15 @@ export type AccountUser = { words: string; item: number | null; working: boolean
  *  model server where there is one, else the login new work runs as), so nothing is left that cannot run. Removing it
  *  anyway leaves them as they are, and says so; keeping it closes the dialog. */
 export function RemoveDialog({ account, users, accounts, onClose }: { account: Account; users: AccountUser[]; accounts: Account[]; onClose: () => void }) {
+  const here = useHere();
+  const said = usersSaid(users, here);
   const others = accounts.filter((a) => a.id !== account.id && a.found && !(a.default && !a.found));
   const sameServer = account.base_url ? others.find((a) => a.base_url === account.base_url && a.model === account.model) ?? others.find((a) => a.base_url === account.base_url) : undefined;
   const [to, setTo] = useState(sameServer?.id ?? preferredLogin(others)?.id ?? others[0]?.id ?? "");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const working = users.filter((u) => u.working);
+  const busyNow = [...said.named.filter((u) => u.working).map((u) => u.words), ...(working.some((u) => !said.named.includes(u)) ? ["work in other organizations"] : [])];
   const remove = async (body: Record<string, unknown>) => {
     setBusy(true); setRefused(null);
     const { r, error } = await send(`/api/accounts/${encodeURIComponent(account.id)}/remove`, body, [...KEYS, ["org-agents"]]);
@@ -492,15 +506,16 @@ export function RemoveDialog({ account, users, accounts, onClose }: { account: A
       extra={to ? <Button type="button" id="account-remove-anyway" variant="ghost" className="h-10 rounded-full px-4 text-destructive hover:text-destructive" disabled={busy}
         onClick={() => void remove({ anyway: true })}>Remove anyway</Button> : null}>
       <ul id="account-users" className="grid gap-1 text-sm">
-        {users.map((u) => <li key={u.words} data-user={u.agent ? `agent:${u.agent.id}` : `item:${u.item}`} className="flex items-center gap-2">
+        {said.named.map((u) => <li key={u.words} data-user={u.agent ? `agent:${u.agent.id}` : `item:${u.item}`} className="flex items-center gap-2">
           <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />{u.words}{u.working ? <span className="text-xs text-wb-s-amber">(working now)</span> : null}</li>)}
+        {said.elsewhere ? <li data-user="elsewhere" className="flex items-center gap-2"><span aria-hidden className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />{said.elsewhere}</li> : null}
       </ul>
       {others.length ? (
         <Field label="Move them to" hint={<>Each agent then runs as {toName}, with the program it brings; an item’s next turn starts a new conversation. Remove anyway leaves them unable to run until you pick another login for each.</>}>
           {() => <div id="account-move-to"><Picker name="account-move-to" className="max-w-none" label="Move them to" options={loginOptions(others)} value={to} onChange={setTo} /></div>}
         </Field>
       ) : <p className="text-sm text-muted-foreground">There is no other login to move them to. Add one first, or remove it anyway: they cannot run until it is back.</p>}
-      {working.length > 0 && <p id="account-remove-working" className="text-sm text-wb-s-amber">{working.map((u) => u.words).join(", ")} {working.length === 1 ? "is" : "are"} working now. Removing the account stops {working.length === 1 ? "that turn" : "those turns"}: without it {working.length === 1 ? "it" : "they"} could do nothing more.</p>}
+      {working.length > 0 && <p id="account-remove-working" className="text-sm text-wb-s-amber">{busyNow.join(", ")} {working.length === 1 ? "is" : "are"} working now. Removing the account stops {working.length === 1 ? "that turn" : "those turns"}: without it {working.length === 1 ? "it" : "they"} could do nothing more.</p>}
       <Refusal text={refused} />
     </FormDialog>
   );

@@ -1,16 +1,22 @@
-// What the open organization holds: its projects, their tasks, and what goes on in the others. Every list of projects
-// or tasks on the page takes them from here, so switching organization switches them all, and a new list has nothing
-// to remember. What is shown across all organizations on purpose (Needs you, the bell, the search, the places about
-// this whole computer) takes them from the state itself, and says with `nameOf` which organization a thing is in when
-// that is not the open one.
+// What the open organization holds, and nothing of another: its projects, their tasks, its quick chats and team chats,
+// what waits on the person in it. Every list, count, menu and search on the page takes them from here, so switching
+// organization switches them all, and a new list has nothing to remember. Of the other organizations a page of work
+// says one thing at most: how many wait there (`waitingElsewhere`, `openElsewhere`), a number with no name to it. Only
+// the menu that switches and the Organizations page name them. What is about this whole computer (its accounts, tools,
+// usage, the record) starts with the open organization's part and says it shows a part (components/app/scope.tsx).
+//
+// The page decides what is shown. What the server gives a signed-in browser is another matter: docs/agents.md,
+// "Organizations on the page", says which answers it limits (`?org=ID`).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { getAppState, useAppState } from "./appState";
+import { usableIn } from "./accounts";
 import { isArchived } from "./archive";
 import { isChatProject, placeName } from "./chats";
 import { chooseOrg, setOrg, useOrg, useOrgs, type Org, type Orgs } from "./org";
 import { queryClient } from "./query";
 import { getRoute, go, useRoute, type Route } from "./route";
+import { roomsNow, useRooms, type RoomRow } from "./rooms";
 import { waitsOnYou } from "./words";
 
 export type Elsewhere = { org: Org; open: number; waiting: number };
@@ -18,33 +24,47 @@ export type Here = {
   id: string; name: string; orgs: Org[];
   // Whether there is more than one organization: with one, the page does not speak of organizations.
   many: boolean;
-  // The open organization's projects, and their tasks with the quick chats, which are no project's.
+  // Workroom's state with only what the open organization holds: `projects`, `tasks`, what waits (`waiting`,
+  // `held_messages`, `proposals`, `shares`), `links`, `requests` and what its quick chats can run as (`chat_kinds`).
+  // The rest of it is this computer's, as it is.
+  st: any;
+  // Its projects, and their tasks with its quick chats.
   projects: any[]; tasks: any[];
-  // The other organizations, each with its open tasks and what waits on the person there.
+  // The other organizations, each with its open tasks and what waits on the person there: for the menu that switches.
   others: Elsewhere[];
-  // The name of the organization a project or a task is in, when that is another one than the open one; else "".
-  otherOf: (projectId: number | null | undefined) => string;
-  otherOfTask: (taskId: number) => string;
-  // The same of a thing that names its organization itself, such as a team chat.
-  otherOrg: (org: string) => string;
-  // A project's name (or "Quick chat"), with its organization's when that is another one.
+  // The same of all of them together, for a page of work, which names none.
+  openElsewhere: number; waitingElsewhere: number;
+  // Whether a project, a task, or a thing that names its organization itself (a team chat) is in the open one.
+  holds: (projectId: number | null | undefined) => boolean;
+  holdsTask: (taskId: number) => boolean;
+  holdsOrg: (org: string | null | undefined) => boolean;
+  // A project's name (or "Quick chat"); of one in another organization only that it is there.
   nameOf: (projectId: number) => string;
 };
+
+/** What a page says of a thing that is in another organization, in place of its name or title. */
+export const ELSEWHERE = "another organization";
+export const taskTitle = (here: Here | null, st: any, id: number): string =>
+  (here && !here.holdsTask(id) ? `a task in ${ELSEWHERE}` : taskOf(st, id)?.title ?? "");
 
 // An organization's name, or its id where its file cannot be read.
 export const orgName = (o: Org) => o.name || o.id;
 
-// The organization a project is in, or null for the quick chats' own. One that names an organization that is not there
-// any more counts as the built-in one's, as on the Organizations page: no project is out of every list. While the
+// An organization by its id as a thing names it. One that is not there any more counts as the built-in one, as on the
+// Organizations page: nothing is out of every list.
+const listed = (orgs: Org[], org: string | null | undefined): string => (org && orgs.some((o) => o.id === org) ? org : "default");
+// The organization a project is in, or null for the quick chats' own and for one this page does not know. While the
 // organizations could not be read it is in none that is known, and every list shows every project.
 function orgOfProject(st: any, orgs: Org[], id: number | null | undefined): string | null {
   const p = id == null || isChatProject(st, id) ? null : st?.projects?.find((x: any) => x.id === id);
-  if (!p || !orgs.length) return null;
-  const org = p.org || "default";
-  return orgs.some((o) => o.id === org) ? org : "default";
+  return p && orgs.length ? listed(orgs, p.org) : null;
 }
-// The organization of a task: its project's. A project's coordinator talks in a quick chat, which is that project's.
-const orgOfTask = (st: any, orgs: Org[], t: any): string | null => (t ? orgOfProject(st, orgs, t.lead_of || t.project_id) : null);
+// The organization of a task: its project's. A project's coordinator talks in a quick chat, which is that project's;
+// any other quick chat is in the organization it was begun in.
+function orgOfTask(st: any, orgs: Org[], t: any): string | null {
+  if (!t || !orgs.length) return null;
+  return orgOfProject(st, orgs, t.lead_of || t.project_id) ?? listed(orgs, t.org);
+}
 const taskOf = (st: any, id: number) => st?.tasks?.find((t: any) => t.id === id);
 
 const orgsNow = (): Org[] => queryClient.getQueryData<Orgs>(["orgs"])?.orgs ?? [];
@@ -54,63 +74,85 @@ export const projectsIn = (st: any, org: string): any[] => {
   return (st?.projects ?? []).filter((p: any) => !orgs.length || orgOfProject(st, orgs, p.id) === org);
 };
 
+// What waits on the person, of a state or of one organization's part of it.
+const waitsIn = (st: any): any[] => [...(st.tasks ?? []).filter(waitsOnYou), ...(st.held_messages ?? []), ...(st.proposals ?? []), ...(st.shares ?? [])];
+/** How many cards Needs you has. */
+export const needsCount = (here: Here | null): number => (here ? waitsIn(here.st).length : 0);
+
 function hereOf(st: any, orgs: Org[], id: string): Here {
-  const ofProject = (p: number | null | undefined) => orgOfProject(st, orgs, p), ofTask = (t: any) => orgOfTask(st, orgs, t);
-  const tasks: any[] = st.tasks ?? [];
-  const byId = new Map(tasks.map((t) => [t.id, t]));
-  const waiting = [...tasks.filter(waitsOnYou).map(ofTask), ...(st.held_messages ?? []).map((m: any) => ofTask(byId.get(m.to_task))),
-    ...(st.proposals ?? []).map((p: any) => ofTask(byId.get(p.from_task)) ?? ofProject(p.project_id)), ...(st.shares ?? []).map((s: any) => ofProject(s.project_id))];
-  const open = tasks.filter((t) => !t.chat && !["merged", "discarded"].includes(t.state) && !isArchived(t)).map(ofTask);
-  const other = (org: string | null) => {
-    const o = org && org !== id ? orgs.find((x) => x.id === org) : undefined;
-    return o ? orgName(o) : "";
+  const all: any[] = st.tasks ?? [];
+  const ofProject = (p: number | null | undefined) => orgOfProject(st, orgs, p);
+  const placed = new Map(all.map((t) => [t.id, orgOfTask(st, orgs, t)]));
+  const ofTask = (t: number) => placed.get(t) ?? null;
+  const known = orgs.length > 0;
+  // The state's part in one organization. A thing whose task and project are both gone is the built-in one's.
+  const part = (org: string) => {
+    const at = (o: string | null) => !known || (o ?? "default") === org;
+    const of = (key: string, place: (x: any) => string | null) => (st[key] ?? []).filter((x: any) => at(place(x)));
+    return {
+      projects: of("projects", (p) => ofProject(p.id)), tasks: of("tasks", (t) => ofTask(t.id)), waiting: of("waiting", (w) => ofTask(w.task_id)),
+      held_messages: of("held_messages", (m) => ofTask(m.to_task)), proposals: of("proposals", (p) => ofTask(p.from_task) ?? ofProject(p.project_id)),
+      shares: of("shares", (s) => ofTask(s.task_id) ?? ofProject(s.project_id)), requests: of("requests", (r) => ofProject(r.to_project ?? r.from_project)),
+      // A link is seen from both its ends.
+      links: (st.links ?? []).filter((l: any) => at(ofTask(l.from)) || at(ofTask(l.to))),
+    };
   };
-  const otherOf = (p: number | null | undefined) => other(ofProject(p));
+  const mine = part(id);
+  const others = orgs.filter((o) => o.id !== id).map((org) => {
+    const its = part(org.id);
+    return { org, waiting: waitsIn(its).length, open: its.tasks.filter((t: any) => !t.chat && !["merged", "discarded"].includes(t.state) && !isArchived(t)).length };
+  });
+  const holds = (p: number | null | undefined) => !known || isChatProject(st, p as number) || (ofProject(p) ?? id) === id;
   const now = orgs.find((o) => o.id === id);
   return {
-    id, name: now ? orgName(now) : id, orgs, many: orgs.length > 1,
-    projects: (st.projects ?? []).filter((p: any) => !orgs.length || ofProject(p.id) === id),
-    tasks: tasks.filter((t) => [id, null].includes(ofTask(t))),
-    others: orgs.filter((o) => o.id !== id).map((org) => ({ org, open: open.filter((x) => x === org.id).length, waiting: waiting.filter((x) => x === org.id).length })),
-    otherOf, otherOrg: other, otherOfTask: (t) => other(ofTask(byId.get(t))),
-    nameOf: (p) => [placeName(st, p), otherOf(p)].filter(Boolean).join(" · "),
+    id, name: now ? orgName(now) : id, orgs, many: orgs.length > 1, st: { ...st, ...mine, chat_kinds: (st.chat_kinds ?? []).filter((k: any) => !known || usableIn({ orgs: k.orgs ?? undefined }, id)) }, projects: mine.projects, tasks: mine.tasks, others,
+    openElsewhere: others.reduce((n, o) => n + o.open, 0), waitingElsewhere: others.reduce((n, o) => n + o.waiting, 0),
+    holds, holdsTask: (t) => !known || (ofTask(t) ?? id) === id, holdsOrg: (o) => !known || listed(orgs, o) === id,
+    nameOf: (p) => (holds(p) ? placeName(st, p) : ELSEWHERE),
   };
 }
 
 // The same answer for every list of one drawing of the page.
 let kept: { st: any; orgs: Org[]; id: string; here: Here } | null = null;
+// Whether the organizations could not be read, and have not been since. A read asked for again (any part of the page
+// that comes to use them asks) is not "being read for the first time": what is shown stays while it is tried.
+let unread = false;
 /** What the open organization holds; null until the state and the organizations are read (or cannot be). */
 export function useHere(): Here | null {
   const st = useAppState();
   const { id, orgs } = useOrg();
   const { isError } = useOrgs();
-  if (!st || !(orgs.length || isError)) return null;
+  unread = !orgs.length && (unread || isError);
+  if (!st || !(orgs.length || unread)) return null;
   if (!kept || kept.st !== st || kept.orgs !== orgs || kept.id !== id) kept = { st, orgs, id, here: hereOf(st, orgs, id) };
   return kept.here;
 }
 
-// The organization of the task or project an address opens; null for a place that is no organization's, undefined for
-// one the page has not read yet.
-function orgOfPlace(st: any, orgs: Org[], route: Route): string | null | undefined {
+// The organization of the task, project or team chat an address opens; null for a place that is no organization's,
+// undefined for one the page has not read yet.
+function orgOfPlace(st: any, orgs: Org[], route: Route, rooms: RoomRow[] | undefined): string | null | undefined {
   if (route.view === "task" && route.task !== null) { const t = taskOf(st, route.task); return t ? orgOfTask(st, orgs, t) : undefined; }
+  if (route.view === "team" && route.path[0]) { const r = rooms?.find((x) => x.id === Number(route.path[0])); return r ? listed(orgs, r.org) : undefined; }
   const project = route.view === "project" ? route.path[0] : route.view === "board" ? route.query.project : undefined;
   return project ? orgOfProject(st, orgs, Number(project)) ?? undefined : null;
 }
 
-/** Going to a task or a project of another organization opens that organization, so the lists show where the person is.
- *  It goes by where they go, once each time: a task that moves elsewhere, or a turn that ends, changes nothing. */
+/** Going to a task, a project or a team chat of another organization opens that organization first, before the place is
+ *  drawn, so it never shows inside the wrong one. It goes by where they go, once each time: a task that moves
+ *  elsewhere, or a turn that ends, changes nothing. */
 export function useOrgOfPlace() {
   const st = useAppState();
   const route = useRoute();
   const { id, orgs } = useOrg();
+  const rooms = useRooms().data?.rooms;
   const done = useRef<Route | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!st || !orgs.length || done.current === route) return;
-    const org = orgOfPlace(st, orgs, route);
+    const org = orgOfPlace(st, orgs, route, rooms);
     if (org === undefined) return;
     done.current = route;
     if (org && org !== id) setOrg(org);
-  }, [st, orgs, route, id]);
+  }, [st, orgs, route, id, rooms]);
 }
 
 // Organizations looked for once more: one that is really gone is not asked for again with every change of the state.
@@ -130,11 +172,11 @@ export function useNewOrgs() {
   }, [st, data]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
-/** The person switches organization: a task, project or board of the one before does not stay open under the lists of
+/** The person switches organization: a task, project, board or team chat of the one before does not stay open under the lists of
  *  this one. */
 export function switchOrg(id: string) {
   chooseOrg(id);
   const route = getRoute();
-  const org = orgOfPlace(getAppState(), orgsNow(), route);
-  if (org && org !== id) go(route.view === "board" ? "board" : "overview");
+  const org = orgOfPlace(getAppState(), orgsNow(), route, roomsNow());
+  if (org && org !== id) go(route.view === "board" || route.view === "team" ? route.view : "overview");
 }

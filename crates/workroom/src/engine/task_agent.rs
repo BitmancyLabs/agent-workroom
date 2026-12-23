@@ -8,6 +8,35 @@ fn orgs_default() -> String {
 }
 
 impl Engine {
+    /// A quick chat is in no project, so what its project is offered does not say whose organization's logins it may
+    /// use: an account that only other organizations may use is refused by the organization of the chat.
+    pub(super) fn login_in_org(&self, account: &str, org: &str) -> R<()> {
+        let org = if org.is_empty() {
+            crate::orgs::DEFAULT
+        } else {
+            org
+        };
+        if self.agents().may_use(account, org) {
+            return Ok(());
+        }
+        Err(no(
+            409,
+            format!(
+                "{} is an account that only other organizations may use: choose another, or change which organizations may use it on the Accounts page",
+                self.account_name(account)
+            ),
+        ))
+    }
+
+    /// [`Engine::login_in_org`] for a quick chat; any other task goes by what its project is offered. A project's
+    /// coordinator speaks in a chat too, which is the project's, wherever that is now.
+    pub(super) fn chat_may_use(&self, task: &rows::Task, account: &str) -> R<()> {
+        if self.is_chats_project(task.project_id) && task.lead_of == 0 {
+            self.login_in_org(account, &task.org)?;
+        }
+        Ok(())
+    }
+
     /// Every agent as the settings file says now. The file is read again when it has changed since the last read,
     /// whoever changed it (this page, `workroom config`, a text editor), so a change needs no restart: a turn that
     /// starts after it runs with it. A file that cannot be used leaves the agents as they were, and says why
@@ -161,6 +190,7 @@ impl Engine {
         let mut agent = self
             .agent_of_kind(project.folder(), kind)
             .ok_or_else(|| no(409, self.turned_off_words(kind)))?;
+        self.chat_may_use(&task, &agent.id)?;
         // The task's organization may hold its rules stricter than the settings, never looser.
         let org = if task.org.is_empty() {
             orgs_default()
@@ -621,7 +651,7 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
             // Where its tasks reach, and the one model of an account that fixes it (a model server, or a key with
             // a model named): a menu of other models would change nothing.
             json!({"word": o.id, "name": agents.name_of(o), "kind": o.kind.word(), "default": first, "own": o.id == own_id,
-                "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
+                "orgs": agents.account_orgs.get(&o.id), "server": o.server.is_some(), "way": way, "network": o.reaches(), "model": offers::fixed_model(o)})
         })
         .collect();
     all.sort_by_key(|k| k["default"] != json!(true));

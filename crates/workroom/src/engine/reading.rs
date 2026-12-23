@@ -797,6 +797,23 @@ impl Engine {
         Ok(json!({"total": total, "entries": entries}))
     }
 
+    /// The record's last `limit` entries that are an organization's or this computer's own, newest last, as
+    /// [`Engine::record_entries`] gives them; `elsewhere` is how many of those asked for are other organizations'.
+    pub fn record_entries_in(&self, org: &str, actions: Option<&str>, limit: usize) -> R<Value> {
+        let placing = self.placing(org)?;
+        let mut answer = self.record_entries(None, actions, usize::MAX)?;
+        let mut kept = 0;
+        if let Some(entries) = answer["entries"].as_array_mut() {
+            entries.retain(|e| placing.of_entry(e, org) != placing::Place::Elsewhere);
+            kept = entries.len();
+            entries.drain(..kept.saturating_sub(limit));
+        }
+        let all = answer["total"].as_u64().unwrap_or(0) as usize;
+        answer["total"] = json!(kept);
+        answer["elsewhere"] = json!(all.saturating_sub(kept));
+        Ok(answer)
+    }
+
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
     /// asks often; while neither the record nor the database that holds its anchor copy has changed, the last answer
     /// is given again (`checked_ts` says when the check ran). Otherwise the check goes on from the last one that

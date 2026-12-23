@@ -440,7 +440,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     agent: async (word, name) => { if (await confirm(moveAsk(name, !!v.account_stop))) await moveTask(id, word, !!v.account_stop); },
     accounts: () => go("accounts"),
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
-    tasks: (q) => pastTasks(st, id, q, here?.nameOf),
+    tasks: (q) => pastTasks(here?.st, id, q, here?.nameOf),
     // Built by the server from the task; a refusal says why in a toast.
     summary: (n) => api("GET", `/api/tasks/${n}/summary`).catch((e: Error) => { toast(e.message, true); return null; }),
     ours: (name) => { ours(name); },
@@ -490,7 +490,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           <CheckPill c={check} waits={checkWaits({ command_waits: heavy })} title={`${check.command} on ${short(check.head).slice(0, 7)}`} />{check.state === "running" ? "" : ` · ${seconds(check.duration_ms)}`}{check.why ? `: ${plainWhy(check.why).head}` : ""}</>}</div>
         {chat ? null : <FlowBar id={id} task={task} flow={v.workflow} finish={toFinish && show.merge ? { words: words.merge, run: () => void actions.merge() } : undefined} />}
         <SessionPane hidden={false} v={v} st={st} events={events} blocks={blocks} early={early && { blocks: earlyBlocks, more: early.earlier }} place={asked} doing={doing} projectName={projectName}
-          view={withPendingQueue(chatView(st, v, textBack, agentMenu(st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
+          view={withPendingQueue(chatView(st, v, textBack, agentMenu(v.chat ? here?.st ?? st : st, v)), stillPending(pending, events, v.queued ?? []))} bridge={bridge}
           pending={stillPending(pending, events, v.queued ?? []).filter((p) => !p.queue)} preparing={preparing} onStop={() => void actions.stop()} onFinish={show.merge ? () => void actions.merge() : undefined} now={now} />
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}

@@ -3,7 +3,7 @@
 // folder; this page and a text editor change the same file. Below them, the agent programs of this machine with their
 // sign-in, which stays each program's own: the page shows the command to run in a terminal on this machine.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, Bot, Brain, Check, CircleDashed, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { MarkdownArea } from "@/components/app/markdown-area";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
 import { amount, PERIOD_WORDS, scopeWords } from "@/lib/figures";
-import { loginOf, loginOptions, preferredLogin, readiness, type Account, type Readiness } from "@/lib/accounts";
+import { loginOf, loginOptions, preferredLogin, readiness, usableIn, type Account, type Readiness } from "@/lib/accounts";
 import { lower1 } from "../lib/words";
 import { projectsIn } from "../lib/here";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -211,7 +211,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const st = useAppState();
   const programs: any[] = useAgentPrograms({ staleTime: 60_000 }).data?.agents ?? [];
   const accountsQ = useAccounts({ staleTime: 10_000 });
-  const accounts: any[] | undefined = accountsQ.data?.accounts;
+  // Those this organization may use, and the one the agent runs as, whatever may be said of it now.
+  const accounts: any[] | undefined = useMemo(() => accountsQ.data?.accounts.filter((a) => usableIn(a, org) || a.id === start?.account), [accountsQ.data, org, start]);
   const toolsQ = useTools({ staleTime: 10_000 });
   const budgetsQ = useBudgets({ staleTime: 10_000 });
   const taken = (useOrgAgents(org).data?.agents ?? []).map((a) => a.id);

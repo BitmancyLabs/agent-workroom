@@ -633,7 +633,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         Some(0.5),
         Some(5),
     );
-    let by = |by: &str, since: i64| usage(&conn, by, since, &utc).unwrap();
+    let by = |by: &str, since: i64| usage(&conn, by, since, &utc, None).unwrap();
     let accounts = by("account", 0);
     assert_eq!(accounts.len(), 2);
     assert_eq!(
@@ -661,7 +661,12 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         [("2026-12-14", 1), ("2026-12-15", 2)]
     );
     // In Tokyo all three are on the 15th.
-    assert_eq!(usage(&conn, "day", 0, &tz("Asia/Tokyo")).unwrap().len(), 1);
+    assert_eq!(
+        usage(&conn, "day", 0, &tz("Asia/Tokyo"), None)
+            .unwrap()
+            .len(),
+        1
+    );
     assert_eq!(by("org", 0).len(), 2);
     assert_eq!(by("item", 0)[0]["item"], 1);
     assert_eq!(by("account", day + 7000)[0]["turns"], 1);
@@ -675,7 +680,7 @@ fn usage_is_added_up_by_account_org_item_model_and_day_with_what_was_not_reporte
         ),
         (1, Some("m"), Some(3))
     );
-    assert!(usage(&conn, "project", 0, &utc)
+    assert!(usage(&conn, "project", 0, &utc, None)
         .unwrap_err()
         .contains("by is"));
     assert_eq!(
@@ -739,7 +744,7 @@ fn a_turn_cut_midway_counts_with_what_it_used_and_one_that_said_nothing_is_not_k
     }
     assert_eq!(status(&conn, &b, None, now).unwrap().spent, 4.0);
     assert_eq!((cost_of("turns"), cost_of("sessions")), (4.0, 6.0));
-    let rows = usage(&conn, "org", 0, &tz("UTC")).unwrap();
+    let rows = usage(&conn, "org", 0, &tz("UTC"), None).unwrap();
     assert_eq!(
         (
             &rows[0]["cost_usd"],

@@ -12,6 +12,7 @@ import { hm } from "@/lib/time";
 import { CHAT } from "@/lib/newTask";
 import { newTaskAgentOptions, ownKindOf } from "@/views/NewTask";
 import type { View } from "../chat/Composer";
+import { useHere } from "../lib/here";
 import { taskAgentName } from "./chatView";
 
 // The project whose agents a task can run, as the lists name it: a quick chat has a list of its own.
@@ -73,7 +74,8 @@ export type AccountStopFacts = { why: "limit" | "sign_in"; account: string; name
 // The task stopped because its account can do no more: its limit is used up, or it is not signed in. Said above the
 // box to write in, with the switch to another agent or account there.
 export function AccountStop({ stop, st, task, fixed }: { stop: AccountStopFacts; st: any; task: any; fixed: boolean }) {
-  const options = othersFor(st, task);
+  const here = useHere();
+  const options = othersFor(task.chat ? here?.st ?? st : st, task);
   const limit = stop.why === "limit";
   return (
     <div id="account-stop" className="banner bad" role="status" data-why={stop.why}>

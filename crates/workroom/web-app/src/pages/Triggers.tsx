@@ -12,6 +12,7 @@ import { queryClient } from "@/lib/query";
 import { useAppState } from "@/lib/appState";
 import { isChatProject } from "@/lib/chats";
 import { orgName as nameOfOrg, useHere } from "@/lib/here";
+import { ScopeLine, useScope } from "@/components/app/scope";
 import { setOrg, useOrg } from "@/lib/org";
 import { go } from "@/lib/route";
 import { cn } from "@/lib/utils";
@@ -59,14 +60,15 @@ const KEYS = [["hooks"]];
 const schedKey = (s: Schedule) => `${s.org}/${s.workflow}/${s.id}`;
 
 export default function TriggersPage() {
-  const { id: org, org: o, orgs } = useOrg();
+  const { id: org, orgs } = useOrg();
   const st = useAppState();
   const here = useHere();
   const schedules = useQuery<Schedules>({ queryKey: ["schedules"], refetchOnMount: "always", refetchInterval: 60_000, queryFn: () => api("GET", "/api/schedules") });
   const hooks = useQuery<Hooks>({ queryKey: ["hooks"], refetchOnMount: "always", queryFn: () => api("GET", "/api/hooks") });
   useWorkflowsLive(["schedules", "hooks"]);
   const now = Math.floor(useNow(20_000) / 1000);
-  const [all, setAll] = useState(false);
+  const scope = useScope();
+  const { all } = scope;
   const [editing, setEditing] = useState<{ hook: Hook | null } | null>(null);
   const [secret, setSecret] = useState<{ id: string; secret: string; said: string; replaced: boolean } | null>(null);
   const [dialog, confirm] = useConfirm();
@@ -152,12 +154,7 @@ export default function TriggersPage() {
       purpose="What starts work without you: a time of day, or a call from another program."
       actions={<Button id="hook-add" className="wb-glow wb-press h-10 rounded-full px-5 md:ml-auto" onClick={() => setEditing({ hook: null })}><Plus className="size-4" /> New webhook</Button>}
     >
-      {elsewhere > 0 && (
-        <p className="flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground" data-scope={all ? "all" : "org"}>
-          {all ? <>Showing every organization.</> : <>Showing {o?.name ?? org}. <span className="wb-num">{elsewhere}</span> more in other organizations.</>}
-          <Button id="triggers-scope" variant="link" className="h-10 px-1" onClick={() => setAll((v) => !v)}>{all ? `Only ${o?.name ?? org}` : "Show all"}</Button>
-        </p>
-      )}
+      <ScopeLine id="triggers-scope" scope={scope} more={elsewhere} />
 
       {shownHeld.length > 0 && (
         <ListCard id="held-list" title="Waiting for you" count={shownHeld.length}>
@@ -233,7 +230,7 @@ export default function TriggersPage() {
           )}
       </ListCard>
 
-      {editing && <HookDialog hook={editing.hook} projects={projects.filter((p) => all || !here?.otherOf(p.id) || p.path === editing.hook?.project)} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => setAll(true)} />}
+      {editing && <HookDialog hook={editing.hook} projects={projects.filter((p) => all || !here || here.holds(p.id) || p.path === editing.hook?.project)} org={org} orgName={orgName} onClose={() => setEditing(null)} onElsewhere={() => { if (!all) scope.flip(); }} />}
       <SecretDialog shown={secret} onClose={() => setSecret(null)} />
       {dialog}
     </Page>

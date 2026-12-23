@@ -92,6 +92,9 @@ export const kindsFor = (kinds: KindFacts[], way: Way) => kinds.filter((k) => k.
 // ------------------------------------------------------------------ how an account stands
 
 /** How an account reaches its model: a sign-in of the person's own, an API key, or a model server. */
+/** Whether an organization's agents may run as an account: one that names no organization is for all of them. */
+export const usableIn = (a: { orgs?: string[] }, org: string) => !a.orgs?.length || a.orgs.includes(org);
+
 export type Way = "signin" | "key" | "server";
 export const wayOf = (a: Pick<Account, "api" | "key_header" | "key" | "base_url">): Way =>
   a.api || a.key_header || a.key ? "key" : a.base_url ? "server" : "signin";

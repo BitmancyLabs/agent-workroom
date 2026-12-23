@@ -31,9 +31,9 @@ const close = () => set({ ...at, open: false });
 // still being unread.
 async function readNews(): Promise<News> {
   const news = await api<News>("GET", "/api/news");
-  const notices = queryClient.getQueryData<{ notices: Notice[] }>(["notices"])?.notices ?? [];
-  const ids = notices.filter((n) => n.kind === "news" && !n.read).map((n) => n.id);
-  if (ids.length) void api("POST", "/api/notices/read", { ids }).then((r) => queryClient.setQueryData(["notices"], r)).catch(() => {});
+  const lists = queryClient.getQueriesData<{ notices: Notice[] }>({ queryKey: ["notices"] }).flatMap(([, d]) => d?.notices ?? []);
+  const ids = [...new Set(lists.filter((n) => n.kind === "news" && !n.read).map((n) => n.id))];
+  if (ids.length) void api("POST", "/api/notices/read", { ids }).then(() => queryClient.invalidateQueries({ queryKey: ["notices"] })).catch(() => {});
   return news;
 }
 

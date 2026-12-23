@@ -47,7 +47,7 @@ pub fn main(args: &[String]) -> ExitCode {
             Some(text) => since_of(text, &tz)?,
             None => bounds(Period::Month, &tz, now)?.0,
         };
-        let rows = usage(&conn, &by, since, &tz)?;
+        let rows = usage(&conn, &by, since, &tz, None)?;
         let budgets = crate::settings::Settings::load()?.budgets()?;
         let views = budgets
             .iter()

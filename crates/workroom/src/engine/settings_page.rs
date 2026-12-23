@@ -160,10 +160,12 @@ fn agent_choices(s: &Settings, data: &std::path::Path) -> Value {
             .or_else(|| crate::settings::model_only_program(a.kind))
             .unwrap_or_default();
         let at = found(&program);
+        // The organizations that may use it, where it is not all of them: the page names it in no other.
+        let orgs = s.account_text(&a.id).map(|t| t.org_ids());
         out.push(
             json!({"word": a.id, "name": a.name(), "kind": a.kind.word(), "account": true,
                         "program": at.as_ref().map_or(program.clone(), |p| p.display().to_string()),
-                        "found": at.is_some()}),
+                        "found": at.is_some(), "orgs": orgs}),
         );
     }
     Value::Array(out)

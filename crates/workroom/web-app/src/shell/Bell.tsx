@@ -28,7 +28,10 @@ import { toast } from "../lib/toast";
 import type { Notice } from "../lib/notices";
 import { openNews } from "./WhatsNew";
 
-type Notices = { notices: Notice[]; unread: number };
+// The open organization's, and this computer's own (a new version); the server leaves the others' out.
+// `elsewhere`: how many are unread in the other organizations.
+type Notices = { notices: Notice[]; unread: number; elsewhere?: number };
+const at = (org: string) => `org=${encodeURIComponent(org)}`;
 
 const KIND: Record<string, { icon: ComponentType<{ className?: string }>; tone: string; words: string }> = {
   asks: { icon: ShieldQuestion, tone: "text-wb-s-amber", words: "Asks you" },
@@ -52,13 +55,14 @@ function listenOnce() {
 }
 function useNotices() {
   listenOnce();
-  return useQuery<Notices>({ queryKey: ["notices"], queryFn: () => api("GET", "/api/notices") });
+  const org = useHere()?.id;
+  return useQuery<Notices>({ queryKey: ["notices", org], enabled: org !== undefined, queryFn: () => api("GET", `/api/notices?${at(org!)}`) });
 }
 
-async function mark(what: "read" | "clear", body: { ids: number[] } | { all: true }) {
+async function mark(org: string, what: "read" | "clear", body: { ids: number[] } | { all: true }) {
   try {
-    const r = await api<Notices>("POST", `/api/notices/${what}`, body);
-    queryClient.setQueryData(["notices"], r);
+    const r = await api<Notices>("POST", `/api/notices/${what}?${at(org)}`, body);
+    queryClient.setQueryData(["notices", org], r);
   } catch (e) { toast((e as Error).message, true); }
 }
 
@@ -71,12 +75,13 @@ const useSheet = () => useSyncExternalStore((fn) => { sheetFns.add(fn); return (
 // What the person has open counts as read: the item's page, or the team chat, while the page is in view.
 function useReadWhatIsOpen(list: Notice[] | undefined) {
   const route = useRoute();
+  const org = useHere()?.id;
   const here = route.view === "task" ? `task-${route.task}` : route.view === "team" && route.path[0] ? `team/${route.path[0]}` : null;
   useEffect(() => {
-    if (!here || !list || document.hidden) return;
+    if (!here || !org || !list || document.hidden) return;
     const ids = list.filter((n) => !n.read && n.open === here).map((n) => n.id);
-    if (ids.length) void mark("read", { ids });
-  }, [here, list]);
+    if (ids.length) void mark(org, "read", { ids });
+  }, [here, org, list]);
 }
 
 function Count({ n, className }: { n: number; className?: string }) {
@@ -88,9 +93,7 @@ function Count({ n, className }: { n: number; className?: string }) {
   );
 }
 
-function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
-  // The organization of what it tells of, when that is not the open one.
-  const other = useHere()?.otherOfTask(n.task_id);
+function NoticeRow({ n, org, onOpen }: { n: Notice; org: string; onOpen: () => void }) {
   const k = KIND[n.kind] ?? { icon: Bell, tone: "text-muted-foreground", words: n.kind };
   const Ic = k.icon;
   // An item told ready that has moved on since: merged or discarded, or its workflow ended with Finish left to do.
@@ -107,7 +110,7 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
           </span>
           {n.body && <span className="line-clamp-2 text-xs break-words text-muted-foreground">{n.body}</span>}
           <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>{other ? <><span aria-hidden>·</span><span data-org-name>{other}</span></> : null}
+            <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>
             {n.waiting === true && <span className="rounded-full bg-wb-s-amber-bg px-1.5 font-sans font-semibold text-wb-s-amber">waits for you</span>}
             {n.waiting === false && <span className="font-sans">{n.kind === "asks" ? "answered" : "no longer held"}</span>}
             {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">{`finish it to merge into ${n.into || "the base branch"}`}</span>}
@@ -116,7 +119,7 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
         </span>
       </button>
       <button type="button" aria-label={`Clear: ${n.title}`} title="Clear"
-        onClick={() => { logAction("notice.clear", { id: n.id }); void mark("clear", { ids: [n.id] }); }}
+        onClick={() => { logAction("notice.clear", { id: n.id }); void mark(org, "clear", { ids: [n.id] }); }}
         className="absolute top-2 right-2 grid size-8 place-items-center rounded-lg text-muted-foreground opacity-60 transition-opacity duration-(--wb-dur-micro) hover:bg-background hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <X className="size-4" />
       </button>
@@ -127,6 +130,7 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
 // The list itself, the same in the popover and in the phone's sheet.
 function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) {
   const q = useNotices();
+  const org = useHere()?.id ?? "default";
   const list = q.data?.notices ?? [];
   const open = (n: Notice) => {
     logAction("notice.open", { id: n.id, kind: n.kind });
@@ -134,7 +138,7 @@ function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) 
     // What's new is a window of its own, not a place in the page. It marks its notification read itself, once it has
     // the list, which says what is new by the notification still being unread.
     if (n.open === "news") return openNews();
-    if (!n.read) void mark("read", { ids: [n.id] });
+    if (!n.read) void mark(org, "read", { ids: [n.id] });
     go(n.open);
   };
   return (
@@ -142,11 +146,11 @@ function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) 
       <div className={cn("flex flex-wrap items-center gap-x-2 gap-y-1 border-b px-4 pb-3 pt-4", sheet && "pr-12")}>
         <h2 className="m-0 flex-1 text-balance font-display text-lg font-bold tracking-tight">Notifications</h2>
         <Button id="notices-read" variant="ghost" size="sm" className="h-9 rounded-full text-xs"
-          onClick={() => { logAction("notice.read_all"); void mark("read", { all: true }); }}>
+          onClick={() => { logAction("notice.read_all"); void mark(org, "read", { all: true }); }}>
           <CheckCheck className="size-3.5" />Mark all read
         </Button>
         <Button id="notices-clear" variant="ghost" size="sm" className="h-9 rounded-full text-xs"
-          onClick={() => { logAction("notice.clear_all"); void mark("clear", { all: true }); }}>
+          onClick={() => { logAction("notice.clear_all"); void mark(org, "clear", { all: true }); }}>
           <Trash2 className="size-3.5" />Clear all
         </Button>
       </div>
@@ -160,11 +164,12 @@ function NoticesPanel({ close, sheet }: { close: () => void; sheet?: boolean }) 
             body="When an item waits for you, an agent asks something, a turn fails or a team chat settles, it shows here." />
         ) : (
           <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
-            {list.map((n) => <NoticeRow key={n.id} n={n} onOpen={() => open(n)} />)}
+            {list.map((n) => <NoticeRow key={n.id} n={n} org={org} onOpen={() => open(n)} />)}
           </ul>
         )}
       </div>
-      <p className="m-0 border-t px-4 py-2.5 text-xs text-muted-foreground">Notifications stay here until you clear them.</p>
+      <p className="m-0 border-t px-4 py-2.5 text-xs text-muted-foreground">Notifications stay here until you clear them.
+        {q.data?.elsewhere ? <span id="notices-elsewhere">{" "}{q.data.elsewhere} unread in other organizations.</span> : null}</p>
     </div>
   );
 }
