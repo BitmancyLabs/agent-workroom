@@ -640,7 +640,7 @@ impl Engine {
             Err(why) => return failed(why),
         };
         start.home_on_disk = true;
-        start.limits = super::big_copy::limits();
+        start.limits = crate::copy_size::limits();
         if std::fs::symlink_metadata(entry::SYSTEM_LINKS).is_ok_and(|m| m.is_dir()) {
             start.ro_binds.push((
                 entry::SYSTEM_LINKS.to_string(),

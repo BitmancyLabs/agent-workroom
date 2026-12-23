@@ -856,7 +856,7 @@ impl Engine {
                 &format!(
                     "The disk has too little room for a copy of the project's ready-made build ({}), so this task's \
                      first test run builds everything itself.",
-                    big_copy::bytes_words(bytes)
+                    crate::copy_size::bytes_words(bytes)
                 ),
             );
             return None;
@@ -886,7 +886,7 @@ impl Engine {
                 0,
                 &format!(
                     "This task's test runs start from a copy of the project's ready-made build ({}, copied in {:.0} s).",
-                    big_copy::bytes_words(bytes_of(&kept.folder)),
+                    crate::copy_size::bytes_words(bytes_of(&kept.folder)),
                     clock.elapsed().as_secs_f64()
                 ),
             ),

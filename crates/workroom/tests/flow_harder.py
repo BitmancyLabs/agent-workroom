@@ -47,7 +47,7 @@ def harder(base, others):
 
     def part3():
         """the sign-in: a request that names the file is refused by rule; a token the agent prints or writes is kept nowhere"""
-        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
+        t = new("Sign-in", "bash cat /run/workroom-login/credentials.json\nleak leak.txt\nwritenow node_modules/x/package.json {}\nleak node_modules/x/notes.txt\nleakbin node_modules/x/blob.bin")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         token = "sk-ant-" + "oat01-" + "Zz9_" * 10
         wt = pathlib.Path(v["task"]["worktree"])

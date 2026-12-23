@@ -23,7 +23,10 @@ use fence::copy::{InReport, Limits};
 use fence::sys;
 use worktree::made_again::{Kind, LeftOut, Tree};
 
+use crate::copy_size::{bytes_words, count_words, limits};
+
 use super::*;
+use crate::test_hooks::number;
 
 /// The most parts offered to delete, and the most of the project's own named.
 const OFFERED: usize = 5;
@@ -52,35 +55,10 @@ pub(super) fn too_big(why: &str) -> bool {
     .any(|words| why.contains(words))
 }
 
-/// The limits of an agent's sandbox. A flow check can lower the bytes, so that it need not fill a disk to pass them:
-/// `WORKROOM_TEST_COPY_BYTES`, in a debug build only, as the schedules' test clock is (`intake.rs`).
-pub(super) fn limits() -> Limits {
-    #[allow(unused_mut)]
-    let mut limits = Limits {
-        link_roots: entry::LINK_ROOTS,
-        ..Limits::default()
-    };
-    #[cfg(debug_assertions)]
-    if let Some(bytes) = std::env::var("WORKROOM_TEST_COPY_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        limits.max_bytes = bytes;
-    }
-    limits
-}
-
 /// The bytes free on the disk of Workroom's data; none when that cannot be read. A flow check can say how much it is
-/// (`WORKROOM_TEST_FREE_BYTES`, in a debug build only).
+/// (`WORKROOM_TEST_FREE_BYTES`, `test_hooks.rs`).
 pub(super) fn free_now(home: &Path) -> Option<u64> {
-    #[cfg(debug_assertions)]
-    if let Some(said) = std::env::var("WORKROOM_TEST_FREE_BYTES")
-        .ok()
-        .and_then(|v| v.trim().parse().ok())
-    {
-        return Some(said);
-    }
-    crate::doctor::free_bytes(home)
+    number(test_hook!("WORKROOM_TEST_FREE_BYTES")).or_else(|| crate::doctor::free_bytes(home))
 }
 
 /// Is the disk of Workroom's data short of room for keeping a folder of so many bytes while the next build writes it
@@ -150,28 +128,6 @@ impl Size {
         } else {
             format!("{is}, and {most} is the most an agent can work with")
         }
-    }
-}
-
-pub(super) fn bytes_words(bytes: u64) -> String {
-    const MB: f64 = (1 << 20) as f64;
-    let mb = bytes as f64 / MB;
-    if mb >= 1024.0 {
-        let gb = format!("{:.1}", mb / 1024.0);
-        format!("{} GB", gb.trim_end_matches(".0"))
-    } else if mb >= 1.0 {
-        format!("{mb:.0} MB")
-    } else {
-        format!("{} KB", bytes.div_ceil(1024))
-    }
-}
-
-/// A number with a comma between its thousands: 200,000.
-fn count_words(n: u64) -> String {
-    if n < 1000 {
-        n.to_string()
-    } else {
-        format!("{},{:03}", count_words(n / 1000), n % 1000)
     }
 }
 

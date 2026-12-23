@@ -9,7 +9,7 @@ use super::*;
 /// each worktree of a repository and reads all of them to add one or to say where a branch is checked out, and it gives
 /// up on an entry that another command has half written or half removed. So two tasks of one project that started in
 /// the same moment could fail each other. Other repositories go on meanwhile.
-fn alone<T>(repo: &Path, work: impl FnOnce() -> T) -> T {
+pub(crate) fn alone<T>(repo: &Path, work: impl FnOnce() -> T) -> T {
     static HELD: Mutex<Option<HashMap<PathBuf, Arc<Mutex<()>>>>> = Mutex::new(None);
     // The project may be given by another path, or be a worktree itself: the entries are in the one shared folder.
     let entries = one_line(repo, &["rev-parse", "--git-common-dir"])

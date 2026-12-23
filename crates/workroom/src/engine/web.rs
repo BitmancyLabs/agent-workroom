@@ -229,9 +229,7 @@ fn web() -> proxy::Web {
     let web = proxy::Web::new(tls.map(|(tls, _)| tls));
     #[cfg(debug_assertions)]
     let web = web.with_stand_ins(
-        std::env::var("WORKROOM_TEST_WEB_HOSTS")
-            .ok()
-            .and_then(|v| proxy::StandIns::parse(&v)),
+        test_hook!("WORKROOM_TEST_WEB_HOSTS").and_then(|said| proxy::StandIns::parse(&said)),
     );
     web
 }
@@ -239,19 +237,13 @@ fn web() -> proxy::Web {
 /// How long each request of a search may take. A debug build can be told another time for all of them, in milliseconds
 /// (`WORKROOM_TEST_SEARCH_MS`), so that the flow check sees one run out without waiting for the real ones.
 fn search_times() -> crate::web::Times {
-    #[cfg(debug_assertions)]
-    if let Some(ms) = std::env::var("WORKROOM_TEST_SEARCH_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-    {
-        let time = Duration::from_millis(ms);
-        return crate::web::Times {
-            hello: time,
-            ready: time,
-            call: time,
-        };
-    }
-    crate::web::TIMES
+    let told =
+        crate::test_hooks::number(test_hook!("WORKROOM_TEST_SEARCH_MS")).map(Duration::from_millis);
+    told.map_or(crate::web::TIMES, |time| crate::web::Times {
+        hello: time,
+        ready: time,
+        call: time,
+    })
 }
 
 const ANTHROPIC: &str = "api.anthropic.com";

@@ -8,9 +8,10 @@ pub fn commit_all(worktree: &Path, message: &str, author: &str) -> Result<Option
     commit_work(worktree, message, author).map(|c| c.commit)
 }
 
-/// Folders that build tools write and nobody means to commit. A task leaves them out of its commits even where the
-/// project's ignore rules do not, unless the project already tracks something in them. `target` is the build
-/// folder of a Rust project only, so it counts only at the top of one (a `Cargo.toml` beside it).
+/// The names of folders that build tools write and nobody means to commit. A task leaves such a folder out of its
+/// commits even where the project's ignore rules do not, unless the project already tracks something in it, and only
+/// when what is in it shows that a tool made it ([`made_by_a_tool`]): a person may give a folder of their own any of
+/// these names.
 pub const BUILD_OUTPUT: [&str; 5] = [
     "__pycache__",
     "node_modules",
@@ -57,17 +58,53 @@ pub fn is_clutter(name: &str, dir: bool) -> bool {
     })
 }
 
-/// The build-output folder a path is in, as the path of that folder, or None.
-pub(super) fn build_folder(path: &str, rust: bool) -> Option<String> {
-    let parts: Vec<&str> = path.split('/').collect();
-    // The last part is the file itself: only the folders above it count.
-    for (i, part) in parts[..parts.len().saturating_sub(1)].iter().enumerate() {
-        let counts = match *part {
-            "target" => rust && i == 0,
-            p => BUILD_OUTPUT.contains(&p),
+/// The folders above a file at `path` that a tool may have made ([`may_be_built`]), from the top down. A path that ends
+/// in `/` is itself a folder.
+fn named_folders(path: &str) -> impl Iterator<Item = &str> {
+    path.match_indices('/')
+        .map(|(i, _)| &path[..i])
+        .filter(|f| may_be_built(f))
+}
+
+/// What is known by name alone, with nothing on the disk to look at: `target` is the build folder at the top of a Rust
+/// project only.
+fn named_for_a_tool(top: &Path, folder: &str) -> bool {
+    match folder.rsplit('/').next() {
+        Some("target") => folder == "target" && top.join("Cargo.toml").is_file(),
+        name => name.is_some_and(|n| BUILD_OUTPUT.contains(&n)),
+    }
+}
+
+/// Is `path` below a folder that the project, whose ignore rules leave it out, would be taken to build in, going by
+/// names?
+pub(super) fn in_named_folder(top: &Path, path: &str) -> bool {
+    named_folders(path).any(|f| named_for_a_tool(top, f))
+}
+
+/// The build-output folder a path is in, as the path of that folder below `top`, or None: a folder of a build tool's
+/// name, or one in a `target`, that holds what the tool made ([`made_by_a_tool`]). One that is not there any more is judged by its name.
+/// `made` keeps the answers.
+pub(super) fn build_folder(
+    top: &Path,
+    path: &str,
+    made: &mut std::collections::BTreeMap<String, bool>,
+) -> Option<String> {
+    for folder in named_folders(path) {
+        let is = match made.get(folder) {
+            Some(is) => *is,
+            None => {
+                let at = top.join(folder);
+                let is = if std::fs::symlink_metadata(&at).is_ok() {
+                    made_by_a_tool(&at)
+                } else {
+                    named_for_a_tool(top, folder)
+                };
+                made.insert(folder.to_string(), is);
+                is
+            }
         };
-        if counts {
-            return Some(parts[..=i].join("/"));
+        if is {
+            return Some(folder.to_string());
         }
     }
     None
@@ -77,32 +114,78 @@ pub(super) fn build_folder(path: &str, rust: bool) -> Option<String> {
 /// many. A task does not leave such a folder out of its commits: it is the project's own, and a change there is
 /// committed like any other.
 pub fn tracked_build_output(dir: &Path) -> Result<Vec<(String, usize)>, String> {
-    let rust = dir.join("Cargo.toml").is_file();
     let listed = git(dir, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
     let mut found: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut made = Default::default();
     for path in listed.split('\0').filter(|p| !p.is_empty()) {
-        if let Some(folder) = build_folder(path, rust) {
+        if let Some(folder) = build_folder(dir, path, &mut made) {
             *found.entry(folder).or_default() += 1;
         }
     }
     Ok(found.into_iter().collect())
 }
 
+/// What [`build_output_of`] found of each folder it was asked about: whether a tool made it, and whether a commit
+/// leaves it out.
+#[derive(Debug, Default)]
+pub struct Seen {
+    made: std::collections::BTreeMap<String, bool>,
+    left_out: std::collections::BTreeMap<String, bool>,
+    /// Whether it is the copy of a plain folder whose history Workroom keeps.
+    kept: Option<bool>,
+    /// There, the files git holds in each folder; nothing where it did not say.
+    held: std::collections::BTreeMap<String, Option<std::collections::BTreeSet<String>>>,
+}
+
+impl Seen {
+    /// Does git hold a file in this folder that a tool made, in a plain folder's history?
+    pub(super) fn holds_some_of(&self, folder: &str) -> bool {
+        let held = self.held.get(folder);
+        held.is_some_and(|h| h.as_ref().is_none_or(|h| !h.is_empty()))
+    }
+}
+
 /// The build-output folder that [`commit_work`] leaves `path` out of a commit as, or None when the path would be
-/// committed with the rest. Asks git once per folder; `seen` keeps the answers.
-pub fn build_output_of(
+/// committed with the rest. Looks into a folder and asks git once each; `seen` keeps the answers. In a plain folder's
+/// history that is every path in such a folder that git does not hold; in a git project of the person's own, a folder
+/// git holds something in is the project's own.
+pub fn build_output_of(worktree: &Path, path: &str, seen: &mut Seen) -> Option<String> {
+    build_output_at(worktree, worktree, path, seen)
+}
+
+/// [`build_output_of`], for files that are in `top`: the worktree, or a copy of it.
+pub(super) fn build_output_at(
+    top: &Path,
     worktree: &Path,
     path: &str,
-    seen: &mut std::collections::BTreeMap<String, bool>,
+    seen: &mut Seen,
 ) -> Option<String> {
-    let folder = build_folder(path, worktree.join("Cargo.toml").is_file())?;
-    if let Some(&left_out) = seen.get(&folder) {
+    let folder = build_folder(top, path, &mut seen.made)?;
+    if *seen.kept.get_or_insert_with(|| of_a_kept_history(worktree)) {
+        let held = seen.held.entry(folder.clone()).or_insert_with(|| {
+            git(worktree, &["ls-files", "-z", "--", &folder])
+                .ok()
+                .map(|l| split_names(&l).into_iter().collect())
+        });
+        let path = path.trim_end_matches('/');
+        let below = format!("{path}/");
+        // Git that did not answer counts as holding it, as below.
+        let left_out = held.as_ref().is_some_and(|held| {
+            !held.contains(path)
+                && !held
+                    .range(below.clone()..)
+                    .next()
+                    .is_some_and(|h| h.starts_with(&below))
+        });
+        return left_out.then_some(folder);
+    }
+    if let Some(&left_out) = seen.left_out.get(&folder) {
         return left_out.then_some(folder);
     }
     // A folder the project tracks something in is the project's own, as in `commit_work`. A failed question counts
     // as tracked, so the file is looked at as one that would be committed.
     let left_out = tracks_any(worktree, &folder).is_ok_and(|t| !t);
-    seen.insert(folder.clone(), left_out);
+    seen.left_out.insert(folder.clone(), left_out);
     left_out.then_some(folder)
 }
 
@@ -116,7 +199,7 @@ fn tracks_any(dir: &Path, folder: &str) -> Result<bool, String> {
 }
 
 /// What [`commit_work`] did: the commit, when there was anything to commit, and the build-output folders it left
-/// out of it.
+/// out of it, or left out all but the files the history holds already.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Committed {
     pub commit: Option<String>,
@@ -136,17 +219,25 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
             ));
         }
     }
-    git(worktree, &["add", "-A"])?;
+    let kept = stage_all(worktree)?;
     let added = git(
         worktree,
         &["diff", "--cached", "--name-only", "--diff-filter=A", "-z"],
     )?;
-    let rust = worktree.join("Cargo.toml").is_file();
+    let mut made = Default::default();
     let folders: std::collections::BTreeSet<String> = split_names(&added)
         .iter()
-        .filter_map(|p| build_folder(p, rust))
+        .filter_map(|p| build_folder(worktree, p, &mut made))
+        // In a plain folder's history the lines did it already, but for a name that cannot be written as one. What is
+        // staged there all the same came with a merge, from the history.
+        .filter(|f| kept.is_none() || f.contains('\n'))
         .collect();
     let mut left_out = Vec::new();
+    if let Some(made) = &kept {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let whole = wholly_held(worktree, made, until).unwrap_or_default();
+        left_out.extend(made.difference(&whole).cloned());
+    }
     for folder in folders {
         // A folder the project tracks something in is the project's own, whatever its name.
         if !tracks_any(worktree, &folder)? {

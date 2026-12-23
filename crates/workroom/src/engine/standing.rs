@@ -379,23 +379,7 @@ mod tests {
 
     fn engine(name: &str) -> (testdir::TestDir, Arc<Engine>) {
         let dir = testdir::TestDir::new("wr", name);
-        let file = dir.join("settings.toml");
-        std::fs::write(&file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
-        let settings = crate::settings::Settings::load_from(Some(file)).unwrap();
-        let home = dir.join("home");
-        let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
-        let engine = Engine::open(
-            home,
-            Config {
-                fence_bin: PathBuf::from("/bin/true"),
-                program_bin: PathBuf::from("/bin/true"),
-                agents,
-                flags: Vec::new(),
-                settings_at_start: Vec::new(),
-                page_port: None,
-            },
-        )
-        .unwrap();
+        let engine = crate::engine::tests::engine_in(&dir, "");
         (dir, engine)
     }
 
