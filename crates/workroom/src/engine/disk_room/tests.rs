@@ -240,3 +240,40 @@ fn a_file_with_a_name_elsewhere_gives_nothing_back() {
     std::fs::hard_link(b.join("shared"), a.join("shared")).unwrap();
     assert_eq!(frees(&a), 2 * HELD as u64);
 }
+
+/// What is moved out of a finished task's copy is there for its whole day; what a task had moved out before goes with
+/// its end.
+#[test]
+fn what_went_from_a_finished_copy_can_be_put_back_for_a_day() {
+    let (_dir, e) = engine("disk-room-day");
+    task(&e, 1, "merged", 0);
+    let copy = e.home.join("worktrees/t1");
+    sql(
+        &e,
+        &format!(
+            "UPDATE tasks SET worktree = '{}' WHERE id = 1",
+            copy.display()
+        ),
+    );
+    let mine = copy.join("target/debug/deps/mine.txt");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    let kept = |id: &str| e.home.join("set-aside/t1").join(id);
+    let out = |ended: bool| {
+        std::fs::write(&mine, "mine").unwrap();
+        let id = e.keep_a_day(1, &copy, "target/debug", ended).unwrap();
+        assert!(!copy.join("target/debug").exists() && kept(&id).is_dir());
+        id
+    };
+    let id = out(true);
+    e.forget_set_aside(now() + DAY - 60);
+    e.put_back(1, &json!({"id": id})).unwrap();
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "mine");
+    let id = out(true);
+    e.forget_set_aside(now() + DAY + 1);
+    assert!(!kept(&id).exists());
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    let id = out(false);
+    e.forget_set_aside(now());
+    assert!(!kept(&id).exists());
+    assert_eq!(e.put_back(1, &json!({"id": id})).unwrap_err().status, 409);
+}

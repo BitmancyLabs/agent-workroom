@@ -440,7 +440,8 @@ for each open task. So that a disk does not fill with files that can be made aga
   A task must have been still for an hour, or for ten minutes when less than half of that room is left. 0 switches it off.
 - **When nobody has worked on a task for a while**: after `machine.builds_days` days (7; 0: never), also with room left.
 - **When a task has ended or was archived**: at once, or at the next daily look when Workroom was stopped in the middle of
-  a run. The copy of a finished task that stays for a file that is in no commit keeps that file, and loses its build files.
+  a run. The copy of a finished task that stays for a file that is in no commit keeps that file. Its build folders are
+  moved out, kept for one day, and deleted after it; until then a button in the task puts them back.
 
 A task that works, is being checked, waits in a line or is acted on by its workflow is never touched. What goes is only
 what Workroom's own runs made in Workroom's own data folder: not a task's work, its branch or its conversation, nor what
@@ -449,8 +450,9 @@ and how much, and so does the record (`builds.cleared`).
 
 When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
 the most, each with a button that removes the build files there, those in the task's own copy of the project too
-(`POST /api/tasks/N/clear-builds`). Those are only what git ignores and a known tool makes again with no network. The new
-task starts all the same.
+(`POST /api/tasks/N/clear-builds`). Those are only folders that git ignores and that a known tool made and makes again
+with no network. They are deleted whole and at once, also a file that you put inside one yourself. The new task starts
+all the same.
 
 Docker keeps a tenth of the disk or 10 GB for its builds and clears the oldest first; Gradle and GitHub drop a build
 nobody used for 7 days. Workroom's numbers follow them.

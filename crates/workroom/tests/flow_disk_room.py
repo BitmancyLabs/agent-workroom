@@ -18,7 +18,7 @@ def cargo(at, mb):
 def disk_room(base, others):
     """While the disk is short of room Workroom removes what it kept from the test runs of the task that has been still the
     longest, and no more than is missing; the next run there builds it again and passes. A finished task's copy that stays
-    for a note in it keeps the note and loses its build files. When there is still too little room a new task says which
+    for a note in it keeps the note, and its build files are moved out for a day. When there is still too little room a new task says which
     tasks hold the most, and a press removes the build files there and nothing else."""
     home, repo, clock = base / "h-disk-room", new_repo(base / "repo-disk-room"), base / "disk-room-clock"
     clock.write_text("0")  # a look at the disk each second
@@ -56,11 +56,20 @@ def disk_room(base, others):
     # A finished task whose agent left a folder of notes that git leaves out, beside a build.
     turn(done, "bash mkdir -p .notes && echo seen > .notes/what.md && " + cargo("target/debug", 5))
     status, _ = h.finish(done)
-    until(lambda: notes(done), "the build files of the finished task to go")
+    until(lambda: notes(done, "set_aside"), "the build files of the finished task to go")
     check(status == 200 and (wt[done] / ".notes/what.md").read_text() == "seen\n" and (wt[done] / "own.txt").is_file() and not (wt[done] / "target/debug").exists(),
           "the copy of a finished task that stays for a note keeps the note and loses its build", str(tree(wt[done])))
-    said = notes(done)[-1]["text"]
-    check(str(wt[done]) in said and "5 MB" in said and "only the build files" in said, "the task says where the copy is, and what went", said)
+    moved = notes(done, "set_aside")[-1]
+    said, aside = moved["text"], home / "set-aside" / f"t{done}"
+    check(str(wt[done]) in said and "5 MB" in said and "only the build files" in said and "kept for one day" in said,
+          "the task says where the copy is, what was moved out of it and for how long", said)
+    # A task that ends later loses what was moved out before; what is moved out of a finished one stays its day.
+    again(100 * GB); time.sleep(3)
+    check(any(f.is_file() for f in aside.rglob("*")), "looked at again, what was moved out is still kept", str(tree(aside)))
+    for x in moved["set_aside"]:
+        h.ok("POST", f"/api/tasks/{done}/put-back", {"id": x["id"]})
+    again(100 * GB); time.sleep(3)
+    check((wt[done] / "target/debug").is_dir() and len(notes(done, "set_aside")) == 1, "put back by the person, it is where it was, and stays there")
 
     first = [run(t) for t in (still, newer, works)]
     check(all("built anew" in s for s in first) and all((builds / f"a{t}").is_dir() for t in (still, newer, works)), "each task's test runs keep what they built", str(first)[:300])

@@ -37,7 +37,7 @@ const WORTH_NAMING: f64 = 0.01;
 const MANY_FILES: u64 = 10_000;
 /// How long a build folder moved out of a task's copy is kept, and the name it has meanwhile, in a folder of its own:
 /// `set-aside/tTASK/ID/folder`, beside `about.json`, which says where it was. The id is when it was moved, in
-/// nanoseconds.
+/// nanoseconds. What is moved for a task that goes on goes when the task ends, if that is sooner.
 const KEPT_SECS: i64 = 24 * 3600;
 const SET_ASIDE: &str = "set-aside";
 const FOLDER: &str = "folder";
@@ -373,8 +373,9 @@ fn fits(top: &Path) -> bool {
     measure(top, "", &HashSet::new()).share(&limits()) <= 1.0
 }
 
-/// Move the folder at `rel` below `top` into `kept`, a new folder on the same disk. No link is followed.
-fn set_aside(top: &Path, rel: &str, kept: &Path) -> Result<(), String> {
+/// Move the folder at `rel` below `top` into `kept`, a new folder on the same disk. No link is followed. `ended`: its
+/// task has ended already, so it is kept for the whole day all the same.
+fn set_aside(top: &Path, rel: &str, kept: &Path, ended: bool) -> Result<(), String> {
     if let Some(why) = fence::copy::path_refusal(rel) {
         return Err(why.to_string());
     }
@@ -383,7 +384,8 @@ fn set_aside(top: &Path, rel: &str, kept: &Path) -> Result<(), String> {
         return Err("not a path below the copy".into());
     };
     crate::fsutil::private_dir(kept)?;
-    let moved = std::fs::write(kept.join("about.json"), json!({"path": rel}).to_string())
+    let about = json!({"path": rel, "ended": ended}).to_string();
+    let moved = std::fs::write(kept.join("about.json"), about)
         .and_then(|()| {
             sys::rename_new_at(
                 sys::open_dir_readable(parent)?,
@@ -523,12 +525,8 @@ impl Engine {
                 if disk_short(&self.home, size.bytes) {
                     break;
                 }
-                let id = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_nanos())
-                    .to_string();
-                match set_aside(top, &rel, &self.kept_aside(task_id, &id)) {
-                    Ok(()) => aside.push((id, (rel, size))),
+                match self.keep_a_day(task_id, top, &rel, false) {
+                    Ok(id) => aside.push((id, (rel, size))),
                     Err(e) => {
                         left.push(format!("{rel}/ ({e})"));
                         continue;
@@ -544,6 +542,21 @@ impl Engine {
         }
         self.say_cleared(task_id, sid, &gone, &aside, &left);
         last
+    }
+
+    /// Move a build folder out of a task's copy, to be kept for a day ([`set_aside`]). Returns the id to put it back by.
+    pub(super) fn keep_a_day(
+        &self,
+        task_id: i64,
+        top: &Path,
+        rel: &str,
+        ended: bool,
+    ) -> Result<String, String> {
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos())
+            .to_string();
+        set_aside(top, rel, &self.kept_aside(task_id, &id), ended).map(|()| id)
     }
 
     /// Where a build folder moved out of a task's copy is kept: on the disk its copy is on.
@@ -888,7 +901,7 @@ impl Engine {
             return Err(no(400, "path names what to delete, as the task said it"));
         }
         let held = self.starting.of(task_id);
-        let worktree = self.copy_at_rest(task_id)?;
+        let worktree = self.copy_at_rest(task_id, false)?;
         // Gigabytes take a while to go: other tasks go on meanwhile, and whatever is about this one waits.
         // A restart waits for it too, as for a start.
         let mut start = self.starting.start(task_id, held);
@@ -968,11 +981,12 @@ impl Engine {
         Ok(json!({"ok": true, "fits": fits}))
     }
 
-    /// The task's copy of the project, for the person to change what is in it: only of a task that goes on, and only
-    /// while no turn runs. The caller holds the gate.
-    fn copy_at_rest(&self, task_id: i64) -> R<PathBuf> {
+    /// The task's copy of the project, for the person to change what is in it: only of a task that goes on (`or_finished`:
+    /// or is finished, and its copy stayed), and only while no turn runs. The caller holds the gate.
+    fn copy_at_rest(&self, task_id: i64, or_finished: bool) -> R<PathBuf> {
         let task = self.row("tasks", task_id)?;
-        if TaskState::is_closed(&task) {
+        let finished = task["state"] == TaskState::Merged;
+        if TaskState::is_closed(&task) && !(or_finished && finished) {
             return Err(no(409, "this task has ended"));
         }
         if self.running_session(task_id)?.is_some() {
@@ -996,7 +1010,7 @@ impl Engine {
             return Err(no(400, "id names what to put back, as the task said it"));
         }
         let held = self.starting.of(task_id);
-        let worktree = self.copy_at_rest(task_id)?;
+        let worktree = self.copy_at_rest(task_id, true)?;
         let kept = self.kept_aside(task_id, id);
         let path = std::fs::read_to_string(kept.join("about.json"))
             .ok()
@@ -1020,7 +1034,9 @@ impl Engine {
         if std::fs::symlink_metadata(worktree.join(&path)).is_ok() {
             return Err(not(format!("something else is at {path} now")));
         }
-        if after.share(&limits()) > 1.0 {
+        // No agent works in the copy of a finished task.
+        let ended = TaskState::is_closed(&self.row("tasks", task_id)?);
+        if !ended && after.share(&limits()) > 1.0 {
             return Err(not(format!(
                 "with it this task's copy of your project would be too big for the agent again ({})",
                 after.part(after.by_files(&limits()))
@@ -1048,7 +1064,7 @@ impl Engine {
         Ok(json!({"ok": true}))
     }
 
-    /// Let go of the build folders moved aside a day ago, and of those whose task has ended.
+    /// Let go of the build folders moved aside a day ago, and of those whose task has ended since.
     pub(super) fn forget_set_aside(&self, now: i64) {
         let below = |dir: &Path| {
             std::fs::read_dir(dir)
@@ -1068,7 +1084,13 @@ impl Engine {
                 .is_ok_and(|t| TaskState::is_closed(&t));
             for (kept, id) in below(&of_task) {
                 let since = id.parse::<u128>().map_or(0, |n| (n / 1_000_000_000) as i64);
-                if ended || now - since >= KEPT_SECS {
+                let whole_day = || {
+                    std::fs::read_to_string(kept.join("about.json"))
+                        .ok()
+                        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                        .is_some_and(|a| a["ended"] == true)
+                };
+                if now - since >= KEPT_SECS || (ended && !whole_day()) {
                     self.remove_aside(&kept, &name);
                 }
             }
@@ -1194,9 +1216,9 @@ mod tests {
         std::fs::create_dir_all(out.join("debug")).unwrap();
         std::fs::write(top.join("target/debug/app"), "x").unwrap();
         std::os::unix::fs::symlink(&out, top.join("way")).unwrap();
-        assert!(set_aside(&top, "way/debug", &kept).is_err());
+        assert!(set_aside(&top, "way/debug", &kept, false).is_err());
         assert!(!kept.exists() && out.join("debug").is_dir());
-        set_aside(&top, "target/debug", &kept).unwrap();
+        set_aside(&top, "target/debug", &kept, false).unwrap();
         assert!(kept.join("folder/app").is_file() && !top.join("target/debug").exists());
         // Its folder has become a link since, or a file: nothing is put through or over it.
         std::fs::remove_dir(top.join("target")).unwrap();

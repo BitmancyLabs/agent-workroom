@@ -17,8 +17,12 @@
 //! Nobody's work is in any of them: a task's own copy of the project (`worktrees/`), an agent's sandbox (`sessions/`), what
 //! was moved out of a copy and promised for a day (`set-aside/`), backups and the ready-made builds of projects are not on
 //! the list. The one thing taken out of a task's own copy is what `worktree::made_again` says a known tool makes again
-//! with no network, and only in the copy of a task that is finished, kept for a file in it that is in no commit
-//! ([`Engine::clear_finished_copies`]), or where the person pressed for it ([`Engine::clear_builds`]).
+//! with no network, and only in two cases:
+//!
+//! - in the copy of a finished task that stays for a file in it that is in no commit ([`Engine::clear_finished_copies`]).
+//!   Such a folder is known by what is at its top, so a file that somebody put deep inside it goes with it: it is moved
+//!   out and kept for a day, and the person can put it back;
+//! - where the person pressed for it ([`Engine::clear_builds`]): it is deleted at once, as the words beside the button say.
 //!
 //! **Never while it is used.** A task that is working, being checked, acting in its workflow or waiting in a line keeps all
 //! of it. That is looked at again under the gate the task's turns start through, and the folder is moved aside under the
@@ -279,7 +283,7 @@ impl Engine {
             }
         }
         if daily {
-            freed += self.clear_finished_copies();
+            self.clear_finished_copies();
         }
         let Some((free, floor)) = first else {
             lock(&self.disk_room.seen).holders = None;
@@ -514,7 +518,7 @@ impl Engine {
 
     /// The copies of finished tasks that stay for a file that is in no commit (`tidy_merged`): that file stays where it is,
     /// and the build files beside it go. The task says where the folder is.
-    fn clear_finished_copies(&self) -> u64 {
+    fn clear_finished_copies(&self) {
         let rows = self
             .db(|c| {
                 db::rows(
@@ -524,7 +528,6 @@ impl Engine {
                 )
             })
             .unwrap_or_default();
-        let mut freed = 0;
         for r in rows {
             let (Some(task_id), Some(wt)) = (r["id"].as_i64(), r["worktree"].as_str()) else {
                 continue;
@@ -541,32 +544,59 @@ impl Engine {
             if !merged || !self.nothing_goes_on(task_id) || worktree::merge_head(wt).is_some() {
                 continue;
             }
-            let mut start = self.starting.start(task_id, held);
-            let (paths, bytes) = start.apart(|| self.clear_made_again(task_id, wt));
-            drop(start);
-            if bytes == 0 {
+            // What the person put back stays.
+            let wanted = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT 1 AS n FROM events WHERE task_id = ?1 AND kind = 'note' AND data LIKE '%\"put_back\"%' LIMIT 1",
+                    params![task_id],
+                )
+            });
+            if !matches!(wanted, Ok(None)) {
                 continue;
             }
-            freed += bytes;
+            let mut start = self.starting.start(task_id, held);
+            let moved: Vec<(String, String, u64)> = start.apart(|| {
+                self.made_again_in(task_id, wt)
+                    .into_iter()
+                    .filter_map(|rel| {
+                        let size = frees(&wt.join(&rel));
+                        let id = self.keep_a_day(task_id, wt, &rel, true).ok()?;
+                        Some((id, rel, size))
+                    })
+                    .collect()
+            });
+            drop(start);
+            if moved.is_empty() {
+                continue;
+            }
+            let bytes: u64 = moved.iter().map(|m| m.2).sum();
             let size = bytes_words(bytes);
+            let paths: Vec<&String> = moved.iter().map(|m| &m.1).collect();
             self.happened(
                 "workroom",
-                "builds.cleared",
+                "work.cleared",
                 &subject(task_id),
-                json!({"bytes": bytes, "size": size, "why": "ended", "paths": paths}),
+                json!({"paths": paths, "bytes": bytes, "kept": paths}),
             );
+            let items: Vec<Value> = moved
+                .iter()
+                .map(|(id, rel, size)| {
+                    json!({"id": id, "path": rel, "shown": format!("{rel}/"), "size": bytes_words(*size)})
+                })
+                .collect();
             self.emit(
                 task_id,
                 0,
                 "note",
                 json!({"text": format!(
                     "This task is finished, and its copy of your project stays because of files in it that were never saved with \
-                     the work. Workroom removed only the build files beside them ({size}). The copy is in {}.",
+                     the work. Workroom moved only the build files out of it ({size}). They are kept for one day and can be put \
+                     back; after that they are deleted. The copy is in {}.",
                     wt.display()
-                ), "builds_cleared": bytes}),
+                ), "cleared": paths, "set_aside": items}),
             );
         }
-        freed
     }
 
     /// Delete from a task's own copy what a known tool makes again with no network (`worktree::made_again`), and nothing
@@ -661,8 +691,8 @@ impl Engine {
             "Workroom has nothing left there that it could make again. Finish or discard tasks you are done with, or make \
              room elsewhere on this computer."
         } else {
-            "These tasks hold the most files that are only built from your work. Removing them loses nothing: the next \
-             run in that task makes them again, and takes longer."
+            "These tasks hold the most files that were only built from your work. A button deletes a task's build folders \
+             with all that is in them. The next run in that task makes them again, and takes longer."
         };
         self.emit(
             task_id,

@@ -3,7 +3,7 @@
   "time": "04:28",
   "kind": "improved",
   "title": "Your disk no longer fills with old build files",
-  "body": "When the disk gets short, Workroom removes files it can build again, from the tasks that have been still the longest. Your work is never touched. Settings has the limits: machine.free_disk and machine.builds_days.",
+  "body": "When the disk gets short, Workroom removes files it can build again, from the tasks that have been still the longest. What you and your agents wrote stays. Settings has the limits: machine.free_disk and machine.builds_days.",
   "open": "settings",
   "moved": []
 }
