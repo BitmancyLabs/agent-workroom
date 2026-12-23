@@ -773,7 +773,7 @@ impl Engine {
                 );
             }
         }
-        let mut run = match lock(&live.fence).command(argv, now()) {
+        let mut run = match lock(&live.fence).command(argv) {
             Ok(run) => run,
             Err(e) => {
                 self.take_sign_in_out(live, ctx);

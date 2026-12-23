@@ -322,7 +322,6 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        start.now = now();
         let mut fence = match Session::start(start) {
             Ok(f) => f,
             Err(e) => return failed(format!("the sandbox could not be made: {e}")),

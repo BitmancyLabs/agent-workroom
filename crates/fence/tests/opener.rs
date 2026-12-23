@@ -17,7 +17,7 @@ use proxy::{Proxy, Stranger};
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{Place, FENCE, NOW};
+use cases::{Place, FENCE};
 
 /// The stand-in agent program (`agent`), and what it starts (`command WAY NAME`). Each try sends a key of its own name
 /// and prints `out` when the service answered it, `refused` when it did not.
@@ -423,7 +423,7 @@ fn run(name: &str, mode: &str, open: bool) -> Ran {
     .iter()
     .map(OsString::from)
     .collect();
-    let mut run = session.command(&argv, NOW).expect("a command");
+    let mut run = session.command(&argv).expect("a command");
     // Pipes for its input and output, as an agent program has. Its input ends once it has said something.
     run.command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = run.command.spawn().expect("it runs");
@@ -623,7 +623,7 @@ fn without_the_bridges_word_the_program_is_refused_too() {
     .iter()
     .map(OsString::from)
     .collect();
-    let mut run = session.command(&argv, NOW).expect("a command");
+    let mut run = session.command(&argv).expect("a command");
     let out = run.command.output().expect("it runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), "asked: no\n");
     assert!(got.lock().expect("the lines").is_empty());

@@ -993,7 +993,6 @@ impl Engine {
                 extra_props: Vec::new(),
             });
         }
-        start.now = now();
         let mut fence = Session::start(start)
             .map_err(|e| fail("the sandbox could not be made", e.to_string()))?;
         // The commit the copy is made of, read before it is made: a commit made by hand while it is made is not

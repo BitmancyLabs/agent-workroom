@@ -24,7 +24,7 @@ use proxy::Proxy;
 
 #[path = "cases/session_cases.rs"]
 mod cases;
-use cases::{Place, FENCE, NOW};
+use cases::{Place, FENCE};
 
 /// Where the stand-in is shown in the sandbox.
 const STAND_IN: &str = "/opt/workroom/agent/claude";
@@ -143,7 +143,7 @@ impl Rig {
     /// Run a program in the session; what it printed on each stream.
     fn run(&mut self, argv: &[&str]) -> (String, String) {
         let argv: Vec<OsString> = argv.iter().map(OsString::from).collect();
-        let mut run = self.session.command(&argv, NOW).expect("a command");
+        let mut run = self.session.command(&argv).expect("a command");
         let out = run.command.output().expect("it runs");
         (
             String::from_utf8_lossy(&out.stdout).into_owned(),
@@ -228,7 +228,7 @@ fn a_command_in_the_inner_sandbox_is_held_with_the_program() {
     .iter()
     .map(OsString::from)
     .collect();
-    let mut run = rig.session.command(&argv, NOW).expect("a command");
+    let mut run = rig.session.command(&argv).expect("a command");
     let mut child = run.command.stdin(Stdio::null()).spawn().expect("it starts");
     let size = || std::fs::metadata(&ticks).map_or(0, |m| m.len());
     let grows = |what: &str| {
