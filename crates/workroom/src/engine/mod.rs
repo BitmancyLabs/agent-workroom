@@ -1098,7 +1098,6 @@ impl Engine {
             }
         });
         engine.clear_old_scratch();
-        engine.clear_cut_runs();
         engine.rec(
             "workroom",
             "workroom.start",
