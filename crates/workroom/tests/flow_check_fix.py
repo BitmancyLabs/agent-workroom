@@ -132,14 +132,16 @@ def check_fix(base, others):
     h.wait(t, lambda v: idle(v) and len(record_of(h, t, "check.tried")) > ran, secs=30)
     ended = record_of(h, t, "check.tried")[-1]
     check(ended["state"] == "error" and "the agent's work was stopped" in ended["why"], "a person's Stop ends the agent's run that goes, and says so", json.dumps(ended)[:600])
-    # Discard ends one that goes on after its turn.
-    left = h.new_task(project, "wrs " + json.dumps([["run_check", {"command": "for i in $(seq 200); do echo $i; sleep 1; done"}]]), title="Left", mode="accept-edits", start=True)
-    h.wait(left, idle, secs=60)
-    going = not record_of(h, left, "check.tried")
-    h.ok("POST", f"/api/tasks/{left}/discard")
-    h.wait(left, lambda v: record_of(h, left, "check.tried"), secs=30)
-    ended = record_of(h, left, "check.tried")[-1]
-    check(going and ended["state"] == "error" and "was stopped" in ended["why"], "Discard ends a run of the agent's that went on after its turn", json.dumps([going, ended])[:600])
+    # Discard and Finish end one that goes on after its turn.
+    for ends, how in (("Discard", "discard"), ("Finish", "merge")):
+        run = "wrs " + json.dumps([["run_check", {"command": "for i in $(seq 200); do echo $i; sleep 1; done"}]])
+        left = h.new_task(project, f"writenow {how}.txt x\n{run}", title=f"Left by {ends}", mode="accept-edits", start=True)
+        h.wait(left, idle, secs=60)
+        going = not record_of(h, left, "check.tried")
+        h.ok("POST", f"/api/tasks/{left}/{how}", {"anyway": True, "head": h.ok("GET", f"/api/tasks/{left}/diff")["head"]} if how == "merge" else {})
+        h.wait(left, lambda v: record_of(h, left, "check.tried"), secs=30)
+        ended = record_of(h, left, "check.tried")[-1]
+        check(going and ended["state"] == "error" and "its task is over" in ended["why"], f"{ends} ends a run of the agent's that went on after its turn", json.dumps([going, ended])[:600])
 
     # So many rounds in a row, and no more: here 1.
     h.ok("POST", f"/api/projects/{project}/check-command", {"command": "sh never.sh", "fix_rounds": 1})

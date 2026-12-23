@@ -105,7 +105,8 @@ def every_part(base, others):
 
     # The step after Finish.
     def after(command, file):
-        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": command})
+        # The next goes in without waiting: the ones that fail here would keep the line.
+        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": command, "next_waits": False})
         t = h.new_task(project, f"writenow {file} x", title=file, start=True)
         h.wait(t, idle); h.finish(t)
         until(lambda: h.entries("task.after_finish", task=t), "the step after Finish to end", secs=30)

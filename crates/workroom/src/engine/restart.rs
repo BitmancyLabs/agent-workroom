@@ -95,7 +95,7 @@ pub(super) struct Waiting {
     /// How long its closing part takes at most.
     closing_secs: i64,
     /// Its closing part has begun: no turn starts.
-    closing: bool,
+    pub(super) closing: bool,
     how: How,
     /// The port the page is on after it.
     port: u16,
@@ -158,7 +158,7 @@ impl AtWork {
 /// Whether a restart waits, and why the last one did not happen.
 #[derive(Default)]
 pub(super) struct Restarting {
-    waiting: Option<Waiting>,
+    pub(super) waiting: Option<Waiting>,
     failed: String,
 }
 
@@ -198,14 +198,6 @@ pub(super) fn cut_words(update: bool, minutes: u64) -> String {
 }
 
 impl Engine {
-    /// Whether a restart is in its closing part, so that no turn starts.
-    pub(super) fn starts_no_turns(&self) -> bool {
-        lock(&self.restarting)
-            .waiting
-            .as_ref()
-            .is_some_and(|w| w.closing)
-    }
-
     /// A restart is asked for by the person: at once, or once what runs has ended, within the minutes that `ask` or
     /// the settings say. True when it is the first ask, whose caller then waits with [`Engine::restart_due`]; one that
     /// waits already takes this ask in.
@@ -555,18 +547,6 @@ impl Engine {
         self.tell(task_id, sid, words);
         self.set_task(task_id, state, "starts once Workroom has restarted");
         Ok(HELD)
-    }
-
-    /// Whether a turn of the item is kept until Workroom has restarted.
-    pub(super) fn turn_held(&self, task_id: i64) -> bool {
-        self.db(|c| {
-            db::one(
-                c,
-                "SELECT 1 FROM resume_after_limit WHERE task_id = ?1 AND held = 1",
-                params![task_id],
-            )
-        })
-        .is_ok_and(|r| r.is_some())
     }
 
     /// Why a turn was cut on purpose; empty for one that was not.

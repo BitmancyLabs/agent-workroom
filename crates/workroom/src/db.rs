@@ -8,6 +8,8 @@ use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Params};
 use serde_json::{json, Map, Value};
 
+pub mod folders;
+
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
 /// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
 /// person let through past a limit) are described in `budgets/`. A database from before gets them empty: turns
@@ -37,6 +39,9 @@ use serde_json::{json, Map, Value};
 /// commit just before the work goes in (`tip`), why the line stands `still` for it (of one that is `going`: what of its
 /// finish is still to be done, its work being in), whether it could not be read if it is in (`unread`), and `why` it left
 /// and what `kind` of reason that is.
+/// `finish_command` holds the runs of a command after Finish that a project waits for before more goes in
+/// (`engine::finish_command`): the `kind` (`task`, `group`), the `tasks` it is for, its folder (`run`), and its `state`:
+/// `runs`, or how it ended where that was not well.
 /// `finish_half` holds what a finish that was cut half way left staged in a project, until it is gone from there: whose
 /// it was (`task_id`, the commit `seen`, counted from `was`), the project's commit then (`tip`), and the `files` in which
 /// it cannot be told from an edit of the person's (empty while that was not looked at). It is the project's, whatever
@@ -49,6 +54,9 @@ use serde_json::{json, Map, Value};
 /// the entries of What's new already told (`engine::news`). `upkeep` holds work done once on an installation's data, how
 /// far it is and how much it cleared (`engine::repeats`: 'clearing', 'cleared', 'done'). `database_log` holds what was
 /// done to the database itself (`crate::database`) until the record has it: written in the same step as the change.
+///
+/// `projects` stands here as the first version of the database had it. The second takes what is about its folder out of it,
+/// into `folders` (`db/folders.rs`), which every database goes through, a new one too.
 pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS database_log (id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS upkeep (name TEXT PRIMARY KEY, stage TEXT NOT NULL, lines INTEGER NOT NULL DEFAULT 0,
@@ -155,6 +163,8 @@ CREATE TABLE IF NOT EXISTS finish_line (task_id INTEGER PRIMARY KEY, project_id 
   choices TEXT NOT NULL DEFAULT '', checked INTEGER NOT NULL DEFAULT 0, tip TEXT NOT NULL DEFAULT '',
   still TEXT NOT NULL DEFAULT '', unread INTEGER NOT NULL DEFAULT 0, why TEXT NOT NULL DEFAULT '',
   kind TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS finish_command (run TEXT PRIMARY KEY, project_id INTEGER NOT NULL, kind TEXT NOT NULL,
+  tasks TEXT NOT NULL, state TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS finish_half (project_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, seen TEXT NOT NULL,
   was TEXT NOT NULL, tip TEXT NOT NULL, files TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
@@ -217,6 +227,8 @@ pub(crate) type Step = fn(&Connection) -> Result<(), String>;
 const STEPS: &[Step] = &[
     // The first number: a database of any age is brought here by what is missing in it alone.
     |_| Ok(()),
+    // A project's folder is a row of its own.
+    folders::apart,
 ];
 
 /// The database version this program knows.
@@ -269,6 +281,7 @@ fn bring_up(conn: &Connection, steps: &[Step]) -> Result<bool, String> {
     for step in steps.iter().skip(before.2 as usize) {
         step(conn)?;
     }
+    folders::whole_rows(conn)?;
     if before.2 < steps.len() as i64 {
         conn.pragma_update(None, "user_version", steps.len() as i64)
             .map_err(err)?;
@@ -381,15 +394,18 @@ pub fn write_tx(conn: &Connection) -> Result<rusqlite::Transaction<'_>, String> 
         .map_err(err)
 }
 
-/// [`missing_columns`] in a transaction of its own, for a test that made its tables itself.
+/// All but [`SCHEMA`] in a transaction of its own, for a test that made its tables itself.
 #[cfg(test)]
 pub fn migrate(conn: &Connection) -> Result<(), String> {
     let tx = write_tx(conn)?;
     missing_columns(&tx)?;
+    folders::apart(&tx)?;
+    folders::whole_rows(&tx)?;
     tx.commit().map_err(err)
 }
 
-/// Columns that came after the first build. A database made by an earlier build gets them added.
+/// Columns that came after the first build. A database made by an earlier build gets them added. One of `projects` that
+/// `folders::COLUMNS` names is added to the folder where that has a row of its own.
 fn missing_columns(tx: &Connection) -> Result<(), String> {
     // What `crate::track` keeps; made after the columns of `meter` are there. `agent_versions` is ordered by its id:
     // the live ones count up from 1, and what the record tells of the time before lies below 0. A mark's id is that of
@@ -463,6 +479,15 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
         // project is finished (merged); empty is none
         ("projects", "after_finish"),
+        // whether the next task's work waits for that command's end: empty is yes, `no` is not (`engine/after_finish.rs`)
+        ("projects", "after_finish_waits"),
+        // a second such command, run once for all the tasks that were finished together; empty is none. And how many
+        // minutes the first of them waits for the others at most; empty is the default (`engine/finish_command.rs`)
+        ("projects", "after_group"),
+        ("projects", "after_group_wait"),
+        // whether finished work that its agent combined with newer work goes in by itself (`goes_in`) or is shown to the
+        // person first; empty is shown (`engine/finish_combine.rs`)
+        ("projects", "after_combine"),
         // a command of the person's that Workroom runs on a task's work copy, in a sandbox of its own, before the agent
         // starts in a new sandbox (an install of the project's packages); empty is none (`engine/setup.rs`)
         ("projects", "task_setup"),
@@ -592,11 +617,23 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         ("turns", "principal"),
         ("turns", "request"),
     ] {
+        let table = match table {
+            "projects" if folders::moved(tx, column)? => "folders",
+            _ => table,
+        };
         if !has_col(tx, table, column)? {
             tx.execute_batch(&format!(
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             ))
             .map_err(err)?;
+            if column == "after_finish_waits" {
+                // A command that was set before there was this choice goes on as it did: nothing waits for it until
+                // the person says so.
+                tx.execute_batch(&format!(
+                    "UPDATE {table} SET after_finish_waits = 'no' WHERE after_finish != ''"
+                ))
+                .map_err(err)?;
+            }
         }
     }
     for (table, column, kind) in [
@@ -611,6 +648,12 @@ CREATE INDEX IF NOT EXISTS meter_task ON meter (task_id, turn_id);
         // 1 once a task that waits in line has said what holds it, after a long wait for memory: it says so once
         // (`engine::turn_line`)
         ("turn_line", "still_told", "INTEGER NOT NULL DEFAULT 0"),
+        // when a finished task's work went into its project; 0 while it has not (`engine/finish_command.rs`)
+        ("finish_line", "went", "INTEGER NOT NULL DEFAULT 0"),
+        // how often the line had its agent combine it with newer work (`engine/finish_combine.rs`)
+        ("finish_line", "rounds", "INTEGER NOT NULL DEFAULT 0"),
+        // The task's last turn before its agent was asked to combine it.
+        ("finish_line", "turn", "INTEGER NOT NULL DEFAULT 0"),
         // of a `blocks` link: 1 while the blocked task is to start by itself once the other is finished
         // (`engine::starts_after`)
         ("links", "starts", "INTEGER NOT NULL DEFAULT 0"),
@@ -834,17 +877,17 @@ mod tests {
         migrate(&conn).unwrap();
         let id = insert(
             &conn,
-            "INSERT INTO projects (name, path, base_branch, created_ts) VALUES (?1, ?2, ?3, ?4)",
-            params!["p", "/x", "main", 7],
+            "INSERT INTO rules (task_id, tool, created_ts) VALUES (?1, ?2, ?3)",
+            params![3, "p", 7],
         )
         .unwrap();
-        let row = one(&conn, "SELECT * FROM projects WHERE id = ?1", params![id])
+        let row = one(&conn, "SELECT * FROM rules WHERE id = ?1", params![id])
             .unwrap()
             .unwrap();
-        assert_eq!(row["name"], "p");
+        assert_eq!(row["tool"], "p");
         assert_eq!(row["created_ts"], 7);
         assert_eq!(
-            one(&conn, "SELECT * FROM projects WHERE id = 99", []).unwrap(),
+            one(&conn, "SELECT * FROM rules WHERE id = 99", []).unwrap(),
             None
         );
         exec(&conn, "INSERT INTO sessions (task_id, role, agent, state, created_ts) VALUES (1, 'reviewer', 'a', 'idle', 1)", []).unwrap();
@@ -859,6 +902,30 @@ mod tests {
             s["reviewed_head"], "",
             "the later columns are there, once, with their default"
         );
+    }
+
+    #[test]
+    fn a_command_after_finish_set_by_an_earlier_version_goes_on_as_it_did() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        conn.execute_batch(
+            "DROP VIEW project_rows; ALTER TABLE folders DROP COLUMN after_finish_waits; \
+             INSERT INTO folders (id, name, path, base_branch, after_finish) \
+             VALUES (1, 'a', '/a', 'main', 'make copy'), (2, 'b', '/b', 'main', ''); \
+             INSERT INTO projects (name, main_folder, created_ts) VALUES ('with', 1, 1), ('without', 2, 1);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let waits = |name: &str| {
+            let sql = "SELECT after_finish_waits FROM project_rows WHERE name = ?1";
+            one(&conn, sql, params![name]).unwrap().unwrap()["after_finish_waits"].clone()
+        };
+        assert_eq!((waits("with"), waits("without")), ("no".into(), "".into()));
+        // Once: what the person says after that stays.
+        exec(&conn, "UPDATE folders SET after_finish_waits = ''", []).unwrap();
+        migrate(&conn).unwrap();
+        assert_eq!(waits("with"), "");
     }
 
     #[test]

@@ -200,6 +200,8 @@ impl Engine {
             || self.in_line(task_id)
             || self.turn_held(task_id)
             || self.waits_for_check(task_id)
+            // The line of finished work looks at what its agent combined, and says how that went.
+            || self.finish_combining(task_id)
     }
 
     /// The project's check, which the item's workflow waited for, was followed: when that brought the item to the person,

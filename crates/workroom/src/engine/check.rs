@@ -403,7 +403,7 @@ impl Engine {
         if let Some(when) = when.filter(|w| check_when(&project) != w.as_str()) {
             self.save_project_setting(
                 project_id,
-                "UPDATE projects SET check_when = ?1 WHERE id = ?2",
+                &project_folder::set("check_when = ?1", 2),
                 params![when, project_id],
                 "project.check_when",
                 json!({"project": project_id, "when": when}),
@@ -413,7 +413,7 @@ impl Engine {
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE projects SET check_carry = ?1 WHERE id = ?2",
+                    &project_folder::set("check_carry = ?1", 2),
                     params![carry, project_id],
                 )
             })?;
@@ -442,7 +442,7 @@ impl Engine {
         {
             self.save_project_setting(
                 project_id,
-                "UPDATE projects SET check_prepare = ?1 WHERE id = ?2",
+                &project_folder::set("check_prepare = ?1", 2),
                 params![prepare, project_id],
                 "project.check_prepare",
                 json!({"project": project_id, "prepare": prepare}),
@@ -460,7 +460,7 @@ impl Engine {
         }
         self.save_project_setting(
             project_id,
-            "UPDATE projects SET check_command = ?1 WHERE id = ?2",
+            &project_folder::set("check_command = ?1", 2),
             params![command, project_id],
             "project.check_command",
             json!({"project": project_id, "command": command}),
@@ -1028,7 +1028,7 @@ impl Engine {
                     state: "error",
                     exit_code: None,
                     output,
-                    why: "it was ended, as the agent's work was stopped".into(),
+                    why: "it was ended, as the agent's work was stopped or its task is over".into(),
                 }
             }
             FencedEnd::DiskFull(why) => {

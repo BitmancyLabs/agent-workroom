@@ -76,6 +76,8 @@ mod copilot_login;
 pub mod cuts;
 mod disk_room;
 mod examples;
+mod finish_combine;
+mod finish_command;
 mod finish_line;
 mod gate;
 mod git_view;
@@ -99,6 +101,7 @@ mod memory;
 mod memory_watch;
 mod messages;
 mod model_server;
+mod moved;
 mod named_files;
 mod new_task;
 mod news;
@@ -1162,6 +1165,19 @@ impl Engine {
             "note",
             json!({"text": text, "error": true}),
         );
+    }
+
+    /// Whether a restart is in its closing part, so that no turn starts (`restart.rs`).
+    fn starts_no_turns(&self) -> bool {
+        lock(&self.restarting)
+            .waiting
+            .as_ref()
+            .is_some_and(|w| w.closing)
+    }
+
+    /// The open pages read the lines again, and the task they show: that of turns, of heavy commands or of finished work.
+    fn line_changed(&self) {
+        self.emit(0, 0, "state", json!({"line": true}));
     }
 
     /// Tells the open pages what is under way now, without keeping it: no number, nothing in the store, nothing
