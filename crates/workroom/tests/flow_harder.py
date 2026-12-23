@@ -1136,10 +1136,11 @@ true
         pid, url = w.proc.pid, w.url
         p = w.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t = w.new_task(p, "sleepfirst 60\nsay done", title="Slow", mode="accept-edits", start=True)
-        w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]))
+        # At work, and its agent has begun: one cut before it has a conversation starts it anew, and sleeps again.
+        w.wait(t, lambda v: v["task"]["state"] == "working" and any(x["state"] == "running" for x in v["turns"]) and says(v))
         run = w.ok("GET", "/api/restart")["run"]
         r = w.restart_now({"now": True})
-        check(r is None or r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
+        check(r.get("restarting") is True, "a restart that does not wait is taken while an agent works", str(r))
 
         def again():  # the one that is about to end may still answer
             try:
@@ -1158,7 +1159,7 @@ true
         cfg.write_text('host = "127.0.0.1"\n' + cfg.read_text())
         check(w.ok("GET", "/api/settings")["restart"] is True, "a changed address waits for a restart")
         r = w.restart_now()
-        check(r is None or r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
+        check(r.get("restarting") is True and str(r.get("port")) == url.rsplit(":", 1)[1], "a restart is taken, on the port it listens on", str(r))
         back = None
         for _ in range(100):
             time.sleep(0.2)
