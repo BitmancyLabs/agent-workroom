@@ -205,7 +205,7 @@ try {
   await b.tap(node("todo"));
   await b.wait("#wf-panel [data-panel=step]");
   ok((await room()).width === narrow.width, "there the panel takes no room from the graph", JSON.stringify(await room()));
-  const seen = `(() => { const n = document.querySelector(${JSON.stringify(node("todo"))}).getBoundingClientRect(), p = document.querySelector("#wf-panel").getBoundingClientRect(), g = document.querySelector("#wf-graph").getBoundingClientRect();
+  const seen = `(() => { const n = document.querySelector('.react-flow__node[data-id="todo"]').getBoundingClientRect(), p = document.querySelector("#wf-panel").getBoundingClientRect(), g = document.querySelector("#wf-graph").getBoundingClientRect();
     return n.left >= g.left && n.right <= p.left && n.top >= g.top && n.bottom <= g.bottom; })()`;
   await b.until(seen, "the picked step beside the panel", 5000).catch(() => {});
   ok(await b.evaluate(seen), "the step picked is not under its panel");
@@ -359,8 +359,7 @@ try {
   await clear("after a box was dragged");
   // Pointing at a box brings out its own arrows, and the others step back.
   await b.evaluate(`document.querySelector(${JSON.stringify(node("needs-me"))}).scrollIntoView?.({ block: "nearest" })`);
-  const over = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("needs-me"))}).getBoundingClientRect(); return [r.left + 30, r.top + 20]; })()`);
-  await b.point(...over);
+  await b.pointAt(node("needs-me"));
   await b.until("!!document.querySelector('#wf-graph .wf-edge.wf-lit')", "the box's arrows to stand out").catch(() => {});
   const lit = await b.evaluate("[...document.querySelectorAll('#wf-graph .wf-edge')].map((e) => [e.dataset.id, e.classList.contains('wf-lit'), e.classList.contains('wf-dim')])");
   ok(lit.some((e) => e[1]) && lit.some((e) => e[2]) && lit.every((e) => e[1] !== e[2]) && lit.filter((e) => e[0].startsWith("needs-me-")).every((e) => e[1]),
@@ -415,7 +414,7 @@ try {
   await b.click("#wf-add-step");
   await b.wait(node("new-step"));
   await sleep(700); // the view glides to the new box
-  await b.point(...await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("new-step"))}).getBoundingClientRect(); return [r.left + 30, r.top + 20]; })()`));
+  await b.pointAt(node("new-step"));
   await fill("#wf-step-name", "Publishing");
   await b.wait(node("publishing"));
   await b.point(5, 5);

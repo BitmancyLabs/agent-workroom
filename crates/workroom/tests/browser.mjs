@@ -150,6 +150,8 @@ async function openBrowserOnce(profileParent, args) {
   // the page shows after the action, not halfway through it.
   const settle = (ms = 3000) => evaluate(SETTLED(ms)).catch(() => false);
   const q = (css) => JSON.stringify(css);
+  // The middle of the first `sel` in the window, or null when there is none.
+  const mid = (sel) => evaluate(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   // A press of the mouse where the element `find` (an expression) is, once it holds still and nothing lies on it.
   async function tapAt(find, what, ms) {
     await until(`(() => { const e = ${find}; return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${what} to be there to tap`, ms);
@@ -205,7 +207,7 @@ async function openBrowserOnce(profileParent, args) {
     // A tap of a finger on the middle of `css`: the browser sends the touch, and after it a mouse's events of the same place.
     async finger(css) {
       await until(`!!document.querySelector(${q(css)})`, `${css} to be there to tap`);
-      const { x, y } = await evaluate(`(() => { const r = document.querySelector(${q(css)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+      const { x, y } = await mid(css);
       await send("Emulation.setTouchEmulationEnabled", { enabled: true });
       await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
       await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -215,11 +217,12 @@ async function openBrowserOnce(profileParent, args) {
     // The pointer moved to a place of the window and left there, pressing nothing: where it rests when something
     // comes in under it.
     async point(x, y) { await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }); await settle(); },
+    // The same, on the middle of `css`.
+    async pointAt(css) { await until(`!!document.querySelector(${q(css)})`, `${css} to be there to point at`); const { x, y } = await mid(css); await this.point(x, y); },
     // A drag with the mouse as a person makes it: pressed on the middle of `css`, moved in steps to the middle of `to`
     // (a selector) or by { dx, dy }, and let go there. For parts that follow the pointer (a board's cards, a graph's
     // boxes), which a bare click event does not move.
     async drag(css, to, steps = 12) {
-      const mid = (sel) => evaluate(`(() => { const e = document.querySelector(${q(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
       await until(`!!document.querySelector(${q(css)})`, `${css} to be there to drag`);
       // Pressed once it stands still, as a hand does: a graph that has just got a box waits a moment, then glides to fit
       // it (`Fit` in pages/workflows/Graph.tsx), and a small handle measured on the way is somewhere else by the press.
