@@ -99,6 +99,8 @@ pub(super) struct Waiting {
     how: How,
     /// The port the page is on after it.
     port: u16,
+    /// Who asked for it first.
+    person: String,
 }
 
 impl Waiting {
@@ -224,6 +226,7 @@ impl Engine {
                 closing: false,
                 how: how.clone(),
                 port,
+                person: people::at_hand(),
             });
             if !first {
                 w.sooner(at, times);
@@ -437,13 +440,15 @@ impl Engine {
             .db(|c| db::rows(c, "SELECT id FROM turns WHERE state = 'running'", []))
             .unwrap_or_default();
         let cut: Vec<i64> = cut.iter().filter_map(|r| r["id"].as_i64()).collect();
-        self.rec(
+        people::by(&w.person, || {
+            self.rec(
             "person",
             "workroom.restart",
             "workroom",
             json!({"via": if w.how == How::InPlace { "page" } else { "service" }, "update": update,
                 "waited_s": now() - w.since, "running_turns": cut.len(), "cut_turns": cut}),
         )
+        })
         .map_err(|e| {
             no(
                 500,
@@ -527,14 +532,16 @@ impl Engine {
             .unwrap_or_default();
         let at = now();
         let kept = self.with_the_steps_behind(task_id, extra.stored_whole().to_string());
+        let principal = acting::acting_for().unwrap_or_default();
+        let person = self.person_for(by, &principal, task_id);
         self.db(|c| {
             db::exec(
                 c,
-                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra) \
+                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn, why, held, extra, person_id) \
                  VALUES (?1, ?2, ?3, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0, \
-                 (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10)",
-                params![sid, task_id, at, text, extra.request, by, acting::acting_for().unwrap_or_default(),
-                    cut.chain, cut.hop, kept],
+                 (SELECT COALESCE(MAX(id), 0) FROM turns), 'restart', 1, ?10, ?11)",
+                params![sid, task_id, at, text, extra.request, by, principal,
+                    cut.chain, cut.hop, kept, person],
             )
         })?;
         // A task never started stays so until its turn is there: a discard, or Start pressed again, is as before.
@@ -620,6 +627,7 @@ mod tests {
             closing: false,
             how: How::InPlace,
             port: 1,
+            person: String::new(),
         }
     }
 

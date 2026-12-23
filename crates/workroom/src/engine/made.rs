@@ -643,11 +643,12 @@ impl Engine {
             files.dedup();
             let making = self.start_making(task_id)?;
             // Kept until it is made: a restart in the middle makes it again (`update_waiting`).
+            let person = self.person_for(by, "", task_id);
             self.db(|c| {
                 db::exec(
                     c,
-                    "UPDATE tasks SET update_after = ?1 WHERE id = ?2",
-                    params![by, task_id],
+                    "UPDATE tasks SET update_after = ?1, update_person_id = ?3 WHERE id = ?2",
+                    params![by, task_id, person],
                 )
             })?;
             drop(held);

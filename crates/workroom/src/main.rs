@@ -33,6 +33,7 @@ mod machine_checks;
 mod orgs;
 mod page_reads;
 mod password;
+mod people;
 mod pinned;
 mod programs;
 mod project_folder;

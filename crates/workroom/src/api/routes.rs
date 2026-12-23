@@ -42,6 +42,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
     } else {
         json!({})
     };
+    if body.get(crate::people::FIELD).is_some() {
+        return Err(no(
+            400,
+            "person_id cannot be sent: Workroom says itself which person a request is from",
+        ));
+    }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
     match (req.method.as_str(), parts.as_slice()) {
         // This and a task's own answer are what an open page shows: read without waiting for what is being written.

@@ -44,6 +44,8 @@ struct Awaited {
     /// Who asked for the wait, as the record names them, and when.
     by: String,
     since: i64,
+    /// Which person asked for it, or for whom (`crate::people`).
+    person: String,
 }
 
 /// "“A”", "“A” and “B”", "“A”, “B” and 2 more".
@@ -117,7 +119,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT l.to_task, l.by, l.ts, t.title, t.state, t.step, t.workflow, t.workflow_sha, t.base_sha, \
+                    "SELECT l.to_task, l.by, l.ts, l.person_id, t.title, t.state, t.step, t.workflow, t.workflow_sha, t.base_sha, \
                      t.head_sha FROM links l JOIN tasks w ON w.id = l.to_task JOIN tasks t ON t.id = l.from_task \
                      WHERE l.starts = 1 AND w.state = 'new' AND (?1 = 0 OR l.to_task = ?1) ORDER BY l.id",
                     params![only.unwrap_or(0)],
@@ -150,6 +152,7 @@ impl Engine {
                     how,
                     by: r["by"].as_str().unwrap_or("person").to_string(),
                     since: r["ts"].as_i64().unwrap_or(0),
+                    person: people::of(&r).to_string(),
                 });
         }
         out
@@ -292,7 +295,11 @@ impl Engine {
             "What it waited for is finished: it starts now, with that work in its copy of the project.",
         );
         let cause = actions::Cause::event("links".into(), "after");
-        let started = acting::with_principal("links", || self.after_start(task_id, by, cause));
+        // No request sets this off: it is a step of whoever asked for the wait.
+        let person = on.last().map_or("", |a| a.person.as_str());
+        let started = people::by(person, || {
+            acting::with_principal("links", || self.after_start(task_id, by, cause))
+        });
         if let Err(e) = started {
             // Held back since it was looked at (its workflow took it in that moment, say): it goes on waiting, and the
             // next look starts it.
@@ -400,6 +407,7 @@ mod tests {
             how,
             by: "person".into(),
             since: 1,
+            person: String::new(),
         }
     }
 

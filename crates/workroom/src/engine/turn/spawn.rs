@@ -56,13 +56,16 @@ impl Engine {
                 json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
                     "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)}),
             );
-            self.note(
-                ctx.task_id,
-                "person",
-                "prompt.steer",
-                json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip(&text, 2000),
-                    "attachments": attached, "mentions": extra.mentions}),
-            );
+            let whose = people::of(&row);
+            people::by(whose, || {
+                self.note(
+                    ctx.task_id,
+                    "person",
+                    "prompt.steer",
+                    json!({"session": ctx.sid, "turn": ctx.turn_id, "queued": id, "text": clip(&text, 2000),
+                        "attachments": attached, "mentions": extra.mentions}),
+                );
+            });
         }
         if sent > 0 {
             if let Ok(q) = self.queued(ctx.task_id) {

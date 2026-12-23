@@ -1,7 +1,7 @@
 """What every part of the flow check (flow.py) shares: the check count and check(), the Workroom under test,
 git and process helpers, the stand-ins' paths, and every other name more than one part uses. The count lives
 here alone: a part calls check(); flow.py adds the counts of the parts it runs beside it to flowlib.checks."""
-import contextlib, http.client, json, os, pathlib, re, select, signal, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, http.client, json, os, pathlib, re, select, signal, sqlite3, subprocess, sys, time, urllib.request, urllib.error
 
 WORKROOM = str(pathlib.Path(sys.argv[1]).resolve())
 FAKE = str(pathlib.Path(__file__).resolve().parent / "fake_claude.py")
@@ -331,6 +331,27 @@ def idle(view):
 def rested(view):
     """The task's workflow is doing nothing on it: no list of actions, no command, no turn it started."""
     return not view["workflow"]["busy"] and view["task"]["state"] != "working"
+
+
+def persons_kept(base):
+    """Every step of a person, in the record of every Workroom of this run, is kept with who did it (`person_id`), and it
+    is somebody that Workroom's database has."""
+    for record in sorted(base.rglob("record/ledger.ndjson")):
+        if "backups" in record.parts:
+            continue
+        db = record.parents[1] / "workroom.db"
+        steps = [e for e in map(json.loads, record.read_text().splitlines()) if "person" in (e["actor"], e["detail"].get("principal"))]
+        if not steps or not db.is_file():
+            continue
+        with contextlib.closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn:
+            people = {row[0] for row in conn.execute("SELECT id FROM people")}
+            # A command that wrote a step before the first start made the people's table alone.
+            frames = conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'frames'").fetchone()
+            told = frames and conn.execute(
+                "SELECT count(*) FROM frames f JOIN people p ON instr(f.body, p.id)").fetchone()[0]
+        nobody = sorted({e["action"] for e in steps if e["detail"].get("person_id") not in people})
+        check(not nobody, f"every step of a person in {record.parents[1].name}'s record says which person", nobody)
+        check(not told, f"no agent of {record.parents[1].name} was told a person's id", told)
 
 
 def report(base):
