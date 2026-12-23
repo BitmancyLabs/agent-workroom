@@ -13,6 +13,7 @@ import { Choose, type Option } from "../lib/Choose";
 import { effortsOf } from "../task/chatView";
 import { toast } from "../lib/toast";
 import { baseModelOptions, newTaskAgentOptions, ownKindOf } from "../views/NewTask";
+import { CardFoot, CardRow, useCardSave } from "../views/settings/cards";
 
 // Whether a project is held, and how: archived comes before paused, as the server says it.
 export const heldOf = (p: any): "" | "paused" | "archived" => ((p?.archived_ts ?? 0) > 0 ? "archived" : (p?.paused_ts ?? 0) > 0 ? "paused" : "");
@@ -30,7 +31,7 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
   const [kind, setKind] = useState<string>(p.task_kind ?? "");
   const [model, setModel] = useState<string>(p.task_model ?? "");
   const [effort, setEffort] = useState<string>(p.task_effort ?? "");
-  const [why, setWhy] = useState("");
+  const { why, edited, save } = useCardSave(`/api/projects/${p.id}/new-tasks`);
   useEffect(() => { setKind(p.task_kind ?? ""); setModel(p.task_model ?? ""); setEffort(p.task_effort ?? ""); }, [p.task_kind, p.task_model, p.task_effort]);
   const agents = newTaskAgentOptions(st, id);
   const kindNow = agents.some(([v]) => v === kind) ? kind : "";
@@ -43,36 +44,27 @@ export function ProjectNewTasks({ p, st }: { p: any; st: any }) {
   const efforts = effortOptions(st, runs, model);
   const effortOpts: Option[] = effort && efforts.length && !efforts.some(([v]) => v === effort) ? [...efforts, [effort, effort, "Saved earlier"]] : efforts;
   const same = kindNow === (p.task_kind ?? "") && model === (p.task_model ?? "") && effort === (p.task_effort ?? "");
-  const save = async () => {
-    setWhy("");
-    try {
-      await api("POST", `/api/projects/${p.id}/new-tasks`, { kind: kindNow, model, effort });
-      logAction("project.new_tasks", { id: p.id });
-      toast("Saved: new tasks of this project run with it. Tasks already made keep theirs.");
-      await loadState().catch(() => {});
-    } catch (e) { setWhy((e as Error).message); }
-  };
+  const onSave = () => void save({ kind: kindNow, model, effort }, {
+    beforeSaid: () => logAction("project.new_tasks", { id: p.id }),
+    said: "Saved: new tasks of this project run with it. Tasks already made keep theirs.",
+  });
   return (
     <section className="settings-sec" data-section="new-tasks" id="ps-new-tasks"><h3 className="text-balance">New tasks</h3>
       <p className="dim small">What a task of this project runs as when it chooses nothing: one you start from the project's page, one its coordinator, a schedule or a hook makes. Choosing in New task still wins for that task, and a named agent brings its own model.</p>
-      <div className="setting" data-key="new-tasks.kind">
-        <div className="setting-text"><div className="setting-label">Agent</div><div className="setting-help">The agent program, or one of your accounts, that new tasks run.</div></div>
-        <div className="setting-control"><Choose id="ps-new-kind" name="ps-new-kind" label="Agent" variant="field" value={kindNow} options={agents} onChange={(v) => { setKind(v); setModel(""); setEffort(""); setWhy(""); }} /></div>
-      </div>
-      <div className="setting" data-key="new-tasks.model">
-        <div className="setting-text"><div className="setting-label">Model</div><div className="setting-help">The model that agent uses. The agent's default leaves it to the agent program.</div></div>
-        <div className="setting-control"><Choose id="ps-new-model" name="ps-new-model" label="Model" variant="field" value={modelOpts.some(([v]) => v === model) ? model : ""} options={modelOpts} onChange={(v) => { setModel(v); setWhy(""); }} /></div>
-      </div>
+      <CardRow name="new-tasks.kind" label="Agent" help="The agent program, or one of your accounts, that new tasks run.">
+        <Choose id="ps-new-kind" name="ps-new-kind" label="Agent" variant="field" value={kindNow} options={agents} onChange={(v) => { setKind(v); setModel(""); setEffort(""); edited(); }} />
+      </CardRow>
+      <CardRow name="new-tasks.model" label="Model" help="The model that agent uses. The agent's default leaves it to the agent program.">
+        <Choose id="ps-new-model" name="ps-new-model" label="Model" variant="field" value={modelOpts.some(([v]) => v === model) ? model : ""} options={modelOpts} onChange={(v) => { setModel(v); edited(); }} />
+      </CardRow>
       {modelGone ? <p id="ps-new-model-missing" className="flex items-start gap-1.5 text-xs text-wb-s-amber"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
         {`${model} is not one of the models this agent offers now, so new tasks may be refused. Pick another, or the agent's default.`}</p> : null}
       {effortOpts.length ? (
-        <div className="setting" data-key="new-tasks.effort">
-          <div className="setting-text"><div className="setting-label">Thinking</div><div className="setting-help">How hard the model thinks, as the agent offers it.</div></div>
-          <div className="setting-control"><Choose id="ps-new-effort" name="ps-new-effort" label="Thinking" variant="field" value={effortOpts.some(([v]) => v === effort) ? effort : ""} options={effortOpts} onChange={(v) => { setEffort(v); setWhy(""); }} /></div>
-        </div>
+        <CardRow name="new-tasks.effort" label="Thinking" help="How hard the model thinks, as the agent offers it.">
+          <Choose id="ps-new-effort" name="ps-new-effort" label="Thinking" variant="field" value={effortOpts.some(([v]) => v === effort) ? effort : ""} options={effortOpts} onChange={(v) => { setEffort(v); edited(); }} />
+        </CardRow>
       ) : null}
-      <div className="row"><span className="grow" /><button id="ps-new-save" type="button" disabled={same} onClick={() => void save()}>Save for new tasks</button></div>
-      {why && <p className="del small" role="alert">{why}</p>}
+      <CardFoot id="ps-new-save" words="Save for new tasks" same={same} why={why} onSave={onSave} />
     </section>
   );
 }

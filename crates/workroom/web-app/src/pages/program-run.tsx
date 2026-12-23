@@ -7,11 +7,12 @@ import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { FormDialog, TextInput } from "@/components/app/form";
+import type { Account } from "@/lib/accounts";
 import { act, api } from "@/lib/api";
 import { checkAgain } from "@/lib/queries";
 
 export type What = "sign_in" | "update" | "install";
-export type RunView = {
+type RunView = {
   id: number; account: string; kind: string; what: What; command: string; running: boolean; exit_code: number | null;
   ok: boolean; stopped: string | null; links: string[]; output: string;
 };
@@ -19,10 +20,22 @@ export type RunView = {
 const DOING: Record<What, string> = { sign_in: "Sign in", update: "Update", install: "Install" };
 
 /** Starts the run (or finds the one of the same account and work that is running), saying a refusal in its words. */
-export const startRun = (account: string, what: What) =>
+const startRun = (account: string, what: What) =>
   act(() => api<RunView>("POST", `/api/accounts/${encodeURIComponent(account)}/run`, { what }));
 
-export function ProgramRun({ run: first, name, onClose }: { run: RunView; name: string; onClose: () => void }) {
+/** The runs a page starts for its accounts: `runFor` starts one, and `runDialog` is its dialog, for the page to draw.
+ *  `onClosed`: what the page does once the person closed it. */
+export function useProgramRun(onClosed?: () => void) {
+  const [run, setRun] = useState<{ run: RunView; name: string } | null>(null);
+  const runFor = async (a: Account, what: What) => {
+    const r = await startRun(a.id, what);
+    if (r) setRun({ run: r, name: what === "sign_in" ? a.label : a.kind_name });
+  };
+  const runDialog = run && <ProgramRun run={run.run} name={run.name} onClose={() => { setRun(null); onClosed?.(); }} />;
+  return { runFor, runDialog };
+}
+
+function ProgramRun({ run: first, name, onClose }: { run: RunView; name: string; onClose: () => void }) {
   const q = useQuery<RunView>({
     queryKey: ["program-run", first.id], queryFn: () => api("GET", `/api/program-runs/${first.id}`), initialData: first,
     refetchInterval: (s) => (s.state.data?.running === false ? false : 1000),

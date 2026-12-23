@@ -250,6 +250,7 @@ RULES = [
     (APP + "views/settings/bothWindows.tsx", "page:settings-search page:network page:task-setup"),
     (APP + "views/settings/Reach.tsx", "page:settings-search"),
     (APP + "views/settings/CommandCards.tsx", "page:task-setup page:after-finish page:settings-search"),
+    (APP + "views/settings/cards.tsx", "page:check-fix page:quick-check page:task-setup page:after-finish page:made-files page:leads page:settings-search"),
     (APP + "views/settings/ProjectCheck.tsx", "page:check-fix page:quick-check"),
     (APP + "views/settings/ProjectPackages.tsx", "page:task-setup"),
     (APP + "views/settings/ProjectInstructions.tsx", "page:settings-search"),
