@@ -184,7 +184,7 @@ pub fn shell_word(path: &str) -> String {
 }
 
 /// A list of paths in words, the first few of them, and how many more.
-fn some_paths(paths: &[String]) -> String {
+pub(crate) fn some_paths(paths: &[String]) -> String {
     const SHOWN: usize = 8;
     let mut words: Vec<String> = paths.iter().take(SHOWN).cloned().collect();
     if paths.len() > SHOWN {
@@ -198,10 +198,11 @@ fn some_paths(paths: &[String]) -> String {
 }
 
 /// Why a merge into what `repo` has checked out would walk over work of the person's that is in no commit: the files
-/// the merge would write (`writes`, two commits as `git diff` takes them) that are changed there (or new there, not
-/// ignored), in words that say what to do. None when nothing is in the way.
-pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Option<String>, String> {
-    let writes = changed_since(repo, writes)?;
+/// the merge would write (`range`, two commits as `git diff` takes them) that are changed there (or new there, not
+/// ignored), and what the ignore rules leave out there and git would write over without a word ([`never_saved`]), in words
+/// that say what to do. None when nothing is in the way.
+pub(crate) fn in_the_way(repo: &Path, range: &str, again: &str) -> Result<Option<String>, String> {
+    let writes = changed_since(repo, range)?;
     if writes.is_empty() {
         return Ok(None);
     }
@@ -209,8 +210,14 @@ pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Optio
     let new = untracked_files(repo)?;
     let changed: Vec<String> = changed.into_iter().filter(|f| writes.contains(f)).collect();
     let new: Vec<String> = new.into_iter().filter(|f| writes.contains(f)).collect();
+    let unsaved = never_saved(repo, range)?;
     if changed.is_empty() && new.is_empty() {
-        return Ok(None);
+        return Ok((!unsaved.is_empty()).then(|| {
+            format!(
+                "Not merged: {}. Nothing was changed",
+                never_saved_words(repo, &unsaved, again)
+            )
+        }));
     }
     let mut words = vec![
         "Not merged: the project folder has changes that are in no commit, to files this merge would change"
@@ -228,6 +235,12 @@ pub(crate) fn in_the_way(repo: &Path, writes: &str, again: &str) -> Result<Optio
         words.push(format!(
             "New there, not committed: {}. Move them out of the project folder, or commit them",
             some_paths(&new)
+        ));
+    }
+    if !unsaved.is_empty() {
+        words.push(format!(
+            "There, in no commit because an ignore rule leaves them out: {}. Move or rename them, or they would be written over for good",
+            some_paths(&unsaved)
         ));
     }
     words.push(format!("Then {again}. Nothing was changed"));
@@ -372,6 +385,24 @@ pub(crate) fn merge_in(
 /// Whether the project's own folder can take `commit` onto `base` now: the base is checked out there, and nothing of
 /// the person's is in progress or in the way. `again`: what they are told to do once it is clear.
 pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Result<(), NotMerged> {
+    takes(repo, base, commit, How::Merge, again)
+}
+
+/// [`takes_a_merge`] for what [`merge`] would put there of `commit`, a task's work counted from `was`.
+pub fn takes_a_finish(
+    repo: &Path,
+    base: &str,
+    was: &str,
+    commit: &str,
+    again: &str,
+) -> Result<(), NotMerged> {
+    match own_change(repo, was, base, commit)? {
+        Some(own) => takes(repo, base, &own, How::Pick, again),
+        None => takes(repo, base, commit, How::Squash, again),
+    }
+}
+
+fn takes(repo: &Path, base: &str, commit: &str, how: How, again: &str) -> Result<(), NotMerged> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit").into());
     }
@@ -390,8 +421,13 @@ pub fn takes_a_merge(repo: &Path, base: &str, commit: &str, again: &str) -> Resu
     }
     // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
     // person is told which files, and how to go on, before anything is tried.
-    // What the incoming side changed since it left the base is what the merge writes.
-    if let Some(why) = in_the_way(repo, &format!("HEAD...{commit}"), again)? {
+    // What the incoming side changed since it left the base is what the merge writes. A pick writes the one commit's own
+    // change: counted from where the two sides parted, it would leave out what the base let go of, and add to it.
+    let writes = match how {
+        How::Pick => format!("{commit}^1..{commit}"),
+        How::Merge | How::Squash => format!("HEAD...{commit}"),
+    };
+    if let Some(why) = in_the_way(repo, &writes, again)? {
         return Err(NotMerged::Other(why));
     }
     Ok(())
@@ -406,7 +442,7 @@ fn merge_with(
     again: &str,
     how: How,
 ) -> Result<String, NotMerged> {
-    takes_a_merge(repo, base, commit, again)?;
+    takes(repo, base, commit, how, again)?;
     let (name, email) = person_identity(repo);
     let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
     // A pick goes onto what is staged and would commit that with it, where a merge refuses: so it is refused here.

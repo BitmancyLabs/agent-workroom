@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "01:14",
+  "kind": "fixed",
+  "title": "Finishing a task never replaces a file only you have",
+  "body": "Some files in your folder are left out of its saved versions, such as private notes or a file with passwords. If a task made a file of the same name, finishing it replaced yours. Now Workroom stops, names the file and changes nothing, so you can move yours first.",
+  "open": "",
+  "moved": []
+}

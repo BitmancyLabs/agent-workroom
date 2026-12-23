@@ -135,16 +135,7 @@ impl Watch for ReplyWatch<'_> {
             let Some(m) = found else {
                 return Ok(None);
             };
-            let taken = e
-                .db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE messages SET state = 'delivered', delivered_ts = ?1 WHERE id = ?2 AND state = 'waiting'",
-                        params![now(), m["id"].as_i64().unwrap_or(0)],
-                    )
-                })
-                .map_err(|e| e.text)?;
-            if taken == 1 {
+            if e.take(&m).map_err(|e| e.text)? {
                 return Ok(Some(m));
             }
             // Another giving took it first: it is no longer there to find, so look again.

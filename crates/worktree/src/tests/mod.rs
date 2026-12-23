@@ -10,6 +10,7 @@ mod in_name;
 mod made;
 mod made_again;
 mod merge;
+mod never_saved;
 mod remote;
 mod tracking;
 mod view;
