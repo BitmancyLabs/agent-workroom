@@ -614,7 +614,7 @@ impl Engine {
         let claude = agent.protocol() == Protocol::ClaudeStream;
 
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
-        start.limits = super::big_copy::limits();
+        start.limits = crate::copy_size::limits();
         start.login_dir = Some(login.clone());
         start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP

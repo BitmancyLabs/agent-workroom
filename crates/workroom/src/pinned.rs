@@ -20,9 +20,9 @@ use std::path::Path;
 const MOST: usize = 12;
 /// The biggest checksum list read.
 const BIGGEST_LIST: u64 = 256 * 1024;
-/// Folders never looked in: other tools' output and installed packages, never the project's own choice.
-const SKIP: [&str; 8] = [
-    ".git",
+/// Names of folders that are not looked in when what is in them shows that a tool made it
+/// (`worktree::made_by_a_tool`): its output and installed packages, never the project's own choice.
+const MADE: [&str; 7] = [
     "node_modules",
     "target",
     ".venv",
@@ -109,7 +109,9 @@ fn places(root: &Path) -> Vec<String> {
         .flatten()
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .filter_map(|e| e.file_name().to_str().map(str::to_string))
-        .filter(|n| !SKIP.contains(&n.as_str()))
+        .filter(|n| {
+            n != ".git" && !(MADE.contains(&n.as_str()) && worktree::made_by_a_tool(&root.join(n)))
+        })
         .collect();
     dirs.sort();
     out.extend(dirs);
@@ -294,10 +296,29 @@ mod tests {
         std::fs::create_dir_all(r.join("vendor/pi-mono")).unwrap();
         std::fs::create_dir_all(r.join("src/third_party")).unwrap();
         std::fs::create_dir_all(r.join("node_modules/vendor")).unwrap();
+        std::fs::write(r.join("node_modules/vendor/package.json"), "{}").unwrap();
         let found = pinned(r);
         let paths: Vec<&str> = found.iter().map(|p| p.path.as_str()).collect();
         assert_eq!(paths, vec!["src/third_party/", "vendor/"]);
         assert!(found[1].why.contains("other projects' code"));
+    }
+
+    #[test]
+    fn a_folder_of_the_persons_own_is_looked_in_whatever_it_is_called() {
+        let d = project("own");
+        let r = d.as_path();
+        std::fs::create_dir_all(r.join("build/plans")).unwrap();
+        std::fs::write(r.join("build/plans/house.pdf"), "x").unwrap();
+        std::fs::write(
+            r.join("build/SHA256SUMS"),
+            format!("{}  plans/house.pdf\n", "c".repeat(64)),
+        )
+        .unwrap();
+        // One a tool filled is not: CMake's note is in it.
+        std::fs::create_dir_all(r.join("dist/vendor")).unwrap();
+        std::fs::write(r.join("dist/CMakeCache.txt"), "x").unwrap();
+        let paths: Vec<String> = pinned(r).into_iter().map(|p| p.path).collect();
+        assert_eq!(paths, ["build/plans/"]);
     }
 
     #[test]

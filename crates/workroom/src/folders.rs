@@ -204,15 +204,67 @@ fn origin_of(config: &str) -> Option<String> {
     None
 }
 
-/// What a folder git does not track holds, as a first commit would take it: the files and their size, leaving out
-/// build output, and files whose names say they hold a secret.
+/// What a folder git does not track holds, as a first commit would take it: the files and their size, without what is
+/// left out ([`worktree::Left`]), and files whose names say they hold a secret.
+#[derive(Default)]
 pub struct Contents {
     pub files: u64,
+    /// The files and the folders they are in: what a copy's limit counts.
+    pub entries: u64,
     pub bytes: u64,
     pub secrets: Vec<String>,
     /// Files of [`BIG_FILE`] or more, with their sizes: the first 8 found.
     pub large: Vec<(String, u64)>,
+    /// The files and folders at the top, each with its bytes and entries, as far as they were counted.
+    pub parts: std::collections::BTreeMap<String, (u64, u64)>,
+    pub left: Vec<worktree::Left>,
+    /// It holds more than `most`, and counting stopped there.
+    pub over: bool,
+    /// The time was over before all of it was counted.
     pub cut: bool,
+}
+
+/// The most a copy may hold: its bytes, and its files and folders.
+#[derive(Clone, Copy)]
+pub struct Most {
+    pub bytes: u64,
+    pub entries: u64,
+}
+
+impl Contents {
+    fn part(&mut self, rel: &str) -> &mut (u64, u64) {
+        let top = rel.split('/').next().unwrap_or(rel);
+        self.parts.entry(top.to_string()).or_default()
+    }
+
+    /// Count a folder that files are taken from. False once there is more than `most`.
+    fn folder(&mut self, rel: &str, most: Most) -> bool {
+        self.entries += 1;
+        self.part(rel).1 += 1;
+        self.within(most)
+    }
+
+    /// Count a file. False once there is more than `most`.
+    fn file(&mut self, rel: &str, bytes: u64, most: Most) -> bool {
+        self.files += 1;
+        self.entries += 1;
+        self.bytes += bytes;
+        let part = self.part(rel);
+        part.0 += bytes;
+        part.1 += 1;
+        if bytes >= BIG_FILE && self.large.len() < 8 {
+            self.large.push((rel.to_string(), bytes));
+        }
+        if secret_name(rel.rsplit('/').next().unwrap_or(rel)) && self.secrets.len() < 8 {
+            self.secrets.push(rel.to_string());
+        }
+        self.within(most)
+    }
+
+    fn within(&mut self, most: Most) -> bool {
+        self.over = self.bytes > most.bytes || self.entries > most.entries;
+        !self.over
+    }
 }
 
 /// A file this large (a video, a disk image, a big photo set's archive) is worth naming before git keeps it: each
@@ -240,27 +292,65 @@ pub fn secret_name(name: &str) -> bool {
         .contains(&lower.as_str())
 }
 
-pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
-    let started = Instant::now();
-    let mut out = Contents {
-        files: 0,
-        bytes: 0,
-        secrets: Vec::new(), // leak-gate: allow empty list, no secret
-        large: Vec::new(),
-        cut: false,
+/// Count what is in `dir`, for `time` at most, and no further than `most`. No link is followed: a link is a file of its
+/// own. The folders nearest the top are read first, so that where it stops early every part has been begun.
+pub fn contents(dir: &Path, most: Most, time: Duration) -> Contents {
+    let until = Instant::now() + time;
+    let (counted, rules) = walked(dir, most, until);
+    if !rules {
+        return counted;
+    }
+    // The folder has ignore rules of its own, which only git reads: what they leave out is not to be counted. Without
+    // an answer in time, what was counted stands.
+    let until = until.max(Instant::now() + Duration::from_secs(1));
+    let within = until.saturating_duration_since(Instant::now());
+    let Some(taken) = worktree::taken_in(dir, within) else {
+        return Contents {
+            cut: !counted.over,
+            ..counted
+        };
     };
-    let rust = dir.join("Cargo.toml").is_file();
-    let mut stack = vec![(dir.to_path_buf(), String::new())];
-    let mut seen = 0;
-    while let Some((at, rel)) = stack.pop() {
+    counted_of(dir, taken, most, until)
+}
+
+/// The count of the files git takes in, each asked for its size, until the time `until`.
+fn counted_of(dir: &Path, taken: worktree::TakenIn, most: Most, until: Instant) -> Contents {
+    let mut out = Contents {
+        left: taken.left,
+        ..Contents::default()
+    };
+    let mut folders = std::collections::HashSet::new();
+    for rel in &taken.files {
+        if Instant::now() > until {
+            out.cut = true;
+            return out;
+        }
+        for (i, _) in rel.match_indices('/') {
+            if folders.insert(&rel[..i]) && !out.folder(&rel[..i], most) {
+                return out;
+            }
+        }
+        let bytes = std::fs::symlink_metadata(dir.join(rel)).map_or(0, |m| m.len());
+        if !out.file(rel, bytes, most) {
+            return out;
+        }
+    }
+    out
+}
+
+/// [`contents`], with every ignore rule of the folder's own passed over, and whether it has any.
+fn walked(dir: &Path, most: Most, until: Instant) -> (Contents, bool) {
+    let mut out = Contents::default();
+    let mut rules = false;
+    let mut open = std::collections::VecDeque::from([(dir.to_path_buf(), String::new())]);
+    while let Some((at, rel)) = open.pop_front() {
         let Ok(read) = std::fs::read_dir(&at) else {
             continue;
         };
         for e in read.filter_map(|e| e.ok()) {
-            seen += 1;
-            if seen > max_entries || started.elapsed() > time {
+            if Instant::now() > until {
                 out.cut = true;
-                return out;
+                return (out, rules);
             }
             let name = e.file_name().to_string_lossy().into_owned();
             let path_rel = if rel.is_empty() {
@@ -273,26 +363,39 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
             if worktree::is_clutter(&name, kind.is_dir()) {
                 continue;
             }
-            if kind.is_dir() {
-                let build = worktree::BUILD_OUTPUT.contains(&name.as_str())
-                    && (name != "target" || (rust && rel.is_empty()));
-                if name != ".git" && !build {
-                    stack.push((e.path(), path_rel));
+            let within = if kind.is_dir() {
+                let why = if worktree::own_repository(&e.path()) {
+                    Some(worktree::Why::Repository)
+                } else if worktree::may_be_built(&path_rel) && worktree::made_by_a_tool(&e.path()) {
+                    Some(worktree::Why::Made)
+                } else {
+                    None
+                };
+                if name == ".git" {
+                    continue;
                 }
+                if let Some(why) = why {
+                    out.left.push(worktree::Left {
+                        why,
+                        path: path_rel,
+                    });
+                    continue;
+                }
+                let within = out.folder(&path_rel, most);
+                open.push_back((e.path(), path_rel));
+                within
             } else {
-                out.files += 1;
-                let len = e.metadata().map_or(0, |m| m.len());
-                out.bytes += len;
-                if len >= BIG_FILE && out.large.len() < 8 {
-                    out.large.push((path_rel.clone(), len));
-                }
-                if secret_name(&name) && out.secrets.len() < 8 {
-                    out.secrets.push(path_rel);
-                }
+                rules |= name == ".gitignore";
+                let bytes = e.metadata().map_or(0, |m| m.len());
+                out.file(&path_rel, bytes, most)
+            };
+            if !within {
+                return (out, rules);
             }
         }
     }
-    out
+    out.left.sort();
+    (out, rules)
 }
 
 #[cfg(test)]
@@ -397,16 +500,143 @@ mod tests {
         std::fs::create_dir_all(t.join("node_modules/x")).unwrap();
         std::fs::create_dir_all(t.join("docs")).unwrap();
         std::fs::write(t.join("node_modules/x/big.js"), vec![b'x'; 5000]).unwrap();
+        std::fs::write(t.join("node_modules/x/package.json"), "{}").unwrap();
         std::fs::write(t.join("docs/a.md"), "abc").unwrap();
         std::fs::write(t.join(".env"), "TOKEN=1").unwrap();
         std::fs::write(t.join(".env.example"), "TOKEN=").unwrap(); // leak-gate: allow empty test value, no secret
         std::fs::write(t.join("docs/server.pem"), "k").unwrap();
-        let c = contents(t.path(), 10_000, Duration::from_secs(5));
+        let c = contents(t.path(), PLENTY, Duration::from_secs(5));
         assert_eq!(c.files, 4);
         assert_eq!(c.bytes, 3 + 7 + 6 + 1);
         let mut s = c.secrets.clone();
         s.sort();
         assert_eq!(s, [".env", "docs/server.pem"]);
-        assert!(!c.cut);
+        assert!(!c.cut && !c.over);
+        assert_eq!(left(&c), [("node_modules", worktree::Why::Made)]);
+    }
+
+    const PLENTY: Most = Most {
+        bytes: 1 << 30,
+        entries: 10_000,
+    };
+
+    fn left(c: &Contents) -> Vec<(&str, worktree::Why)> {
+        c.left.iter().map(|l| (l.path.as_str(), l.why)).collect()
+    }
+
+    fn put(top: &Path, file: &str, bytes: usize) {
+        let at = top.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, vec![b'x'; bytes]).unwrap();
+    }
+
+    /// The count shown before a folder is added is of the files its first save then holds.
+    #[test]
+    fn the_count_is_of_what_is_taken_in() {
+        let t = temp("taken");
+        for with_rules in [false, true] {
+            let dir = t.join(if with_rules { "rules" } else { "plain" });
+            for file in [
+                "target/groups.xlsx",
+                "build/house.pdf",
+                "bin/list.txt",
+                "node_modules/letter.txt",
+                "__pycache__/poem.txt",
+                "tool/Cargo.toml",
+                "tool/target/debug/.fingerprint/a/b",
+                "tool/target/debug/deps/a",
+                "web/node_modules/p/package.json",
+                "drafts/old.txt",
+                "~$open.docx",
+            ] {
+                put(&dir, file, 10);
+            }
+            repo_at(&dir.join("other"), None);
+            for below in ["objects", "refs"] {
+                std::fs::create_dir(dir.join("other/.git").join(below)).unwrap();
+            }
+            put(&dir, "other/x.txt", 10);
+            let mut why = vec![
+                ("tool/target", worktree::Why::Made),
+                ("web/node_modules", worktree::Why::Made),
+            ];
+            if with_rules {
+                std::fs::write(dir.join(".gitignore"), "drafts/\n").unwrap();
+                why.push(("drafts", worktree::Why::Rule));
+            }
+            why.push(("other", worktree::Why::Repository));
+            let c = contents(&dir, PLENTY, Duration::from_secs(20));
+            assert_eq!(left(&c), why);
+            assert!(!c.cut && !c.over);
+            // Nothing was written into the folder, and the first save holds as many files. A repository inside comes in
+            // as a link with no files; this made-up one has no commit to link to.
+            assert!(!dir.join(".git").exists());
+            std::fs::remove_dir_all(dir.join("other")).unwrap();
+            let git = t.join(format!("history-{with_rules}.git"));
+            worktree::start_history(&dir, &git, "first").unwrap();
+            assert_eq!(
+                worktree::committed_size(&dir).unwrap(),
+                (c.files, c.bytes),
+                "with rules: {with_rules}"
+            );
+            worktree::forget_history(&dir);
+        }
+    }
+
+    #[test]
+    fn counting_stops_at_the_most_an_agent_can_work_with_and_follows_no_link() {
+        let t = temp("over");
+        put(t.path(), "Videos/a.mp4", 600);
+        put(t.path(), "Photos/b.jpg", 300);
+        put(t.path(), "note.txt", 1);
+        std::os::unix::fs::symlink(t.join("Videos"), t.join("shortcut")).unwrap();
+        let most = |bytes, entries| Most { bytes, entries };
+        let count = |most| contents(t.path(), most, Duration::from_secs(5));
+        let all = count(most(10_000, 10));
+        // Four files, one of them the link, and two folders.
+        assert_eq!((all.files, all.entries, all.over), (4, 6, false));
+        assert_eq!(all.parts["Videos"], (600, 2));
+        assert!(count(most(800, 10)).over);
+        let few = count(most(10_000, 3));
+        assert!(few.over && few.entries == 4, "{}", few.entries);
+        assert!(contents(t.path(), most(10_000, 10), Duration::ZERO).cut);
+    }
+
+    /// With ignore rules of the folder's own, git is asked and each file's size is read: both stop in time as well.
+    #[test]
+    fn counting_a_folder_with_rules_of_its_own_stops_when_the_time_is_over() {
+        let t = temp("rules-in-time");
+        for n in 0..50 {
+            put(t.path(), &format!("d{n}/a.txt"), 10);
+        }
+        put(t.path(), "drafts/old.txt", 10);
+        std::fs::write(t.join(".gitignore"), "drafts/\n").unwrap();
+        assert!(
+            worktree::taken_in(t.path(), Duration::ZERO).is_none(),
+            "no answer in no time"
+        );
+        let taken = || worktree::taken_in(t.path(), Duration::from_secs(20)).unwrap();
+        let now = Instant::now();
+        let all = counted_of(t.path(), taken(), PLENTY, now + Duration::from_secs(60));
+        assert_eq!((all.files, all.cut), (51, false));
+        let none = counted_of(t.path(), taken(), PLENTY, now);
+        assert!(none.cut && none.files == 0, "{}", none.files);
+    }
+
+    /// The person's own `target` with a program built inside it: only the inner folder is the program's.
+    #[test]
+    fn a_program_built_in_a_folder_of_the_persons_own_is_left_out_by_itself() {
+        let t = temp("inner");
+        for file in [
+            "target/report.md",
+            "target/app/Cargo.toml",
+            "target/app/target/debug/deps/a",
+            "target/app/target/debug/.fingerprint/a",
+        ] {
+            put(t.path(), file, 10);
+        }
+        let c = contents(t.path(), PLENTY, Duration::from_secs(5));
+        assert_eq!(left(&c), [("target/app/target", worktree::Why::Made)]);
+        assert_eq!(c.files, 2);
     }
 }

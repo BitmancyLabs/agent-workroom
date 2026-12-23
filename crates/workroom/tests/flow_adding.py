@@ -25,8 +25,8 @@ def adding(h, base, home, repo):
     plain = base / "plain"
     plain.mkdir()
     (plain / "notes.md").write_text("words\n")
-    (plain / "node_modules").mkdir()
-    (plain / "node_modules" / "big.js").write_text("x\n")
+    (plain / "node_modules" / "big").mkdir(parents=True)
+    (plain / "node_modules" / "big" / "package.json").write_text("{}\n")
     seen = h.ok("POST", "/api/projects/check", {"path": str(plain)})
     check(seen["ok"] and seen["track"] and seen["keep"] and seen["checks"][0]["name"] == "folder" and not (plain / ".git").exists(),
           "a folder git does not track passes the check, offered keeping (or tracking), and checking changes nothing", seen)

@@ -254,7 +254,14 @@ impl Engine {
         let concluded = merging.map(|_| self.combined_words(ctx));
         let done = worktree::commit_work(&ctx.worktree, &message, &self.agent_id(task_id));
         if let Ok(c) = &done {
-            self.left_out_build_output(task_id, sid, ctx.turn_id, &c.left_out, brought);
+            self.left_out_build_output(
+                task_id,
+                sid,
+                ctx.turn_id,
+                &ctx.worktree,
+                &c.left_out,
+                brought,
+            );
         }
         match done.map(|c| c.commit) {
             Ok(Some(sha)) => {
@@ -352,7 +359,7 @@ impl Engine {
         wt: &Path,
         also: &[String],
     ) -> Result<Option<String>, String> {
-        let mut seen = std::collections::BTreeMap::new();
+        let mut seen = worktree::Seen::default();
         let mut committed = worktree::changed(wt)?;
         committed.retain(|p| worktree::build_output_of(wt, p, &mut seen).is_none());
         let mut others: Vec<String> = also
@@ -444,12 +451,20 @@ impl Engine {
         task_id: i64,
         sid: i64,
         turn_id: i64,
+        wt: &Path,
         folders: &[String],
         brought: &[String],
     ) {
+        // Not for a file there that the history holds: its change was saved.
+        let mut seen = worktree::Seen::default();
         let named: Vec<&String> = folders
             .iter()
-            .filter(|f| brought.iter().any(|b| b.starts_with(&format!("{f}/"))))
+            .filter(|f| {
+                brought.iter().any(|b| {
+                    b.starts_with(&format!("{f}/"))
+                        && worktree::build_output_of(wt, b, &mut seen).is_some()
+                })
+            })
             .collect();
         if named.is_empty() {
             return;
@@ -544,7 +559,7 @@ fn takeback_lines(
     removed: &[String],
     left_out: &[(String, String)],
 ) -> Vec<String> {
-    let mut seen = BTreeMap::new();
+    let mut seen = worktree::Seen::default();
     let mut folders: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut own = Vec::new();
     for (path, wrote) in written
