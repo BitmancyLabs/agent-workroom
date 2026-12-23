@@ -24,6 +24,7 @@ const WORDS: Record<string, [done: string, doing: string]> = {
   bring_in_newest: ["Brought in the newest work", "bringing in the newest work"],
   web_search: ["Searched the web", "searching the web"],
   read_web_page: ["Read a web page", "reading a web page"],
+  read_office_file: ["Read a Word or Excel file", "reading a Word or Excel file"],
   make_word_file: ["Made a Word document", "making a Word document"],
   make_excel_file: ["Made an Excel workbook", "making an Excel workbook"],
 };

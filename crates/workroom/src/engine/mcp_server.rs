@@ -19,6 +19,7 @@
 //!   the check's sandbox)
 //! - `web`: `read_web_page` (every agent), `web_search` (agents with no working search of their own)
 //! - `office_files`: `make_word_file`, `make_excel_file` (every agent)
+//! - `office_read`: `read_office_file` (every agent)
 //! - `wait_for`: `wait_for` (what a slow call started: a run's result, another agent's answer), and which tools say
 //!   that they change nothing
 //!
@@ -94,6 +95,7 @@ fn instructions_for(
     }
     out.push(PROPOSE_INSTRUCTIONS);
     out.push(shares::SHARE_INSTRUCTIONS);
+    out.push(office_read::INSTRUCTIONS);
     out.push(office_files::INSTRUCTIONS);
     out.join(" ")
 }
@@ -105,7 +107,8 @@ pub(super) struct Given {
     pub messages: Option<bool>,
     pub reads: bool,
     pub asks: bool,
-    /// What every agent with the server has: `propose_task`, `ask_for_folder`, `make_word_file`, `make_excel_file`.
+    /// What every agent with the server has: `propose_task`, `ask_for_folder`, `read_office_file`, `make_word_file`,
+    /// `make_excel_file`.
     pub server: bool,
     /// The project's base, and whether it is a plain folder.
     pub newest: Option<(String, bool)>,
@@ -140,6 +143,7 @@ impl Given {
         if self.server {
             l.push(proposals::propose_tool());
             l.push(shares::share_tool());
+            l.push(office_read::tool());
             l.extend(office_files::tools());
         }
         if let Some((base, kept)) = &self.newest {
@@ -359,6 +363,15 @@ impl Engine {
                     .running_turn(sid)
                     .and_then(|turn_id| self.files_call(task_id, turn_id, name, args));
                 match done {
+                    Ok(text) => (said(text, false), proxy::Sent::default()),
+                    Err(e) => (said(e.text, true), proxy::Sent::default()),
+                }
+            }
+            "read_office_file" => {
+                let read = self
+                    .running_turn(sid)
+                    .and_then(|_| self.office_read_call(sid, args));
+                match read {
                     Ok(text) => (said(text, false), proxy::Sent::default()),
                     Err(e) => (said(e.text, true), proxy::Sent::default()),
                 }

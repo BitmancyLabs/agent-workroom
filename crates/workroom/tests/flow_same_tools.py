@@ -225,7 +225,7 @@ def same_tools(base, others):
         # Claude Code has a question tool of its own, so it is not given Workroom's; at Anthropic's service, a search too.
         looks, asks = {"web_search"}, {"ask_user"}
         plain = given["Claude Code"]
-        check({"send_message", "propose_task", "ask_for_folder", "memory_write", "run_check", "read_web_page", "make_word_file", "make_excel_file"} <= plain and not plain & (looks | asks)
+        check({"send_message", "propose_task", "ask_for_folder", "memory_write", "run_check", "read_web_page", "read_office_file", "make_word_file", "make_excel_file"} <= plain and not plain & (looks | asks)
               and given["Claude Code on a model server"] == plain | looks
               and all(tools == plain | looks | asks for name, tools in given.items() if not name.startswith("Claude Code")),
               "every kind of agent is given the same tools of Workroom's", json.dumps({n: sorted((plain | looks | asks) ^ t) for n, t in given.items()}))

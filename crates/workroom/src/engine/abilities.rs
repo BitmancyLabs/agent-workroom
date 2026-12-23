@@ -170,6 +170,16 @@ fn abilities(set: &Set) -> Vec<Ability> {
             ],
         },
         Ability {
+            id: "office_read",
+            name: "Read Word and Excel files",
+            short: "Opens them itself, without code",
+            about: "Read what a Word document or an Excel workbook says, in its own work and in folders you share with it.",
+            stands: ON,
+            differs: String::new(),
+            settings: &[],
+            calls: &[("read_office_file", "Read a Word document or an Excel workbook")],
+        },
+        Ability {
             id: "office",
             name: "Make Word and Excel files",
             short: "Writes them itself, without code",
