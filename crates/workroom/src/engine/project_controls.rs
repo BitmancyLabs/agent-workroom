@@ -71,7 +71,7 @@ impl Engine {
                 "a model or thinking level is a name the agent offers: letters, digits, dots and dashes",
             ));
         }
-        let dir = project.path.as_str();
+        let dir = project.folder();
         if !kind.is_empty() && self.agent_of_kind(dir, &kind).is_none() {
             let offered: Vec<String> = self
                 .agents_offered(dir)

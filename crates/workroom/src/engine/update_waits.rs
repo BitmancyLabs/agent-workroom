@@ -52,7 +52,7 @@ impl Engine {
             return Err(no(409, "this task has no work copy yet to update"));
         }
         let project = self.project(task["project_id"].as_i64().unwrap_or(0))?;
-        let base = project.base_branch.as_str();
+        let base = project.base_branch();
         if self.update_after_turn(task_id, by)? {
             self.emit(task_id, 0, "note", json!({
                 "text": format!("Update from {base} waits for this turn to end: the agent finishes on the files it has, then {base} is merged in before anything else goes to it."),
@@ -70,7 +70,7 @@ impl Engine {
             return None;
         }
         let project = self.project(task.project_id).ok()?;
-        Some((project.base_branch.clone(), project.is_kept()))
+        Some((project.base_branch().to_string(), project.is_kept()))
     }
 
     /// `bring_in_newest`, called by the task's agent: kept for the end of its turn, as the person's own Update is.

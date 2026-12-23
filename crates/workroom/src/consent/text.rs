@@ -43,6 +43,19 @@ pub(super) fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> Stri
                         .collect()
                 )
             ),
+            "agent.commands_egress" if agent.commands_egress.is_empty() => {
+                "commands and tool programs connect nowhere".to_string()
+            }
+            "agent.commands_egress" => format!(
+                "commands and tool programs may connect to {} too",
+                joined(
+                    agent
+                        .commands_egress
+                        .iter()
+                        .map(|(h, p)| format!("{h}:{p}"))
+                        .collect()
+                )
+            ),
             "agent.tools" if agent.tools.is_empty() => "no tool folders".to_string(),
             "agent.tools" => format!(
                 "tool folders, read-only: {}",
@@ -264,10 +277,21 @@ fn places_in(line: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Where the sandbox of the program's own account connects: its network list, and the places opened to commands.
+fn own_places(f: &Facts) -> Vec<String> {
+    let mut out = f.network.clone();
+    for p in &f.commands_egress {
+        if !out.contains(p) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
 /// What the text's picture draws: the account new work runs as, with the places it reaches, and each other account a
 /// task can run, with its own. The program's own account is named by the program and reaches the network list.
 fn picture(f: &Facts, new_work: Option<&(String, &str)>) -> Value {
-    let own = json!({"name": program_name(f.kind), "places": f.network});
+    let own = json!({"name": program_name(f.kind), "places": own_places(f)});
     // A machine with no agent program: the program's own account has none, so no task can run as it.
     let own_runs = !f.program.is_empty();
     let (first, mut others) = match new_work {
@@ -341,10 +365,14 @@ impl Way {
 }
 
 /// The names of the facts, as the page shows a change.
-pub(super) const FACT_NAMES: [(&str, &str); 13] = [
+pub(super) const FACT_NAMES: [(&str, &str); 14] = [
     ("kind", "which agent program runs"),
     ("program", "the agent program"),
     ("network", "where an agent can connect"),
+    (
+        "commands_egress",
+        "where commands and tool programs can connect",
+    ),
     ("data", "the data folder"),
     ("tools", "the tool folders an agent is shown"),
     ("extra_ro", "other folders an agent is shown"),
@@ -517,6 +545,7 @@ impl<'a> Setup<'a> {
                 claude: self.claude,
                 name: program_name(f.kind).to_string(),
                 reaches: !f.network.is_empty(),
+                own_server: false,
             });
         }
         out.extend(f.choices.iter().map(|line| {
@@ -532,6 +561,7 @@ impl<'a> Setup<'a> {
                     program.to_string()
                 },
                 reaches: !places_in(line).is_empty(),
+                own_server: matches!(Way::of(line), Way::OwnServer | Way::ApiKey),
             }
         }));
         for (dir, runs) in &f.each_project {
@@ -548,6 +578,7 @@ impl<'a> Setup<'a> {
                     program_name(kind).to_string()
                 },
                 reaches: runs["network"].as_array().is_some_and(|n| !n.is_empty()),
+                own_server: false,
             });
         }
         out
@@ -561,6 +592,9 @@ struct OnOffer {
     name: String,
     /// It has a place on the network.
     reaches: bool,
+    /// It runs on a model server of the person's own, or with a key at its one place: the sandbox reaches that place
+    /// alone, whichever program of it asks (`AgentEntry::open_places`).
+    own_server: bool,
 }
 
 /// What agents can and can't do. Each step below says one thing, in either list or in both, and the lists read in
@@ -598,7 +632,13 @@ fn say_the_copy(say: &mut Abilities) {
 /// Only when new work runs as another account than the program's own: which, and the place it reaches.
 fn say_new_work(s: &Setup, say: &mut Abilities) {
     if let Some((who, line)) = &s.new_work {
-        say.can.push(new_work_line(who, line));
+        let opened: Vec<String> = s.facts.commands_egress.iter().map(|p| place(p)).collect();
+        let signs_in = matches!(Way::of(line), Way::SignIn | Way::NoSignIn);
+        say.can.push(if signs_in && !opened.is_empty() {
+            format!("{}, and {}", new_work_line(who, line), and_list(&opened))
+        } else {
+            new_work_line(who, line)
+        });
     }
 }
 
@@ -640,8 +680,9 @@ fn say_own_network(s: &Setup, say: &mut Abilities) {
     if !s.own_account_said {
         return;
     }
-    if !f.network.is_empty() {
-        let places: Vec<String> = f.network.iter().map(|p| place(p)).collect();
+    let reached = own_places(f);
+    if !reached.is_empty() {
+        let places: Vec<String> = reached.iter().map(|p| place(p)).collect();
         say.can.push(format!(
             "Connect to {}, and nowhere else{}",
             and_list(&places),
@@ -663,39 +704,88 @@ fn say_own_network(s: &Setup, say: &mut Abilities) {
 
 /// What a command reaches, by the program that runs it and not by its account. Claude Code's own command sandbox,
 /// which the wall switches on in every sandbox Claude Code is started in (on a model server of the person's own too),
-/// takes the network from its commands (`agent::wall::settings`). No other program has one that Workroom switches on:
-/// their commands run in the program's sandbox, with its network list.
+/// takes the network from its commands (`agent::wall::settings`), also at the places opened to commands. No other
+/// program has one that Workroom switches on: the session's proxy lets the program itself out and nothing it starts
+/// (`proxy::Proxy::start_checked`), except to the places the person opened (`agent.commands_egress`), and on a model
+/// server of their own, whose one place is open to all (`AgentEntry::open_places`).
 fn say_commands(s: &Setup, say: &mut Abilities) {
     const CANNOT: &str = "Reach the network from a command they run";
     const CAN: &str = "Reach the same places from a command they run";
     let programs = s.programs();
-    let (claude, others): (Vec<&OnOffer>, Vec<&OnOffer>) = programs.iter().partition(|p| p.claude);
-    if others.is_empty() {
-        if s.own_account_said && !s.facts.network.is_empty() {
+    let names = |of: &dyn Fn(&OnOffer) -> bool| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for p in programs.iter().filter(|p| of(p)) {
+            if !out.contains(&p.name) {
+                out.push(p.name.clone());
+            }
+        }
+        out
+    };
+    // Whose tasks a sentence is about; said only when it is not about all of them.
+    let when = |names: &[String], all: bool| {
+        if all {
+            String::new()
+        } else {
+            format!(", when {} runs the task", or_list(names))
+        }
+    };
+    let opened: Vec<String> = s.facts.commands_egress.iter().map(|p| place(p)).collect();
+    let claude = names(&|p| p.claude);
+    let others = programs.iter().any(|p| !p.claude);
+    // A program with no place on the network has none its commands could reach, but those that are opened.
+    let signed = names(&|p| !p.claude && !p.own_server && (p.reaches || !opened.is_empty()));
+    let on_own: Vec<String> = names(&|p| !p.claude && p.own_server && p.reaches)
+        .into_iter()
+        .map(|name| {
+            if signed.contains(&name) {
+                format!("{name} on a model server of your own")
+            } else {
+                name
+            }
+        })
+        .collect();
+    if !others {
+        if s.own_account_said && !own_places(s.facts).is_empty() {
             say.cannot.push(CANNOT.into());
         }
-        return;
-    }
-    // A program with no place on the network has none its commands could reach.
-    let mut names: Vec<String> = Vec::new();
-    for p in others.iter().filter(|p| p.reaches) {
-        if !names.contains(&p.name) {
-            names.push(p.name.clone());
+    } else if opened.is_empty() {
+        let closed = [claude.clone(), signed.clone()].concat();
+        if !closed.is_empty() {
+            say.cannot
+                .push(format!("{CANNOT}{}", when(&closed, on_own.is_empty())));
+        }
+    } else {
+        if !claude.is_empty() {
+            say.cannot.push(format!("{CANNOT}{}", when(&claude, false)));
+        }
+        if !signed.is_empty() {
+            let all = claude.is_empty() && on_own.is_empty();
+            say.cannot.push(format!(
+                "Reach any other place from a command they run{}",
+                when(&signed, all)
+            ));
         }
     }
-    let both = !claude.is_empty();
-    if both {
-        say.cannot.push(format!(
-            "{CANNOT}, when {} runs the task",
-            AgentKind::Claude.name()
+    if !on_own.is_empty() {
+        let all = claude.is_empty() && signed.is_empty();
+        say.can.push(format!("{CAN}{}", when(&on_own, all)));
+    }
+    if opened.is_empty() {
+        return;
+    }
+    let places = and_list(&opened);
+    if !signed.is_empty() {
+        let all = claude.is_empty() && on_own.is_empty();
+        say.can.push(format!(
+            "Reach {places} from a command or a tool program they run{}",
+            when(&signed, all)
         ));
     }
-    if !names.is_empty() {
-        say.can.push(if both {
-            format!("{CAN}, when {} runs the task", or_list(&names))
-        } else {
-            CAN.into()
-        });
+    if programs.iter().any(|p| p.claude && !p.own_server) {
+        say.can.push(format!(
+            "Reach {places} from a tool program they run{}",
+            when(&claude, !others)
+        ));
     }
 }
 
@@ -718,14 +808,20 @@ fn say_other_accounts(s: &Setup, say: &mut Abilities) {
             continue;
         }
         let who = or_list(&names);
+        let opened: Vec<String> = f.commands_egress.iter().map(|p| place(p)).collect();
+        let opened = if opened.is_empty() {
+            String::new()
+        } else {
+            format!(", and {}", and_list(&opened))
+        };
         say.can.push(match way {
             Way::SignIn => format!(
                 "Run {who} instead, in a task you choose it for: with your sign-in, reaching that program's own \
-                 places, as the details list them"
+                 places, as the details list them{opened}"
             ),
             Way::NoSignIn => format!(
                 "Run {who} instead, in a task you choose it for: no sign-in file was found for it, so none is \
-                 shown to it; it reaches that program's own places, as the details list them"
+                 shown to it; it reaches that program's own places, as the details list them{opened}"
             ),
             Way::OwnServer => format!(
                 "Run {who} instead, in a task you choose it for, on a model server of your own: with no sign-in \
@@ -884,11 +980,17 @@ fn good_to_know(s: &Setup) -> Vec<String> {
     {
         good.push(
             "A remote tool is sent whatever the agent passes to it, and its address joins the network list of a \
-             task that uses it: the agent's other tools can reach that address too, and so can its commands, except \
-             Claude Code's. Workroom adds no key or header for it."
+             task that uses it: only the agent program itself can reach that address, not its commands or the tools \
+             that are programs, unless you list it for them. Workroom adds no key or header for it."
                 .to_string(),
         );
     }
+    // The same on every computer: what the check of who connects does not hold (`proxy`, `opener.rs`).
+    good.push(
+        "A command an agent runs may still be able to use the agent program itself to reach the places that program \
+         reaches: Workroom looks at which program connects, not at who had it connect."
+            .to_string(),
+    );
     good.push(
         "What an agent reads and writes goes to its model's provider, as in any session of the agent program. \
          What an agent has Workroom look up on the web leaves this computer too, and an agent chooses those words and \
@@ -928,6 +1030,13 @@ fn details(s: &Setup) -> Vec<Value> {
         ),
         system_folders_detail(s),
     ];
+    if !f.commands_egress.is_empty() {
+        rows.push(detail(
+            "Network, open to commands and tool programs too (agent.commands_egress)",
+            f.commands_egress.clone(),
+            true,
+        ));
+    }
     if !f.tools.is_empty() {
         rows.push(detail("Tool folders, read-only", f.tools.clone(), true));
     }

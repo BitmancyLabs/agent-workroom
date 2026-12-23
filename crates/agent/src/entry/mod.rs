@@ -215,6 +215,9 @@ pub struct AgentEntry {
     pub login_file: Option<PathBuf>,
     /// The only places the fenced agent may reach on the network, each `host:port`. Empty: no network at all.
     pub egress: Vec<(String, u16)>,
+    /// The places the person opened to commands and tool programs too (`agent.commands_egress`), as the settings say
+    /// it, whatever this entry runs as. What such a program reaches is [`AgentEntry::open_places`].
+    pub commands_egress: Vec<(String, u16)>,
     /// More read-only binds (source, destination), for a stand-in agent's helpers.
     pub extra_ro: Vec<(String, String)>,
     /// Folders with tools (node, a Rust toolchain) that the person lets every agent use, by their real paths.
@@ -241,6 +244,19 @@ pub struct AgentEntry {
     /// Pi's install, for an entry of that kind (`pi.rs`): the runtime that is started with the pi-acp adapter in
     /// place of the launcher found on PATH, and the folders shown for them.
     pub pi: Option<crate::pi::Install>,
+}
+
+/// What an agent is told of the network ([`AgentEntry::told_network`]), each place `host:port`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToldNetwork {
+    /// Every place it reaches.
+    pub reaches: Vec<String>,
+    /// Those of them that only the agent program itself reaches.
+    pub alone: Vec<String>,
+    /// Those that its commands and tool programs reach too.
+    pub opened: Vec<String>,
+    /// Its commands reach none at all, whatever is opened: Claude Code's own command sandbox has no network.
+    pub commands_closed: bool,
 }
 
 impl AgentEntry {
@@ -389,14 +405,42 @@ impl AgentEntry {
         self
     }
 
-    /// Every place a fenced program of this entry can reach, each `host:port`: its network list, and its model
-    /// server.
+    /// The places any program of the sandbox may have a tunnel to, commands and tool programs included; every other
+    /// place of [`AgentEntry::tunnel_places`] is for the agent program itself alone (`proxy::Proxy::start_checked`).
+    /// On a model server of the person's own that server, and nothing else: no sign-in of anybody's is used there,
+    /// and it is the one place such an account reaches. Else what the person opened (`agent.commands_egress`).
+    pub fn open_places(&self) -> Vec<(String, u16)> {
+        match &self.server {
+            Some(server) => server.tunnels(),
+            None => self.commands_egress.clone(),
+        }
+    }
+
+    /// Every place the session's proxy gives a tunnel to: the network list, and what is open to commands beside it.
+    pub fn tunnel_places(&self) -> Vec<(String, u16)> {
+        let mut out = self.egress.clone();
+        for place in self.open_places() {
+            if !out.contains(&place) {
+                out.push(place);
+            }
+        }
+        out
+    }
+
+    /// Every place a command or a tool program can reach, each `host:port`. Claude Code's commands reach none of
+    /// them: its own command sandbox takes the network from them (`wall::settings`).
+    pub fn commands_reach(&self) -> Vec<String> {
+        self.with_server_place(&self.open_places())
+    }
+
+    /// Every place a fenced program of this entry can reach, each `host:port`: its network list, what is open to
+    /// commands beside it, and its model server.
     pub fn reaches(&self) -> Vec<String> {
-        let mut out: Vec<String> = self
-            .egress
-            .iter()
-            .map(|(h, p)| format!("{h}:{p}"))
-            .collect();
+        self.with_server_place(&self.tunnel_places())
+    }
+
+    fn with_server_place(&self, places: &[(String, u16)]) -> Vec<String> {
+        let mut out: Vec<String> = places.iter().map(|(h, p)| format!("{h}:{p}")).collect();
         if let Some(place) = self.server.as_ref().map(|s| s.place()) {
             if !out.contains(&place) {
                 out.push(place);
@@ -418,6 +462,18 @@ impl AgentEntry {
             }
         }
         out
+    }
+
+    /// All the agent is told of the network: what it reaches, and which of that its commands and tools do.
+    pub fn told_network(&self) -> ToldNetwork {
+        let (reaches, open) = (self.told_reaches(), self.commands_reach());
+        let (opened, alone) = reaches.iter().cloned().partition(|p| open.contains(p));
+        ToldNetwork {
+            reaches,
+            alone,
+            opened,
+            commands_closed: self.protocol() == Protocol::ClaudeStream,
+        }
     }
 
     pub fn protocol(&self) -> Protocol {
@@ -747,7 +803,8 @@ impl AgentEntry {
 ///                              when it is there)
 ///   WORKROOM_AGENT_EGRESS      host:port,... (default: the kind's, api.anthropic.com:443 for Claude Code; empty: no
 ///                              network)
-///   WORKROOM_AGENT_TOOLS       DIR:DIR... folders with tools every agent may use, shown read-only and put on its PATH
+///   WORKROOM_AGENT_COMMANDS_EGRESS  host:port,... places commands and tool programs may reach too (default: none)
+///   WORKROOM_AGENT_TOOLS      DIR:DIR... folders with tools every agent may use, shown read-only and put on its PATH
 ///   WORKROOM_AGENT_EXTRA_RO    SRC=DST,... more read-only binds
 ///
 /// `data` is this program's data folder by its real path.
@@ -830,6 +887,9 @@ pub fn agent_from_lookup(
             .map(|(h, p)| (h.to_string(), *p))
             .collect(),
     };
+    let commands_egress =
+        proxy::parse_places(&var("WORKROOM_AGENT_COMMANDS_EGRESS").unwrap_or_default())
+            .map_err(|why| format!("agent.commands_egress: {why}"))?;
     let mut extra_ro = Vec::new();
     for item in var("WORKROOM_AGENT_EXTRA_RO")
         .unwrap_or_default()
@@ -926,6 +986,7 @@ pub fn agent_from_lookup(
         program_named,
         login_file,
         egress,
+        commands_egress,
         extra_ro,
         tools,
         user_home: home_dir.map(Path::to_path_buf),

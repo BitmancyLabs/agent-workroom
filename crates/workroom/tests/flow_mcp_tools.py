@@ -148,9 +148,9 @@ def mcp_tools(base, others):
               and not started.exists(), "a tool the agent's file does not name, and the repository's own server, are not there to call", str(said[-4:]))
         check("tool said: echo: hi" in said and "tool said: no" in said and "tool said: hello" in said and "tool said: --as echo" in said,
               "the server runs inside the sandbox, with its words and its variable: it does not see a file of the host", str(said))
-        check(said.count("proxy said: HTTP/1.1 200 Connection established") == 1 and "tool said: proxy said: HTTP/1.1 200 Connection established" in said
+        check(said.count("proxy said: HTTP/1.1 200 Connection established") == 1 and "tool said: proxy said: HTTP/1.1 403 Forbidden" in said
               and "proxy said: HTTP/1.1 403 Forbidden" in said,
-              "the remote tool's place is reached by this task, by the agent and by its server, and no place beside the list", str(said))
+              "the remote tool's place is reached by this task's agent itself, not by its other tool's program, and no place beside the list", str(said))
         sandbox = record_of(h, t1["id"], "session.sandbox")[0]
         check(sandbox["network"] == ["example.com:443", f"127.0.0.1:{port}"] and [m["id"] for m in sandbox["mcp"]] == ["echo", "far"]
               and any("tool (MCP server) echo: the program" in line for line in sandbox["fence"]),

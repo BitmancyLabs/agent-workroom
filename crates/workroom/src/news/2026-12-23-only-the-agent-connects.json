@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "02:45",
+  "kind": "improved",
+  "title": "Commands no longer use the agent's connections",
+  "body": "Commands an agent runs, and tools that are programs, can no longer connect to the places on its network list; only the agent itself does. If a command needs a place, add it in Settings, Network.",
+  "open": "settings",
+  "moved": []
+}

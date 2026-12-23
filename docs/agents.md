@@ -437,16 +437,19 @@ for each open task. So that a disk does not fill with files that can be made aga
 - **When there is too little room**: `machine.free_disk` says how many GB are to stay free. When you set nothing it is a
   tenth of the disk, at least 5 GB and at most 50 GB, and never more than a quarter of it. While less is free, Workroom
   removes what it kept for the task that has been still the longest, then the next, and stops as soon as there is enough.
-  A task must have been still for an hour, or for ten minutes when less than half of that room is left. 0 switches it off.
+  A task must have been still for an hour; the less room is left, the shorter, down to ten minutes when half of it or less
+  is left. 0 switches it off.
+- **When Workroom starts**: what test runs left that its own end cut off, also of a task that is at work. Such a run is
+  not continued, so nothing needs those files.
 - **When nobody has worked on a task for a while**: after `machine.builds_days` days (7; 0: never), also with room left.
 - **When a task has ended or was archived**: at once, or at the next daily look when Workroom was stopped in the middle of
   a run. The copy of a finished task that stays for a file that is in no commit keeps that file. Its build folders are
   moved out, kept for one day, and deleted after it; until then a button in the task puts them back.
 
-A task that works, is being checked, waits in a line or is acted on by its workflow is never touched. What goes is only
-what Workroom's own runs made in Workroom's own data folder: not a task's work, its branch or its conversation, nor what
-an agent has not saved yet. The next run in the task builds it again and takes longer. The task says in one line what went
-and how much, and so does the record (`builds.cleared`).
+Apart from what a cut-off run left, a task that works, is being checked, waits in a line or is acted on by its
+workflow is never touched. What goes is only what Workroom's own runs made in Workroom's own data folder: not a task's
+work, its branch or its conversation, nor what an agent has not saved yet. The next run in the task builds it again
+and takes longer. The task says in one line what went and how much, and so does the record (`builds.cleared`).
 
 When there is still too little room, a new task says so before its agent starts: how much is free, and which tasks hold
 the most, each with a button that removes the build files there, those in the task's own copy of the project too
@@ -673,7 +676,7 @@ None of this has run with two real logins: it is checked with a stand-in program
 ## The Agents page
 
 The page's Agents view shows each named agent of the open organization as a card (who it is, how it thinks, what it can
-use, how it works on its own; [below](#named-agents)), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
+use, how it works on its own; [below](#named-agents)) with [how it has done](#track-record), and under them each program above with whether it is installed (found on `PATH`, and what `--version`
 says), whether it is signed in, and the command that signs it in, to run in a terminal on the machine Workroom runs on:
 
 | Program | How Workroom knows it is signed in | Sign in with |
@@ -691,6 +694,64 @@ a sign-in for 30 seconds or until its file changes, and what an account says of 
 server's `/v1/models`) for a minute, or five for how much of a plan is used, shown while it is asked
 again in the background. "Check again", on Agents and on
 Accounts, asks every program again and waits for the answers.
+
+### Track record
+
+An agent opened on the Agents page says first how it has done, over the last 30 days or in all; its card says it in one
+line ("12 finished, 2 sent back", the second being how many of its tasks came back). Work done with no named agent has
+the same record under "Work with no named agent", below the agents, one card for each login it ran as. It is not a
+grade: the kind of work moves these numbers more than the agent does, so nothing is ranked and no share is worked out.
+
+- **Tasks**: those it had a turn on, and how many of them are finished, dropped or still open. A task several agents
+  worked on counts for each. Quick chats and team chats are not tasks. With the last 30 days chosen, a task with a turn
+  of it in that time counts, whole.
+- **Sent back**, each reason by itself: a later step of the workflow returned the work (an agent, the person, or the
+  workflow by its own rule), the project's check failed on it, or the person had a finished task go on and it changed
+  something. It counts for the agent whose work it was: that of the last turn that came to its own end. A turn that was
+  stopped, cut by a restart, or refused because an account was used up counts against nobody. So does a check that fails
+  on a commit no turn left, such as the newest version brought in. A reason that cannot happen in the work (no check, no
+  workflow) is not shown.
+- **Follow-ups**: the person's later messages. They are never part of "sent back": many are new wishes. What Workroom
+  sends again itself, after a cut or a move to another login, is none.
+- **Cost**: what the programs reported, with how many turns reported nothing, and for each finished task: the cost of
+  its finished and dropped tasks, divided by the finished ones. With nothing reported it is not known, never 0.
+- The same for each program and model it ran as, and before and after the latest change of its instructions, program,
+  model, thinking level, login, tools or mode (what it may do without asking). Whom it may message is not one of them. A
+  task worked on both before and after is in neither.
+- The tasks themselves, to open: the newest 200.
+
+What is not known is said, not guessed:
+
+- The agent, its login and the version of its file are kept with each turn as the turn starts (`meter`), so a workflow's
+  step that puts another agent on the task changes nothing about earlier turns. Turns from before that have an agent
+  only where what is stored says it; the others are under "Agent not known". Each start fills in what is missing, so that
+  goes for turns taken while a person had gone back to an earlier Workroom, too. Which version of its file such a turn
+  ran with is not known. Turns from before Workroom kept a meter at all are not counted.
+- Before Workroom counted all of an agent's use, costs were too low. Each turn now says that it was counted whole; an
+  older one is taken as whole only where a stored line shows it. A task with even one other turn is in no cost but the
+  one shown apart ("Apart from these").
+- A file changed in a text editor has the date Workroom first saw the change.
+- A removed agent's record stays, under "Agents no longer here". A new agent of the same id starts with none of it. A
+  file deleted by hand and put back as it was goes on as the same agent; one that comes back saying something else is a
+  new one, once Workroom saw the first gone.
+- An agent whose file could never be read has no record yet.
+
+`GET /api/track-record` gives the same to a program. It only reads, and changes nothing an agent may do.
+
+| Query | What it asks |
+|---|---|
+| `org` | The organization; `default` without it |
+| `days` | Only tasks worked on in the last so many days; all without it |
+| `by` | `agent` (without it), `workflow` or `step`: whose short numbers are listed |
+| `agent`, with `life` | One agent's whole record. `life` tells agents of the same id apart, as the list gives it; without it, the latest |
+| `login`; `unknown=1` | The whole record of a login's work with no named agent; of the turns whose agent is not known |
+| `workflow`; with `step` | The whole record of a workflow's work, or of one of its steps |
+
+The list has `agents`, `logins`, `unknown`, `workflows` and `steps`, each row with `tasks`, `finished`, `dropped`,
+`open`, `sent_back` (tasks) and `follow_ups`. A whole record has `numbers` (`sent_back.times` with each reason, `cost`
+with `each_finished`, and `cost.earlier` for what was not counted whole), `by_model`, `tasks`, and for an agent
+`changes`. `counting: true` says that older events are still being read, as after the first start with this record, and
+that the numbers will grow.
 
 ## Organizations
 
@@ -1013,8 +1074,9 @@ planned for accounts ([above](#local-models)), where the proxy's side adds the k
 **A program runs inside the agent's sandbox.** The agent program starts it, so it is fenced as the agent is: it sees
 the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
 `/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
-server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
-the task's own list, through the same proxy. `/usr/local/bin` is the one folder of `/usr` the sandbox does not show:
+server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It reaches no place on
+the network but those you opened to commands and tool programs
+([`agent.commands_egress`](#who-gets-to-the-network)). `/usr/local/bin` is the one folder of `/usr` the sandbox does not show:
 a program there is shown by its one file when named by its path, and refused, with why, when named by its bare name. A program whose path lies among private files (`~/.ssh`, `~/.config`,
 Workroom's data folder, any account's login folder) is refused. So is one the sandbox could not run, as the agent
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
@@ -1025,9 +1087,9 @@ agent names it, and of no other task: not of the same project's other agents, an
 it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
 its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
 the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
-the next turn's sandbox is made for the new place. The
-agent's commands and other tools can reach an opened place too, as any place on the list. Workroom sends the server
-nothing itself and adds no header.
+the next turn's sandbox is made for the new place. Only the agent program itself reaches that place: its commands and
+its tools that are programs do not, unless you open the place to them (`agent.commands_egress`), and Claude Code's
+commands not even then. Workroom sends the server nothing itself and adds no header.
 
 **No other server gets in.** Claude Code is started with `--mcp-config` naming a list Workroom wrote
 (`/opt/workroom/mcp/servers.json`, read-only in the sandbox) and `--strict-mcp-config`, so it loads those servers
@@ -1078,8 +1140,10 @@ Over the API, each change in the record, by the person (`settings.mcp.add`, `set
   look at what is sent, and does not check who answers at the address.
 - An ACP agent reads MCP lists of its own: Antigravity CLI `.agents/mcp_config.json` in the working folder, Copilot
   CLI `.mcp.json` and `.github/mcp.json` there (when it trusts the folder) and a GitHub server built into it. ACP has
-  no word for "these and no other", so a repository can bring such a server to those programs. It would run inside
-  the sandbox, with the task's network list and nothing more. The lists in the agent's own home folder are removed
+  no word for "these and no other", so a repository can bring such a server to those programs. One that is a program
+  runs inside the sandbox and reaches only what is open to commands. One at an address is reached by the agent program
+  itself: a turn of Copilot's is refused when its lists name a place that is the agent program's alone
+  ([Who gets to the network](#who-gets-to-the-network)); Antigravity's list is not looked at. The lists in the agent's own home folder are removed
   before each turn (the table under [What each needs](#what-each-needs)).
 - What the tools of a server are is the server's to say, and can change between turns.
 
@@ -1113,7 +1177,8 @@ with several files outside a tool folder.
 | Settings removed before each turn | `~/.gemini/antigravity-cli/settings.json`, `~/.gemini/config/hooks.json`, `~/.gemini/config/mcp_config.json` in its own home | `~/.copilot/settings.json`, `~/.copilot/mcp-config.json` in its own home |
 
 The network lists come from each program's logs and its maker's documentation. They are a start, not a promise: a place
-that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress`. A Copilot
+that is missing shows in the page's count of refused places after a turn, and is added with `agent.egress` (for the
+agent program itself; [who gets to the network](#who-gets-to-the-network) says what its commands reach). A Copilot
 Business or Enterprise plan uses its own host (`api.business.githubcopilot.com`, `api.enterprise.githubcopilot.com`).
 
 The sign-in stays where the program keeps it. Workroom never opens it: the file is shown read-only in the sandbox,
@@ -1136,6 +1201,69 @@ The program must be a program the sandbox can run on its own. Copilot CLI instal
 `PATH`; Workroom runs the native program from the npm package for this machine instead
 (`node_modules/@github/copilot-linux-ARCH/copilot`), so the sandbox needs no node. Another script whose interpreter the
 sandbox does not show is refused before the turn, with its interpreter named.
+
+## Who gets to the network
+
+A network list says where an agent may connect. It cannot say whose account is used there: at a service where anybody
+can have an account, a command with somebody else's sign-in could send your files to theirs. So only **the agent program
+itself** gets to the places on the list, since it has the sign-in you gave the task. A command it runs, or a tool that is
+a program, is refused there, and the refusal says so.
+
+"The agent program itself" is the very process Workroom started for the task, not any program that runs the same file: a
+second copy that a command starts is refused too. How Workroom tells them apart is in
+[architecture.md](architecture.md#the-path-of-a-task), step 4. What cannot be told is refused.
+
+| Setting | What it opens |
+|---|---|
+| `agent.egress` | The places the agent program itself reaches |
+| `agent.commands_egress` | Places that its commands and its tools that are programs reach too, `host:port,...`; empty by default. For this computer or one project |
+
+Open a place to commands only when the work needs it, such as a package site for `pip install`: whatever a command can
+read can then be sent there, into anybody's account. "Before you start" asks again when a place is added. Claude Code's
+own commands have no network whatever you open, since its own command sandbox takes it from them; its tools that are
+programs reach an opened place. An account on a model server of your own, or with an API key, is as before: its one place
+is open to all that runs in the sandbox, and this setting is not used for it.
+
+**An agent started through a launcher.** A program that only starts the real one (`npx`, a wrapper script that does not
+use `exec`) is not the program that connects, so its connections would be refused. Workroom looks for that when it asks
+the program what it offers (at its start, and when an account is added or changed), and says it on Accounts; again when
+the program answers in a task, before the prompt is sent; and for Claude Code, which is given the prompt at once, in the
+first seconds of the turn. The words name the program that really connects and the setting to name it in. A wrapper that
+ends in `exec` is no launcher: the process stays the same.
+
+**Files of the project that make Copilot connect.** In a folder you told Copilot to trust, it connects by itself to
+addresses named in the project's files, with the sign-in written there, and an agent could write such a file in one turn
+for the next. Before a conversation is opened or loaded, and before each prompt, Workroom reads these files, and does not
+send the prompt when one names a place that is the agent program's alone, or cannot be read for sure:
+
+- lists of tools: `.mcp.json`, `.github/mcp.json`
+- hooks that post to an address (`"type": "http"`): `.github/hooks/*.json`, and `hooks` in `.github/copilot/settings.json`,
+  `.claude/settings.json` and the file for one person beside each (its name ends in `.local.json`);
+  the hooks in your own folder (`~/.copilot`) are yours and are not looked at
+- custom agents: `mcp-servers` and `hooks` at the head of the files in `.github/agents` and `.claude/agents`
+
+It does so whether or not the folder is trusted: that stands in your sign-in file, which Workroom does not open. To use
+such a tool, add it on the Tools page, or open its place to commands.
+
+**What this does not stop:**
+
+- A command that has the agent program make a request for it. Workroom looks at which program connects, not at who had it
+  connect. Antigravity CLI opens a small web server on `localhost` while it runs, which a command might use so. A
+  program written with Node opens a debugger on `127.0.0.1:9229` when it gets the signal SIGUSR1, and any program of the
+  same person may send that: a command could so have the agent program itself make a connection, whatever
+  `kernel.yama.ptrace_scope` says. Copilot CLI 1.0.129 opens it; Claude Code 2.1.356 ends at that signal instead;
+  Antigravity CLI was not looked at. Where the system lets a program look into another's memory
+  (`kernel.yama.ptrace_scope` is 0; Ubuntu sets 1), a command could take over the agent program.
+- Your own sign-in used where others can read: an agent can still send what it reads to a public place of your own account.
+- Copilot files not looked at: a plugin the project turns on (`enabledPlugins`), whose own files may name an address; and
+  a file that changes while Copilot works on a prompt. The same for project files by which another agent program
+  connects by itself, such as Antigravity's `.agents/mcp_config.json`.
+
+**A program that hides its open files** from others of the same person (`ssh-agent` does) could hold a connection of the
+agent program's without Workroom seeing it. In the agent program's own network, where a command of any agent but Claude
+Code runs, it makes the agent program's connections refused while it runs; the refusal names it. In a network of its own
+it does not: each command of Claude Code's has one, with a helper of Claude Code's that hides so. A connection opened
+just before such a command starts is still refused once, since the command could have been given it; the next one is not.
 
 ## Hermes Agent
 
@@ -1557,6 +1685,26 @@ Each program's maker sets what it may be used for. As read on 2026-12-13:
   then ended its turn without a reply, which showed as finished; such a turn now fails, saying so. Since Dec 20 a
   turn that ends so after a rule's refusal is followed by one turn in which Workroom tells the agent what was refused
   and why ([architecture.md](architecture.md), step 5).
+- Which process connects ([Who gets to the network](#who-gets-to-the-network)), each program unmodified, with a made-up
+  sign-in and stand-in services:
+  - Claude Code 2.1.354: every connection of its own came from the process that was started, and a tool program's from
+    the tool's process.
+  - Claude Code 2.1.356, a whole turn with three commands, one of them in the background: each command runs in a sandbox
+    of Claude Code's own, with a network of its own, and is started by a small helper that nobody else may look into and
+    that stays as long as the command runs. An earlier form of the check refused every connection of Claude Code's
+    meanwhile. That helper is the reason for the rule on programs that hide their open files, above; with that rule, only
+    the stand-in was run, which starts its commands the same way.
+  - Copilot CLI 1.0.129, a whole turn: every connection of its own came from the process that was started; a command and
+    a tool program each connected from a process of their own, and commands inherited no connection. In a trusted folder it
+    read `.mcp.json` and `.github/mcp.json` as the conversation opened, before any prompt, and connected with the sign-in
+    written there; in a folder that is not trusted it did not. The native program was started, not npm's script. Not
+    seen: GitHub's own model service after a real sign-in, HTTP hooks and custom agents (from its documentation).
+  - Antigravity CLI 1.6.2: every connection came from the process that was started. Not seen: a finished turn, and tool
+    servers.
+  - What was not seen ends in a refusal if it differs: a helper that connects for the program is not let through.
+- With the stand-ins, in the real sandbox (`crates/workroom/tests/flow_own_login.py`, `crates/fence/tests/opener.rs`): a
+  command and a tool program that each send a file with a made-up key of somebody else's to a listed place are refused,
+  and the service receives nothing.
 - Hermes Agent 1.0 (commit 066a7c17, installed by its own package manager), unmodified, in the sandbox, with a
   stand-in server that speaks the OpenAI chat API and calls a tool when asked: its first turn ran `head -1 README.md`
   without asking and answered with the line; the server saw the sandbox's address and the placeholder token. A follow-up

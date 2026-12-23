@@ -290,7 +290,7 @@ fn other_side(project: &Value) -> String {
     if kept::is_kept(project) {
         "your folder".to_string()
     } else {
-        project["base_branch"].as_str().unwrap_or("").to_string()
+        project.base_branch().to_string()
     }
 }
 
@@ -382,7 +382,7 @@ impl Engine {
                 json!({"project": project_id, "files": files.join(", "), "command": command}),
             )?
         };
-        let top = Path::new(&project.path);
+        let top = Path::new(project.folder());
         row["not_there"] = json!(files
             .iter()
             .filter(|f| std::fs::symlink_metadata(top.join(f)).is_err())
@@ -641,10 +641,10 @@ impl Engine {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let due = Due::of(task);
         let (repo, wt) = (
-            Path::new(project["path"].as_str().unwrap_or("")),
+            Path::new(project.folder()),
             Path::new(task["worktree"].as_str().unwrap_or("")),
         );
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         let mut tip = tip.to_string();
         let mut work = worktree::head(wt).map_err(|e| no(409, e))?;
         let mut last = unmade("the project kept changing while it ran");
@@ -918,7 +918,7 @@ impl Engine {
         let Ok(work) = worktree::head(&ctx.worktree) else {
             return (commit, None);
         };
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let base = project.base_branch();
         let at = task["base_sha"].as_str().unwrap_or("");
         let message = format!("Write {} again (Workroom)", some(&due.files));
         // A turn leaves one commit on the branch (`workflows::commit_of_turn`): into its own, where it made one.
@@ -1022,8 +1022,8 @@ impl Engine {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let due = Due::of(task);
         let kept = kept::is_kept(project);
-        let repo = Path::new(project["path"].as_str().unwrap_or(""));
-        let base = project["base_branch"].as_str().unwrap_or("");
+        let repo = Path::new(project.folder());
+        let base = project.base_branch();
         let other = other_side(project);
         let mut last = unmade("the project kept changing while it ran");
         let mut files = due.files.clone();
@@ -1178,7 +1178,7 @@ impl Engine {
                 .unwrap_or(0);
             let repo = self
                 .task(task_id)
-                .and_then(|t| Ok((self.project(t.project_id)?.path, t.state)));
+                .and_then(|t| Ok((self.project(t.project_id)?.folder().to_string(), t.state)));
             if let Ok((_, state)) = &repo {
                 // One that waits in the project's line starts again by itself (`finish_line.rs`).
                 let again = self.in_finish_line(task_id);

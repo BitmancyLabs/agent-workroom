@@ -15,8 +15,9 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
 }
 
 /// What of an open task that is not at work may start by itself, one row a task (`?1`: that task alone, 0 for all): the
-/// turn kept in `resume_after_limit`, the one message of the person's that `send_waiting` would take, picked as it does
-/// (those behind it start nothing), and whether another agent's waits.
+/// turn kept in `resume_after_limit`, one message of the person's, and whether another agent's waits. The message is the
+/// one that starts the task if any does (`next_queued`): one to go now, else one promised to go by itself (`rest`), else
+/// the first that waits, which goes after a turn that ended well.
 const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
      q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
      t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
@@ -24,7 +25,7 @@ const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries
    LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
      MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
    LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
-     ORDER BY w.now DESC, w.pos, w.id LIMIT 1) \
+     ORDER BY w.now DESC, w.rest DESC, w.pos, w.id LIMIT 1) \
    WHERE t.state IN ('new', 'idle') AND (?1 = 0 OR t.id = ?1) \
      AND (r.at IS NOT NULL OR q.id IS NOT NULL OR t.id IN (SELECT to_task FROM messages WHERE state = 'waiting'))";
 
@@ -71,7 +72,7 @@ impl StateRows {
     /// Every row of the state, in one call of `Engine::db`: nothing another thread writes comes between two of these
     /// queries (`page_reads.rs` reads as of one moment; the connection for everything is held throughout).
     fn read(c: &Connection) -> Result<StateRows, String> {
-        let projects = db::rows(c, "SELECT * FROM projects ORDER BY id", [])?;
+        let projects = project_folder::all(c)?;
         let tasks = db::rows(
             c,
             "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
@@ -334,7 +335,7 @@ impl Engine {
         agents: &crate::settings::Agents,
         granted: &[Value],
     ) {
-        let dir = project["path"].as_str().unwrap_or("").to_string();
+        let dir = project.folder().to_string();
         let own: Vec<&str> = agents
             .own
             .get(&dir)
@@ -629,8 +630,8 @@ impl Engine {
             // The agent the step it is in put on it, whose file says what it runs as: the task cannot be moved then.
             "step_agent": step_agent,
             // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
-            // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
-            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),
+            // takes the network from its commands (`wall::settings`); another program's reach what is open to them.
+            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.commands_reach() }),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
@@ -680,18 +681,15 @@ impl Engine {
             let d = worktree::diff(wt, base, max_patch).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-                base_tip = worktree::head_of(
-                    Path::new(project["path"].as_str().unwrap_or("")),
-                    project["base_branch"].as_str().unwrap_or(""),
-                )
-                .unwrap_or_default();
+                base_tip = worktree::head_of(Path::new(project.folder()), project.base_branch())
+                    .unwrap_or_default();
             }
             (d, worktree::head(wt).unwrap_or_default(), wt.to_path_buf())
         } else {
             // A merged task's worktree is removed (`tidy.rs`), a discarded one's too: the change is read in the
             // project folder, to the branch's tip while it is there, else to the last commit the task kept.
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = Path::new(project["path"].as_str().unwrap_or(""));
+            let repo = Path::new(project.folder());
             let branch = task["branch"].as_str().unwrap_or("");
             let head = if !branch.is_empty() && worktree::branch_exists(repo, branch) {
                 worktree::head_of(repo, branch).unwrap_or_default()
@@ -749,7 +747,7 @@ impl Engine {
             (wt.to_path_buf(), worktree::head(wt).unwrap_or_default())
         } else {
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-            let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+            let repo = PathBuf::from(project.folder());
             let branch = task["branch"].as_str().unwrap_or("");
             let head = if !branch.is_empty() && worktree::branch_exists(&repo, branch) {
                 worktree::head_of(&repo, branch).unwrap_or_default()

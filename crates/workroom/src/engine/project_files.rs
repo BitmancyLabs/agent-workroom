@@ -479,7 +479,7 @@ impl Engine {
 }
 
 /// Why a file of the work copy was not read.
-enum Inside {
+pub(super) enum Inside {
     Missing,
     Outside,
     TooLarge,
@@ -490,7 +490,7 @@ enum Inside {
 /// while this reads, so the place is judged on the file as opened, never on its path: the last part of the path is
 /// opened without following a link, and the opened file's real place, as the kernel says it (`/proc/self/fd`), must be
 /// in `root`. A path changed between a check and the read cannot then lead out of the work copy.
-fn read_inside(root: &Path, path: &Path) -> Result<Vec<u8>, Inside> {
+pub(super) fn read_inside(root: &Path, path: &Path) -> Result<Vec<u8>, Inside> {
     use std::io::Read;
     use std::os::unix::fs::OpenOptionsExt;
     use std::os::unix::io::AsRawFd;
