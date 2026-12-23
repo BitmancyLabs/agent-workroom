@@ -10,6 +10,7 @@ import io
 import os
 import pathlib
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -117,14 +118,32 @@ class TestAStart(unittest.TestCase):
         self.addCleanup(setattr, self.lib, "START_LIMIT", limit)
         w = self.stand_in("")
         said, refused, took = self.start(w)
-        self.assertIn("printed no line for its page within 1 seconds", refused or "")
+        self.assertIn("it did not print the line for its page within 1 seconds", refused or "")
         self.assertLess(took, 20)
         self.assertIsNotNone(w.proc.poll(), "the Workroom it started was left running")
+
+    def test_a_start_that_stops_after_the_busy_warning_is_said_to_be_late_not_to_have_said_something_else(self):
+        limit, self.lib.START_LIMIT = self.lib.START_LIMIT, 1
+        self.addCleanup(setattr, self.lib, "START_LIMIT", limit)
+        w = self.stand_in(BUSY)
+        said, refused, took = self.start(w)
+        self.assertIn("it did not print the line for its page within 1 seconds", refused or "")
+        self.assertNotIn("something else", refused)
+        self.assertIn("took longer than 10 seconds", refused, "what it had printed until then is not shown")
+
+    def test_a_line_that_comes_after_the_limit_is_shown_and_not_blamed(self):
+        limit, self.lib.START_LIMIT = self.lib.START_LIMIT, 1
+        self.addCleanup(setattr, self.lib, "START_LIMIT", limit)
+        w = self.stand_in(AT + "\n", then="exec sleep 600")
+        w.program.write_text(w.program.read_text().replace("#!/bin/sh\n", "#!/bin/sh\nsleep 2\n"))
+        said, refused, took = self.start(w)
+        self.assertIn("it did not print the line for its page within 1 seconds", refused or "")
+        self.assertNotIn("something else", refused)
 
     def test_a_start_that_ends_shows_all_it_said(self):
         w = self.stand_in("workroom start: this machine is not ready for agents:\n  FAIL  bubblewrap     is not installed\n", then="exit 1")
         said, refused, took = self.start(w)
-        self.assertIn("it ended", refused or "")
+        self.assertIn("it ended (1). It printed: ", refused or "")
         self.assertIn("bubblewrap     is not installed", refused)
         self.assertLess(took, 20)
 
@@ -139,40 +158,87 @@ class TestATimeLimit(unittest.TestCase):
             with lib.at_most(0.3, "the part stuck"):
                 still.stdout.read()
         self.assertLess(time.time() - began, 10)
-        self.assertEqual(str(late.exception), "the part stuck did not end within 0 seconds")
+        self.assertEqual(str(late.exception), "the part stuck did not end within 0.3 seconds")
+        before = signal.getsignal(signal.SIGALRM)
         with lib.at_most(0.2, "one that ends in time"):
-            pass
+            self.assertIsNot(signal.getsignal(signal.SIGALRM), before)
+        self.assertIs(signal.getsignal(signal.SIGALRM), before, "what an alarm did before is not put back")
         time.sleep(0.6)  # an alarm left behind would go off here
 
+    def test_the_limit_is_not_an_error_a_part_may_catch(self):
+        self.assertFalse(issubclass(flowlib().TookTooLong, Exception))
+
+    def test_a_parts_limit_is_many_times_its_own_time_and_well_below_a_whole_run(self):
+        lib = flowlib()
+        asked = os.environ.pop("FLOW_PART_LIMIT", None)
+        self.addCleanup(lambda: os.environ.pop("FLOW_PART_LIMIT", None) if asked is None else os.environ.update(FLOW_PART_LIMIT=asked))
+        self.assertEqual([lib.part_limit(n) for n in (1, 60, 70, 75, 300)], [480, 480, 560, 600, 600])
+        os.environ["FLOW_PART_LIMIT"] = "7.5"
+        self.assertEqual(lib.part_limit(60), 7.5)
+        for wrong in ("0", "-3", "soon", "nan"):
+            os.environ["FLOW_PART_LIMIT"] = wrong
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                lib.part_limit(60)
+
+    def run_parts(self, parts, *args, env=None):
+        """flow.py as it is, in a folder with every file it needs and the parts given here in place of its own. Gives
+        what it printed, its exit code, the seconds it took, and a word that only what these parts start carries."""
+        top = pathlib.Path(tempfile.mkdtemp(prefix="flow-limits-"))
+        self.addCleanup(shutil.rmtree, top, ignore_errors=True)
+        tests = top / "crates/workroom/tests"
+        tests.mkdir(parents=True)
+        (top / "scripts").symlink_to(ROOT / "scripts")
+        for f in TESTS.iterdir():
+            if f.name == "flow.py":
+                shutil.copy(f, tests / f.name)
+            elif f.suffix == ".py":
+                (tests / f.name).symlink_to(f)
+        for name, body in parts.items():
+            (tests / f"flow_{name}.py").write_text(body.replace("TOKEN", top.name))
+        began = time.time()
+        r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", *args], capture_output=True, text=True,
+                           timeout=90, env={**os.environ, **(env or {})})
+        return r.stdout + r.stderr, r.returncode, time.time() - began, top.name
+
+    def left(self, token):
+        return subprocess.run(["pgrep", "-f", f"time.sleep\\(600\\).*{token}"], capture_output=True, text=True).stdout
+
     def test_a_part_that_stands_still_says_where_and_leaves_nothing_behind(self):
-        # flow.py as it is, in a folder with every file it needs and one more part, which never ends.
-        with tempfile.TemporaryDirectory(prefix="flow-limits-") as top:
-            top = pathlib.Path(top)
-            tests = top / "crates/workroom/tests"
-            tests.mkdir(parents=True)
-            (top / "scripts").symlink_to(ROOT / "scripts")
-            for f in TESTS.iterdir():
-                if f.name == "flow.py":
-                    shutil.copy(f, tests / f.name)
-                elif f.suffix == ".py":
-                    (tests / f.name).symlink_to(f)
-            (tests / "flow_stuck.py").write_text(
-                "import subprocess, sys\n\n\n# seconds: 1\ndef stuck(base, others):\n"
-                "    print('ok     it began', flush=True)\n"
-                "    waits = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)', str(base)], stdout=subprocess.PIPE)\n"
-                "    waits.stdout.read()\n")
-            began = time.time()
-            r = subprocess.run([sys.executable, str(tests / "flow.py"), "/bin/true", "--only", "stuck"], capture_output=True,
-                               text=True, timeout=60, env={**os.environ, "FLOW_PART_LIMIT": "2"})
-            out = r.stdout + r.stderr
-            self.assertLess(time.time() - began, 60)
-            self.assertEqual(r.returncode, 1, out)
-            self.assertIn("FAILED the part stuck did not end within 2 seconds; the lines above say where it stood", out)
-            self.assertIn("waits.stdout.read()", out, "it does not say where the part stood")
-            self.assertIn("ok     it began\n", out, "what the part had printed until then is lost")
-            self.assertIn("flow: 0 of 1 checks held", out)
-            left = subprocess.run(["pgrep", "-f", "time.sleep\\(600\\).*workroom-flow-"], capture_output=True, text=True).stdout
-            self.assertEqual(left, "", "what the part had started was left running")
+        # As many parts are written: every error of a piece becomes a failed check and the part goes on. The limit
+        # must not end as one of those.
+        out, code, took, token = self.run_parts({"stuck": (
+            "import subprocess, sys\n\n\n# seconds: 1\ndef stuck(base, others):\n"
+            "    print('ok     it began', flush=True)\n"
+            "    for piece in (1, 2):\n"
+            "        try:\n"
+            "            waits = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)', str(base), 'TOKEN'], stdout=subprocess.PIPE)\n"
+            "            waits.stdout.read()\n"
+            "        except Exception as e:\n"
+            "            print(f'FAILED a piece could not run to its end: {e}', flush=True)\n")},
+            "--only", "stuck", env={"FLOW_PART_LIMIT": "2"})
+        self.assertLess(took, 60)
+        self.assertEqual(code, 1, out)
+        self.assertIn("ok     it began\n", out, "what the part had printed until then is lost")
+        self.assertIn("FAILED the part stuck did not end within 2 seconds; the lines above say where it stood", out)
+        self.assertIn("waits.stdout.read()", out, "it does not say where the part stood")
+        self.assertNotIn("a piece could not run to its end", out, "the part took the limit for an error of its own and went on")
+        self.assertTrue(out.rstrip().splitlines()[-1].startswith("flow: 0 of 1 checks held"), out)
+        self.assertEqual(self.left(token), "", "what the part had started was left running")
+
+    def test_a_workroom_that_does_not_end_when_told_is_said_before_the_count_and_fails_the_part(self):
+        out, code, took, token = self.run_parts({"deaf": (
+            "import signal, subprocess, sys\nfrom flowlib import check, Workroom\n\n\n# seconds: 1\ndef deaf(base, others):\n"
+            "    w = Workroom(base / 'h-deaf', accept=False)\n"
+            "    w.proc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN);"
+            " print(1, flush=True); time.sleep(600)', 'TOKEN'], stdout=subprocess.PIPE)\n"
+            "    w.proc.stdout.readline()\n"
+            "    others.append(w)\n"
+            "    check(True, 'the one check of this part holds')\n")}, "--only", "deaf")
+        lines = out.rstrip().splitlines()
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED the Workroom of h-deaf did not end within 10 seconds of being told to stop", lines)
+        self.assertTrue(lines[-1].startswith("flow: 1 of 2 checks held"), out)
+        self.assertEqual(self.left(token), "", "the Workroom that would not end was left running")
 
 
 if __name__ == "__main__":

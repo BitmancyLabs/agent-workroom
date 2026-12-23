@@ -35,8 +35,9 @@ START_LIMIT = 120
 BUSY = "Workroom could not find out whether Claude Code can run commands on this computer"
 
 
-class TookTooLong(Exception):
-    """A part, or one wait in it, went past its time limit."""
+class TookTooLong(BaseException):
+    """A part, or one wait in it, went past its time limit. Not an Exception: a part that turns every error of one of
+    its pieces into a failed check and goes on would go on past its limit too."""
 
 
 @contextlib.contextmanager
@@ -45,7 +46,7 @@ def at_most(seconds, what):
     output or for a program's end included, so that the lines above the error say where that was. Only in the main
     thread, and not inside another at_most."""
     def late(_signal, _frame):
-        raise TookTooLong(f"{what} did not end within {seconds:.0f} seconds")
+        raise TookTooLong(f"{what} did not end within {seconds:g} seconds")
     before = signal.signal(signal.SIGALRM, late)
     signal.setitimer(signal.ITIMER_REAL, seconds)
     try:
@@ -55,17 +56,39 @@ def at_most(seconds, what):
         signal.signal(signal.SIGALRM, before)
 
 
+def part_limit(seconds):
+    """How long a part that takes `seconds` in CI may take before it is ended and says where it stood: many times
+    that, since a machine that runs other work beside it is slower, and well below the time a whole run is given.
+    FLOW_PART_LIMIT (seconds) sets another one, for a machine that is slower still."""
+    asked = os.environ.get("FLOW_PART_LIMIT")
+    if not asked:
+        return float(min(600, max(480, 8 * seconds)))
+    try:
+        limit = float(asked)
+    except ValueError:
+        limit = 0
+    if not limit > 0:
+        raise SystemExit(f"FLOW_PART_LIMIT is {asked!r}: it takes a number of seconds above 0")
+    return limit
+
+
 def first_line(proc, name):
     """The line in which the Workroom just started as `proc` says where its page is. A start prints it first. What
     it prints before, it has to be asked about at once: the Workroom lives on, so waiting for the end of its output
     would wait for ever, and whoever reads the run would see nothing at all. So: anything else than the warning of a
-    busy machine ends the start here, with the words it printed, and so does a start that prints nothing in time.
+    busy machine ends the start here, with the words it printed, and so does a start that does not get there in time.
     Read a byte at a time, so that every later line is still there for whoever reads `proc.stdout` after this."""
-    fd, end, before, line = proc.stdout.fileno(), time.time() + START_LIMIT, [], b""
-    while True:
-        ready = select.select([fd], [], [], max(0.0, min(1.0, end - time.time())))[0]
-        byte = os.read(fd, 1) if ready else b""
-        if ready and not byte or not ready and time.time() >= end:
+    fd, end, before, line, why = proc.stdout.fileno(), time.monotonic() + START_LIMIT, [], b"", None
+    while why is None:
+        left = end - time.monotonic()
+        if left <= 0:
+            why = f"did not print the line for its page within {START_LIMIT:g} seconds"
+            break
+        if not select.select([fd], [], [], min(1.0, left))[0]:
+            continue
+        byte = os.read(fd, 1)
+        if not byte:
+            why = "closed its output before the line for its page"
             break
         line += byte
         if byte != b"\n":
@@ -79,22 +102,23 @@ def first_line(proc, name):
         # The warning's own lines begin with spaces; another one, or any other first line, is not let through.
         said = "".join(before)
         if not (said.startswith("workroom: warning:\n") and (len(before) == 1 or BUSY in before[1]) and all(l.startswith(" ") for l in before[1:])):
-            break
+            why = "printed something else before the line for its page"
     # A moment in which it may end by itself with the rest of what it has to say; then it is stopped: it was started
     # here and nothing uses it yet.
     try:
         proc.wait(timeout=2)
-        ended = True
+        why = f"ended ({proc.returncode})"
     except subprocess.TimeoutExpired:
         proc.kill()
-        ended = False
+    held = ""
     try:
         rest = proc.communicate(timeout=10)[0] or ""
-    except subprocess.TimeoutExpired:
-        rest = " (and something it started still holds its output open)"
+    except subprocess.TimeoutExpired as late:
+        rest = late.output or ""
+        rest = rest.decode(errors="replace") if isinstance(rest, bytes) else rest
+        held = "; something it started still holds its output open"
     said = "".join(before) + line.decode(errors="replace") + rest
-    how = "ended" if ended else f"printed no line for its page within {START_LIMIT} seconds" if not said.strip() else "printed something else before the line for its page"
-    raise SystemExit(f"workroom start did not come up ({name}): it {how}: {said!r}")
+    raise SystemExit(f"workroom start did not come up ({name}): it {why}{held}. It printed: {said!r}")
 
 
 class Workroom:
