@@ -1001,7 +1001,7 @@ impl Engine {
             }
         }
         write_wall(&home)?;
-        let conn = db::open(&crate::paths::db_file(&home))?;
+        let conn = crate::database::open(&home)?;
         // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
         // and the settings say why. The start is not refused for it: no project is taken out of the database, so
         // a Workroom that knew such a project before the rule would not start again, and the account could not be
@@ -1105,6 +1105,7 @@ impl Engine {
                 "pid": std::process::id(),
             }),
         )?;
+        engine.database_steps_to_record();
         let cut_checks = engine.forget_running_checks();
         engine.drop_base_check_leftovers();
         // The page does not wait for the work of turns the last stop cut: those tasks are left out of what follows
@@ -1142,6 +1143,21 @@ impl Engine {
     }
 
     // ------------------------------------------------------------------ small helpers
+
+    /// What was done to the database before this start opened the record: a change with its copy, a copy put back.
+    /// Taken off the list after the record has it: a stop between the two says it twice rather than never.
+    fn database_steps_to_record(&self) {
+        for (id, actor, action, detail) in self.db(crate::database::log).unwrap_or_default() {
+            match action.as_str() {
+                "database.change" => self.happened(&actor, "database.change", "database", detail),
+                "database.put_back" => {
+                    self.happened(&actor, "database.put_back", "database", detail)
+                }
+                other => eprintln!("workroom: the database's list names a step this version does not know: {other}"),
+            }
+            let _ = self.db(|c| crate::database::logged(c, id));
+        }
+    }
 
     fn db<T>(&self, f: impl FnOnce(&Connection) -> Result<T, String>) -> R<T> {
         match self.reads.take(f) {

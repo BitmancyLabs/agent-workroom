@@ -238,11 +238,16 @@ impl Copier {
 /// Refuse to copy the database `db` into `dir` when the disk has not room for it: a copy that fills the disk stops
 /// Workroom's own writes (the database's and the record's) as well as the backup's.
 fn room_for_copy(db: &Path, dir: &Path) -> Result<(), String> {
+    room_for_copy_in(db, crate::doctor::free_bytes(dir))
+}
+
+/// The same, with the free space already known.
+pub(crate) fn room_for_copy_in(db: &Path, free: Option<u64>) -> Result<(), String> {
     let size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
     let mut wal = db.as_os_str().to_os_string();
     wal.push("-wal");
     let needed = size(db.to_path_buf()) + size(PathBuf::from(wal));
-    room_for(needed, crate::doctor::free_bytes(dir))
+    room_for(needed, free)
 }
 
 /// Whether `needed` bytes and a margin (a tenth, and 64 MiB at least) fit in `free`; an unknown free space does not

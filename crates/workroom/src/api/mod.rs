@@ -41,6 +41,7 @@ mod routes;
 use routes::*;
 mod secure;
 use secure::*;
+mod starting;
 
 const MAX_HEAD: usize = 64 * 1024;
 /// The most a signed-in or local request may carry: enough for MAX_ATTACHMENTS (6) base64 images or documents plus
@@ -72,6 +73,7 @@ const UI_LICENCES: &str = include_str!("../../web/ui-licences.txt");
 const SIGNIN_HTML: &str = include_str!("../../web/signin.html");
 const SIGNIN_JS: &str = include_str!("../../web/signin.js");
 const SIGNIN_CSS: &str = include_str!("../../web/signin.css");
+const STARTING_JS: &str = include_str!("../../web/starting.js");
 /// The design system's colours: a copy exported from the design source and pinned in `web/design/DESIGN-SOURCE` (see
 /// `web/design/README.md`). ui.css carries it built in; the sign-in page loads it from here. Never edited here.
 const DESIGN_THEME: &str = include_str!("../../web/design/theme.css");
@@ -609,6 +611,17 @@ fn start(words: &[String]) -> Result<(), String> {
         "no agent program on this machine yet: install one, or add an account on the page"
             .to_string()
     };
+    let gate = Arc::new(Gate::new(settings.path.clone()));
+    crate::fsutil::private_dir(&home)?;
+    starting::database_ready(
+        &home,
+        &starting::At {
+            listener: &listener,
+            port,
+            https: https.clone(),
+            gate: gate.clone(),
+        },
+    )?;
     let engine = Engine::open(
         home.clone(),
         Config {
@@ -630,7 +643,6 @@ fn start(words: &[String]) -> Result<(), String> {
         env!("CARGO_PKG_VERSION"),
         shown_at(here, port)
     );
-    let gate = Arc::new(Gate::new(settings.path.clone()));
     let scheme = if https.is_some() { "https" } else { "http" };
     let at = outward(host).map_or("THIS-MACHINE".to_string(), |ip| shown_at(ip, port));
     if !host.is_loopback() {
@@ -676,19 +688,8 @@ fn start(words: &[String]) -> Result<(), String> {
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         // Over the cap, the connection is closed unanswered: answering would take the thread it has no room for.
-        // Who it is decides how many it may hold: this user's own programs on this machine have room kept for
-        // them; any other address has its share. (A proxy on this machine running as this user is counted as this
-        // user: whoever it serves shares that room, and the proxy's own limits are what holds them apart.)
         let peer = peer_of(&stream);
-        let from = match peer {
-            Peer::Me => None,
-            _ => Some(
-                stream
-                    .peer_addr()
-                    .map_or(String::new(), |a| address_key(a.ip())),
-            ),
-        };
-        let Some(slot) = open.take(from.as_deref()) else {
+        let Some(slot) = open.take(counted(peer, &stream).as_deref()) else {
             continue;
         };
         // Each live event is one small write, sent at once: with Nagle's rule a second event in a row would wait for
@@ -703,6 +704,21 @@ fn start(words: &[String]) -> Result<(), String> {
             });
     }
     Ok(())
+}
+
+/// Whom a connection is counted under in [`Slots`]. Who it is decides how many it may hold: this user's own programs on
+/// this machine (None) have room kept for them; any other address has its share. (A proxy on this machine running as this
+/// user is counted as this user: whoever it serves shares that room, and the proxy's own limits are what holds them
+/// apart.)
+fn counted(peer: Peer, stream: &TcpStream) -> Option<String> {
+    match peer {
+        Peer::Me => None,
+        _ => Some(
+            stream
+                .peer_addr()
+                .map_or(String::new(), |a| address_key(a.ip())),
+        ),
+    }
 }
 
 /// The connections being served, by whom.

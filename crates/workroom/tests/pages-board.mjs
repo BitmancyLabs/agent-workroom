@@ -48,6 +48,14 @@ try {
   const long = (await post("/api/tasks", { project_id: pid, title: "Sort the photos", prompt: "sleep 25", workflow: "letters" })).id;
 
   // -------------------------------------------------------------------------------------- open, reload, close
+  // Made while the board is not open: it shows when the person comes back to it, though the page has kept what the board said.
+  await w.open("board"); await b.wait("#board-lanes", 20000);
+  await w.open("overview");
+  const later = (await post("/api/tasks", { project_id: pid, title: "Order the seeds", prompt: "say done" })).id;
+  await b.until(`document.querySelector('#board').innerText.includes('Order the seeds')`, "the Overview to have it", 10000);
+  await w.open("board");
+  ok(await b.until(`!!document.querySelector('[data-card="${later}"]')`, "its card", 5000).then(() => true, () => false),
+    "the board shows a task that was made while another page was open", await b.text("#view-board"));
   // The project's own workflow is the built-in one: the board offers the items on Letters beside it.
   await w.open("board");
   await b.until(`[...document.querySelectorAll('#board-bar button')].some((e) => /on Letters/.test(e.innerText))`, "the items on Letters", 20000);

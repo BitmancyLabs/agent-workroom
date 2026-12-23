@@ -83,7 +83,7 @@ pub(super) fn respond_https_page(
     respond(stream, 200, "text/html; charset=utf-8", body.as_bytes())
 }
 
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

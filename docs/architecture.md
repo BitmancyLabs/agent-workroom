@@ -705,6 +705,36 @@ one just made always among them; a backup dated later than now (made while the c
 next one nor counts as recent in `GET /api/health`. Projects are not in it: they are the person's repositories and hold
 every task's branch.
 
+The database has a version, SQLite's `user_version` (`db.rs`; 0 is every database from before it was kept). A start goes
+through what the program needs in one transaction: new tables and columns, which an older program does not mind, and
+the steps from the database's version to the program's, for what it would misread. When that would change anything, the
+transaction is taken back and the whole database is copied first (`database/`): `VACUUM INTO` a private file in
+`database-copies/` of the data folder, read through (`quick_check`, the same version, the same tables), written to the
+disk, renamed. Then the change is made, whole or not at all, with a row in `database_log` from which the start writes
+`database.change` once the record is open. With no room for the copy, or a copy or a change that fails, nothing is
+changed; a database of a higher version than the program knows is not opened, and nothing is written to it by a command
+either. The copy of 480 MB took about a second on a fast disk, and an ordinary start makes none. Two copies are kept, one of
+them of an older version where there is one. They hold conversations as the database does: only the account that runs
+Workroom can read the folder, no sandbox is shown it, and no daily backup takes it along. While the copy is made, or where the start cannot go
+on, the address answers all the same (`api/starting.rs`): a page that says what is going on and opens Workroom by
+itself after, `GET /api/health` with 503 and the same words, and 503 to everything else. What went wrong is said only to who may use
+the page. A start without room, or before a newer database, looks again every half minute.
+
+`workroom database put-back` (`database/put_back.rs`) works on a stopped Workroom only: it takes the database out of its
+write-ahead mode, which SQLite gives nobody while another program has it open. It makes a second file of the copy ready, reads
+it through, gives the present database a second name beside the copies, and renames the new file over the first, so
+there is a whole database under the name at every moment. The record is not touched, and what it is checked against (the anchor
+rows) is taken over from the present database unread: an entry that was changed, cut or added before is found after as
+before, and a copy cannot be used to make a changed record look whole. Any error beside a database that can be read refuses
+the whole step. Where the present database is damaged, those rows are still taken over when they can be read; only when they
+cannot is there nothing to take over: the check then says of each later entry that it is not confirmed, and entries missing at
+the record's end cannot be noticed any more, which the command says. Going
+back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
+that the person took back or narrowed since stays so, a coordinator that is off stays off, the commands after Finish and
+for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. No number
+of a task, project or turn is given twice. What ran or waited then is stopped, and every project is paused. The record
+gets `database.put_back` with who did it; the steps that wait to go into the record stay in their own file.
+
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
 read again each time) and the anchor copy holds the same entries up to there, only the entries added since are worked
