@@ -85,7 +85,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent left at that name, and never taken back), so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
    `commit` or `config` fails with "Read-only file system". The view leaves out of `git status` the empty files the
    agent program's command sandbox puts over `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like at the top
-   of the work copy while a command runs (only files git does not track). The view is brought to the task's commit before each
+   of the work copy while a command runs (only files git does not track). Claude Code also leaves an empty `.claude/`
+   in the folder its next command starts in, so Workroom has it start every command at the top of the work copy
+   (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`, `agent/src/kinds.rs`; `flow_shell_folder.py`): below the top the
+   agent and its commands see only the project's own folders. The view is brought to the task's commit before each
    turn, in place. Nothing names it in the sandbox's environment, so a project's own test that makes a repository
    elsewhere (`git init` in /tmp) works as on any computer. A check gets the same view of the commit it checks, named
    the same way. A quick chat gets none: its repository holds every other chat, and its `.git` file names a place that

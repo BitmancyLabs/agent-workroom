@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "02:18",
+  "kind": "fixed",
+  "title": "No stray folders in your project while an agent works",
+  "body": "Claude Code sometimes left an empty folder inside your project's folders in the middle of its work, and a build could stop on it. It no longer does. Your own folder was never touched: this was only in the task's own copy.",
+  "open": "",
+  "moved": []
+}
