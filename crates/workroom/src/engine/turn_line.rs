@@ -19,7 +19,7 @@
 //! - **One alone always starts**, as with the heavy commands (`check_line.rs`): while no turn that counts on this machine
 //!   runs, the first in line starts however little memory is free, so none waits for ever for memory that other
 //!   programs hold. That is the memory limit's rule alone: a limit by number holds whatever runs, and the pause between
-//!   two starts ([`SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
+//!   two starts ([`check_line::SETTLE`]) stays. When the first has waited for memory for longer than [`STILL`] all the same, its task
 //!   says once what holds it (`Engine::say_still`).
 //! - A paused project, or an account that rests after its usage limit, keeps its tasks' places without holding up
 //!   those behind them. Whatever else refuses a start (a budget, say) is asked when the turn's time comes; the task
@@ -33,9 +33,6 @@ use super::*;
 
 /// What a turn's start gives for the turn's id when the task waits in line instead.
 pub(super) const IN_LINE: i64 = -1;
-/// With a limit on free memory, how long after one turn's start the next one waits: a turn that has just started has
-/// not taken its memory yet, and a whole line would start on what is free only until it has.
-pub(super) const SETTLE: Duration = Duration::from_secs(15);
 /// How long the first in line waits for memory before its task says what holds it, in seconds.
 const STILL: u64 = 10 * 60;
 pub(super) const GB: u64 = 1 << 30;
@@ -314,7 +311,9 @@ impl Engine {
             turns: agents.machine_turns,
             memory,
             free: (memory > 0).then(free_memory).flatten(),
-            settling: room.built.is_some_and(|b| b.elapsed() < SETTLE),
+            settling: room
+                .built
+                .is_some_and(|b| b.elapsed() < check_line::settle()),
         }
     }
 
@@ -1199,6 +1198,11 @@ mod tests {
             walk(&l, &[on("c")], &two),
             [Waits(Turns, 0), Waits(Turns, 1)]
         );
+    }
+
+    #[test]
+    fn a_turn_that_started_is_given_15_seconds_to_take_its_memory() {
+        assert_eq!(check_line::settle(), Duration::from_secs(15));
     }
 
     #[test]

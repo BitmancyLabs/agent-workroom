@@ -177,7 +177,7 @@ pub fn when(ts: i64) -> String {
 impl Engine {
     /// Until when an account rests, if it does now.
     pub(super) fn resting(&self, account: &str) -> Option<(i64, String)> {
-        let now = now();
+        let now = crate::clock::clock();
         self.db(|c| {
             db::rows(
                 c,
@@ -347,7 +347,7 @@ impl Engine {
     pub(super) fn rest_after(&self, ctx: &TurnCtx, account: &str, limit: &Limit) -> (String, bool) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let now = now();
-        let said = rest_until(limit, now);
+        let said = rest_until(limit, crate::clock::clock());
         // A rest that lasts longer already is kept: the turn starts again when the account is free.
         let (until, kind) = self
             .db(|c| keep_rest(c, account, said, &limit.kind, now))

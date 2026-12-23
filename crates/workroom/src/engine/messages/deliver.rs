@@ -38,14 +38,14 @@ impl Engine {
                 .cloned();
             // The others that wait go into the turn as ever; an answer a call waits for is left to that call.
             let steered = live.map_or(0, |live| self.steer_messages(&live));
-            if awaited {
+            let given = self
+                .row("messages", id)
+                .is_ok_and(|m| m["state"] == "delivered");
+            // Given since it was read above: the call may have taken it meanwhile, and then it waits no more.
+            if awaited || (for_a_call && given) {
                 return awaited_words(to);
             }
-            if steered > 0
-                && self
-                    .row("messages", id)
-                    .is_ok_and(|m| m["state"] == "delivered")
-            {
+            if steered > 0 && given {
                 return format!("given to item {to}'s agent in the turn it is working on now");
             }
             return if self.wakes(&m) {

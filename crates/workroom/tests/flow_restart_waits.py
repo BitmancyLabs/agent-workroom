@@ -1,13 +1,13 @@
 """The flow check's `restart_waits` part, in a Workroom of its own: `flow.py WORKROOM --only restart_waits` runs it alone.
 What the parts share is in flowlib.py."""
 import http.client, signal, threading, time
-from flowlib import check, idle, new_repo, rested, says, step_yaml, until, workflow_yaml, Workroom
+from flowlib import at_gate, check, GATE, idle, new_repo, open_gate, rested, says, step_yaml, until, workflow_yaml, Workroom
 
 # Seconds each minute of restart.wait_minutes lasts in this part's Workroom.
 MINUTE = 3
 
 
-# seconds: 45
+# seconds: 33
 def restart_waits(base, others):
     """A restart asked for while agents work waits for them: no turn starts meanwhile, what would have started does so
     after it, and nothing is cut unless the time set is up or the person says now. A turn cut then is told so. Each of
@@ -15,7 +15,10 @@ def restart_waits(base, others):
     try:
         cfg = base / "rw-settings" / "config.toml"
         cfg.parent.mkdir(parents=True)
-        h = Workroom(base / "h-rw", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MINUTE_SECS": str(MINUTE), "WORKROOM_TEST_SLOW_START": "4000"}).start(); others.append(h)
+        slow_start, clock = base / "rw-slow-start", base / "rw-clock"
+        clock.write_text("0")  # with a clock of its own, Workroom looks each second for what is to go on after a restart
+        h = Workroom(base / "h-rw", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MINUTE_SECS": str(MINUTE), "WORKROOM_TEST_CLOCK_FILE": str(clock),
+                                     "WORKROOM_TEST_SLOW_START": str(slow_start)}).start(); others.append(h)
         p = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-rw"))})["id"]
         states = lambda v: [t["state"] for t in v["turns"]]
         notes = lambda v: [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
@@ -42,8 +45,8 @@ def restart_waits(base, others):
         h.prompt(failed, "say held back")
         h.wait(failed, lambda v: idle(v) and states(v) == ["failed"])
         check(len(h.task(failed)["queued"]) == 1, "a message written while a turn ran that failed waits", str(h.task(failed)["queued"]))
-        slow = h.new_task(p, "sleepfirst 6\nsay the slow turn ended", title="Slow", start=True)
-        flow = h.new_task(p, "sleepfirst 4\nsay a step ended", title="In steps", workflow="two")
+        slow = h.new_task(p, "say at work\nwaitfor go\nsay the slow turn ended", title="Slow", start=True)
+        flow = h.new_task(p, "say at work\nwaitfor go\nsay a step ended", title="In steps", workflow="two")
         unstarted = h.new_task(p, "say the first turn", title="Not started")
         working(slow); working(flow)
         run, pid = view().get("run"), h.proc.pid
@@ -63,6 +66,11 @@ def restart_waits(base, others):
               "a task started meanwhile is kept, and says when it starts", str(u["task"])[:300] + str(notes(u)))
         told = h.task(failed)["task"]["waits"] or {}
         check(told.get("for") == "restart", "a task says that a message goes after the restart, also behind one that is held back", str(told))
+        h.go(flow)
+        h.wait(flow, lambda v: states(v) == ["done"])
+        until(lambda: [x["task"] for x in view()["waiting"]["at_work"]] == [slow], "the restart to wait for the other one alone")
+        check(view()["run"] == run, "while one of them still works, it goes on waiting", str(view()))
+        h.go(slow)
         another_run(run)
         entry = h.entries("workroom.restart")[-1]["detail"]
         v = h.task(slow)
@@ -80,20 +88,24 @@ def restart_waits(base, others):
               "a workflow whose step would have started an agent meanwhile goes on with it after the restart", str(states(v)))
 
         # ------------------------------------------------------------------ a check that runs is waited for
-        h.ok("POST", f"/api/projects/{p}/check-command", {"command": "sleep 3; echo checked"})
+        h.ok("POST", f"/api/projects/{p}/check-command", {"command": f"{GATE}; echo checked"})
         checked = h.new_task(p, "writenow a.txt a\nsay wrote", title="Checked", mode="accept-edits", start=True)
+        h.wait(checked, lambda v: idle(v) and v["turns"])
         # The check that comes by itself after the turn: one asked for here too would be a second one.
-        until(lambda: (h.task(checked)["check"] or {}).get("state") == "running", "the check to run", 60, 0.05)
+        until(lambda: (h.task(checked)["check"] or {}).get("state") == "running", "the check to run after the turn", 60, 0.05)
+        gate = f"c{h.task(checked)['check']['id']}"
+        at_gate(h, gate)
         run = view()["run"]
         w = h.ok("POST", "/api/restart")["restart"]["waiting"]
+        open_gate(h, gate)
         another_run(run)
-        c = h.task(checked)["check"]
+        c =h.task(checked)["check"]
         check([x["what"] for x in w["at_work"]] == ["check"] and c["state"] == "passed" and len(h.entries("check.run", task=checked)) == 1,
               "a check that runs is waited for, and is not run a second time", str(w) + str(c)[:300])
         h.ok("POST", f"/api/projects/{p}/check-command", {"command": ""})
 
         # ------------------------------------------------------------------ called off
-        slow = h.new_task(p, "sleepfirst 8\nsay not cut", title="Slow again", start=True)
+        slow = h.new_task(p, "say at work\nwaitfor go\nsay not cut", title="Slow again", start=True)
         working(slow)
         run = view()["run"]
         h.ok("POST", "/api/restart")
@@ -101,11 +113,12 @@ def restart_waits(base, others):
         h.prompt(rested_one, "say sent, then let go")
         check(h.task(late)["turns"] == [], "while it waits, nothing starts")
         off = h.ok("POST", "/api/restart/cancel")
-        v = h.wait(late, lambda v: idle(v) and v["turns"], secs=6)
-        x = h.wait(rested_one, lambda v: idle(v) and len(v["turns"]) == 3, secs=6)
+        v = h.wait(late, lambda v: idle(v) and v["turns"])
+        x = h.wait(rested_one, lambda v: idle(v) and len(v["turns"]) == 3)
         check(off["waiting"] is None and "sent, then let go" in says(x) and states(h.task(slow)) == ["running"],
               "called off, what was kept starts at once, beside the turn that still runs", str(off) + str(says(x)))
-        v = h.wait(slow, lambda v: idle(v))
+        h.go(slow)
+        v = h.wait(slow, idle)
         time.sleep(1)
         check(states(v) == ["done"] and view()["run"] == run and h.call("POST", "/api/restart/cancel")[0] == 409, "and Workroom does not restart")
 
@@ -114,23 +127,22 @@ def restart_waits(base, others):
         check(h.call("POST", "/api/settings", {"key": "restart.wait_minutes", "value": "soon"})[0] == 400, "how long it waits is a setting, checked as any")
         slow = h.new_task(p, "sleepfirst 60\nheard\nsay went on", title="Too slow", start=True)
         working(slow)
-        run, began = view()["run"], time.time()
-        h.ok("POST", "/api/restart")
+        run = view()["run"]
+        w = h.ok("POST", "/api/restart")["restart"]["waiting"]
         another_run(run)
-        took = time.time() - began
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
         why = "Workroom was restarted on purpose, after it had waited 1 minute for running turns to end"
         entry = h.entries("workroom.restart")[-1]["detail"]
-        check(took >= MINUTE - 1 and states(v) == ["interrupted", "done"] and v["turns"][0]["cut_why"] == why and entry["cut_turns"] == [v["turns"][0]["id"]],
-              "a turn that has not ended when the time is up is cut, and keeps why; the record names it", f"{took:.1f} s {v['turns']} {entry}")
+        check(w["until"] - w["since"] == MINUTE and v["turns"][0]["ended_ts"] >= w["until"] and states(v) == ["interrupted", "done"] and v["turns"][0]["cut_why"] == why and entry["cut_turns"] == [v["turns"][0]["id"]],
+              "a turn that has not ended when the time is up is cut, and keeps why; the record names it", f"{w} {v['turns']} {entry}")
         check(any(why in n and "was cut here" in n for n in notes(v)), "the task's conversation tells the person so", str(notes(v)))
         check(any(why in s for s in says(v)) and "went on" in says(v), "its agent is told so too, and goes on by itself", str(says(v)))
 
         # ------------------------------------------------------------------ now
         slow = h.new_task(p, "sleepfirst 60\nsay went on", title="Cut now", start=True)
         working(slow)
-        run, began = view()["run"], time.time()
-        said = h.ok("POST", "/api/restart", {"now": True})
+        run = view()["run"]
+        said =h.ok("POST", "/api/restart", {"now": True})
         another_run(run)
         v = h.wait(slow, lambda v: idle(v) and len(v["turns"]) == 2)
         check(said["restarting"] is True and states(v) == ["interrupted", "done"] and "without waiting" in v["turns"][0]["cut_why"],
@@ -138,31 +150,42 @@ def restart_waits(base, others):
 
         # ------------------------------------------------------------------ a turn whose files are still being copied
         def start_slowly(title, prompt):
-            """Starts a task whose files take SLOW_START to copy, and comes back while they are."""
+            """Starts a task whose files are being copied until `slow_start` is taken away, and comes back while they are."""
             t = h.new_task(p, prompt, title=title)
+            slow_start.write_text("")
             def ask():
                 try:
                     h.call("POST", f"/api/tasks/{t}/start")
                 except OSError:
                     pass  # Workroom restarted before it answered
             threading.Thread(target=ask, daemon=True).start()
-            time.sleep(1)
+            until(lambda: slow_start.read_text() == "waits", "the copying to begin", 20, 0.05)
             return t
         t = start_slowly("Stopped at a slow start", "say never")
         status, said = h.call("POST", f"/api/tasks/{t}/stop")
+        slow_start.unlink()
         v = h.wait(t, lambda v: idle(v) and v["turns"])
         check(status == 200 and states(v) == ["stopped"] and "never" not in says(v),
               "Stop while a turn's files are still being copied stops it: its program never starts", f"{status} {said} {states(v)} {says(v)}")
         t = start_slowly("Waited for at a slow start", "say waited for")
         run = view()["run"]
         w = h.ok("POST", "/api/restart", {"wait_minutes": 15})["restart"]["waiting"]
+        slow_start.unlink()
         another_run(run)
         v = h.task(t)
         check([x["task"] for x in w["at_work"]] == [t] and states(v) == ["done"], "a restart waits for a turn whose files are still being copied", str(w) + str(states(v)))
-        t = start_slowly("Cut at a slow start", "sleep 2\nsay not lost")
+        t = start_slowly("Cut at a slow start", "waitfor go\nsay not lost")
         run = view()["run"]
         h.ok("POST", "/api/restart", {"now": True})
+        slow_start.unlink()  # not before the restart is asked for: that waits for the copying, and then cuts the turn
         another_run(run)
+        # Its agent waits, so that no machine is quick enough to end the turn before the cut. It is let go when it has
+        # begun again: when it says something after the note of the cut.
+        def begun_again(v):
+            kinds = [e["kind"] if "was cut here" not in str(e["data"].get("text", "")) else "cut" for e in v["events"]]
+            return "cut" in kinds and "say" in kinds[kinds.index("cut"):]
+        h.wait(t, begun_again)
+        h.go(t)
         v = h.wait(t, lambda v: idle(v) and len(v["turns"]) == 2)
         check(states(v) == ["interrupted", "done"] and "not lost" in says(v), "one that a restart now cuts there is not lost: it goes on after it", str(states(v)) + str(says(v)))
 
