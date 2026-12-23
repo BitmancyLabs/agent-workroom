@@ -105,7 +105,7 @@ try {
       return false;
     }).map((e) => e.dataset.id);
   })()`);
-  const grip = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("look"))}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const grip = await b.evaluate(`(() => { const r = document.querySelector('${node("look")}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   const size = await b.evaluate("document.querySelector('#wf-graph .react-flow__viewport').getBoundingClientRect().width / document.querySelector('#wf-graph .react-flow__viewport').offsetWidth");
   const mouseAt = (type, dx, dy) => b.send("Input.dispatchMouseEvent", { type, x: grip.x + dx * size, y: grip.y + dy * size, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
   const passing = [], resting = [];
@@ -130,7 +130,7 @@ try {
   await open();
   await b.evaluate("document.querySelector('.react-flow__controls-fitview').click()");
   await sleep(400);
-  const at = await b.evaluate(`(() => { const r = document.querySelector(${JSON.stringify(node("write"))}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  const at = await b.evaluate(`(() => { const r = document.querySelector('${node("write")}').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await watch("write");
   await b.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at] });
   for (let i = 1; i <= 40; i++) { await b.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: at.x - i * 0.7, y: at.y + Math.sin(i / 8) * 12 }] }); await sleep(16); }
