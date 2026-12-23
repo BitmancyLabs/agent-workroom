@@ -55,7 +55,7 @@ const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) =>
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
 // Where the asking agent works and what it reaches, as the server made its sandbox: its own account's places (the
 // task view's `network`, from its account, not what new work runs as), what a command it runs reaches (`commands`:
-// Claude Code's command sandbox takes the network from its commands, another program's reach what it does), and a
+// nothing but the places opened to commands, and for Claude Code not those; all of a model server of the person's own), and a
 // quick chat's scratch folder, or a team chat agent's (its chat is a quick chat), not a copy of a project. `network`
 // null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
 export type Place = { chat: boolean; room?: boolean; network: string[] | null; commands: string[] | null };

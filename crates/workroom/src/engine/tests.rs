@@ -383,19 +383,45 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
         "api.anthropic.com:443".to_string(),
         "github.com:443".to_string(),
     ];
+    // Every place open to commands too, as on a model server of the person's own.
+    let open = ToldNetwork {
+        reaches: places.clone(),
+        opened: places.clone(),
+        ..ToldNetwork::default()
+    };
+    let nothing = ToldNetwork::default();
     for note in [AUTHOR_NOTE, AUTHOR_NOTE_ACP] {
         assert!(
             note.contains(NETWORK_MARK) && !note.contains("your own model"),
             "{note}"
         );
-        let told = with_network(note, &places, None);
+        let told = with_network(note, &open, None);
         assert!(
             told.contains("except for these places, which you can reach: api.anthropic.com:443, github.com:443.")
                 && told.contains("try it before you say it cannot")
+                && !told.contains("for you yourself")
                 && !told.contains(NETWORK_MARK),
             "{told}"
         );
-        let none = with_network(note, &[], None);
+        // A place that is the agent program's alone: what a command reaches is said, so it does not try one there.
+        for (opened, commands_closed, says) in [
+            (0, false, "a command you run, or a tool that is a program, reaches none of them, and is refused elsewhere"),
+            (1, false, "a command you run, or a tool that is a program, reaches only api.anthropic.com:443, and"),
+            (1, true, "a command you run reaches none of them, and a tool that is a program only api.anthropic.com:443"),
+        ] {
+            let told = ToldNetwork {
+                reaches: places.clone(),
+                alone: places[opened..].to_vec(),
+                opened: places[..opened].to_vec(),
+                commands_closed,
+            };
+            let told = with_network(note, &told, None);
+            assert!(
+                told.contains(says) && told.contains("agent.commands_egress"),
+                "{told}"
+            );
+        }
+        let none = with_network(note, &nothing, None);
         assert!(
             none.contains("no place outside the sandbox can be reached")
                 && !none.contains(NETWORK_MARK)
@@ -407,7 +433,7 @@ fn the_agent_is_told_the_network_its_sandbox_reaches() {
             searches: None,
             own: web::Own::Nothing,
         };
-        let with_web = with_network(note, &[], Some(&web));
+        let with_web = with_network(note, &nothing, Some(&web));
         assert!(
             with_web.contains("no place outside the sandbox can be reached")
                 && with_web.contains("Workroom's read_web_page"),

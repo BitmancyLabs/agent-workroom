@@ -299,7 +299,7 @@ RULES = [
     (TESTS + "few_namespaces.py", "flow:first_install page:commands page:trial"),
     (TESTS + "hanging_sandbox.py", "flow:first_install page:trial"),
     (TESTS + "fake_acp.py", "flow:acp_flow flow:hermes_flow flow:pi_flow"),
-    (TESTS + "fake_mcp.py", "flow:mcp_tools"),
+    (TESTS + "fake_mcp.py", "flow:mcp_tools flow:own_login"),
     (TESTS + "weblib.py", "flow:same_tools flow:api_keys"),
     (TESTS + "documents.mjs", "page:folders page:versions"),
     (TESTS + "common/*", "unit:workroom"),

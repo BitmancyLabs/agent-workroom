@@ -47,14 +47,22 @@ fn probe(
 ) -> Result<Value, String> {
     let scratch = Scratch::make(scratch)?;
     let mut program = RunningAgent::start(agent, agent_command(agent, &scratch)?)?;
-    match agent.protocol() {
+    let mut offer = match agent.protocol() {
         Protocol::ClaudeStream => ask_claude(&mut program, answer_time),
         Protocol::Acp => {
             let opens_session = agent.kind.probe_opens_session();
             let session_folder = opens_session.then_some(scratch.work.as_path());
             ask_acp(&mut program, acp_initialize, session_folder, answer_time)
         }
+    }?;
+    // Only a launcher of the real program: said now, before a turn runs on it (`launchers.rs`). It matters where a
+    // place of the network is for the agent program itself alone.
+    if !agent.told_network().alone.is_empty() {
+        if let Some(real) = proxy::launched_by(program.child.id()) {
+            offer["launcher"] = json!(super::launchers::Started::of(agent).said(&real));
+        }
     }
+    Ok(offer)
 }
 
 /// The new, empty folders one program is started in, removed when this is dropped.
@@ -465,6 +473,16 @@ pub(crate) struct Offers {
     asked: HashSet<OfferKey>,
 }
 
+impl Offers {
+    /// What the agent `id` said under `part` when it was asked at this run of Workroom, as its program is now.
+    pub(super) fn said_now(&self, offered: &Offered, id: &str, part: &str) -> Option<String> {
+        offered
+            .iter()
+            .filter(|(key, _)| key.0 == id && self.asked.contains(*key))
+            .find_map(|(_, offer)| offer[part].as_str().map(str::to_string))
+    }
+}
+
 impl Engine {
     /// What the agent of this entry offers, as last said: at a start, or by a turn.
     pub(super) fn offer_of(&self, agent: &AgentEntry) -> Option<Value> {
@@ -634,8 +652,10 @@ impl Engine {
                     .filter(|o| o.is_object())
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                if let (Some(known), None) = (next.as_object_mut(), report.get("why")) {
-                    known.remove("why");
+                for only_now in ["why", "launcher"] {
+                    if let (Some(known), None) = (next.as_object_mut(), report.get(only_now)) {
+                        known.remove(only_now);
+                    }
                 }
                 put_over(&mut next, &report);
                 next["agent"] = json!(agent.id);
@@ -720,6 +740,7 @@ mod tests {
             program_named: program.into(),
             login_file: None,
             egress: vec![],
+            commands_egress: vec![],
             extra_ro: vec![],
             tools: vec![],
             user_home: None,
@@ -898,6 +919,32 @@ sleep 60"#;
             why.starts_with("/nowhere/agent could not be started: "),
             "{why}"
         );
+    }
+
+    /// A script that starts the real agent with its own input and output, where only the program itself may connect.
+    #[test]
+    fn a_launcher_is_told_from_the_program_it_starts() {
+        let real = SAYS_INITIALIZE.to_string()
+            + r#"read -r new; echo '{"id":2,"error":{"message":"no"}}'; read -r waits"#;
+        let launcher = r#"/bin/sh -c "$0" real --acp; exit"#;
+        let mut agent = entry(AgentKind::Acp, Path::new("/bin/sh"), &["-c", launcher]);
+        agent.args.push(real.clone());
+        agent.egress = vec![("a.example".into(), 443)];
+        let said = ask("launcher", &agent, PLENTY).unwrap();
+        let words = said["launcher"].as_str().unwrap_or("");
+        assert!(
+            words.contains("/bin/sh only starts another program")
+                && words.contains("the program of the account stand-in"),
+            "{said}"
+        );
+        // Without a place that is its own alone it does not matter, and the program itself is none.
+        agent.egress.clear();
+        let said = ask("launcher-no-network", &agent, PLENTY).unwrap();
+        assert!(said.get("launcher").is_none(), "{said}");
+        let mut itself = acp_agent(&real);
+        itself.egress = vec![("a.example".into(), 443)];
+        let said = ask("no-launcher", &itself, PLENTY).unwrap();
+        assert!(said.get("launcher").is_none(), "{said}");
     }
 
     #[test]

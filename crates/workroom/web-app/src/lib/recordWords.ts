@@ -12,12 +12,12 @@ import { getAppState } from "./appState";
 import { runsAsName } from "./runsAs";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
-const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
+const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.commands_egress": "the places commands may reach", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
 const settingNoun = (key: string) => SETTING_NOUNS[key] ?? (settingWords(key)?.label ?? key ?? "a setting").toLowerCase();
 function settingValue(key: string, value: any) {
   if (value === null || value === undefined) return "the default";
   if (CHOICE_WORDS[value]) return CHOICE_WORDS[value];
-  if (key === "agent.egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
+  if (key === "agent.egress" || key === "agent.commands_egress") return value ? String(value).split(",").map((x) => x.trim().replace(/:443$/, "")).join(", ") : "nothing";
   const shown = choiceLabel(settingWords(key), value)[0];
   return shown.length > 60 ? `${shown.slice(0, 60)}…` : shown;
 }
