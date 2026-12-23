@@ -186,6 +186,20 @@ impl Engine {
         }
     }
 
+    /// The message that goes next in the task by itself ([`next_queued`]), `first` being the one its place in the line
+    /// for room is for (0 for none). A turn that failed or was stopped holds back what was written before it ended.
+    pub(in crate::engine) fn next_message(&self, task_id: i64, first: i64) -> R<Option<Value>> {
+        let last = self.last_author_turn(task_id).unwrap_or(Value::Null);
+        let held_until = if last.is_null() || last["state"] == "done" {
+            None
+        } else {
+            // 0 where the end was not kept: then all of it is held back.
+            let ended = last["ended_ts"].as_i64().filter(|ts| *ts > 0);
+            Some(ended.unwrap_or(i64::MAX))
+        };
+        self.db(|c| next_queued(c, task_id, first, held_until))
+    }
+
     fn send_waiting(self: &Arc<Self>, task_id: i64, from_line: Option<(i64, &str)>) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
@@ -205,35 +219,17 @@ impl Engine {
         if self.resting(&account).is_some() && self.fallback_to(task_id).is_none() {
             return;
         }
-        let Ok(Some(next)) = self.db(|c| {
-            db::one(
-                c,
-                "SELECT * FROM queued WHERE task_id = ?1 AND (held = 0 OR now = 1) \
-                 ORDER BY now DESC, id = ?2 DESC, pos, id LIMIT 1",
-                params![task_id, from_line.map_or(0, |(q, _)| q)],
-            )
-        }) else {
+        let first = from_line.map_or(0, |(q, _)| q);
+        let Ok(Some(next)) = self.next_message(task_id, first) else {
             return;
         };
-        let last = self.last_author_turn(task_id).ok().filter(|v| !v.is_null());
-        let last_state = last
-            .as_ref()
-            .and_then(|t| t["state"].as_str())
-            .unwrap_or("done")
-            .to_string();
-        // One that waited in line was sent by the person already, or was due: what held it back is behind it.
         let now = next["now"].as_i64() == Some(1) || from_line.is_some();
-        // One that waited for the account's reset goes after it, also when the cut turn that was to go first was
-        // not started again, failed or was stopped: the person was told it goes by itself.
         let after_rest = next["rest"].as_i64() == Some(1);
         // One that waited for the reset goes only once the margin after it has passed, as `resume_tick` sends it.
         // Asked with the clock of this moment: a tick that began the second before the reset, and so did not count
         // the account as just reset, must not find it free here and send the message at the reset itself. A message
         // that did not wait for the rest is not held by it.
         if after_rest && self.just_reset(&account, crate::engine::now()) {
-            return;
-        }
-        if !now && !after_rest && last_state != "done" {
             return;
         }
         if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
@@ -314,6 +310,26 @@ pub(in crate::engine) fn queue_message(
     )
 }
 
+/// The message that goes next in a task: one the person asked to go now, else `first`, the one its place in the line for
+/// room is for (it was sent already, or was due), else the first that waits. Of the others, those written up to
+/// `held_until` go only if they were promised to go by themselves: they waited for the account's reset or a restart
+/// (`rest`), also when the cut turn that was to go first was not started again. One that is held back keeps its place,
+/// and does not hold those behind it.
+fn next_queued(
+    c: &Connection,
+    task_id: i64,
+    first: i64,
+    held_until: Option<i64>,
+) -> Result<Option<Value>, String> {
+    db::one(
+        c,
+        "SELECT * FROM queued WHERE task_id = ?1 AND (held = 0 OR now = 1) \
+         AND (now = 1 OR rest = 1 OR id = ?2 OR ?3 IS NULL OR created_ts > ?3) \
+         ORDER BY now DESC, id = ?2 DESC, pos, id LIMIT 1",
+        params![task_id, first, held_until],
+    )
+}
+
 /// Take a waiting message out of the line, and give its row as it was then: `None` when it is not waiting any more.
 /// What is sent is what this gives, so that a change the person made until it left the line is what goes.
 pub(in crate::engine) fn take_queued(c: &Connection, id: i64) -> Result<Option<Value>, String> {
@@ -366,4 +382,42 @@ pub(in crate::engine) fn queued_in(c: &Connection, task_id: i64) -> Result<Vec<V
             r
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_that_is_held_back_does_not_hold_one_that_goes_by_itself() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        db::migrate(&c).unwrap();
+        let add = |text: &str, rest: bool| queue_message(&c, 5, text, "", rest).unwrap();
+        let next = |first: i64, well: bool| {
+            next_queued(&c, 5, first, (!well).then_some(i64::MAX))
+                .unwrap()
+                .and_then(|r| r["id"].as_i64())
+        };
+        let held_back = add("written while the turn ran that failed", false);
+        assert_eq!((next(0, false), next(0, true)), (None, Some(held_back)));
+        let promised = add("written while a restart waited", true);
+        let later = add("written while the next turn ran", false);
+        assert_eq!(next(0, false), Some(promised));
+        // After a turn that went well they go in their order.
+        assert_eq!(next(0, true), Some(held_back));
+        assert_eq!(next(later, true), Some(later));
+        // The one that the place in the line is for goes, and once that is taken back, none that is held back.
+        assert_eq!(next(held_back, false), Some(held_back));
+        assert_eq!(next(99, false), Some(promised));
+        // One taken out of the line for room waits for the person, whatever it waited for before.
+        c.execute("UPDATE queued SET held = 1 WHERE id = ?1", [promised])
+            .unwrap();
+        assert_eq!(next(0, false), None);
+        c.execute("UPDATE queued SET now = 1 WHERE id = ?1", [later])
+            .unwrap();
+        assert_eq!(next(0, false), Some(later));
+        c.execute("DELETE FROM queued", []).unwrap();
+        assert_eq!(next(held_back, true), None);
+    }
 }

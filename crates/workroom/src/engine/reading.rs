@@ -15,8 +15,9 @@ fn say_resumes(task: &mut Value, row: Option<&Value>) {
 }
 
 /// What of an open task that is not at work may start by itself, one row a task (`?1`: that task alone, 0 for all): the
-/// turn kept in `resume_after_limit`, the one message of the person's that `send_waiting` would take, picked as it does
-/// (those behind it start nothing), and whether another agent's waits.
+/// turn kept in `resume_after_limit`, one message of the person's, and whether another agent's waits. The message is the
+/// one that starts the task if any does (`next_queued`): one to go now, else one promised to go by itself (`rest`), else
+/// the first that waits, which goes after a turn that ended well.
 const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries, r.since, r.cut_turn, \
      q.now AS message_now, q.rest AS message_rest, q.created_ts AS message_since, \
      t.id IN (SELECT to_task FROM messages WHERE state = 'waiting') AS told \
@@ -24,7 +25,7 @@ const TO_START: &str = "SELECT t.id AS task_id, r.at, r.held, r.restart, r.tries
    LEFT JOIN (SELECT task_id, MAX(at) AS at, MAX(held) AS held, MAX(why = 'restart') AS restart, MAX(tries) AS tries, \
      MAX(since) AS since, MAX(cut_turn) AS cut_turn FROM resume_after_limit GROUP BY task_id) r ON r.task_id = t.id \
    LEFT JOIN queued q ON q.id = (SELECT w.id FROM queued w WHERE w.task_id = t.id AND (w.held = 0 OR w.now = 1) \
-     ORDER BY w.now DESC, w.pos, w.id LIMIT 1) \
+     ORDER BY w.now DESC, w.rest DESC, w.pos, w.id LIMIT 1) \
    WHERE t.state IN ('new', 'idle') AND (?1 = 0 OR t.id = ?1) \
      AND (r.at IS NOT NULL OR q.id IS NOT NULL OR t.id IN (SELECT to_task FROM messages WHERE state = 'waiting'))";
 
