@@ -915,7 +915,8 @@ cannot is there nothing to take over: the check then says of each later entry th
 the record's end cannot be noticed any more, which the command says. Going
 back gives no agent more than it has now: an "always allow", a shared folder, a task's way of asking or a coordinator's leave
 that the person took back or narrowed since stays so, a coordinator that is off stays off, the commands after Finish and
-for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. No number
+for a ready-made build are the present ones, turns let through past a budget are taken out, and what was used since still counts. People stay who they are now, under the
+same ids, for the record names them. No number
 of a task, project or turn is given twice. What ran or waited then is stopped, and every project is paused. The record
 gets `database.put_back` with who did it; the steps that wait to go into the record stay in their own file.
 
@@ -1022,6 +1023,16 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 `agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
+
+A person (`people.rs`, [record.md](record.md#which-person)) is a row of the table `people`: an id no other Workroom gives,
+and a name that may be empty. The first start makes one, for whoever runs the computer, and asks nobody for a name. Which
+person a request is from is answered in one place, `person_of` in `api/mod.rs`: today it is always that one. From there the
+person goes along with the thread (`people::by`), as what set a workflow's run off does (`engine/acting.rs`), and whoever
+writes an entry or a row takes it from there. Tasks (whose it is, and who made it), turns, waiting messages, messages between
+agents, answers, rules, shared folders, checks and places in a line keep the id in `person_id`. What happens later (a message
+that waited, a turn started again after a restart, a finish whose turn has come) is done as the person of its row; what
+happens by itself belongs to the person whose task it is, and what a schedule or a webhook makes to the one who runs the
+computer. No agent is told an id. `tests/checks/test_people.py` refuses a write of such a row that leaves the person out.
 
 A goal (`goals.rs`, `engine/goals.rs`, [goals.md](goals.md)) is a file in an organization's `goals/` folder: what work
 across its projects is for. It holds the same closed kind of header (`schema_version`, `name`, `about`, `status`) and

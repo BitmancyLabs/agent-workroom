@@ -1114,3 +1114,110 @@ fn what_was_turned_off_stays_off_where_an_older_workroom_added_its_columns_to_pr
         [json!({"after_finish": "", "ready_build": ""})]
     );
 }
+
+#[test]
+fn who_is_a_person_now_stays_one_when_an_older_copy_is_put_back() {
+    let t = TestDir::new("wr-database", "people");
+    let home = data(&t);
+    let ids = |home: &Path| all(home, "SELECT id, name, computer FROM people ORDER BY id");
+    let first = crate::people::own(&raw(&home)).unwrap();
+    // One copy from before there were people, one that names another as the one who runs this computer.
+    let before = {
+        let conn = raw(&home);
+        conn.execute_batch("ALTER TABLE people RENAME TO kept_aside")
+            .unwrap();
+        let version = db::version(&conn).unwrap();
+        let copy = copies::make(&conn, &home, version, 1_800_000_000).unwrap();
+        conn.execute_batch("ALTER TABLE kept_aside RENAME TO people")
+            .unwrap();
+        copy
+    };
+    let other = copies::make(
+        &raw(&home),
+        &home,
+        db::version(&raw(&home)).unwrap(),
+        1_800_000_001,
+    )
+    .unwrap();
+    raw(&home)
+        .execute_batch(
+            "UPDATE people SET computer = 0, name = 'Ada', removed_ts = 5; \
+             INSERT INTO people (id, name, computer, created_ts) VALUES ('new', 'Ben', 1, 9);",
+        )
+        .unwrap();
+    let now = ids(&home);
+    assert_eq!(now.len(), 2);
+    for (copy, at) in [(&before, 1_800_000_100), (&other, 1_800_000_200)] {
+        put_back::put_back(&home, copy, at).unwrap();
+        assert_eq!(ids(&home), now);
+        assert_eq!(crate::people::own(&raw(&home)).unwrap(), "new");
+        assert_eq!(
+            all(&home, "SELECT id FROM people WHERE removed_ts > 0"),
+            [json!({"id": first})]
+        );
+    }
+}
+
+#[test]
+fn people_stay_who_they_are_when_another_part_of_the_database_is_damaged() {
+    // The page of this table is overwritten: whether the people can still be read then.
+    for (table, kept) in [("rules", true), ("people", false)] {
+        let t = TestDir::new("wr-database", &format!("damaged-{table}"));
+        let home = data(&t);
+        let id = crate::people::own(&raw(&home)).unwrap();
+        // The copy a first start with people makes: from before them.
+        let conn = raw(&home);
+        conn.execute_batch("ALTER TABLE people RENAME TO kept_aside")
+            .unwrap();
+        let version = db::version(&conn).unwrap();
+        let copy = copies::make(&conn, &home, version, 1_800_000_000).unwrap();
+        conn.execute_batch("ALTER TABLE kept_aside RENAME TO people")
+            .unwrap();
+        let page: i64 = conn
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .unwrap();
+        drop(conn);
+        let mut whole = bytes(&home);
+        let at = (page as usize - 1) * 4096;
+        whole[at..at + 4096].fill(0xff);
+        std::fs::write(crate::paths::db_file(&home), &whole).unwrap();
+        let done = put_back::put_back(&home, &copy, 1_800_000_100).unwrap();
+        assert!(done.unread.is_some() && done.anchors, "{table}");
+        drop(open(&home).unwrap());
+        let now = crate::people::own(&raw(&home)).unwrap();
+        assert_eq!(now == id, kept, "{table}");
+    }
+}
+
+#[test]
+fn work_from_before_people_were_kept_names_nobody_and_the_record_still_holds() {
+    let t = TestDir::new("wr-database", "before-people");
+    let home = first_version(&t);
+    append_as_person(&home, "task.create", "task/1", json!({})).unwrap();
+    drop(db::open(&crate::paths::db_file(&home)).unwrap());
+    for table in [
+        "tasks",
+        "turns",
+        "queued",
+        "rules",
+        "project_rules",
+        "permissions",
+        "resume_after_limit",
+    ] {
+        let rows = all(&home, &format!("SELECT person_id FROM {table}"));
+        assert!(!rows.is_empty(), "{table}");
+        assert!(
+            rows.iter().all(|r| r["person_id"] == ""),
+            "{table}: {rows:?}"
+        );
+    }
+    assert_eq!(
+        all(&home, "SELECT name, computer FROM people"),
+        [json!({"name": "", "computer": 1})]
+    );
+    assert!(verified(&home));
+}

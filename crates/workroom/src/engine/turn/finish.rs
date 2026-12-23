@@ -356,7 +356,7 @@ impl Engine {
             json!({"text": "Nothing changed in this turn, so the task stays finished. Ask for a change and it reopens again."}),
         );
         // On a workflow of the person's own, the item goes back to the final step its message took it from.
-        if let Err(e) = self.back_to_final(task_id) {
+        if let Err(e) = people::by(&ctx.person, || self.back_to_final(task_id)) {
             self.emit(
                 task_id,
                 sid,

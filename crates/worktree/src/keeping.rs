@@ -212,11 +212,71 @@ pub fn undo_keep(folder: &Path, keep_commit: &str, message: &str) -> Result<Stri
     one_line(folder, &["rev-parse", "HEAD"])
 }
 
-/// Make `branch` again at `commit` where it is gone (a kept task's branch is removed once its work is kept, and comes
-/// back when the keep is undone). A branch that is there is left as it is.
-pub fn branch_back(repo: &Path, branch: &str, commit: &str) -> Result<(), String> {
-    if branch_exists(repo, branch) {
-        return Ok(());
+/// What a keep brought into the folder.
+pub struct Kept {
+    /// The commit the task's change is counted from: the last one the folder and the task had in common.
+    pub was: String,
+    /// The task's work.
+    pub work: String,
+    /// The keep's own message.
+    pub message: String,
+}
+
+/// What the keep at `keep_commit` brought in. Nothing where it is no keep: where a task's work had nothing new, the
+/// folder's history got no commit of its own ([`keep_work`]).
+pub fn kept_at(folder: &Path, keep_commit: &str) -> Option<Kept> {
+    let commit = |n: u8| {
+        one_line(
+            folder,
+            &["rev-parse", "--verify", &format!("{keep_commit}^{n}")],
+        )
+        .ok()
+    };
+    let (before, work) = (commit(1)?, commit(2)?);
+    Some(Kept {
+        was: one_line(folder, &["merge-base", &before, &work]).ok()?,
+        message: git(folder, &["show", "-s", "--format=%B", keep_commit]).ok()?,
+        work,
+    })
+}
+
+/// Give a task whose keep was undone at the commit `undone` ([`undo_keep`]) its work back in its own copy at
+/// `worktree`, on `branch`, made again where they are gone. Returns the commit it is at now.
+///
+/// It comes back as one commit of its own on `kept.was`. The commits it had are in the folder's history, as is that they
+/// were taken back out: a merge of them would bring nothing, and one of the folder into them would take the work away.
+pub fn work_back(
+    folder: &Path,
+    worktree: &Path,
+    branch: &str,
+    base: &str,
+    kept: &Kept,
+    undone: &str,
+) -> Result<String, String> {
+    let own = if tree_of(folder, &kept.was)? == tree_of(folder, &kept.work)? {
+        kept.was.clone()
+    } else {
+        // Never the same commit twice, also where it is undone again within the same second.
+        let message = format!("The task's work, taken back out of the folder at {undone}");
+        loose_commit(folder, &kept.work, &[&kept.was], &message)?
+    };
+    if worktree.is_dir() {
+        // What is not committed there stays.
+        git(worktree, &["reset", "--keep", "--quiet", &own])?;
+    } else {
+        // A folder removed by hand still holds its branch, until it is forgotten.
+        if let Some(beside) = worktree.parent() {
+            prune_under(folder, beside);
+        }
+        git(folder, &["branch", "--force", "--no-track", branch, &own])?;
+        worktree_readd(folder, worktree, branch, base)?;
     }
-    git(repo, &["branch", "--no-track", branch, commit]).map(|_| ())
+    Ok(own)
+}
+
+fn tree_of(repo: &Path, commit: &str) -> Result<String, String> {
+    one_line(
+        repo,
+        &["rev-parse", "--verify", &format!("{commit}^{{tree}}")],
+    )
 }

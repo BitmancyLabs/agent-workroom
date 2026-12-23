@@ -303,6 +303,11 @@ impl Engine {
         args: &Value,
         caller: proxy::Caller,
     ) -> (Value, proxy::Sent) {
+        // Which person an agent works for is Workroom's to say.
+        if !args[people::FIELD].is_null() {
+            let why = "person_id cannot be given: Workroom keeps by itself for whom you work. Call the tool without it.";
+            return (said(why.to_string(), true), proxy::Sent::default());
+        }
         let task_id = self.task_of_session(sid);
         match name {
             "ask_user" => {

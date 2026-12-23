@@ -441,6 +441,11 @@ impl Engine {
             Box::new(numbered.iter().rev())
         };
         for (n, e) in ordered {
+            // No agent is told which person it was.
+            let mut detail = e["detail"].clone();
+            if let Some(d) = detail.as_object_mut() {
+                d.remove(people::FIELD);
+            }
             let line = format!(
                 "#{n} {} {} {}: {}",
                 e["ts"]
@@ -449,7 +454,7 @@ impl Engine {
                     .unwrap_or_else(|| e["ts"].as_str().unwrap_or("").to_string()),
                 e["actor"].as_str().unwrap_or("?"),
                 e["action"].as_str().unwrap_or("?"),
-                clip(&redact(&e["detail"].to_string()), MAX_TOOL)
+                clip(&redact(&detail.to_string()), MAX_TOOL)
             );
             if picked.len() >= limit || size + line.len() > MAX_CALL {
                 cut = true;

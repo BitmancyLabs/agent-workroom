@@ -2,7 +2,7 @@
 //! bring a task up to date: asked for while its turn runs, the update waits for that turn to end and happens then,
 //! before a message the person wrote meanwhile goes, so the next turn starts from the updated files.
 //!
-//! - What waits is kept on the task (`tasks.update_after`, the actor who asked), so it survives a restart of
+//! - What waits is kept on the task (`tasks.update_after`, the actor who asked, and which person), so it survives a restart of
 //!   Workroom: its first look after starting (`actions::status`) makes it.
 //! - It is made where a waiting message would go (`send_queued`): when the task is at rest and no workflow acts on it,
 //!   however the turn ended (done, failed, stopped). A task that ends (finished or discarded) meanwhile drops it.
@@ -33,11 +33,12 @@ pub(super) fn newest_tool(base: &str, kept: bool) -> Value {
 impl Engine {
     /// Keep an update from the base for when the running turn ends. Gives whether it was not kept already.
     pub(super) fn update_after_turn(&self, task_id: i64, by: &str) -> R<bool> {
+        let person = self.person_for(by, "", task_id);
         let kept = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET update_after = ?1 WHERE id = ?2 AND update_after = ''",
-                params![by, task_id],
+                "UPDATE tasks SET update_after = ?1, update_person_id = ?3 WHERE id = ?2 AND update_after = ''",
+                params![by, task_id, person],
             )
         })?;
         if kept > 0 {
@@ -98,7 +99,7 @@ impl Engine {
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET update_after = '' WHERE id = ?1",
+                "UPDATE tasks SET update_after = '', update_person_id = '' WHERE id = ?1",
                 params![task_id],
             )
         });
@@ -135,7 +136,8 @@ impl Engine {
             .unwrap_or("person")
             .to_string();
         self.update_waits_no_more(task_id);
-        let made = self.update_by(task_id, &by);
+        let person = task["update_person_id"].as_str().unwrap_or("");
+        let made = people::by(person, || self.update_by(task_id, &by));
         // The turn's own work, where the update changed nothing or was not made: left to this at the turn's end. A
         // turn that combines the two is running otherwise, and its end has a check of its own.
         if matches!(self.running_session(task_id), Ok(None)) {

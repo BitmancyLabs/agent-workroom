@@ -152,11 +152,15 @@ impl Engine {
             json!({"decision": decision, "message": message, "answers": answers}).to_string();
         // The answer is kept before it goes: an agent may end its turn the moment it reads a no, and the end of the
         // turn asks whether the person said no in it (`acp::person_said_no_in`) and cancels what is still pending.
+        let person = match &rule {
+            Some(_) => String::new(),
+            None => people::at_hand(),
+        };
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE permissions SET state = ?1, answer = ?2, answered_ts = ?3 WHERE id = ?4",
-                params![state, stored, now(), perm_id],
+                "UPDATE permissions SET state = ?1, answer = ?2, answered_ts = ?3, person_id = ?5 WHERE id = ?4",
+                params![state, stored, now(), perm_id, person],
             )
         })?;
         if let Some((line, stdin)) = &sent {
@@ -164,7 +168,7 @@ impl Engine {
                 let _ = self.db(|c| {
                     db::exec(
                         c,
-                        "UPDATE permissions SET state = 'pending', answer = '', answered_ts = 0 WHERE id = ?1",
+                        "UPDATE permissions SET state = 'pending', answer = '', answered_ts = 0, person_id = '' WHERE id = ?1",
                         params![perm_id],
                     )
                 });
@@ -189,22 +193,22 @@ impl Engine {
             let all = c.unchecked_transaction().map_err(|e| e.to_string())?;
             for prefix in &given {
                 if scope == "task" {
-                    db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?1, ?2, ?3, ?4)", params![task_id, tool, prefix, now()])?;
+                    db::exec(c, "INSERT INTO rules (task_id, tool, prefix, created_ts, person_id) VALUES (?1, ?2, ?3, ?4, ?5)", params![task_id, tool, prefix, now(), person])?;
                     continue;
                 }
                 db::exec(
                     c,
-                    "INSERT INTO project_rules (project_id, tool, prefix, created_ts, until_ts) \
-                     SELECT project_id, ?2, ?3, ?4, ?5 FROM tasks WHERE id = ?1 AND NOT EXISTS \
+                    "INSERT INTO project_rules (project_id, tool, prefix, created_ts, until_ts, person_id) \
+                     SELECT project_id, ?2, ?3, ?4, ?5, ?6 FROM tasks WHERE id = ?1 AND NOT EXISTS \
                      (SELECT 1 FROM project_rules r WHERE r.project_id = tasks.project_id AND r.tool = ?2 AND r.prefix = ?3)",
-                    params![task_id, tool, prefix, now(), until],
+                    params![task_id, tool, prefix, now(), until, person],
                 )?;
                 // The same words given again for the project start their days again.
                 db::exec(
                     c,
-                    "UPDATE project_rules SET until_ts = ?4 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1) \
+                    "UPDATE project_rules SET until_ts = ?4, person_id = ?5 WHERE project_id = (SELECT project_id FROM tasks WHERE id = ?1) \
                      AND tool = ?2 AND prefix = ?3",
-                    params![task_id, tool, prefix, until],
+                    params![task_id, tool, prefix, until, person],
                 )?;
             }
             all.commit().map_err(|e| e.to_string())?;
