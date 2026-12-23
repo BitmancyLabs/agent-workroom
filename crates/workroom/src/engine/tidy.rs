@@ -62,17 +62,21 @@ fn delete_aside(aside: PathBuf) {
     std::thread::spawn(move || {
         // So that the flow check sees that nothing waits for the deleting.
         crate::test_hooks::wait(test_hook!("WORKROOM_TEST_SLOW_REMOVE"));
-        let emptied = fence::sys::open_dir_readable(&aside)
-            .map_err(|e| e.to_string())
-            .and_then(|top| fence::remove::empty_dir(&top).map_err(|e| e.to_string()));
-        if let Err(e) = emptied.and_then(|_| std::fs::remove_dir(&aside).map_err(|e| e.to_string()))
-        {
-            eprintln!(
-                "workroom: {} could not be deleted ({e}); the next daily look tries again",
-                aside.to_string_lossy()
-            );
-        }
+        delete_now(&aside);
     });
+}
+
+/// Delete a folder moved aside, here and now.
+pub(super) fn delete_now(aside: &Path) {
+    let emptied = fence::sys::open_dir_readable(aside)
+        .map_err(|e| e.to_string())
+        .and_then(|top| fence::remove::empty_dir(&top).map_err(|e| e.to_string()));
+    if let Err(e) = emptied.and_then(|_| std::fs::remove_dir(aside).map_err(|e| e.to_string())) {
+        eprintln!(
+            "workroom: {} could not be deleted ({e}); the next daily look tries again",
+            aside.to_string_lossy()
+        );
+    }
 }
 
 impl Engine {
@@ -92,12 +96,15 @@ impl Engine {
     /// Delete a build folder kept outside a task's copy (`big_copy.rs`) as a worktree's files are deleted: moved
     /// beside the worktrees at once, its files after. False when it could not be moved, and is where it was.
     pub(super) fn remove_aside(&self, kept: &Path, task: &str) -> bool {
-        let aside = aside_of(&self.home.join("worktrees").join(task));
-        let moved = std::fs::rename(kept, &aside).is_ok();
-        if moved {
-            delete_aside(aside);
-        }
-        moved
+        let aside = self.set_aside_to_delete(kept, task);
+        aside.map(delete_aside).is_some()
+    }
+
+    /// Move a folder beside the worktrees under a name that says it is to be deleted, for [`delete_now`]: where it is
+    /// then. What is not deleted, the next daily look deletes. None when it could not be moved.
+    pub(super) fn set_aside_to_delete(&self, kept: &Path, name: &str) -> Option<PathBuf> {
+        let aside = aside_of(&self.home.join("worktrees").join(name));
+        std::fs::rename(kept, &aside).ok().map(|()| aside)
     }
 
     /// Take away a folder Workroom kept for a task's runs, so that nothing waits while its files go
@@ -210,6 +217,10 @@ impl Engine {
                 Ok(n) => t.kept = Some(format!("{n} files in it are not committed")),
                 Err(e) => t.kept = Some(format!("what is in it could not be read: {e}")),
             }
+        }
+        if t.kept.is_some() {
+            // The build files beside what keeps it go all the same, once this lock is let go (`disk_room.rs`).
+            self.disk_room_soon();
         }
         if t.kept.is_none() && !branch.is_empty() {
             // A task merged before its last commit was kept (`head_sha`) shows its change from the branch: the commit

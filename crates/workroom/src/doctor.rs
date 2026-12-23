@@ -631,13 +631,20 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
 }
 
 pub(crate) fn free_bytes(dir: &Path) -> Option<u64> {
+    disk_of(dir).map(|s| s.f_bavail.saturating_mul(s.f_frsize))
+}
+
+/// How big the disk is that `dir` is on.
+pub(crate) fn disk_bytes(dir: &Path) -> Option<u64> {
+    disk_of(dir).map(|s| s.f_blocks.saturating_mul(s.f_frsize))
+}
+
+fn disk_of(dir: &Path) -> Option<rustix::fs::StatVfs> {
     let mut at = dir;
     while !at.exists() {
         at = at.parent()?;
     }
-    rustix::fs::statvfs(at)
-        .ok()
-        .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
+    rustix::fs::statvfs(at).ok()
 }
 
 fn gigabytes(n: u64) -> String {

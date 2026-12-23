@@ -90,8 +90,8 @@ def quick_check(base, others):
     failed = h.new_task(both, "writenow a.txt a", title="Both", mode="accept-edits", start=True)
     checks = lambda v: [e["data"] for e in v["events"] if e["kind"] == "check" and e["data"]["state"] != "running"]
     h.wait(failed, lambda v: idle(v) and checks(v))
-    # Its agent has ended, and for a moment more Workroom sees whether a check follows: asked once that is over.
-    standing = lambda: {k: h.ok("GET", f"/api/tasks/{failed}/status?wait=20")[k] for k in ("standing", "check")}
+    # With `wait`: the task says it is idle a moment before what follows its turn has begun, and is at work until then.
+    standing = lambda: {k: v for k, v in h.ok("GET", f"/api/tasks/{failed}/status?wait=20").items() if k in ("standing", "check")}
     before = standing()
     # Nothing changes in this turn, so no check runs after it, and only the quick check could change how it stands.
     h.prompt(failed, f"wr run_check {QUICK}")

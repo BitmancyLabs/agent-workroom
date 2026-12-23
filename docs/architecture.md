@@ -196,6 +196,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    project as it is by then (`worktree::start_over_at_base`), so that moving them helps. In the middle of a
    turn nothing is cleared: an agent whose `run_check` is refused for the size of its work copy is told which build
    folders are big, and deletes them itself.
+   What Workroom keeps for a task's runs in its data folder (what they built, the copy its check runs on, what the quick
+   check keeps, the folder of a run that was cut off) goes by itself when the disk is short of room, the stillest task's
+   first, and after some days without anything in the task (`engine/disk_room.rs`,
+   [agents.md](agents.md#room-on-the-disk)). The file begins with the closed list of those folders; nothing else is ever
+   removed by it. A task is looked at again under the gate its turns start through, and a folder is moved aside under the
+   lock that says whether a run uses it, never through a link; its files are deleted after.
    The commands you write for a project (the check, its prepare step, the setup, the command that writes its made files and the command after Finish) and an
    agent's `run_check` are run by bash (`/usr/bin/bash`, else `/bin/bash`) when the machine has it, and by `/bin/sh`
    when it has not (`engine/shell.rs`). So `set -o pipefail` and `[[ ... ]]` work wherever bash is there. A failure
@@ -352,7 +358,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    nvm's Node.js) as a tool folder; to you once a project, when a task starts; and to the agent each turn, so it says so
    first instead of trying to install one with no network.
    Every kind of agent is given Workroom's own tools (`run_check`, the memory's, the project files', `ask_user`), the
-   way its program takes tools (`agent::acp_servers`, `chat_agent/servers.rs`, `agent/src/pi_tools.mjs`): over HTTP, or
+   way its program takes tools (`agent::acp_servers`, `chat-agent/src/servers.rs`, `agent/src/pi_tools.mjs`): over HTTP, or
    as a program in the sandbox, `workroom-tools` (`tools_bridge.rs`), which is this program shown read-only and passes
    each request on to Workroom's own path. It adds nothing an agent could not reach before (a program in the sandbox
    that speaks HTTP can call the same path): what bounds an agent is its task's settings, which decide the tools the
@@ -494,6 +500,7 @@ what was said since it last spoke. It gives no agent anything a quick chat does 
 | `crates/proxy` | The one way out to the network: tunnels to listed places, for a local-model account the one model server, for an account with an API key the one place its key is for (over TLS the proxy speaks, with the key's header set), and a count of what passed and what was refused. One path, `/.workroom/`, goes to no place: the proxy answers it with Workroom's own function (messages between agents). Also the requests Workroom makes itself for an agent's web search and page reading (`web.rs`), which go through no session's proxy and are held to the public internet ([below](#web-search-and-web-pages)) |
 | `crates/worktree` | The git a task needs: its own worktree and branch, commits, the diff, and the merge. Finish puts a task on the base branch as one commit (a squash merge, the person's name on it and each agent in a `Co-Authored-By` line): the task's branch holds a commit for each of its agent's turns, and what one turn wrote and a later one removed would otherwise stay in the project's history and go with every push. The task's own commits are kept under `refs/workroom/finished/` (never a branch, so no push takes them), its change still reads from them, and a reopened task starts again at the base's tip. For a plain folder (`history.rs`), a repository in Workroom's data folder (`history/`) keeps its history, and every git call on that folder names it by `GIT_DIR` and `GIT_WORK_TREE`, never by anything in the folder: nothing is written there but the work a person keeps. Its config names no work tree, so a task's linked worktree never takes the person's folder for its own. The folder is saved as it is, with the person's name, before a task starts from it, before its work comes back (Finish), before an update and before a reopen (`engine/kept.rs`, `folder.save` in the record), so a merge never walks over an edit of theirs. Each save, and each commit of a task's work, first looks at what the kept repository's exclude file leaves out (`left_out.rs`): a folder is left out only when what is in it shows that a tool made it (`made_by_a_tool`), never for its name, and also when the history holds a file in it (that file's changes are still saved, nothing else in the folder comes in), and what is left out is named on the project's page. That page only reads: it holds no lock a task's start waits for, stops after a few seconds, and says when it did. A file that an ignore rule leaves out is in no save and no commit, and git writes over one without a word: before anything is written into a project's own folder (Finish, keep, the undo of a keep, Update main), in a git project as well, `never_saved.rs` looks for such files where the work would write, and stops with nothing changed, naming them. A file both changed stops the keep with nothing changed until the person chooses for each such file: theirs, the agent's, or both, the agent's then beside theirs as `NAME (agent's version).EXT` (`keeping.rs`). A keep can be undone (`unkeep`): a revert of its merge, so what the person changed after it stays, and refused with nothing changed where they changed since a file the keep brought; the task gets its branch and copy back |
 | `crates/agent` | The agent program: which kinds there are and what each needs, how it is shown in the sandbox, what it may do without asking, and the wall around Claude Code's sign-in |
+| `crates/chat-agent` | Model only: Workroom's own small agent program around a bare model, with its tools and the task's tool servers. `workroom chat-agent` runs it in the sandbox ([below](#accounts-on-a-model-server)) |
 | `crates/workroom` | The command line, and `workroom start`: tasks, sessions, workflows, merges, and the page with its HTTP API. Also the first run: `setup`, `doctor`, `consent` and `config`, and the page password, `password` |
 
 The top of each source file says what it promises and what it does not.
@@ -1342,7 +1349,7 @@ Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adap
   call of a tool the person added is a confirm, asked as that tool. The agent could start the same programs from its
   shell, so the confirm is a courtesy of the tool and not a boundary, as with any program in the fence.
 
-Model only (`workroom/src/chat_agent.rs`) runs only on such an account too. Its program is Workroom's own, started
+Model only (`crates/chat-agent`) runs only on such an account too. Its program is Workroom's own, started
 as `workroom chat-agent` in the same sandbox as any agent, with the bridge's address, the model and its size as its
 whole setup. What is promised:
 
@@ -1350,12 +1357,12 @@ whole setup. What is promised:
   server with no key, which only a tunnel reaches, is refused before the turn starts. A test in
   `crates/workroom/tests/flow_model_chat.py` holds it with a stand-in server of each API.
 - **Its tools work in the sandbox and ask first.** Over the OpenAI chat API it gives the model six tools
-  (`chat_agent/tools.rs`: read, list, search, write, edit a file, run a command), run by the chat agent itself inside
+  (`chat-agent/src/tools.rs`: read, list, search, write, edit a file, run a command), run by the chat agent itself inside
   the same fence, on the work copy, so they see and reach only what the sandbox shows. A write, an edit and a command
   are asked about first with `session/request_permission`, so the task's rules and the person answer them as they
   answer any ACP agent; reading, listing and searching ask nothing, as in the other agents. Each call is shown with
   what it gave back, cut at 30,000 characters, and a command runs at most 300 seconds. It starts
-  the MCP servers it is given that are programs (`chat_agent/servers.rs`), inside the same fence: Workroom's own, whose
+  the MCP servers it is given that are programs (`chat-agent/src/servers.rs`), inside the same fence: Workroom's own, whose
   tools ask as they do for any agent, and the person's, each call of which is asked about first.
   Its conversation file is named by an id it made (hex only), in the session's own folder. `flow_model_chat.py` holds
   the asking, a refusal that changes nothing, and a server that refuses tools.

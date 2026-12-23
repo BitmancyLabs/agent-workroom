@@ -357,6 +357,9 @@ impl Engine {
             )
         };
         self.emit(task_id, sid, "note", json!({ "text": made }));
+        if project["kind"] != chats::CHATS {
+            self.say_short_of_room(task_id, sid);
+        }
         match first {
             Some(Value::Null) => {}
             Some(note) => {

@@ -1,5 +1,5 @@
 //! The task's tool servers for Model only: programs that speak MCP on their standard input and output, as `session/new`
-//! and `session/load` name them (`mcpServers`), Workroom's own among them (`tools_bridge.rs`).
+//! and `session/load` name them (`mcpServers`), Workroom's own among them (`workroom/src/tools_bridge.rs`).
 //!
 //! Each is started once for the conversation, inside the sandbox this program runs in, and its tools are offered to
 //! the model beside the built-in ones, under the names other agents know them by (`mcp__SERVER__TOOL`). A call of a

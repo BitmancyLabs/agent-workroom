@@ -182,6 +182,24 @@ function SetAside({ b }: { b: Block & { t: "setAside" } }) {
   </div>;
 }
 
+function DiskShort({ b }: { b: Block & { t: "diskShort" } }) {
+  const [busy, setBusy] = useState(0);
+  const [gone, setGone] = useState<Record<number, string>>({});
+  const go = async (task: number) => {
+    setBusy(task);
+    const r = await act(() => api("POST", `/api/tasks/${task}/clear-builds`));
+    if (r) setGone((g) => ({ ...g, [task]: r.bytes > 0 ? `${r.size} removed` : "nothing was left to remove" }));
+    setBusy(0);
+  };
+  return <div className="event warn disk-short" data-kind="note">
+    <span className="disk-short-lead">{b.text}</span>
+    {b.items.map((x) => <div key={x.task} data-task={x.task}>
+      {gone[x.task] ? <span className="disk-short-gone">{`${x.title}: ${gone[x.task]}`}</span>
+        : <button type="button" className="link disk-short-clear" disabled={!!busy} onClick={() => void go(x.task)} title="Its work, its conversation and all you wrote stay">
+          {busy === x.task ? `Removing the build files of “${x.title}”…` : `Remove the build files of “${x.title}” (${x.size})`}</button>}</div>)}
+  </div>;
+}
+
 const WHAT_IT_IS: Record<string, string> = {
   built: "A program made these files from the project, and makes them again when it next runs.",
   downloads: "It holds files that were downloaded or installed. The agent may need them, and may not be able to download them again.",
@@ -364,6 +382,7 @@ export function BlockView({ b }: { b: Block }) {
     case "versions": return <GetVersions b={b} />;
     case "tooBig": return <TooBig b={b} />;
     case "setAside": return <SetAside b={b} />;
+    case "diskShort": return <DiskShort b={b} />;
     case "afterAgain": return <AfterAgain b={b} />;
     case "afterEnd": return <AfterEnd b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;

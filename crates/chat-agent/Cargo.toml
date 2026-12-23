@@ -1,0 +1,12 @@
+[package]
+name = "chat-agent"
+description = "Model only: the bare model behind a small agent program of Workroom's own, with a few tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+agent = { path = "../agent" }
+serde_json = "1.0.154"
+worktree = { path = "../worktree" }
