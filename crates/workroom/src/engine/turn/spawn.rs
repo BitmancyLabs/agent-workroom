@@ -120,6 +120,13 @@ impl Engine {
         self.packages_notice(ctx);
         self.runtime_notice(ctx);
         self.serving_notice(ctx);
+        // In the task that makes a quick check from the person's sentences, what its agent needs is there before it starts.
+        // Before the setup, which may leave files that are not the person's.
+        let more = self.own_words_before_turn(live, ctx).map(|prompt| TurnCtx {
+            prompt,
+            ..ctx.clone()
+        });
+        let ctx = more.as_ref().unwrap_or(ctx);
         if !live.set_up.load(Ordering::SeqCst) {
             self.set_up_sandbox(live, ctx);
         }

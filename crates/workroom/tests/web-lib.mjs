@@ -935,6 +935,19 @@ try {
     assert.equal(thinks({ efforts: [] }), "· high||0");
     assert.equal(thinks(undefined), "· high||0");
   });
+  const { ownWordsWaits } = await load("ownWords", { "./words": "export const lineOf = (t) => t.line ?? null, commandWaits = (t) => t.command_waits ?? null, isResting = (t) => !!t.waits, restWhy = (t) => t.waits.why;" });
+  check("a quick check in own words: that it is tried is said only while it is, and else what is waited for", () => {
+    const state = (task, shown = null, asks = 0) => ownWordsWaits({ sentences: [], asked: 1, task: 1, yes: "", shown }, { id: 1, state: "idle", ...task }, asks)?.state;
+    assert.equal(state({ own_words_tries: true }), "tries");
+    assert.equal(state({}), "stands", "at rest, with nothing to show and nothing under way");
+    for (const why of ["limit", "restart", "consent", "refused"]) assert.equal(state({ waits: { for: why, why } }), "rests", why);
+    assert.equal(state({ waits: { for: "limit", why: "" } }, { state: "not_ready", round: 1 }), "rests", "a round of mending that waits");
+    assert.equal(state({ line: { words: "" } }), "line");
+    assert.equal(state({ state: "working" }), "writes");
+    assert.equal(state({ state: "working" }, { round: 2 }), "mends");
+    assert.equal(state({ state: "working" }, null, 1), "asks");
+    assert.equal(state({}, { state: "ready" }), undefined, "the card itself");
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }
