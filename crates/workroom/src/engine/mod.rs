@@ -123,6 +123,7 @@ mod repeats;
 mod requests;
 mod rest;
 pub mod restart;
+mod room_project;
 mod rooms;
 mod runs_as;
 mod said;

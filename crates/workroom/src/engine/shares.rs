@@ -210,7 +210,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT s.id, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, \
+                    "SELECT s.id, s.task_id, s.project_id, s.scope, s.what, s.why, s.guess, s.ts, t.title AS from_title, t.room, \
                      p.name AS project_name FROM shares s LEFT JOIN tasks t ON t.id = s.task_id \
                      LEFT JOIN projects p ON p.id = s.project_id WHERE s.state = 'asked' ORDER BY s.id",
                     params![],
@@ -247,7 +247,7 @@ impl Engine {
 
     /// The folder checked as a share of `project_id`: a real folder that the rules on read-only binds let an agent
     /// of that project see. Its real path, or why not.
-    fn shareable(&self, project_id: i64, text: &str) -> R<String> {
+    pub(super) fn shareable(&self, project_id: i64, text: &str) -> R<String> {
         let folder = real_folder(text).map_err(|e| no(400, e))?;
         let project = self.project(project_id)?;
         let agent = self.agent_for(project.folder());
@@ -263,14 +263,20 @@ impl Engine {
         Ok(folder)
     }
 
-    /// A name for a new share of `project_id` that no share of the project has.
-    fn free_name(&self, project_id: i64, folder: &str) -> R<String> {
+    /// A name for a new share of `project_id` that no share of the project has; of a quick chat's, no other share of the
+    /// chat: the others are not shown in it.
+    fn free_name(&self, project_id: i64, task_id: i64, folder: &str) -> R<String> {
+        let alone = if self.is_chats_project(project_id) {
+            task_id
+        } else {
+            0
+        };
         let mut taken: Vec<String> = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT name FROM shares WHERE project_id = ?1 AND state = 'allowed'",
-                    params![project_id],
+                    "SELECT name FROM shares WHERE project_id = ?1 AND state = 'allowed' AND (?2 = 0 OR task_id = ?2)",
+                    params![project_id, alone],
                 )
             })?
             .iter()
@@ -311,7 +317,7 @@ impl Engine {
             ));
         }
         let folder = self.shareable(project_id, body["folder"].as_str().unwrap_or(""))?;
-        let name = self.free_name(project_id, &folder)?;
+        let name = self.free_name(project_id, task_id, &folder)?;
         let taken = self.db(|c| {
             db::exec(
                 c,
@@ -348,7 +354,13 @@ impl Engine {
 
     /// Send the task a message that its folder is shared, as the person's: they allowed it. A task that has ended
     /// is not reopened for it. Says what came of it: `true`, or why not.
-    fn tell_shared(self: &Arc<Self>, task_id: i64, what: &str, at: &str, scope: &str) -> Value {
+    pub(super) fn tell_shared(
+        self: &Arc<Self>,
+        task_id: i64,
+        what: &str,
+        at: &str,
+        scope: &str,
+    ) -> Value {
         let Ok(task) = self.task(task_id) else {
             return json!("the task is gone");
         };
@@ -425,6 +437,48 @@ impl Engine {
                 format!("what: one line of at most {MAX_WHAT} characters"),
             ));
         }
+        if self.is_shared(project_id, task_id, &folder)? {
+            return Err(no(409, format!("{folder} is shared here already")));
+        }
+        let (id, at) = self.new_share(project_id, task_id, &folder, &what, "person")?;
+        Ok(json!({"ok": true, "share": id, "at": at}))
+    }
+
+    /// Share a folder with one quick chat for its team chat (`room_project.rs`); one it reads already stays as it is.
+    /// `by` is who shared it: the person, or the team chat they said it to.
+    pub(super) fn share_with_chat(
+        &self,
+        task_id: i64,
+        folder: &str,
+        what: &str,
+        by: &str,
+    ) -> R<()> {
+        let project_id = self.task(task_id)?.project_id;
+        let folder = self.shareable(project_id, folder)?;
+        if !self.is_shared(project_id, task_id, &folder)? {
+            self.new_share(project_id, task_id, &folder, what, by)?;
+        }
+        Ok(())
+    }
+
+    fn is_shared(&self, project_id: i64, task_id: i64, folder: &str) -> R<bool> {
+        Ok(self
+            .task_shares_rows(project_id, task_id)?
+            .iter()
+            .any(|r| r["folder"] == folder))
+    }
+
+    /// Keep a new share of a checked folder: with one task, or with every task of the project where `task_id` is 0.
+    /// Gives its number and where the agent finds it.
+    fn new_share(
+        &self,
+        project_id: i64,
+        task_id: i64,
+        folder: &str,
+        what: &str,
+        by: &str,
+    ) -> R<(i64, String)> {
+        let scope = if task_id != 0 { "task" } else { "project" };
         let mine = self.task_shares_rows(project_id, task_id)?;
         if task_id != 0 && mine.len() >= MAX_SHARES {
             return Err(no(
@@ -432,19 +486,13 @@ impl Engine {
                 format!("a task has at most {MAX_SHARES} shared folders"),
             ));
         }
-        if mine.iter().any(|r| {
-            r["folder"] == json!(folder)
-                && (r["scope"] == "project" || r["task_id"] == json!(task_id))
-        }) {
-            return Err(no(409, format!("{folder} is shared here already")));
-        }
-        let name = self.free_name(project_id, &folder)?;
+        let name = self.free_name(project_id, task_id, folder)?;
         let id = self.db(|c| {
             db::insert(
                 c,
                 "INSERT INTO shares (project_id, task_id, scope, folder, name, what, state, by, ts, decided_ts) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', 'person', ?7, ?7)",
-                params![project_id, task_id, scope, folder, name, what, now()],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'allowed', ?7, ?8, ?8)",
+                params![project_id, task_id, scope, folder, name, what, by, now()],
             )
         })?;
         let at = format!("{SHARE_ROOT}/{name}");
@@ -455,7 +503,7 @@ impl Engine {
             json!({"share": id, "folder": folder, "at": at, "for": scope, "project": project_id, "task": task_id}),
         );
         self.emit(task_id, 0, "state", json!({"share": id}));
-        Ok(json!({"ok": true, "share": id, "at": at}))
+        Ok((id, at))
     }
 
     fn is_chats_project(&self, project_id: i64) -> bool {

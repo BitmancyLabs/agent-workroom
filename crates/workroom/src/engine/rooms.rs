@@ -27,7 +27,7 @@ const MAX_LINE_KEPT: usize = 24_000;
 const MAX_CATCH_UP: usize = 24_000;
 
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
-static TURNING: Mutex<()> = Mutex::new(());
+pub(super) static TURNING: Mutex<()> = Mutex::new(());
 
 /// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c` <!-- leak-gate: allow an example address, names nobody -->
 /// names nobody), and not in `code` (between backticks, a fenced block too). `path` says the word goes on as a path
@@ -109,7 +109,7 @@ impl Engine {
             .ok_or_else(|| no(404, format!("no team chat {id}")))
     }
 
-    fn room_members(&self, id: i64) -> R<Vec<Value>> {
+    pub(super) fn room_members(&self, id: i64) -> R<Vec<Value>> {
         self.db(|c| {
             db::rows(
                 c,
@@ -127,7 +127,7 @@ impl Engine {
     }
 
     /// Something changed in the room: open pages read it again.
-    fn room_changed(&self, id: i64) {
+    pub(super) fn room_changed(&self, id: i64) {
         self.emit(0, 0, "room", json!({"room": id}));
     }
 
@@ -224,16 +224,31 @@ impl Engine {
         } else {
             clip(given, 120)
         };
+        let about = self.project_for_room(body, &org)?;
         let project = self.chats_project()?;
         let room = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO rooms (name, org, created_ts) VALUES (?1, ?2, ?3)",
-                params![name, org, now()],
+                "INSERT INTO rooms (name, org, project, created_ts) VALUES (?1, ?2, ?3, ?4)",
+                params![name, org, about.as_ref().map_or(0, |p| p.id), now()],
             )
         })?;
         let mut members = Vec::new();
-        let made = self.fill_room(room, &name, &org, &ids, &agents, project, &mut members);
+        let made = self
+            .fill_room(
+                room,
+                &name,
+                &org,
+                &ids,
+                &agents,
+                project,
+                about.as_ref().map(|p| p.id),
+                &mut members,
+            )
+            .and_then(|()| match &about {
+                Some(p) => self.show_project(&members, p),
+                None => Ok(()),
+            });
         if let Err(e) = made {
             // Nothing half made is left, whichever step failed: the chats made so far go, and so does the room. A
             // second try makes the team chat once.
@@ -265,6 +280,7 @@ impl Engine {
         ids: &[String],
         agents: &[crate::agent_files::NamedAgent],
         project: i64,
+        about: Option<i64>,
         members: &mut Vec<i64>,
     ) -> R<()> {
         for (pos, a) in agents.iter().enumerate() {
@@ -288,7 +304,7 @@ impl Engine {
             "person",
             "room.make",
             &format!("room/{room}"),
-            json!({"name": name, "org": org, "agents": ids, "chats": members}),
+            json!({"name": name, "org": org, "agents": ids, "chats": members, "project": about}),
         );
         Ok(())
     }
@@ -337,6 +353,7 @@ impl Engine {
                 let task = self.row("tasks", tid).unwrap_or(Value::Null);
                 json!({"id": m["agent"], "name": m["name"], "task": tid, "state": task["state"],
                     "answering": tid == current,
+                    "asks_folder": self.db(|c| db::one(c, "SELECT id FROM shares WHERE task_id = ?1 AND state = 'asked' LIMIT 1", params![tid])).ok().flatten().is_some(),
                     "waits_for_person": self.db(|c| db::one(c, "SELECT id FROM permissions WHERE task_id = ?1 AND state = 'pending' LIMIT 1", params![tid])).ok().flatten().is_some()})
             })
             .collect();
@@ -375,7 +392,7 @@ impl Engine {
         Ok(json!({
             "files": files, "more_files": more_files, "files_at": room["head"],
             "room": {"id": id, "name": room["name"], "org": room["org"], "created_ts": room["created_ts"],
-                "turns_left": room["turns_left"], "max_round_turns": MAX_ROUND_TURNS},
+                "turns_left": room["turns_left"], "max_round_turns": MAX_ROUND_TURNS, "project": self.project_of_room(&room)},
             "agents": agents, "lines": lines, "next": queue,
             "answering": if current != 0 { name_of(current) } else { Value::Null },
         }))

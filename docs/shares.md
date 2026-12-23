@@ -25,6 +25,7 @@ by typing a path (`~` is your home folder), picking one of your projects, or Bro
 
 - **Allow for this task**: only this task's agent sees the folder.
 - **Allow for the whole project**: every task of the project sees it, now and later.
+- In a team chat, **Allow for the whole team** and **Only for this agent** ([team-chats.md](team-chats.md)).
 - **Not now**: nothing is shared. The agent is not told by itself; say why in a message if you like.
 
 Allowed, the folder is shown read-only at `/opt/ref/NAME` (NAME from the folder's own name, made unique in the

@@ -18,6 +18,18 @@ impl Engine {
         self.task(task_id).is_ok_and(|t| !t.room.is_empty())
     }
 
+    /// Does this task's agent read the folder of the project its team chat is about (`room_project.rs`)?
+    pub(super) fn reads_a_project(&self, task_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM shares WHERE task_id = ?1 AND state = 'allowed' AND by = 'room' LIMIT 1",
+                params![task_id],
+            )
+        })
+        .is_ok_and(|r| r.is_some())
+    }
+
     /// Is this task a quick chat?
     pub(super) fn is_chat(&self, task_id: i64) -> bool {
         self.db(|c| {

@@ -9,7 +9,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { AtSign, Camera, ChevronLeft, ExternalLink, Files, FileText, Hand, MessagesSquare, Paperclip, Plus, Send, Square, Users } from "lucide-react";
+import { AtSign, Camera, ChevronLeft, ExternalLink, Files, FileText, FolderOpen, Hand, MessagesSquare, Paperclip, Plus, Send, Square, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -20,7 +20,10 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
+import { useAppState } from "../lib/appState";
 import { CHAT_WORDS } from "../lib/chats";
+import { Choose } from "../lib/Choose";
+import { projectsIn } from "../lib/here";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
@@ -30,6 +33,7 @@ import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { AskCard } from "../task/Asks";
 import { ChatFiles, type ChatFile } from "../task/ChatFiles";
+import { ShareAskCards } from "../task/Shares";
 import { attachWords, chipLetters } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
 import { pasteKeys, shortcutWords } from "../chat/screenshot";
@@ -37,9 +41,9 @@ import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { Page } from "./Page";
 
-type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
+type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean; asks_folder: boolean };
 type Line = { id: number; who: "person" | "agent" | "workroom"; task_id: number; text: string; ts: number; name?: string; agent?: string; extra: any };
-type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null; files: ChatFile[]; more_files: number; files_at: string };
+type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number; project: { id: number; name: string } | null }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null; files: ChatFile[]; more_files: number; files_at: string };
 type RoomRow = { id: number; name: string; org: string; busy: boolean; last_ts: number; agents: { id: string; name: string }[] };
 
 const MAX_SAY = 16000;
@@ -56,7 +60,7 @@ function listenOnce() {
   if (listening) return;
   listening = true;
   listenReread([["rooms"], ["room"], ["room-asks"]],
-    (e) => e.kind === "room" || (["state", "ask", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
+    (e) => e.kind === "room" || !!e.data?.share || (["state", "ask", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
     { ms: 120, mode: "debounce" });
 }
 // The chats of the rooms the page has open, so their agents' asks and states are followed too.
@@ -152,9 +156,10 @@ function RoomView({ id }: { id: number }) {
   }, [v?.agents]);
   // The window with the team's files: closed, open on the list (null), or on one of them.
   const [files, setFiles] = useState<{ file: string | null } | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   const count = v?.lines.length ?? 0;
-  const asking = v?.agents.filter((a) => a.waits_for_person).map((a) => a.id).join() ?? "";
+  const asking = v?.agents.filter((a) => a.waits_for_person || a.asks_folder).map((a) => a.id).join() ?? "";
   useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count, asking]);
   if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
   if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
@@ -164,7 +169,8 @@ function RoomView({ id }: { id: number }) {
   const there = (path: string) => v.more_files > 0 || listed.has(path);
   // The agent whose turn it is can be waiting on the person, not answering: a request to use a tool, or a question.
   const asker = v.agents.find((a) => a.answering && a.waits_for_person);
-  const waiting = v.agents.filter((a) => a.waits_for_person);
+  const waiting = v.agents.filter((a) => a.waits_for_person || a.asks_folder);
+  const project = v.room.project;
   return (
     <section id="room" data-room={id} aria-labelledby="room-title"
       className={cn("wb-enter flex min-h-0 min-w-0 flex-col bg-card", phone ? "flex-1" : "rounded-2xl wb-lift")}>
@@ -194,13 +200,21 @@ function RoomView({ id }: { id: number }) {
                 <AgentAvatar name={a.name} className="size-7" />
                 <span className="font-semibold">{a.name}</span>
                 {!phone && <span className="font-mono text-muted-foreground">@{a.id}</span>}
-                {a.waits_for_person ? <span className="rounded-full bg-wb-s-amber-bg px-1.5 py-0.5 font-semibold text-wb-s-amber">asks you</span>
+                {a.waits_for_person || a.asks_folder ? <span className="rounded-full bg-wb-s-amber-bg px-1.5 py-0.5 font-semibold text-wb-s-amber">asks you</span>
                   : a.answering ? <span className="wb-live size-2 rounded-full bg-primary" aria-label="answering" />
                   : null}
                 <ExternalLink className="size-3 text-muted-foreground" aria-hidden />
               </a>
             </li>
           ))}
+          <li className="min-w-0">
+            <button id="room-project" type="button" aria-haspopup="dialog" title={project ? "The project this team chat is about: its agents read its folder" : "Let the agents read a project’s folder"}
+              onClick={() => { logAction("team.project", { room: id }); setAboutOpen(true); }}
+              className="wb-press inline-flex min-h-9 max-w-full items-center gap-2 rounded-full border px-3 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <FolderOpen className="size-3.5 flex-none text-muted-foreground" aria-hidden />
+              {project ? <span className="truncate"><span className="text-muted-foreground">Project </span><span className="font-semibold">{project.name}</span></span> : "Pick a project…"}
+            </button>
+          </li>
         </ul>
       </header>
       <ol id="room-lines" aria-live="polite"
@@ -237,7 +251,8 @@ function RoomView({ id }: { id: number }) {
         </p>
         <Say id={id} agents={v.agents} phone={phone} />
       </div>
-      {files && <ChatFiles of={{ room: id }} org={v.room.org} files={v.files} more={v.more_files} at={v.files_at} file={files.file} setFile={(file) => setFiles({ file })} onClose={() => setFiles(null)} />}
+      {files && <ChatFiles of={{ room: id }} org={v.room.org} about={project?.id} files={v.files} more={v.more_files} at={v.files_at} file={files.file} setFile={(file) => setFiles({ file })} onClose={() => setFiles(null)} />}
+      {aboutOpen && <ProjectDialog room={v.room} onClose={() => setAboutOpen(false)} />}
     </section>
   );
 }
@@ -245,6 +260,7 @@ function RoomView({ id }: { id: number }) {
 // What the agents wait on the person for, answered here as in the agent's own chat: the same cards (task/Asks.tsx), read
 // from the agent's chat as the Needs you page reads them.
 function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
+  const state: any = useAppState();
   const qs = useQueries({ queries: agents.map((a) => ({ queryKey: ["room-asks", a.task], queryFn: () => api("GET", `/api/tasks/${a.task}`) as Promise<any> })) });
   // A request that comes in is brought into view once it is read, as the last thing said is.
   const box = useRef<HTMLLIElement>(null);
@@ -271,6 +287,7 @@ function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
               ) : (
                 <div className="legacy [&_.ask-card]:mt-0">
                   {perms.map((p) => <AskCard key={p.id} p={p} v={t} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} speaker={t.task?.speaker} room />)}
+                  <ShareAskCards st={state} taskId={a.task} />
                 </div>
               )}
             </div>
@@ -385,22 +402,59 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
   );
 }
 
+const READS = "Its agents can read everything in the project’s folder on this computer, and change nothing in it.";
+
+// Which project a team chat is about, of its organization's: none to begin with.
+function ProjectChoice({ id, org, value, onChange }: { id: string; org: string; value: string; onChange: (v: string) => void }) {
+  const state: any = useAppState();
+  const projects = projectsIn(state, org).filter((p: any) => !p.archived_ts || String(p.id) === value);
+  return (
+    <Choose id={id} name={id} label="Project" variant="field" value={value} onChange={onChange}
+      options={[["", "No project"], ...projects.map((p: any): [string, string, string] => [String(p.id), p.name, p.path])]} />
+  );
+}
+
+function ProjectDialog({ room, onClose }: { room: Room["room"]; onClose: () => void }) {
+  const was = room.project ? String(room.project.id) : "";
+  const [value, setValue] = useState(was);
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy) return;
+    setBusy(true); setWhy("");
+    try {
+      await api("POST", `/api/rooms/${room.id}/project`, { project: value ? Number(value) : null });
+      void queryClient.invalidateQueries({ queryKey: ["room", room.id] });
+      onClose();
+    } catch (e) { setWhy((e as Error).message); }
+    setBusy(false);
+  };
+  return (
+    <FormDialog id="team-project-form" submitId="team-project-save" open onOpenChange={(o) => { if (!o) onClose(); }} busy={busy} busyText="Saving…"
+      onSubmit={() => void save()} title="What this team chat is about" submit="Save" description={`${READS} It counts from each agent’s next answer.`}>
+      <Field label="Project">{() => <ProjectChoice id="team-project" org={room.org} value={value} onChange={(v) => { setValue(v); setWhy(""); }} />}</Field>
+      <Refusal id="team-project-why" text={why} />
+    </FormDialog>
+  );
+}
+
 function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { id: org, org: orgRow } = useOrg();
   const agents = useOrgAgents(org, { enabled: open });
   const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState("");
+  const [project, setProject] = useState("");
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
   const [was, setWas] = useState(open);
-  if (open !== was) { setWas(open); if (open) { setPicked([]); setName(""); setWhy(""); } }
+  if (open !== was) { setWas(open); if (open) { setPicked([]); setName(""); setProject(""); setWhy(""); } }
   const toggle = (id: string) => { setWhy(""); setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : p.length >= MAX_MEMBERS ? p : [...p, id])); };
   const make = async () => {
     if (busy) return;
     if (picked.length < MIN_MEMBERS) { setWhy(`Pick at least ${MIN_MEMBERS} agents. For one, start a quick chat.`); return; }
     setBusy(true);
-    const r = await act(() => api("POST", "/api/rooms", { org, agents: picked, name: name.trim() }), "Team chat made.");
+    const r = await act(() => api("POST", "/api/rooms", { org, agents: picked, name: name.trim(), project: project ? Number(project) : null }), "Team chat made.");
     setBusy(false);
     if (r) {
       void queryClient.invalidateQueries({ queryKey: ["rooms"] });
@@ -452,6 +506,7 @@ function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }
       <Field id="team-name" label="Name" optional>
         {(p) => <TextInput {...p} value={name} maxLength={120} autoComplete="off" placeholder="e.g. Launch plan" onChange={(e) => setName(e.target.value)} />}
       </Field>
+      <Field label="Project" optional hint={READS}>{() => <ProjectChoice id="team-about" org={org} value={project} onChange={(v) => { setProject(v); setWhy(""); }} />}</Field>
       <Refusal id="team-why" text={why} />
     </FormDialog>
   );

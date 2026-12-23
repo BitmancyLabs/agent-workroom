@@ -502,6 +502,7 @@ pub const ACTIONS: &[Action] = &[
     a("share.remove", "stopped sharing {folder}"),
     // Team chats (docs/team-chats.md).
     a("room.make", "made the team chat {name}"),
+    a("room.project", "said what a team chat is about: {name}"),
     a("room.say", "wrote to a team chat: {text}"),
     a("room.stop", "stopped the team chat"),
     a("room.turn", "an agent answered in the team chat"),
