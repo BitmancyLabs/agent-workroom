@@ -131,6 +131,11 @@ class Workroom:
         # such commands to see what a request does. part32 checks the rule's default.
         self.env.update(WORKROOM_AGENT_PROGRAM=FAKE, WORKROOM_AGENT_LOGIN_FILE="none", WORKROOM_AGENT_EGRESS="",
                         WORKROOM_RULES_READ_COMMANDS="ask", WORKROOM_CONFIG=str(pathlib.Path(home).parent / "no-settings.toml"))
+        # Each start keeps the two programs it was made from. Copied, that is more than 200 MB of a debug build for each
+        # of the hundreds of starts of one run, which a slower machine's disk does not carry beside the tests themselves
+        # (a start then took more than its ten seconds, a call more than thirty). So they are linked here
+        # (programs.rs); the part that is about them, restart_cuts, takes this away and has them copied.
+        self.env.update(WORKROOM_TEST_PROGRAMS_LINKED="1")
         self.env.update(extra_env or {})
 
     def start(self, back=True):

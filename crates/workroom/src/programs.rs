@@ -18,6 +18,13 @@
 //!
 //! When they cannot be kept (that rule, a full disk, a data folder no program may run from), Workroom runs the installed ones as
 //! it did before, says so, and has no part of a restart in which new turns start (`engine/restart.rs`).
+//!
+//! The tests start a Workroom several hundred times in one run, each from a debug build of more than 200 MB. Copied
+//! each time, that is tens of gigabytes written beside the tests, enough to make a slower machine's disk hold up
+//! everything else that writes. So a debug build that is asked to (`WORKROOM_TEST_PROGRAMS_LINKED`, `test_hooks.rs`)
+//! gives the two files a second name in its folder instead of copying them, where the disk allows it. No release build
+//! reads that. A second name is the same file: an update that puts a new file in the installed one's place leaves it as
+//! it was, and one that wrote into the installed file itself would change it, which is why an installed Workroom copies.
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -67,6 +74,13 @@ pub fn keep(home: &Path, installed: &Path) -> PathBuf {
 }
 
 fn copies(home: &Path, installed: &Path, beside: &Path) -> Result<Kept, String> {
+    let linked = test_hook!("WORKROOM_TEST_PROGRAMS_LINKED").is_some();
+    copies_as(home, installed, beside, linked)
+}
+
+/// [`copies`]; with `linked`, each is a second name for the installed file where one can be made, and a copy where not
+/// (another disk, a system that forbids it).
+fn copies_as(home: &Path, installed: &Path, beside: &Path, linked: bool) -> Result<Kept, String> {
     let all = home.join(FOLDER);
     crate::fsutil::private_dir(home)?;
     crate::fsutil::private_dir(&all)?;
@@ -82,6 +96,10 @@ fn copies(home: &Path, installed: &Path, beside: &Path) -> Result<Kept, String> 
     crate::fsutil::private_dir(&dir)?;
     let copy = |from: &Path, name: &str| {
         let to = dir.join(name);
+        // A second name has the file's own rights, which are the installed program's and stay as they are.
+        if linked && std::fs::hard_link(from, &to).is_ok() {
+            return Ok(to);
+        }
         std::fs::copy(from, &to)
             .and_then(|_| std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o500)))
             .map(|()| to)
@@ -215,6 +233,73 @@ mod tests {
             let refused = Session::start(start).unwrap_err().to_string();
             assert!(refused.contains(why), "{why:?} in {refused:?}");
         }
+    }
+
+    /// What the tests ask for: no copy, and still the programs this start was made from once an update has put new
+    /// files in their place.
+    #[test]
+    fn linked_they_are_the_installed_files_under_a_second_name_and_outlive_an_update() {
+        use std::os::unix::fs::MetadataExt;
+        let dir = testdir::TestDir::new("workroom-programs", "linked");
+        let (bin, home) = (dir.join("bin"), dir.join("home"));
+        std::fs::create_dir_all(&bin).unwrap();
+        for name in ["workroom", "workroom-fence"] {
+            std::fs::copy("/bin/true", bin.join(name)).unwrap();
+            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
+        let file = |p: &Path| std::fs::metadata(p).unwrap();
+        let k = copies_as(
+            &home,
+            &bin.join("workroom"),
+            &bin.join("workroom-fence"),
+            true,
+        )
+        .unwrap();
+        for (kept, name) in [(&k.workroom, "workroom"), (&k.fence, "workroom-fence")] {
+            let (ours, theirs) = (file(kept), file(&bin.join(name)));
+            assert_eq!(
+                (ours.dev(), ours.ino()),
+                (theirs.dev(), theirs.ino()),
+                "{name} was copied"
+            );
+            assert_eq!(
+                theirs.permissions().mode() & 0o777,
+                0o755,
+                "the installed {name} got other rights"
+            );
+        }
+        assert_eq!(
+            file(k.fence.parent().unwrap()).permissions().mode() & 0o777,
+            0o700
+        );
+        // An update: a new file is put in the place of each.
+        let was = std::fs::read("/bin/true").unwrap();
+        for name in ["workroom", "workroom-fence"] {
+            std::fs::write(bin.join(format!("{name}.new")), "the next version").unwrap();
+            std::fs::rename(bin.join(format!("{name}.new")), bin.join(name)).unwrap();
+        }
+        for one in [&k.workroom, &k.fence] {
+            assert_eq!(std::fs::read(one).unwrap(), was);
+        }
+        // The folder goes as a copy's does, and takes nothing of the installed ones with it.
+        std::fs::remove_dir_all(k.fence.parent().unwrap()).unwrap();
+        assert_eq!(
+            std::fs::read(bin.join("workroom")).unwrap(),
+            b"the next version"
+        );
+        // Asked for nothing, it copies, as an installed Workroom always does.
+        std::fs::copy("/bin/true", bin.join("workroom")).unwrap();
+        std::fs::copy("/bin/true", bin.join("workroom-fence")).unwrap();
+        let k = copies_as(
+            &home,
+            &bin.join("workroom"),
+            &bin.join("workroom-fence"),
+            false,
+        )
+        .unwrap();
+        assert_ne!(file(&k.workroom).ino(), file(&bin.join("workroom")).ino());
+        assert_eq!(file(&k.workroom).permissions().mode() & 0o777, 0o500);
     }
 
     #[test]

@@ -24,7 +24,8 @@ def restart_cuts(base, others):
         from_ = pathlib.Path(WORKROOM).parent
         for name in ("workroom", "workroom-fence"):
             shutil.copy2(from_ / name, there / name)
-        h = Workroom(base / "h-rc", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MINUTE_SECS": str(MINUTE)})
+        # Copied here, as an installed Workroom does it: this part is about those copies.
+        h = Workroom(base / "h-rc", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_TEST_MINUTE_SECS": str(MINUTE), "WORKROOM_TEST_PROGRAMS_LINKED": ""})
         h.program = there / "workroom"
         # A sandbox program that is a link is refused at the start, not copied and run from the copy.
         linked = base / "rc-linked"; linked.mkdir()
