@@ -113,7 +113,7 @@ RULES = [
     (SRC + "api/*", "flow:walk page:sign-in page:live"),
     (SRC + "api/restart.rs", "flow:restart_waits page:restart"),
     (SRC + "api/secure.rs", "flow:https page:https page:plain-http"),
-    (SRC + "api/http.rs", "page:updated page:plain-http"),
+    (SRC + "api/http.rs", "flow:intake page:updated page:plain-http"),
     (SRC + "https*", "flow:https page:https"),
     (SRC + "main.rs", "flow:walk flow:task_command"),
     (SRC + "db.rs", "flow:walk flow:harder flow:backups"),
@@ -260,7 +260,7 @@ RULES = [
     (APP + "task/RunsAs.tsx", "page:switch-agent"),
     (APP + "task/WaitCard.tsx", "page:needs page:shares"),
     (APP + "task/Proposals.tsx", "page:requests page:leads"),
-    (APP + "task/chatView.ts", "page:local-models page:switch-agent"),
+    (APP + "task/chatView.ts", "page:local-models page:switch-agent page:send page:task page:words"),
     (APP + "task/finish.tsx", "page:after-finish page:needs"),
     (APP + "views/settings/controls.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
     (APP + "views/settings/ProjectSettingsDialog.tsx", "page:settings-search page:check-fix page:quick-check page:task-setup page:after-finish page:network"),
@@ -306,6 +306,7 @@ RULES = [
     (TESTS + "common/*", "unit:workroom"),
     (TESTS + "browser.mjs", "page:frame page:kit checks:browser_find"),
     (TESTS + "kitpage.mjs", "page:kit page:frame page:live"),
+    (TESTS + "workflow_files.mjs", "web-lib.mjs"),
     (TESTS + "overlap.mjs", "page:frame page:layout-narrow page:layout-wide"),
     (TESTS + "layout-check.mjs", "page:layout-narrow page:layout-wide"),
     # Everything else in the repository.
@@ -324,6 +325,8 @@ RULES = [
     ("scripts/ci_install_sandbox.sh", "none"),
     ("scripts/merge_main.sh", "none"),
     ("scripts/vendored.sha256", "checks:vendored"),
+    # Run by crates/workroom/tests/sign_in_rules.rs.
+    ("scripts/sign_in_check.py", "unit:workroom"),
     ("tests/install/test_*", "install"),
     ("docs/changes/*", "checks:changelog"),
     ("CHANGELOG.md", "checks:changelog checks:version"),
@@ -342,6 +345,7 @@ RULES = [
 # What every file of a kind gets besides. A file that only these match is one nothing is known about.
 WIDE = [
     ("crates/*.rs", "checks:module_loops checks:project_folder"),
+    ("crates/workroom/src/engine/*.rs", "checks:engine_areas"),
     ("scripts/*.py", "checks:vendored"),
     (APP + "*", "types web-lib.mjs"),
     (APP + "*.ts*", "checks:page_loops"),

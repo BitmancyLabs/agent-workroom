@@ -326,9 +326,18 @@ fn handle(
         Ok(req) => req,
         Err((status, why, hook)) => {
             if let Some(id) = hook {
-                engine.hook_too_large(&id);
+                let kind = if status == 411 {
+                    "no length"
+                } else {
+                    "too large"
+                };
+                engine.hook_unread(&id, kind);
             }
-            return respond_json(&mut stream, status, &json!({"error": why}));
+            respond_json(&mut stream, status, &json!({"error": why}));
+            if status == 411 {
+                close_unread(&mut stream);
+            }
+            return;
         }
     };
     // A webhook: answered before the password is asked for, to anyone, and let in by its signature alone.

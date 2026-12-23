@@ -508,6 +508,11 @@ Where a project's work is (its folder, its base branch, the history Workroom kee
 file, `project_folder.rs`: everything else asks the project, and `tests/checks/test_project_folder.py` refuses a read
 of those columns anywhere else.
 
+The engine is one of those modules, of many files that still lead back to one another. They are sorted into areas, from
+the database and the record at the bottom to backups at the top, and an area may use the ones below it.
+`tests/checks/test_engine_areas.py` holds the areas and the calls that go up still, a list that only gets shorter: it
+refuses a new one, and a new file of the engine that has no area.
+
 ### Claude Code's sandbox inside Workroom's
 
 Workroom starts every agent program in a sandbox. Claude Code then puts each command it runs in a second, smaller one
@@ -598,6 +603,16 @@ in with the page password, or is refused when there is none. What holds the door
   not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
   password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
   `api/tests.rs` holds it on the function `handle` uses.
+- **A POST says how long it is.** One with no `Content-Length`, or one that names `Transfer-Encoding`, with a length
+  beside it or not, is refused with 411 from its head alone, a hook's too (`api/http.rs`). What it still sends is read
+  and dropped for 10 seconds at most, so that the sender reads the answer, and the connection is closed: nothing of
+  its body is ever taken as a request. A length of 0 is a length. Tests in `api/tests.rs` and the flow part `intake`
+  hold it.
+- **The sign-in is checked from outside, by another project's rules.** `scripts/sign_in_check.py`, an unchanged copy
+  of Latchwise's own check, drives a running Workroom as a stranger would (`crates/workroom/tests/sign_in_rules.rs`,
+  in `cargo test`, so on every pull request). Where it cannot run, the test fails and says NOT RUN. One
+  difference is chosen, and the test gives the check Workroom's own number: Latchwise says a body is at most 2 MB, and
+  a signed-in person's may be 12 MB here, for attached files.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
