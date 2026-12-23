@@ -582,6 +582,10 @@ fn stop_at(p: &mut Place, t: i64, at: &'static str) {
         "{at}"
     );
     assert_eq!(p.e.finish_row(t).unwrap()["state"], "going", "{at}");
+    // Its command after Finish is still to start: whoever waits for the task is not told that it is over.
+    if p.state(t) == "merged" {
+        assert_eq!(p.e.standing_word(t), "finishing", "{at}");
+    }
     // What still runs of it, such as who watches the command after Finish, moves nothing any more.
     lock(&p.e.finish_line.going).insert(p.project, false);
 }

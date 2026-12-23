@@ -139,6 +139,11 @@ impl Engine {
         match TaskState::of(task) {
             Some(TaskState::Discarded) => return Ok("discarded"),
             Some(TaskState::Merged) if !busy => {
+                // Its work is in, and the start of the project's command after Finish is not written yet. Asked first:
+                // what goes on now and ends meanwhile has said it.
+                if self.finish_goes_on(task_id) {
+                    return Ok("finishing");
+                }
                 let said = self.after_finish_said(task_id)?;
                 // One that did not go well is told at once, also where the command for all that was finished together
                 // is still to come.

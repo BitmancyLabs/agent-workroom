@@ -31,6 +31,18 @@ impl Place {
     fn standing(&self, id: i64) -> &'static str {
         self.e.standing_word(id)
     }
+
+    /// Until the task's command ended and the project lets go of it. That comes a moment after its end is said, so that
+    /// what goes in next goes in after all of it is said.
+    fn over(&self, what: &str, id: i64) {
+        self.wait(what, || {
+            self.standing(id) == "finished"
+                && self
+                    .e
+                    .finish_command(self.project)
+                    .is_ok_and(|out| out.is_none_or(|out| out.ended.is_some()))
+        });
+    }
 }
 
 #[test]
@@ -61,7 +73,7 @@ fn a_command_sees_only_its_own_tasks_work_when_two_are_finished_together() {
             p.wrote(),
             [format!("{one}: one's one "), format!("{two}: one's two's ")]
         );
-        p.wait("nothing is waited for", || p.standing(two) == "finished");
+        p.over("the second one's command ended", two);
         assert!(matches!(p.e.finish_command(p.project), Ok(None)));
     });
 }
@@ -72,7 +84,7 @@ fn one_that_fails_stops_the_line_once_until_it_ran_well_again() {
         let (one, two) = (p.task("a.txt", "2\n"), p.task("b.txt", "2\n"));
         p.sets(json!({"command": format!("test -e '{}'", p.dir.join("mended").display())}));
         p.finish(one).unwrap();
-        p.wait("it failed", || p.standing(one) == "finished");
+        p.over("it failed", one);
         assert_eq!(p.finish(two).unwrap()["in_line"], true);
         p.wait("the line says so", || p.view(two)["still"] == true);
         p.walk();
@@ -337,10 +349,10 @@ fn an_older_one_run_again_is_waited_for_beside_one_that_failed() {
     );
     p.sets(json!({"command": "true"}));
     p.finish(old).unwrap();
-    p.wait("the older one is done", || p.standing(old) == "finished");
+    p.over("the older one is done", old);
     p.sets(json!({"command": "false"}));
     p.finish(one).unwrap();
-    p.wait("the newer one failed", || p.standing(one) == "finished");
+    p.over("the newer one failed", one);
     p.sets(json!({"command": p.once("go", "$WORKROOM_TASK $(cat c.txt)")}));
     p.finish(two).unwrap();
     p.walk();
@@ -353,7 +365,7 @@ fn an_older_one_run_again_is_waited_for_beside_one_that_failed() {
     p.walk();
     assert_eq!(p.state(two), "idle");
     p.opens("go");
-    p.wait("the older one ran again", || p.standing(old) == "finished");
+    p.over("the older one ran again", old);
     let before = std::fs::read_to_string(p.dir.join("wrote")).unwrap();
     assert!(before.starts_with(&format!("{old} ")), "{before}");
 
@@ -376,10 +388,10 @@ fn going_on_past_one_that_failed_does_not_go_past_one_that_runs() {
     );
     p.sets(json!({"command": "true"}));
     p.finish(old).unwrap();
-    p.wait("the older one is done", || p.standing(old) == "finished");
+    p.over("the older one is done", old);
     p.sets(json!({"command": "false"}));
     p.finish(one).unwrap();
-    p.wait("the newer one failed", || p.standing(one) == "finished");
+    p.over("the newer one failed", one);
     p.finish(two).unwrap();
     p.walk();
     let stands = p.e.finish_command(p.project).unwrap().unwrap();
