@@ -22,6 +22,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            input in updates (first a part of it, `partialArgs`), the first line as the answer
   pisay TEXT               say TEXT as Pi says a message with Workroom's extension: the extension's two marked lines
                            around it (`_meta.piAcp.notify`), and no line end after it
+  pisilent                 a message as Pi sends it that has no words in it
+  /notice TEXT             (the prompt's first word) a command an extension of Pi's answers with a notice, without the model
   pinote TEXT              what the adapter says itself, as it sends it: a part of the answer with no mark
   pihalf A|TEXT|B          the message A B, with a marked note of an extension's, TEXT, in the middle of it
   messages A|B             two messages with nothing between them but their ids (`messageId`)
@@ -320,6 +322,10 @@ def run_prompt(msg):
         update(sid, {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Compaction completed.\nTokens before: " + str(12_000 * conversation["turns"])}})
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
+    if prompt.startswith("/notice "):
+        pi_notice(sid, prompt.split(" ", 1)[1])
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
     if "The person moved this item from" in prompt:
         prompt = "\n".join(l for l in prompt.split("\n") if not l.strip().startswith("spent "))
     only = [l.strip().split(" ", 1)[1] for l in prompt.split("\n") if l.strip().startswith(("only ", "spent "))]
@@ -347,6 +353,8 @@ def run_prompt(msg):
         elif verb == "pisay":
             half = len(rest) // 2
             pi_message(sid, rest[:half], rest[half:])
+        elif verb == "pisilent":
+            pi_message(sid)
         elif verb == "pinote":
             a_part(sid, rest)
         elif verb == "pihalf":

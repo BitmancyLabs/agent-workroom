@@ -815,9 +815,12 @@ impl Engine {
                         } else if stop == "end_turn"
                             && end.said.trim().is_empty()
                             && end.acp.program_said
+                            && end.acp.writing.is_none()
+                            && end.acp.tools.is_empty()
                             && super::rest::is_agent_command(&ctx.prompt)
                         {
-                            // A command of the program's own, which it answered itself: the model had no part in it.
+                            // A command of the program's own, which it answered itself: the model wrote no message and
+                            // called no tool. A command that does ask the model (`/skill:name`) owes a reply.
                             json!({"subtype": "end_turn", "is_error": false, "result": ""})
                         } else if stop == "end_turn" && end.said.trim().is_empty() {
                             // An agent that ends its turn without a word (Antigravity CLI 1.5.30 did, after a refused
@@ -1133,7 +1136,7 @@ impl Engine {
     /// not write: a line of its own in the conversation, never part of what the agent said, so that it counts for
     /// nothing that is read from the agent's words. It stays visible, under the program's name.
     fn program_says(&self, ctx: &TurnCtx, text: &str, end: &mut TurnEnd) {
-        let said = clip(text.trim(), 2000);
+        let said = clip(text.trim(), MAX_SAY_BYTES);
         if said.is_empty() {
             return;
         }

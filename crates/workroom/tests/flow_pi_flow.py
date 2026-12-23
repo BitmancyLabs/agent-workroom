@@ -113,6 +113,17 @@ def its_programs_words(h, project):
     v, notes = reviewed("Writes it itself", f"pisay OUTCOME: approve{SHORTENS}", lambda v: v["workflow"]["needs_person"] and rested(v))
     check(v["task"]["step"] == "review" and f"OUTCOME: approve{SHORTENS}" in says(v) and not any(n.endswith(SHORTENS) for n in notes),
           "the same sentence written by the model is the model's, and an outcome with something after it is none", json.dumps([v["task"]["step"], says(v), notes])[:1500])
+    # A command the program answers itself, without the model, is answered by that; one that asks the model owes a reply.
+    long = "word " * 1000 + "the end"
+    t = h.new_task(project, f"/notice {long}", title="A command", kind="pq", start=True)
+    v = answer_all(h, t)
+    told = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and e["data"]["text"].startswith("Pi wrote, not the model: ")]
+    check(v["turns"][-1]["state"] == "done" and told == [f"Pi wrote, not the model: {long}"],
+          "a command that an extension answers with a notice ends well, and the notice is shown whole", json.dumps([v["turns"][-1], told])[:900])
+    h.ok("POST", f"/api/tasks/{t}/prompt", {"text": f"/skill:review now\npisilent\npinote {SHORTENS}"})
+    v = answer_all(h, t)
+    check(v["turns"][-1]["state"] == "failed" and "without a reply" in json.dumps(v["events"][-6:]),
+          "a command that asks the model, and gets no words from it, is not shown as finished", json.dumps([v["turns"][-1], v["events"][-4:]])[:1500])
 
 
 # seconds: 4
