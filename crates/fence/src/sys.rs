@@ -1,8 +1,9 @@
 //! Every system call the fence makes that the standard library does not offer, in one place, so that the crate
 //! behind them (`rustix`) can be changed here and nowhere else.
 //!
-//! The crate forbids `unsafe` code everywhere but in one function here, [`close_others_on_exec`], which needs to
-//! name descriptors by number (`rustix` 1.1.6 has no `close_range`); its comment says why that is sound.
+//! The crate forbids `unsafe` code everywhere but in two functions here: [`close_others_on_exec`], which needs to
+//! name descriptors by number (`rustix` 1.1.6 has no `close_range`), and [`hold_to`], which hands the kernel a filter
+//! (`rustix` has no call for that). Their comments say why each is sound.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Write};
@@ -140,6 +141,53 @@ pub fn close_others_on_exec(keep: &[RawFd]) -> io::Result<usize> {
         }
     }
     Ok(marked)
+}
+
+/// The kernel's release as it gives it, such as `6.8.0-45-generic`.
+pub fn kernel_release() -> String {
+    rustix::system::uname()
+        .release()
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// Hold this process, and every program it becomes or starts, to a list of system calls (`seccomp::filter`), beside the
+/// ones it is held to already. There is no way back.
+///
+/// It holds the calling thread, so call it only in a process with one thread that is about to exec.
+#[allow(unsafe_code)]
+pub fn hold_to(filter: &[crate::seccomp::Step]) -> io::Result<()> {
+    use std::ffi::{c_int, c_ulong};
+    /// The kernel's `struct sock_fprog`.
+    #[repr(C)]
+    struct Program {
+        len: u16,
+        steps: *const crate::seccomp::Step,
+    }
+    // The C library the standard library is linked with has it.
+    extern "C" {
+        fn prctl(option: c_int, ...) -> c_int;
+    }
+    const NO_NEW_PRIVS: c_int = 38;
+    const SECCOMP: c_int = 22;
+    const FILTER: c_ulong = 2;
+    const NOTHING: c_ulong = 0;
+    let len = u16::try_from(filter.len())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "the filter is too long"))?;
+    let program = Program {
+        len,
+        steps: filter.as_ptr(),
+    };
+    // Sound: the first call takes numbers only. The second reads `len` steps of the kernel's own layout (`Step` is
+    // `repr(C)`) from a slice that is borrowed until this function returns, and copies them; it writes nothing here.
+    let failed = unsafe {
+        prctl(NO_NEW_PRIVS, 1 as c_ulong, NOTHING, NOTHING, NOTHING) != 0
+            || prctl(SECCOMP, FILTER, &raw const program, NOTHING, NOTHING) != 0
+    };
+    if failed {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 // ---- one step at a time through a folder tree, never following a link (files in and out: `copy.rs`)

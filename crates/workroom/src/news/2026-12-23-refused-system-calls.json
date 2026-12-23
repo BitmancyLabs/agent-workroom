@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "04:50",
+  "kind": "improved",
+  "title": "Sandboxes keep more of your computer's core out of reach",
+  "body": "Every sandbox now refuses rare calls to the system, by Docker's own list. Some things stop working in it: perf and rr, io_uring, numactl, keyctl and 32-bit programs (\"Bad system call\"). Builds, tests, debuggers and browsers go on.",
+  "open": "",
+  "moved": []
+}
