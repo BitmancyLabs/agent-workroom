@@ -32,7 +32,7 @@ use std::process::{Command, ExitStatus, Stdio};
 
 use crate::bwrap::{self, Caps, Relay, Scope, Spec};
 use crate::scratch::{self, Scratch};
-use crate::{copy, env, none, remove, sys, Backend};
+use crate::{copy, env, none, pause, remove, sys, Backend};
 
 /// The program that stops a scope, by absolute path (never looked up).
 pub const SYSTEMCTL: &str = "/usr/bin/systemctl";
@@ -492,12 +492,13 @@ impl Session {
                     Some(word) => places.here(word).into(),
                     None => word.clone(),
                 };
-                let env = self
+                let mut env: BTreeMap<String, String> = self
                     .spec
                     .env
                     .iter()
                     .map(|(name, value)| (name.clone(), places.here(value)))
                     .collect();
+                env.insert(MARK.to_string(), self.id.clone());
                 let (scope, unit) = self.scope_of(n);
                 let argv: Vec<OsString> = scope
                     .as_ref()
@@ -653,6 +654,7 @@ impl Session {
     /// the fence and everything in it (bubblewrap is started with "die with the parent"), and this call does not
     /// reach it.
     pub fn stop(&mut self) -> Vec<String> {
+        self.end_left();
         let mut stopped = Vec::new();
         for unit in std::mem::take(&mut self.units) {
             if stop_unit(&unit) {
@@ -660,6 +662,13 @@ impl Session {
             }
         }
         stopped
+    }
+
+    /// Where there is no fence: end what the session's programs left running. A fence ends that with its program.
+    pub fn end_left(&self) {
+        if self.backend == Backend::None {
+            pause::end_marked(&format!("{MARK}={}", self.id));
+        }
     }
 
     /// Remove everything in the session's folder: the work copy, the records, the list. Call it after
@@ -756,7 +765,7 @@ impl Session {
                         "limits: {} of memory and {} processes for each command; what it leaves running ends with the session",
                         scope.memory_max, scope.tasks_max
                     ),
-                    None => "limits: none; a program that it leaves running may go on after it"
+                    None => "limits: none; what it leaves running is ended after it, unless it was started so as not to be found"
                         .to_string(),
                 });
                 lines
@@ -788,6 +797,9 @@ fn outer_env(
         ))
     })
 }
+
+/// In the environment of every program of a session with no fence: which session it is of ([`Session::end_left`]).
+const MARK: &str = "WORKROOM_SESSION";
 
 /// systemd-run and systemctl find this user's manager through these two.
 const MANAGER_ENV: [&str; 2] = ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"];

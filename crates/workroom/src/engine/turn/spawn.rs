@@ -2,6 +2,15 @@
 
 use super::super::warm::{self, Program};
 use super::*;
+use std::time::Instant;
+
+/// How long the error output of a program with no sandbox is waited for once it has ended: something it left running
+/// may hold it open.
+const LEFT_WAIT: Duration = Duration::from_secs(2);
+
+fn has_ended(child: &Mutex<Child>) -> bool {
+    matches!(lock(child).try_wait(), Ok(Some(_)))
+}
 
 impl Engine {
     /// Give the running Claude Code turn the person's waiting messages (or only the one `only` names), in their
@@ -595,6 +604,7 @@ impl Engine {
         // turn went well enough to keep it.
         let mut asked_to_keep = false;
         let mut parked = false;
+        let mut left_ended = false;
         // An agent program that only starts another one never reaches its model (`launchers.rs`).
         let mut launcher = launchers::Watch::new(!again);
         let ran_a_tool = |end: &TurnEnd| end.parts.tools > 0 || end.acp.ran_a_tool();
@@ -628,6 +638,15 @@ impl Engine {
                     break;
                 }
                 Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // With no sandbox what the program left running does not end with it, and may hold its output open.
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    if live.open.is_some() && has_ended(&child) =>
+                {
+                    lock(&live.fence).end_left();
+                    if std::mem::replace(&mut left_ended, true) {
+                        break;
+                    }
+                }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
             if !acp {
@@ -868,9 +887,12 @@ impl Engine {
         watched: Option<(Arc<AtomicBool>, u64, Arc<AtomicUsize>)>,
     ) -> TurnEnd {
         // The rest of its output, which no turn reads any more.
-        while let Ok(out) = program.lines.recv() {
-            if matches!(out, warm::Out::End) {
-                break;
+        loop {
+            match program.lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                // Something that was not found holds it open (as in the turn's loop).
+                Err(_) if live.open.is_some() && has_ended(&program.child) => break,
+                _ => {}
             }
         }
         let status = loop {
@@ -880,8 +902,17 @@ impl Engine {
                 Err(_) => break None,
             }
         };
+        if live.open.is_some() {
+            lock(&live.fence).end_left();
+        }
         if let Some(errors) = program.errors {
-            let _ = errors.join();
+            let since = Instant::now();
+            while live.open.is_some() && !errors.is_finished() && since.elapsed() < LEFT_WAIT {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            if live.open.is_none() || errors.is_finished() {
+                let _ = errors.join();
+            }
         }
         if let Some((quieted, quiet, renewed)) = watched {
             if quieted.load(Ordering::SeqCst) {

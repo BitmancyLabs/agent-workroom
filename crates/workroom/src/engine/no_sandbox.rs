@@ -65,7 +65,8 @@ impl Open {
 const NO_SANDBOX: &str = "No sandbox holds you: the person chose that for this project. You run as the person, on their \
 own computer, with their files, their network and their other programs in reach, and nothing outside your working folder \
 is undone or shown to them afterwards. So leave everything else on the computer as it is unless they asked for it, open \
-no file that holds keys or sign-ins, and do not change Workroom's own settings or files.";
+no file that holds keys or sign-ins, and do not change Workroom's own settings or files. What you leave running is \
+ended with your turn.";
 
 /// The same for a turn that only reads the work, in place of what [`READER_NOTE`] says of the folder.
 const READS: &str = "\n\nThis turn only reads. Change no file, in your working folder or anywhere else: what you change \

@@ -75,14 +75,17 @@ def no_sandbox(base, others):
     said = turn(t, f"cat {took['at']}/plan.txt\nargv")
     check(any("the plan in the notes" in x for x in said) and f"--add-dir {settings.parent}/ref {notes}" in " ".join(said), "a folder shared with it is named where it finds it", str(said)[-900:])
 
-    # A stop ends what it left running, also what left its group.
+    # What it leaves running, in a session of its own, ends with its turn, and after a stop.
+    running = lambda of: [p.name for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and of in read(p / "cmdline")]
+    turn(t, "ticker left.txt\nsleep 1")
+    check(list(h.home.rglob("left.txt")) and running(b"/left.txt'; sleep") == [], "nothing an agent left running goes on after its turn", str(running(b"/left.txt'; sleep")))
     h.prompt(t, "ticker ticks.txt\nsleep 30")
     ticks = lambda: list(h.home.rglob("ticks.txt"))
     until(lambda: ticks() and ticks()[0].stat().st_size > 0, "the ticker's file")
     ticking = f">> '{ticks()[0]}'".encode()
     h.ok("POST", f"/api/tasks/{t}/stop")
     h.wait(t, idle)
-    left = [p.name for p in pathlib.Path("/proc").iterdir() if p.name.isdigit() and ticking in read(p / "cmdline")]
+    left = running(ticking)
     check(left == [], "a stop ends every process below the agent's program, one in a session of its own too", str(left))
 
     # Work that another agent's message starts is in the sandbox, and says why; so does that of an account with a key.
