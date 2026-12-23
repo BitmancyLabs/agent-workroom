@@ -210,8 +210,9 @@ def ready_build(base, others):
     check(built == {"a": "third a\n", "b": "last b\n", "current": "last b\n"} and last["from_nothing"],
           "after a restart the next one is made whole, and from nothing where a link of the project leads elsewhere now", json.dumps([built, last]))
 
-    # A file that a build saw and that is gone has no time that says so. The command keeps a list of the texts, made once.
-    h.ok("POST", url, {"command": "", "ready": "make; test -e out/list || ls *.txt > out/list"})
+    # A file that a build saw and that is gone has no time that says so. The command keeps a list of the texts, made once,
+    # and not before the new text is there: a look at the projects may come between the command and the commit.
+    h.ok("POST", url, {"command": "", "ready": "make; test -e out/list || test ! -e more.txt || ls *.txt > out/list"})
     (repo / "more.txt").write_text("more\n"); git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "more")
     made("the build with one more")
     more = "more.txt" in (kept / "build/out/list").read_text()
@@ -220,7 +221,7 @@ def ready_build(base, others):
     told = run(five, "make; cat out/list || echo none", "helper rm more.txt\n")
     git(repo, "rm", "-q", "more.txt"); git(repo, "commit", "-q", "-m", "no more")
     after = made("the build with one less")
-    check(more and "none" in told and "built b" in told and after["from_nothing"] and "more.txt" not in (kept / "build/out/list").read_text(),
+    check(more and "none" in told and "built b" in told and after["from_nothing"] and not (kept / "build/out/list").exists(),
           "nothing that was built is used once a file it was built with is gone, in a task and on the base branch", json.dumps([more, told, after]))
 
     # What is kept is by the ignore rules of its commit. A task with others has it nowhere among its own files.
