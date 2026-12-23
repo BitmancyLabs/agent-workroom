@@ -38,6 +38,7 @@ mod gate;
 use gate::*;
 mod http;
 use http::*;
+mod place;
 mod restart;
 mod routes;
 use routes::*;

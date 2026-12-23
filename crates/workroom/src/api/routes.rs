@@ -49,6 +49,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ));
     }
     let parts: Vec<&str> = req.path.trim_matches('/').split('/').collect();
+    reading(|| place::look(engine, req, &parts, &body));
     // An answer about one organization's things and this computer's own (`engine::placing`): the page asks for the open one.
     let org = req.query.get("org").map(String::as_str);
     match (req.method.as_str(), parts.as_slice()) {
@@ -320,6 +321,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "record", "verify"]) => {
             engine.verify_and_waiting(req.query.get("fresh").is_some_and(|v| v == "1"))
         }
+        // Who still asks without saying an organization, and what is asked of another one (`place.rs`).
+        ("GET", ["api", "places"]) => Ok(place::counts().view()),
         ("GET", ["api", "consent"]) => engine.consent_view(),
         ("POST", ["api", "consent"]) => engine.accept_consent(body["hash"].as_str().unwrap_or("")),
         ("GET", ["api", "settings"]) => engine.settings_view(),

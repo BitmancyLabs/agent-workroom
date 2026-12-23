@@ -754,6 +754,12 @@ account, and `runs_as_name`, its name. `kind` beside them is only what was chose
 is the project's own agent. A program that follows a task reads `GET /api/tasks/N/status`
 ([task-command.md](task-command.md#the-requests-behind-it)).
 
+The page names the organization that is open on it with every request (`workroom-org: ID`; `?org=ID` where a header
+cannot be sent). `api/place.rs` says of each kind of request what it is about: the things its path, query and body name,
+a list of many organizations' things, or the whole computer. A new kind that has no line there fails a test. Nothing is
+refused by it yet: `GET /api/places` counts, since the last start, the requests that name no organization or a thing of
+another one (by path, query or body), by their first word and by the program that sent them, and names no thing.
+
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
