@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-22",
+  "time": "20:07",
+  "kind": "fixed",
+  "title": "A check passes only when nothing in it failed",
+  "body": "In a check such as make test | tee log, only the last part counted. Now every part does, and the one that failed is named. Where Workroom cannot know, it says so with a mark of its own. Write || true after a part that may fail.",
+  "open": "settings",
+  "moved": []
+}

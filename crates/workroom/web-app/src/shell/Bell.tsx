@@ -20,6 +20,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { listenReread } from "../lib/soon";
 import { api } from "../lib/api";
+import { useHere } from "../lib/here";
 import { queryClient } from "../lib/query";
 import { go, useRoute } from "../lib/route";
 import { ago } from "../lib/time";
@@ -88,6 +89,8 @@ function Count({ n, className }: { n: number; className?: string }) {
 }
 
 function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
+  // The organization of what it tells of, when that is not the open one.
+  const other = useHere()?.otherOfTask(n.task_id);
   const k = KIND[n.kind] ?? { icon: Bell, tone: "text-muted-foreground", words: n.kind };
   const Ic = k.icon;
   // An item told ready that has moved on since: merged or discarded, or its workflow ended with Finish left to do.
@@ -104,7 +107,7 @@ function NoticeRow({ n, onOpen }: { n: Notice; onOpen: () => void }) {
           </span>
           {n.body && <span className="line-clamp-2 text-xs break-words text-muted-foreground">{n.body}</span>}
           <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-muted-foreground">
-            <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>
+            <span>{words}</span><span aria-hidden>·</span><span>{ago(n.ts)}</span>{other ? <><span aria-hidden>·</span><span data-org-name>{other}</span></> : null}
             {n.waiting === true && <span className="rounded-full bg-wb-s-amber-bg px-1.5 font-sans font-semibold text-wb-s-amber">waits for you</span>}
             {n.waiting === false && <span className="font-sans">{n.kind === "asks" ? "answered" : "no longer held"}</span>}
             {n.now === "finish" && <span data-now="finish" className="rounded-full bg-wb-s-green-bg px-1.5 font-sans font-semibold text-wb-s-green">{`finish it to merge into ${n.into || "the base branch"}`}</span>}

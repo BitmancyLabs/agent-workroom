@@ -12,7 +12,7 @@ mod page;
 mod search;
 
 pub use page::read_page;
-pub use search::{own_address, search, Service};
+pub use search::{own_address, search, Failed, Service, Times, TIMES};
 
 /// The most characters of the web given to an agent by one call. Under what the agent on a bare model takes of a
 /// tool's result (`chat_agent`), so the words around it are never what is cut.

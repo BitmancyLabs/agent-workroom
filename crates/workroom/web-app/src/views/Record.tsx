@@ -6,6 +6,7 @@ import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, happenedAt, lateWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
+import { useHere } from "../lib/here";
 import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
 import { openProjectSettings, openSettings } from "../lib/openSettings";
@@ -104,6 +105,7 @@ export function SandboxView() {
   const st = useAppState();
   const c = useConsent();
   const projects: any[] = st?.projects ?? [];
+  const here = useHere();
   return (
     <>
       <div className="view-head"><div><h1 className="text-balance">Sandbox</h1><p className="dim">What agents can and can't do on this machine, as your settings are now. This is the text of "Before you start".</p></div></div>
@@ -125,7 +127,7 @@ export function SandboxView() {
             const diff = differences(p, st?.agent ?? {});
             return (
               <li key={p.id} data-project={p.id} className="sandbox-project">
-                <div className="row"><b className="grow">{p.name ?? p.path}</b>
+                <div className="row"><b className="grow">{here?.nameOf(p.id) || p.path}</b>
                   <button type="button" className="link" onClick={() => void openProjectSettings(p.id)}>Settings of this project</button></div>
                 {diff.length ? <ul className="plain small">{diff.map((d) => <li key={d}>{d}</li>)}</ul> : <div className="dim small">As every project.</div>}
               </li>

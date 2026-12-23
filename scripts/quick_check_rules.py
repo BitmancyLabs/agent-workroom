@@ -55,6 +55,11 @@ RULES = [
     (ENGINE + "check.rs", "flow:check_fix flow:check_ci flow:quick_check flow:packages page:check-fix flow:venv_links"),
     (ENGINE + "check_fix.rs", "flow:quick_check flow:slow_calls"),
     (ENGINE + "quick_check.rs", "flow:check_fix"),
+    # How every part of a command counts, wherever one is run.
+    (ENGINE + "parts/*", "flow:every_part page:every-part flow:check_fix"),
+    (ENGINE + "verdict*", "flow:every_part page:every-part flow:check_fix"),
+    *[(ENGINE + name, "flow:every_part") for name in (
+        "check.rs", "check_fix.rs", "quick_check.rs", "shell.rs", "setup.rs", "after_finish.rs", "actions/command.rs")],
     (ENGINE + "check_line.rs", "flow:slow_calls flow:check_fix flow:quick_check flow:heavy_commands page:turn-line"),
     (ENGINE + "wait_for.rs", "flow:slow_calls flow:messages flow:same_tools"),
     (ENGINE + "made.rs", "flow:made_files flow:combine flow:heavy_commands"),
@@ -242,7 +247,7 @@ RULES = [
     (APP + "task/*", "page:task page:words"),
     (APP + "task/TaskView.tsx", "page:send page:live page:past-task page:quick-check"),
     (APP + "task/Conversation.tsx", "page:check-fix page:quick-check page:plain-words"),
-    (APP + "task/conversation.ts", "page:check-fix page:quick-check page:after-finish"),
+    (APP + "task/conversation.ts", "page:every-part page:check-fix page:quick-check page:after-finish"),
     (APP + "task/Asks.tsx", "page:plan page:allowed page:shares"),
     (APP + "task/Details.tsx", "page:allowed page:links page:check-fix"),
     (APP + "task/WhyThis.tsx", "page:allowed"),

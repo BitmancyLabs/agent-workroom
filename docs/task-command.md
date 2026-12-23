@@ -98,7 +98,7 @@ For one task also:
 | `waiting` | What waits for an answer. Each has a `kind`: `permission`, `plan` or `question` (with the number `request`), `folder` or `workflow` |
 | `last_reply` | The agent's last words: `ts`, `text`. `null` before it said any |
 | `last_turn` | Its last turn |
-| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed. `null` when none ran |
+| `check` | `state`, `current` (whether it is about the work as it is now), `command`, `exit_code`, `why`, and the end of the `output` of one that failed or is not known to have passed. `null` when none ran |
 | `command_waits` | The command of the task that waits for room on the machine: `words`, `why`. `null` when none does |
 | `errors` | What went wrong since the last message: `ts`, `text` |
 | `note`, `queued`, `proposals` | The task's note, how many messages wait, the tasks its agent proposes |
@@ -112,7 +112,7 @@ The words of `standing`:
 |---|---|
 | goes on | `working`, `resting` (a usage limit), `in_line` (it waits for room to start), `waits_for_items` (tasks it made), `finishing` (the command after Finish runs) |
 | ends with 0 | `ready`, `ended` (its workflow is done, with nothing to merge), `answered` (a quick chat), `finished` |
-| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started` |
+| ends with 3 | `asks`, `decide` (its workflow waits for you), `held` (work from outside, not let in yet), `not_started`, `check_unsure` (its check ended without an error and is not known to have passed: look at it), and `finished` when that is so of the command after Finish |
 | ends with 1 | `failed`, `stopped`, `interrupted`, `check_failed`, `discarded` |
 
 ## Who may use it

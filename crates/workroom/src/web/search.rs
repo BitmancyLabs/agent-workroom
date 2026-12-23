@@ -4,10 +4,13 @@
 //! - Exa and Parallel answer on a public MCP server each, over HTTPS, with no key. They are asked as an MCP client
 //!   asks (streamable HTTP): `initialize`, `notifications/initialized`, one `tools/call`. Nothing of the person, the
 //!   task or this machine is sent, only the words of the search and how many results.
-//! - SearXNG is the person's own server, at the address they typed (`web.searxng`), asked for its JSON.
+//!   When one of the three gets no answer in its time ([`TIMES`]), the whole search is made once more, with the same
+//!   service. An answer of any kind, a refusal too, is never asked for again.
+//! - SearXNG is the person's own server, at the address they typed (`web.searxng`), asked for its JSON, once.
 
-use proxy::{Web, WebAddress, WebAnswer, WebAsk};
+use proxy::{Web, WebAddress, WebAnswer, WebAsk, WEB_TIME};
 use serde_json::{json, Value};
+use std::time::{Duration, Instant};
 
 const EXA: &str = "https://mcp.exa.ai/mcp";
 const PARALLEL: &str = "https://mcp.parallel.ai/mcp";
@@ -17,6 +20,42 @@ const PROTOCOL: &str = "2025-06-18";
 const MOST_OF_ONE: usize = 1500;
 /// Parallel takes a query of about this many characters; the whole search goes with it as the objective.
 const PARALLEL_QUERY: usize = 200;
+
+/// How long each request of a search with a hosted service may take.
+#[derive(Debug, Clone, Copy)]
+pub struct Times {
+    pub hello: Duration,
+    pub ready: Duration,
+    pub call: Duration,
+}
+
+/// Each usually takes under half a second; the search itself is given the most, for it is where the work is. Two whole
+/// tries take 30 seconds at most.
+pub const TIMES: Times = Times {
+    hello: Duration::from_secs(4),
+    ready: Duration::from_secs(3),
+    call: Duration::from_secs(8),
+};
+
+/// Why a search gave nothing.
+#[derive(Debug, Default)]
+pub struct Failed {
+    /// In plain words, for the agent and the person.
+    pub why: String,
+    /// What more there is to know: which request it was, or a service's own words. Empty when there is nothing.
+    pub details: String,
+    /// No answer came in time.
+    stalled: bool,
+}
+
+impl From<String> for Failed {
+    fn from(why: String) -> Failed {
+        Failed {
+            why,
+            ..Failed::default()
+        }
+    }
+}
 
 /// Where searches go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,17 +86,55 @@ pub fn own_address(text: &str) -> Result<WebAddress, String> {
     Ok(at)
 }
 
-/// Search the web for `query` with `service`: the results as text, or why there are none.
-pub fn search(web: &Web, service: &Service, query: &str, results: usize) -> Result<String, String> {
+/// Search the web for `query` with `service`: the results as text, or why there are none. When a hosted service gives no
+/// answer in time, the same search is made once more, unless `go_on` says that it is wanted no longer.
+pub fn search(
+    web: &Web,
+    service: &Service,
+    query: &str,
+    results: usize,
+    times: &Times,
+    go_on: &dyn Fn() -> bool,
+) -> Result<String, Failed> {
+    let first = match once(web, service, query, results, times) {
+        Err(first) if first.stalled && go_on() => first,
+        done => return done,
+    };
+    once(web, service, query, results, times).map_err(|mut second| {
+        if second.stalled {
+            second.why = format!(
+                "{} did not answer. The search was tried twice",
+                service.said()
+            );
+        }
+        let last = if second.details.is_empty() {
+            &second.why
+        } else {
+            &second.details
+        };
+        second.details = format!("First try: {}\nSecond try: {last}", first.details);
+        second
+    })
+}
+
+/// One try of a search.
+fn once(
+    web: &Web,
+    service: &Service,
+    query: &str,
+    results: usize,
+    times: &Times,
+) -> Result<String, Failed> {
     match service {
         Service::Exa => {
             let args = json!({"query": query, "objective": query, "numResults": results});
-            Ok(words_of(&call(web, service, EXA, "web_search_exa", args)?))
+            let result = call(web, service, EXA, "web_search_exa", args, times)?;
+            Ok(words_of(&result))
         }
         Service::Parallel => {
             let (short, _) = super::start_of(query, PARALLEL_QUERY);
             let args = json!({"objective": query, "search_queries": [short]});
-            let result = call(web, service, PARALLEL, "web_search", args)?;
+            let result = call(web, service, PARALLEL, "web_search", args, times)?;
             let words = words_of(&result);
             let found: Option<Value> = serde_json::from_str(&words).ok();
             let list = found.as_ref().and_then(|f| f["results"].as_array());
@@ -71,6 +148,7 @@ pub fn search(web: &Web, service: &Service, query: &str, results: usize) -> Resu
                 headers: &[("Accept", "application/json")],
                 own: true,
                 redirects: 0,
+                time: WEB_TIME,
                 enough: &|_| false,
             })?;
             if answer.status == 403 {
@@ -78,7 +156,8 @@ pub fn search(web: &Web, service: &Service, query: &str, results: usize) -> Resu
                     "{} refused the search (403). A SearXNG server gives results to a program only when its \
                      settings.yml lists json under search: formats:",
                     service.said()
-                ));
+                )
+                .into());
             }
             if answer.status != 200 {
                 return Err(refused(service, &answer));
@@ -162,10 +241,12 @@ fn call(
     server: &str,
     tool: &str,
     args: Value,
-) -> Result<Value, String> {
+    times: &Times,
+) -> Result<Value, Failed> {
     let address = WebAddress::parse(server)?;
-    let post = |body: Value, session: Option<&str>| {
+    let post = |body: Value, session: Option<&str>, time: Duration| {
         let id = body["id"].clone();
+        let started = Instant::now();
         let mut headers = vec![("Accept", "application/json, text/event-stream")];
         if id != 1 {
             headers.push(("MCP-Protocol-Version", PROTOCOL));
@@ -177,15 +258,30 @@ fn call(
             headers: &headers,
             own: false,
             redirects: 0,
-            // A stream may stay open after the answer it was opened for.
+            time,
+            // A message with no id is answered by the status alone. A stream may stay open after the answer it was
+            // opened for.
             enough: &|read| {
-                (read.ends_with(b"\n\n") || read.ends_with(b"\r\n\r\n"))
-                    && event(read, &id).is_some()
+                id.is_null()
+                    || (read.ends_with(b"\n\n") || read.ends_with(b"\r\n\r\n"))
+                        && event(read, &id).is_some()
             },
         })
         .map(|answer| (answer, id))
+        .map_err(|why| {
+            let took = started.elapsed();
+            Failed {
+                details: format!(
+                    "the request {} got no answer in {:.1} seconds: {why}",
+                    body["method"],
+                    took.as_secs_f32()
+                ),
+                why,
+                stalled: took >= time,
+            }
+        })
     };
-    let result_of = |(answer, id): (WebAnswer, Value)| -> Result<(Value, WebAnswer), String> {
+    let result_of = |(answer, id): (WebAnswer, Value)| -> Result<(Value, WebAnswer), Failed> {
         if answer.status != 200 {
             return Err(refused(service, &answer));
         }
@@ -201,17 +297,17 @@ fn call(
     let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": PROTOCOL, "capabilities": {},
         "clientInfo": {"name": "workroom", "version": env!("CARGO_PKG_VERSION")}}});
-    let (_, answer) = result_of(post(hello, None)?)?;
+    let (_, answer) = result_of(post(hello, None, times.hello)?)?;
     let session = answer.header("mcp-session-id").map(str::to_string);
     let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
-    post(ready, session.as_deref())?;
+    post(ready, session.as_deref(), times.ready)?;
     let ask = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
         "params": {"name": tool, "arguments": args}});
-    let (result, _) = result_of(post(ask, session.as_deref())?)?;
+    let (result, _) = result_of(post(ask, session.as_deref(), times.call)?)?;
     if result["isError"] == true {
         let words = words_of(&result);
         let (why, _) = super::start_of(&words, 600);
-        return Err(format!("{} refused the search: {why}", service.said()));
+        return Err(format!("{} refused the search: {why}", service.said()).into());
     }
     Ok(result)
 }
@@ -231,8 +327,9 @@ fn event(body: &[u8], id: &Value) -> Option<Value> {
     })
 }
 
-/// Why a service did not search, in its own words where it gave some.
-fn refused(service: &Service, answer: &WebAnswer) -> String {
+/// Why a service did not search, in its own words where it gave some. Exa's words for free searches that are used up
+/// are about making an account with it, so they are the details, and what the person can do is said in their place.
+fn refused(service: &Service, answer: &WebAnswer) -> Failed {
     let said = serde_json::from_slice::<Value>(&answer.body)
         .ok()
         .or_else(|| event(&answer.body, &json!(1)))
@@ -247,6 +344,26 @@ fn refused(service: &Service, answer: &WebAnswer) -> String {
         .into_iter()
         .find_map(|w| w.as_str().map(str::to_string))
     });
+    let wait = answer
+        .header("retry-after")
+        .and_then(|w| w.parse::<u64>().ok());
+    if *service == Service::Exa && answer.status == 429 {
+        let when = match wait {
+            None | Some(0..=60) => "a minute".to_string(),
+            Some(wait) => in_words(wait),
+        };
+        return Failed {
+            why: format!(
+                "the free searches of {} are used up for the moment. Try again in {when}, or choose another service \
+                 in Settings, Network",
+                service.said()
+            ),
+            details: words.map_or(String::new(), |words| {
+                format!("It says: {}", super::start_of(&words, 600).0)
+            }),
+            stalled: false,
+        };
+    }
     let mut out = format!("{} refused the search", service.said());
     if answer.status == 429 {
         out.push_str(": it takes no more searches from here for now (429)");
@@ -256,17 +373,18 @@ fn refused(service: &Service, answer: &WebAnswer) -> String {
     if let Some(words) = words {
         out.push_str(&format!(". It says: {}", super::start_of(&words, 600).0));
     }
-    if let Some(wait) = answer
-        .header("retry-after")
-        .and_then(|w| w.parse::<u64>().ok())
-    {
-        out.push_str(&match wait {
-            0..=119 => format!(" (try again in {wait} seconds)"),
-            120..=7199 => format!(" (try again in {} minutes)", wait.div_ceil(60)),
-            _ => format!(" (try again in {} hours)", wait.div_ceil(3600)),
-        });
+    if let Some(wait) = wait {
+        out.push_str(&format!(" (try again in {})", in_words(wait)));
     }
-    out
+    out.into()
+}
+
+fn in_words(seconds: u64) -> String {
+    match seconds {
+        0..=119 => format!("{seconds} seconds"),
+        120..=7199 => format!("{} minutes", seconds.div_ceil(60)),
+        _ => format!("{} hours", seconds.div_ceil(3600)),
+    }
 }
 
 #[cfg(test)]
@@ -284,20 +402,52 @@ mod tests {
 
     #[test]
     fn a_refusal_is_said_with_the_services_own_words_and_when_to_try_again() {
-        let answer = WebAnswer {
+        assert_eq!(
+            refused(&Service::Parallel, &used_up(Some("5400"))).why,
+            "Parallel (mcp.parallel.ai) refused the search: it takes no more searches from here for now (429). It says: \
+             Free limit reached. (try again in 90 minutes)"
+        );
+    }
+
+    fn used_up(wait: Option<&str>) -> WebAnswer {
+        WebAnswer {
             address: WebAddress::parse(EXA).unwrap(),
             status: 429,
-            headers: vec![("retry-after".into(), "5400".into())],
+            headers: wait
+                .map(|w| ("retry-after".into(), w.into()))
+                .into_iter()
+                .collect(),
             body: br#"{"jsonrpc":"2.0","error":{"code":-32000,"message":"Free limit reached."},"id":null}"#
                 .to_vec(),
             cut: false,
             leads_to: None,
-        };
-        assert_eq!(
-            refused(&Service::Exa, &answer),
-            "Exa (mcp.exa.ai) refused the search: it takes no more searches from here for now (429). It says: \
-             Free limit reached. (try again in 90 minutes)"
-        );
+        }
+    }
+
+    #[test]
+    fn exas_used_up_free_searches_are_said_in_plain_words_with_the_wait_it_names() {
+        for (wait, when) in [
+            (None, "a minute"),
+            (Some("1"), "a minute"),
+            (Some("50000"), "14 hours"),
+        ] {
+            let failed = refused(&Service::Exa, &used_up(wait));
+            assert_eq!(
+                failed.why,
+                format!(
+                    "the free searches of Exa (mcp.exa.ai) are used up for the moment. Try again in {when}, or \
+                     choose another service in Settings, Network"
+                )
+            );
+            assert_eq!(failed.details, "It says: Free limit reached.");
+            assert!(!failed.stalled);
+        }
+    }
+
+    #[test]
+    fn two_tries_take_half_a_minute_at_most() {
+        let one = TIMES.hello + TIMES.ready + TIMES.call;
+        assert!(one * 2 <= Duration::from_secs(30));
     }
 
     #[test]

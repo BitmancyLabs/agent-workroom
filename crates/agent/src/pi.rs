@@ -162,16 +162,36 @@ impl Install {
         ]
     }
 
-    /// The read-only binds that show the install (source, destination: the same): its folders, and the runtime.
-    pub fn binds(&self) -> Vec<(String, String)> {
-        self.folders
+    /// What is shown by its one file: the runtime, and what of the install lies in `/usr/local/bin`, the one folder of
+    /// `/usr` the sandbox hides: a script, and the name a script's first line finds the runtime by.
+    fn files(&self) -> Vec<PathBuf> {
+        let hidden = Path::new(crate::entry::UNSHOWN_SYSTEM_DIR);
+        let mut files = vec![self.runtime.clone()];
+        files.extend(
+            RUNTIMES
+                .map(|name| hidden.join(name))
+                .into_iter()
+                .filter(|f| *f != self.runtime && crate::entry::settled(f) == self.runtime),
+        );
+        files.extend(
+            [&self.launcher, &self.adapter]
+                .into_iter()
+                .filter(|f| f.starts_with(hidden))
+                .cloned(),
+        );
+        files
+    }
+
+    /// Why one of [`Install::files`] may not be shown, or `None`.
+    fn file_problem(&self) -> Option<String> {
+        self.files()
             .iter()
-            .chain(std::iter::once(&self.runtime))
-            .map(|f| {
-                let s = f.to_string_lossy().into_owned();
-                (s.clone(), s)
-            })
-            .collect()
+            .find_map(|f| crate::shown::file_problem(f, &self.home, &self.private))
+    }
+
+    /// The read-only binds that show the install (source, destination: the same): its folders, and its files.
+    pub fn binds(&self) -> Vec<(String, String)> {
+        crate::shown::binds(&self.folders, self.files())
     }
 
     /// Why the install may not be shown now, or `None`: asked before every turn, since the install is found once,
@@ -198,10 +218,7 @@ impl Install {
                 return Some(unusable(why));
             }
         }
-        if let Some(why) = crate::shown::file_problem(&self.runtime, &self.home, &self.private) {
-            return Some(unusable(why));
-        }
-        None
+        self.file_problem().map(unusable)
     }
 }
 
@@ -362,17 +379,18 @@ pub fn find(
             ));
         }
     }
-    if let Some(why) = crate::shown::file_problem(&runtime, home, private) {
-        return Err(format!("Pi's install cannot be shown to the agent: {why}"));
-    }
-    Ok(Install {
+    let install = Install {
         launcher,
         adapter,
         runtime,
         folders,
         home: home.to_path_buf(),
         private: private.to_vec(),
-    })
+    };
+    match install.file_problem() {
+        Some(why) => Err(format!("Pi's install cannot be shown to the agent: {why}")),
+        None => Ok(install),
+    }
 }
 
 /// The variables a launcher's local-model extension reads for the account's server, as the sandbox reaches it
@@ -800,6 +818,53 @@ mod tests {
                 "{json}"
             );
         }
+    }
+
+    #[test]
+    fn a_script_where_the_sandbox_hides_programs_is_shown_by_its_one_file() {
+        let local = |f: &str| PathBuf::from("/usr/local").join(f);
+        let mut got = Install {
+            launcher: local("bin/my-pi"),
+            adapter: local("lib/node_modules/pi-acp/dist/index.js"),
+            runtime: local("bin/bun"),
+            folders: vec![local("")],
+            home: PathBuf::from("/people/me"),
+            private: vec![],
+        };
+        // The folder of the system's is shown already, and shown again it would bring back what is hidden there.
+        let shown = |got: &Install| {
+            got.binds()
+                .into_iter()
+                .map(|(_, at)| at)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&got), ["/usr/local/bin/bun", "/usr/local/bin/my-pi"]);
+        got.adapter = local("bin/pi-acp");
+        got.folders.push(local("lib/node_modules/x"));
+        assert_eq!(
+            shown(&got),
+            [
+                "/usr/local/lib/node_modules/x",
+                "/usr/local/bin/bun",
+                "/usr/local/bin/my-pi",
+                "/usr/local/bin/pi-acp"
+            ]
+        );
+        // The runtime by the name it is found by, where this machine has it by a link there.
+        for name in RUNTIMES {
+            let at = local("bin").join(name);
+            let Some(real) = std::fs::canonicalize(&at).ok().filter(|r| *r != at) else {
+                continue;
+            };
+            let linked = Install {
+                runtime: real,
+                ..got.clone()
+            };
+            assert!(shown(&linked).contains(&at.to_string_lossy().into_owned()));
+        }
+        assert_eq!(got.file_problem(), None);
+        got.private = vec![got.adapter.clone()];
+        assert!(got.file_problem().unwrap().contains("bin/pi-acp meets"));
     }
 
     #[test]

@@ -1,8 +1,8 @@
 //! What of an agent program's own install may be shown in the sandbox. Hermes and Pi are installed as folders, and an
 //! install can lie anywhere: in the home folder, beside sign-ins, over a file with keys. So each folder is
 //! held against the same rules here ([`folder_problem`]), when the install is found and again before every turn. A
-//! rule that only one program needs stays with it and is handed in. Pi's runtime is a single file: it is only kept
-//! out of the private places ([`file_problem`]).
+//! rule that only one program needs stays with it and is handed in. What is shown by its single file (Pi's runtime,
+//! and what of an install lies in `/usr/local/bin`) is only kept out of the private places ([`file_problem`]).
 
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ const MAX_LOOK_ENTRIES: usize = 300_000;
 /// Why `folder` may not be shown to the agent, or `None`. `private` is every place the rules on tool folders keep out
 /// (`entry/`): the well-known private folders of the home folder, Workroom's data folder, and every sign-in. The home
 /// folder itself, or a folder that holds it, is refused, and so is a folder that holds a `.env` or an `auth.json` at
-/// any depth ([`private_file_in`]).
+/// any depth ([`private_file_in`]), but for one in the system's `/usr` by its name and by its real path.
 ///
 /// The folder is held against the rules by the name it was given and by its real path. `own` is the rule of the
 /// program whose install it is, asked about each of the two after the home folder and before the private places.
@@ -39,6 +39,10 @@ pub(crate) fn folder_problem(
             return Some(why);
         }
     }
+    // The sandbox shows the system's `/usr` anyway. A name can start there and lead elsewhere (`/usr/../opt/a`, a link).
+    if [folder, &real].iter().all(|f| f.starts_with("/usr")) {
+        return None;
+    }
     match private_file_in(folder) {
         Ok(None) => None,
         Ok(Some(file)) => Some(format!(
@@ -53,12 +57,46 @@ pub(crate) fn folder_problem(
     }
 }
 
-/// Why the file `file` may not be shown by itself, or `None`: it may not lie in a private place.
+/// The read-only binds (source, destination: the same) that show an install's folders, and its `files` by themselves.
+/// `/usr` or a folder that holds `/usr/local/bin` is left out: the sandbox shows it already, but for what it hides
+/// there, and a second bind would bring that back. A file that lies there is one of the `files`.
+pub(crate) fn binds<'a>(
+    folders: &'a [PathBuf],
+    files: impl IntoIterator<Item = PathBuf> + 'a,
+) -> Vec<(String, String)> {
+    let hidden = Path::new(crate::entry::UNSHOWN_SYSTEM_DIR);
+    folders
+        .iter()
+        .filter(|f| !hidden.starts_with(f))
+        .cloned()
+        .chain(files)
+        .map(|f| {
+            let s = f.to_string_lossy().into_owned();
+            (s.clone(), s)
+        })
+        .collect()
+}
+
+/// Why the file `file` may not be shown by itself, or `None`: neither its name nor its real path may lie in a private
+/// place or be one of [`PRIVATE_FILES`].
 pub(crate) fn file_problem(file: &Path, home: &Path, private: &[PathBuf]) -> Option<String> {
-    if file == home {
-        return Some(format!("{} is your home folder", file.display()));
+    let real = crate::entry::settled(file);
+    for f in [file, &real] {
+        if f == home {
+            return Some(format!("{} is your home folder", file.display()));
+        }
+        if let Some(why) = meets_private(f, file, private) {
+            return Some(why);
+        }
+        if PRIVATE_FILES.iter().any(|n| f.ends_with(n)) {
+            return Some(format!(
+                "{} is a file that can hold keys ({})",
+                file.display(),
+                f.display()
+            ));
+        }
     }
-    meets_private(file, file, private)
+    None
 }
 
 /// Why the place `f` may not be shown because it lies in a private place or holds one, or `None`. It is spoken of as
@@ -83,11 +121,8 @@ fn meets_private(f: &Path, named: &Path, private: &[PathBuf]) -> Option<String> 
 /// The first file named as one of [`PRIVATE_FILES`] anywhere in `folder` (whatever it is: a file, a link, a folder),
 /// looked for without following links, down to [`MAX_LOOK_DEPTH`] and through at most [`MAX_LOOK_ENTRIES`]
 /// entries; a folder past either, or one that cannot be read, is an error. The whole folder is shown, so the whole
-/// folder is looked through. A folder in the system's `/usr`, which the sandbox shows anyway, is not.
+/// folder is looked through.
 fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
-    if folder.starts_with("/usr") {
-        return Ok(None);
-    }
     let mut seen = 0usize;
     let mut todo = vec![(folder.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = todo.pop() {
@@ -220,6 +255,8 @@ mod tests {
         let to_keys = link(&keys, base.join("links/keys"));
         let above_logins = home.join("tools/above");
         let inner = made(above_logins.join("inner/logins"));
+        // A name that starts in `/usr` and leads out of it is looked through like any other.
+        let by_usr = Path::new("/usr/..").join(keys.strip_prefix("/").unwrap());
         // It holds a key file and meets a private place: the place is named.
         let both = made(logins.join("both"));
         file(both.join(".env"));
@@ -247,6 +284,10 @@ mod tests {
             (
                 &to_keys,
                 holds(&to_keys, "auth.json", &to_keys.join("a/b/c/auth.json")),
+            ),
+            (
+                &by_usr,
+                holds(&by_usr, "auth.json", &by_usr.join("a/b/c/auth.json")),
             ),
             (&dotenv, holds(&dotenv, ".env", &dotenv_file)),
             (&named_so, holds(&named_so, ".env", &folder_named_so)),
@@ -344,20 +385,45 @@ mod tests {
 
     #[test]
     fn a_file_shown_by_itself_lies_in_no_private_place() {
-        let home = Path::new("/people/me");
+        let dir = testdir::TestDir::new("workroom-shown", "file");
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(base.join("me/.ssh")).unwrap();
+        for (to, at) in [("me/.ssh/bun", "me/bun"), ("me", "to-me")] {
+            symlink(base.join(to), base.join(at)).unwrap();
+        }
+        std::fs::write(base.join("me/.ssh/bun"), "").unwrap();
+        std::fs::write(base.join("node"), "").unwrap();
+        std::fs::write(base.join("auth.json"), "").unwrap();
+        symlink(base.join("node"), base.join("me/.ssh/out")).unwrap();
+        symlink(base.join("auth.json"), base.join("keyed")).unwrap();
+        let home = &base.join("me");
         let private = [home.join(".ssh")];
         let asked = |f: &Path| file_problem(f, home, &private);
+        // By its name and by its real place: a link put there after the install was found leads the sandbox there.
+        for (link, said) in [
+            (home.join("bun"), "/me/bun meets "),
+            (base.join("to-me"), "/to-me is your home folder"),
+            (home.join(".ssh/out"), "/me/.ssh/out meets "),
+            (
+                base.join("auth.json"),
+                "/auth.json is a file that can hold keys",
+            ),
+            (base.join("keyed"), "/keyed is a file that can hold keys"),
+        ] {
+            let got = asked(&link).unwrap_or_default();
+            assert!(got.contains(said), "{got}");
+        }
         assert_eq!(asked(&home.join(".bun/bin/bun")), None);
         assert_eq!(
             asked(home),
-            Some("/people/me is your home folder".to_string())
+            Some(format!("{} is your home folder", home.display()))
         );
         assert_eq!(
             asked(&home.join(".ssh/bun")),
-            Some(
-                "/people/me/.ssh/bun meets /people/me/.ssh, which an agent is shown nothing of"
-                    .to_string()
-            )
+            Some(format!(
+                "{0}/.ssh/bun meets {0}/.ssh, which an agent is shown nothing of",
+                home.display()
+            ))
         );
     }
 

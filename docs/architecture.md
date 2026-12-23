@@ -204,6 +204,51 @@ copy of your files. What it wrote comes back through one checked path, and you r
      at which variable.
 
    For sh itself, write `sh -c '...'`, or put the lines in a script and run `sh SCRIPT`.
+   **Every part of such a command counts**, each program of a pipe and each command of a row, not only the last, whose
+   end is all that a shell gives (`engine/parts/`). The command runs exactly as written: `pipefail` and `errexit` stay
+   off. Bash is asked, by a `DEBUG` trap in front of the command, to say before each command how the one before it
+   ended, and by an `ERR` trap what failed with nothing to handle it (a loop whose file is not there), on descriptor
+   219, which leads into the run's error output; Workroom takes those lines out again before anybody reads it (after
+   Finish they go to a file of the run's own folder). They change no boundary: a sandbox is given nothing more, and a
+   program that writes such lines itself can only make its own run look better or worse, which it can do with its end
+   and its output already. It cannot fill Workroom's memory with them: at most 120,000 lines and 16 MB are kept of a
+   run, and one that wrote more is not known. All shells of a run share one budget of 30,000 commands, which bash takes
+   from descriptor 218; past it no command is named any more, and only what the `ERR` trap sees is known. These ends are no failures: what `||`, an `if`, `while` or `until`, or `!`
+   handles; one the next command looks at (`[ $? -eq 1 ]`, or a kept `rc=$?` that is used); 1 from a program that
+   answers with it (`grep`, `diff`, `cmp`, `test`, `which`, `pgrep`), also where something else hands that end on: a
+   variable set to `$(...)`, a function (`return $?`), `wait` for that job, an `eval` of one command, or a pipe under
+   `pipefail`; and a broken pipe (141) before a program that had read enough (`head`). An end of 2 or more that is handed
+   on is a failure, as it is for `grep` itself, and where the program behind an end of 1 cannot be told, it is not known.
+   What nothing here can tell is said and counted as neither: a program before `head`, `grep -q` or `sed q` that ended with
+   another error, which may have come of the broken pipe; what `sh -c '... | ...'` runs inside, since only its own end
+   is seen; a program put in the background that no `wait NUMBER` asks for; a command that looks at the shell itself
+   (`trap -p`, `$-`, `set -v`), which is not followed so that it sees what it would see; more than 30,000 commands in
+   one run, where it has a pipe, a `&&` or a program in the background; several commands that `eval` makes; a program
+   started with `coproc`; what the command's own `trap` runs, when a part of that fails or stands in a pipe; a machine
+   with no bash. A script or a Makefile is one part, whatever it runs. A followed command could notice that descriptors
+   218 and 219 are open and that a shell array `_workroom` is there; bash says a line such as `Killed` where a signal
+   ended the last program; and each command costs about 0.1 ms more, which only a loop of thousands shows.
+   What this makes of a run (`engine/verdict.rs`):
+
+   | Command | A part failed, its end 0 | It cannot be known |
+   |---|---|---|
+   | the project's check | failed, with what is new and `PART \|\| true` as the way to allow it | neither: the task is not ready, and waits for you |
+   | an agent's `run_check` | failed | neither |
+   | the quick check | it found something | neither |
+   | the check's prepare step | the check could not run | the check goes on, with a line that says so |
+   | the setup, and what writes made files | it did not end well | it goes on, and says so |
+   | the command after Finish | failed | neither |
+   | a workflow's `bash -c` | `failed` | `ok`, and the item says what is not known |
+
+   For the first two the output is read as well, for a failed test or an error that it names, and for words that say no
+   test ran (`running 0 tests` alone, `no tests ran`, a test file that is not there). A count of none (`FAIL: 0`,
+   `ERROR: none`) and a test marked `# TODO` name no failure. The project's own check goes by how its parts ended, since
+   a test that passes may log an error on purpose and the agent cannot change the command: when every part was judged
+   and ended well it has passed, and what its output names is told beside that. The agent's run of the same check gets
+   the same mark. A command that an agent put together itself is then not known to have passed. Where the project's check
+   is not known to have passed, the page says what you can do: finish anyway, or put its lines into a script. A check
+   that ended with 0 and failed by a part before its end is sent to the agent too, which can fix that part; it is told
+   that the command is yours to change. Tests are spoken of only where the output holds a test program's words. The output of the others is never read.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
    No check follows a turn of a task with no change of its own (it would be a check of the base), nor a turn that an
@@ -230,7 +275,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    An agent program that takes no remote tools (Pi through its ACP adapter, say) runs the same from its shell:
    `run-check [--quick | COMMAND]` (`run_check_cli.rs`) is this program shown read-only in the sandbox under that name, first on
    the PATH, and asks the same tool on Workroom's own path through the sandbox's relay socket; it ends with 0 when the
-   run passed, 1 when it failed and 2 when it could not run. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
+   run passed, 1 when it failed, 2 when it could not run and 3 when it is not known to have passed. Claude Code's sandbox does not get it: it has the tool. The conversation and the record (`check.tried`) say each run. What a failed check sends the agent is short: the tests
    named, the errors, the last 30 lines; and the
    lines that said a failure are kept from all of a long output, where only its end is kept otherwise.
    A project can also have a quick check (`engine/quick_check.rs`, [quick-check.md](quick-check.md)), with a check or
@@ -242,8 +287,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sandboxes that are apart. The command runs files of the agent's own work copy, and those can write the folder, so what
    is kept there is no proof of anything. It stands in the line of the agent's runs like any
    other, but ends with the turn, however that ends. A folder that is left by a task that is merged,
-   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from its exit code
-   alone: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
+   discarded or gone is removed at the look after a start (`workroom.tidy`). How it ended is read from the exit codes
+   of its parts alone, never from its words: an end by a signal, such as the system's when memory runs out, is "could not run", not "found something". It writes nothing to the table of checks, so no task is ready, or refused,
    because of it; the record has each run as `check.quick`.
    A project can have its check run in its own CI on GitHub instead (`engine/check_ci.rs`, `check_ci`), when you turn
    it on: Workroom makes a commit of the task commit's files by your git identity, pushes it as you, with your git
@@ -295,7 +340,7 @@ copy of your files. What it wrote comes back through one checked path, and you r
    side, and any other call alone, so that a quick call after a slow one was not even sent until the slow one was
    answered. So the tools that change nothing are marked, those that save something are not (they keep their order), and
    one that may take long comes back within seconds while its work goes on; `wait_for` gives what came of it
-   (`engine/wait_for.rs`). `ask_user` alone stays open, for the person's answer; Workroom's own agent program makes
+   (`engine/wait_for.rs`). Only `ask_user` and the two web tools stay open while the person decides; Workroom's own agent program makes
    such a call after the others of its step. `crates/workroom/tests/flow_slow_calls.py` holds this.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
@@ -1048,7 +1093,13 @@ services and the network it is on. What is promised:
   address it leads to and can ask for that one, which comes to the rules, and to the person on a card of its own, like
   any call. Claude Code's own `WebFetch` does the same.
 - **Every redirect that is followed meets all of the checks again**, and at most 5 are followed.
-- **Limits.** 25 seconds in all, look-up and redirects included; at most 3 MB of an answer is read, and at most 28,000
+- **Limits.** A page, and a search with the person's own server, is given 25 seconds in all, look-up and redirects
+  included. A search with Exa or Parallel is three requests, given 4 seconds (opening the session), 3 (saying it is
+  ready, where the status is answer enough) and 8 (the search). When one gets no answer in its time, the whole search
+  is made once more: the same words, the same service, no new question to the person, 30 seconds for both tries at most.
+  Any answer, a refusal or a used-up limit too, is never asked for again, and a turn that was stopped has no second
+  try. When both fail, the agent and the person are told that the service did not answer; which request it was is in
+  the note's details. At most 3 MB of an answer is read, and at most 28,000
   characters of its text are given to the agent, which is told when there was more.
 - **A request says nothing of the person.** No cookie, no key, no referring page, and a `User-Agent` that names
   Workroom without a version. The place does see this machine's public address, as with any visit.
@@ -1070,8 +1121,8 @@ services and the network it is on. What is promised:
 
 A debug build can be given stand-in servers for named places (`WORKROOM_TEST_WEB_HOSTS`), so that the tests meet every
 guard with no internet; a release build does not have that code. Tests in `crates/proxy/src/tests/web.rs` fail without
-each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent, and
-`pages-web.mjs` the setting and the cards.
+each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent,
+`flow_search_stalls.py` the second try, and `pages-web.mjs` the setting and the cards.
 
 ### Scratch files
 
@@ -1172,9 +1223,12 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
   ancestor of it, a folder in `~/.hermes` outside its install places, one that meets a login folder or Workroom's data
   folder, or one that holds a `.env` or an `auth.json` anywhere in it (looked for without following links, down to 40
   folders deep and through at most 300,000 entries; a folder past either is refused, as one that cannot be read is;
-  a folder in the system's `/usr`, which the sandbox shows anyway, is not looked through) is refused before the turn.
+  a folder in the system's `/usr`, by its name and by its real path, is not looked through: the sandbox shows it
+  anyway) is refused before the turn.
   The install is found when the settings are read, and its folders and its Python are checked so again before every
-  turn, since a folder bound by its path shows what was written into it since. The rules Hermes and Pi share are
+  turn, since a folder bound by its path shows what was written into it since. A Python in `/usr/local/bin` is shown by
+  its one file, and `/usr` or `/usr/local` is not shown a second time for it: that would bring back what the fence
+  hides there. The rules Hermes and Pi share are
   written once, in `agent/src/shown.rs`; a test there asks both of the same folders.
   Its own folder (`HERMES_HOME`) is a new one in the session's. A test in `crates/workroom/tests/flow_hermes_flow.py` holds it with a stand-in install whose `.env` is not seen.
 - **Its settings are Workroom's.** Hermes' managed settings, which win over its user settings leaf by leaf, are
@@ -1185,7 +1239,8 @@ Hermes Agent (`agent/src/hermes.rs`) runs only on such an account, and adds to i
 Pi (`agent/src/pi.rs`) runs only on such an account too, through the pi-acp adapter, and adds to it:
 
 - **Only its install is shown.** The folder of the launcher's package, the adapter's, and the runtime the launcher
-  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; `~/.pi`, where
+  names (Node.js or Bun) are bound read-only at their own paths, and nothing else of the home folder; what of it lies
+  in `/usr/local/bin` is shown by its one file, as Hermes' Python is; `~/.pi`, where
   Pi keeps sign-ins and keys, is a private folder for every agent. A folder that is or holds the home folder, meets a
   private folder, a login folder or Workroom's data folder, or holds a `.env` or an `auth.json` (looked for as for
   Hermes) is refused, when the settings are read and again before every turn. A test in

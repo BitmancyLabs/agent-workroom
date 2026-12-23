@@ -3,8 +3,9 @@
 //! The rule all of Workroom's tools keep: what takes long goes on by itself, and the call that asked for it comes back
 //! within seconds ([`check_line::HELD`]), so nothing else the agent asked for at the same time waits for it. The
 //! agent then waits here, when it has nothing else to do: for a run of a check (`run_check`), or for another agent's
-//! answer (`send_message` with `wait_seconds`). One tool stays open for longer, `ask_user`: the person's answer is
-//! what it is for.
+//! answer (`send_message` with `wait_seconds`). Three tools stay open for longer, while the person decides:
+//! `ask_user`, whose answer is what it is for, and `web_search` and `read_web_page`, which are asked about first
+//! and then stay open while the web answers (`web.rs`).
 //!
 //! The tools that change nothing say so to the agent program ([`mark`]): one that runs only such calls side by side
 //! (Claude Code) then does. A tool that saves something never says so, though the program holds it back behind a call

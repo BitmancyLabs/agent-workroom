@@ -2,7 +2,7 @@
 //! reader of HTML of our own, made for reading and not for showing: it goes through the page once, never fails, and
 //! where a page is broken it gives what it can.
 
-use proxy::{Web, WebAddress, WebAnswer, WebAsk, MAX_REDIRECTS};
+use proxy::{Web, WebAddress, WebAnswer, WebAsk, MAX_REDIRECTS, WEB_TIME};
 
 /// Read the page at `address`: what was found, in words for the agent, and the text of the web that goes with them; or
 /// why there is none. Redirects are followed within the site only. For one to another site that is all there is to
@@ -17,6 +17,7 @@ pub fn read_page(web: &Web, address: &WebAddress) -> Result<(String, String), St
         )],
         own: false,
         redirects: MAX_REDIRECTS,
+        time: WEB_TIME,
         enough: &|_| false,
     })?;
     if let Some(to) = &answer.leads_to {

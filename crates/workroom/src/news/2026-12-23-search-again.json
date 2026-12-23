@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "02:40",
+  "kind": "fixed",
+  "title": "A short stall no longer fails a web search",
+  "body": "When Exa or Parallel does not answer in time, Workroom tries the same search once more by itself, without asking you again. If that fails too, the task says so in plain words, and so it does when Exa's free searches are used up.",
+  "open": "",
+  "moved": []
+}

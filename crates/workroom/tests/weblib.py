@@ -30,7 +30,8 @@ PAGE = """<!doctype html><title>Tide tables</title><script>var hidden = "script 
 
 class FakeWeb:
     """`asked` keeps each request: its host, method, path, headers and body. Once `used_up` is set, the hosted services
-    refuse a search as Exa does when the free ones are used up."""
+    refuse a search as Exa does when the free ones are used up. A method in `stalls` gets no answer, once for each time it
+    is there; with `left_open`, the empty answer to a message is never ended; with `refuses`, a search is refused."""
     PLACES = {"mcp.exa.ai": "8.8.4.4", "mcp.parallel.ai": "8.8.4.5", "tides.example": "8.8.4.6", "other.example": "8.8.4.7",
               "home.example": "100.64.7.7", "www.tides.example": "100.64.7.8"}
 
@@ -38,6 +39,7 @@ class FakeWeb:
         self.ca, cert, key = signed_for(folder, "DNS:mcp.exa.ai,DNS:mcp.parallel.ai")
         me, asked = self, []
         self.asked, self.used_up = asked, False
+        self.stalls, self.left_open, self.refuses, self.closed = [], False, False, threading.Event()
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a): pass
@@ -58,6 +60,12 @@ class FakeWeb:
 
             def do_POST(self):
                 host, said = self.read()
+                if said["method"] in me.stalls:
+                    me.stalls.remove(said["method"])
+                    return me.closed.wait(60)
+                if "id" not in said and me.left_open:
+                    self.send_response(202); self.end_headers(); self.wfile.flush()
+                    return me.closed.wait(60)
                 if "id" not in said:
                     return self.give(202, "text/plain", "")
                 answer = lambda result: json.dumps({"jsonrpc": "2.0", "id": said["id"], "result": result})
@@ -67,6 +75,8 @@ class FakeWeb:
                 if me.used_up:
                     return self.give(429, "application/json", json.dumps({"jsonrpc": "2.0", "error": {"code": -32000, "message": "The free searches are used up."}, "id": None}),
                                      [("Retry-After", "7200")])
+                if me.refuses:
+                    return self.give(200, "application/json", answer({"isError": True, "content": [{"type": "text", "text": "Not this one."}]}))
                 name, args = said["params"]["name"], said["params"]["arguments"]
                 if (host, name) == ("mcp.exa.ai", "web_search_exa") and args.get("query"):
                     text = f"Title: Exa on {args['query']}\nURL: http://tides.example/today\nHighlights: found by Exa"
@@ -105,5 +115,6 @@ class FakeWeb:
                     "WORKROOM_TEST_WEB_HOSTS": ",".join(f"{name}={ip}=127.0.0.1:{to(name)}" for name, ip in self.PLACES.items())}
 
     def close(self):
+        self.closed.set()
         for one in (self.search, self.site):
             one.shutdown(); one.server_close()
