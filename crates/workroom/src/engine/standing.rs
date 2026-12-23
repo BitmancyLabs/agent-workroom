@@ -114,9 +114,15 @@ impl Engine {
     fn standing(&self, task_id: i64, all: &waits::HoldsAll) -> R<(Value, &'static str)> {
         // Asked before the row is read: what goes on now and ends meanwhile leaves its mark in the row.
         let busy = lock(&self.following).contains_key(&task_id)
-            || lock(&self.checking).contains_key(&task_id)
-            || lock(&self.flowing).contains(&task_id);
-        let mut task = self.row("tasks", task_id)?;
+            || lock(&self.checking).contains_key(&task_id);
+        // A run of its workflow's actions writes the row more than once, so one that begins meanwhile leaves a row
+        // of its middle, which reads as a task at rest: whether one holds the task is read with the row, as one
+        // moment. (A test holds this reader here, before the row.)
+        let (mut task, acted_on) = self.with_acted_on(|| {
+            crate::test_hooks::wait(test_hook!("WORKROOM_TEST_STANDING_HOLD"));
+            self.row("tasks", task_id)
+        })?;
+        let busy = busy || acted_on.has(&task);
         let word = self.word_for(task_id, &mut task, busy, all)?;
         Ok((task, word))
     }
