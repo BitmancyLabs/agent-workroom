@@ -430,6 +430,72 @@ try {
     const { blocks } = build([["note", { check_try: "running", text: "The agent runs `make a` in the check's sandbox." }], ["note", { check_try: "passed" }]]);
     assert.deepEqual(blocks.map((b) => `${b.command}:${b.state}`), ["make a:passed"]);
   });
+  await load("runsAs");
+  const reply = await load("chatView", { "../chat/attach": "export const MAX_ATTACH = 6; export const attachWords = String;", "../lib/chats": "export const placeName = () => '';",
+    "../lib/runsAs": 'export * from "./runsAs.mjs";', "../lib/words": 'export * from "./words.mjs";' }, "src/task");
+  // The reply box of a task: what is said of it here, on a project whose rules for edits are `edits`.
+  const box = ({ report, edits, ...task } = {}, view = {}) => reply.chatView({ projects: [{ id: 1, agent: { rules: { edits } } }] },
+    { turns: [{ id: 1 }], ...view, task: { id: 7, project_id: 1, state: "idle", mode: "ask", speaker: "Ann", agent_report: report ? JSON.stringify(report) : "", ...task } }, null, null);
+  const claude = { protocol: "claude" }, brokeDown = { state: "failed", outcome: "it broke" };
+  check("the reply box: a task that has not started says what it waits for, the person's part first", () => {
+    const says = (workflow) => box({ state: "new" }, { workflow }).placeholder;
+    const own = { step: { starts: true } };
+    assert.equal(says(undefined), "Start the agent first");
+    assert.equal(says({ ...own, builtin: true }), "Start the agent first");
+    assert.equal(says(own), "Its agent has not started: see above");
+    assert.equal(says({}), "This step starts no agent by itself: see above");
+    assert.equal(says({ ...own, needs_person: "asked" }), "Run the step again, or move it, first");
+    assert.equal(says({ builtin: true, held: true, needs_person: "asked" }), "Let it in first");
+  });
+  check("the reply box: only a task discarded before it ever ran is shut", () => {
+    const ran = box({ state: "discarded" }), never = box({ state: "discarded", report: { context: { used: 10, size: 100 } } }, { turns: [] });
+    assert.deepEqual([ran.closed, ran.disabled, ran.placeholder], [false, false, "Discarded. A message brings it back, with its work"]);
+    assert.deepEqual([never.closed, never.disabled, never.placeholder, never.ctx], [true, true, "This task was discarded before it started", null]);
+    assert.equal(box({ state: "merged" }, { project: { base_branch: "trunk" } }).placeholder, "Finished. Write to keep going from trunk");
+  });
+  check("the reply box: a reply names the step's agent, else the task's own, and says when it only reads", () => {
+    const to = (reply_to) => box({}, { workflow: { reply_to } }).placeholder;
+    assert.equal(to(undefined), "Reply to Ann, / for commands, @ for files");
+    assert.equal(to({ name: "Critic", access: "read" }), "Reply to Critic (it only reads in this step), / for commands, @ for files");
+    assert.equal(to({ access: "read" }), "Reply to Ann (it only reads in this step), / for commands, @ for files");
+  });
+  check("the reply box: the first waiting message says what it waits for, those behind it their place", () => {
+    const three = { queued: [{ id: 1, text: "a" }, { id: 2, text: "b", attachments: [{}] }, { id: 3, text: "c", now: true }] };
+    const when = (task) => box(task, three).queue.items.map((q) => q.when).join(", ");
+    assert.equal(when({ state: "working", report: claude }), "goes in after this step, goes in second, goes now");
+    assert.equal(when({ state: "working" }), "goes when this turn ends, goes second, goes now");
+    assert.equal(when({ last_turn: brokeDown }), "held: the last turn failed, goes second, goes now");
+    assert.equal(when({ last_turn: brokeDown, resumes_at: 100 }), "waits, goes second, goes now", "a turn its account's limit cut did not fail");
+    assert.equal(when({ last_turn: { state: "stopped" }, report: claude }), "waits, goes second, goes now", "nothing goes in while no turn runs");
+    assert.equal(box({}, three).queue.items[1].label, "“b” + 1 attachment");
+  });
+  check("the reply box: the rules for edits win over the mode, but not over Plan first", () => {
+    const mode = (edits, task) => { const { ico, words, short, cls } = box({ edits, mode: task }).mode; return [ico, words, short, cls].join("|"); };
+    assert.equal(mode("ask", "accept-edits"), "●|Edits go ahead|Edits go|edits");
+    assert.equal(mode("deny", "accept-edits"), "◐|No edits||");
+    assert.equal(mode("allow", "ask"), "◐|Edits go ahead|Edits go|edits");
+    for (const edits of ["ask", "allow", "deny"]) assert.equal(mode(edits, "plan"), "◇|Plan first|Plan|plan");
+    const { items } = box({ edits: "deny", mode: "accept-edits" }).modeMenu;
+    assert.deepEqual(items.map((m) => [m.value, m.on, m.disabled]), [["ask", false, false], ["accept-edits", true, true], ["plan", false, false]]);
+  });
+  check("the reply box: how full the conversation is, by what the agent said of it", () => {
+    const ring = (context) => { const c = box({ report: { context } }).ctx; return c && [c.words, c.pct, c.bar, c.level].join("|"); };
+    assert.equal(ring(undefined), null);
+    assert.equal(ring({ used: 594, size: 1000 }), "594 / 1K|59%|59|");
+    assert.equal(ring({ used: 595, size: 1000 }), "595 / 1K|60%|60|warn");
+    assert.equal(ring({ used: 795, size: 1000 }), "795 / 1K|80%|80|full");
+    assert.equal(ring({ used: 0, size: 1000 }), "0 / 1K|0%|0|");
+    assert.equal(ring({ used: 795, size: 0 }), "795 tokens|||", "no size said: a count, with no share of it");
+    assert.equal(ring({ summarised: true, size: 1000 }), "summarised / 1K||0|");
+    assert.equal(ring({ summarised: true, used: 5, size: 1000 }), "5 / 1K|1%|1|", "a new count is shown again");
+  });
+  check("the reply box: a thinking level has a menu of its own only when the agent said which levels there are", () => {
+    const thinks = (report) => { const { model, effort, modelMenu } = box({ effort: "high", report }); return [model.sub, effort?.main, modelMenu.efforts.length].join("|"); };
+    assert.equal(thinks({ efforts: [{ value: "high", name: "Hard" }] }), "|Thinking: Hard|2");
+    assert.equal(thinks({ efforts: [{ value: "low" }] }), "|Thinking: High|2", "a level the agent no longer lists keeps its name");
+    assert.equal(thinks({ efforts: [] }), "· high||0");
+    assert.equal(thinks(undefined), "· high||0");
+  });
 } finally {
   rmSync(out, { recursive: true, force: true });
 }

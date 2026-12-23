@@ -82,7 +82,21 @@ fn get(web: &Web, address: &str, own: bool, redirects: usize) -> Result<WebAnswe
         headers: &[],
         own,
         redirects,
+        time: WEB_TIME,
         enough: &|_| false,
+    })
+}
+
+/// The same with less time, for what happens when it runs out. `status_only` waits for no body.
+fn hurried(web: &Web, address: &str, status_only: bool) -> Result<WebAnswer, String> {
+    web.ask(&WebAsk {
+        address: &WebAddress::parse(address)?,
+        post: None,
+        headers: &[],
+        own: false,
+        redirects: MAX_REDIRECTS,
+        time: Duration::from_millis(300),
+        enough: &|_| status_only,
     })
 }
 
@@ -404,10 +418,38 @@ fn an_answer_too_long_is_cut_and_one_too_slow_is_given_up() {
     let got = read(&web(&far, &names), "http://page.example/long").unwrap();
     assert!(got.cut && got.body.len() == MAX_ANSWER);
     let started = std::time::Instant::now();
-    let hurried = web(&far, &names).within(Duration::from_millis(300));
-    let why = read(&hurried, "http://page.example/slow").unwrap_err();
+    let why = hurried(&web(&far, &names), "http://page.example/slow", false).unwrap_err();
     assert!(why.contains("too long"), "{why}");
     assert!(started.elapsed() < Duration::from_secs(4));
+}
+
+#[test]
+fn a_body_that_never_comes_is_not_waited_for_when_the_status_is_enough() {
+    // The head says that a body follows, and the connection stays open without it.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut open = Vec::new();
+        for conn in listener.incoming().flatten() {
+            let head = read_head(&mut BufReader::new(&conn)).unwrap_or_default();
+            let status = if head.starts_with(b"GET /no ") {
+                "429 Too Many Requests"
+            } else {
+                "202 Accepted"
+            };
+            let _ = write!(&conn, "HTTP/1.1 {status}\r\nContent-Length: 9\r\n\r\n");
+            open.push(conn);
+        }
+    });
+    let web = Web::new(Ok(other_tls()))
+        .with_stand_ins(StandIns::parse(&format!("page.example={PUBLIC}={at}")));
+    let status_only = hurried(&web, "http://page.example/", true).unwrap();
+    assert_eq!((status_only.status, status_only.cut), (202, false));
+    let why = hurried(&web, "http://page.example/", false).unwrap_err();
+    assert!(why.contains("too long"), "{why}");
+    // A refusal is one by its status: it is never taken for no answer.
+    let refused = hurried(&web, "http://page.example/no", false).unwrap();
+    assert_eq!((refused.status, refused.cut), (429, true));
 }
 
 #[test]

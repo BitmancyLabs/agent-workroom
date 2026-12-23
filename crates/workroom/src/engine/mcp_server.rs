@@ -409,7 +409,7 @@ impl Engine {
     }
 
     /// The turn running in a session; refused when none runs: tools are called in a turn.
-    fn running_turn(&self, sid: i64) -> R<i64> {
+    pub(super) fn running_turn(&self, sid: i64) -> R<i64> {
         let turn = self.db(|c| {
             db::one(
                 c,

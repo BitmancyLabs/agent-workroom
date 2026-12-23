@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "01:38",
+  "kind": "fixed",
+  "title": "No false warning before every message to Pi",
+  "body": "Each new message to an agent on Pi came with a red line about a settings file it had written. Pi makes that file itself, and it is empty. The line is gone, and Pi can now stay ready between messages.",
+  "open": "",
+  "moved": []
+}

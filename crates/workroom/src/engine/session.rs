@@ -616,6 +616,15 @@ impl Engine {
         let mut start = Start::new(Backend::Bwrap, &agent.id, &dir, &self.cfg.fence_bin);
         start.limits = super::big_copy::limits();
         start.login_dir = Some(login.clone());
+        // Its home folder stays in memory (`home_on_disk` is off): an agent has a sign-in.
+        start.scratch = self.scratch_root().map_err(|e| no(500, e))?;
+        if claude {
+            // Claude Code keeps the socket of its background program here, and what goes with it. Its own sandbox hides
+            // the folder from the commands it runs, so it may hold a key: it is not put on the disk.
+            start
+                .memory_dirs
+                .push(format!("/tmp/cc-daemon-{}", fence::sys::uid()));
+        }
         start.work_read_only = read_only;
         // A way out is needed for a place on the network list, and for a local-model account's own server. An ACP
         // agent's remote tools need one too: their places are held back from the list until the program says at
@@ -1247,8 +1256,9 @@ impl Engine {
     /// not load settings files in the work copy at all (it is started with its user settings only).
     ///
     /// Each removal is written to the record. The person is warned only of a file that held something: Antigravity
-    /// writes an empty `mcp_config.json` each time it starts, which allows nothing, and a red note before every turn
-    /// for it would teach the person to pass over the one that matters ([`holds_nothing`]).
+    /// writes an empty `mcp_config.json` each time it starts, and Pi an `auth.json` that says `{}`, which allow nothing,
+    /// and a red note before every turn for it would teach the person to pass over the one that matters
+    /// ([`holds_nothing`]).
     ///
     /// Says whether a file that held something was removed: a program kept ready since the last turn
     /// (`warm.rs`) may have read it, so it is not kept on.
@@ -1354,19 +1364,24 @@ fn pi_base_url(server: &agent::server::ModelServer) -> String {
     }
 }
 
-/// The most of a settings file read to see whether it holds anything but white space. One larger holds something.
+/// The most of a settings file read to see whether it holds anything ([`holds_nothing`]). One larger holds something.
 const BLANK_READ: u64 = 4096;
 
-/// Does the entry `name` of `dir`, which `meta` describes, hold nothing: a plain file of no bytes, or of white space
-/// alone? Opened through a handle that follows no link ([`fence::sys::pin_at`]), and only if that handle names the
+/// Does the entry `name` of `dir`, which `meta` describes, hold nothing: a plain file of no bytes, of white space
+/// alone, or of an empty JSON object (`{}`), which sets nothing in any of the files it is asked of? Opened through a handle that follows no link ([`fence::sys::pin_at`]), and only if that handle names the
 /// same file `meta` does; at most [`BLANK_READ`] bytes are read. Anything that cannot be read so holds something.
 fn holds_nothing(
     dir: &std::os::fd::OwnedFd,
     name: &std::ffi::OsStr,
     meta: &fence::sys::Meta,
 ) -> bool {
-    read_plain(dir, name, meta, BLANK_READ)
-        .is_some_and(|held| held.iter().all(u8::is_ascii_whitespace))
+    read_plain(dir, name, meta, BLANK_READ).is_some_and(|held| {
+        let said: Vec<u8> = held
+            .into_iter()
+            .filter(|b| !b.is_ascii_whitespace())
+            .collect();
+        matches!(said.as_slice(), b"" | b"{}")
+    })
 }
 
 /// What the entry `name` of `dir`, which `meta` describes, holds: read through a handle that follows no link
@@ -1699,15 +1714,18 @@ mod tests {
         );
     }
 
-    /// Only a plain file of nothing or of white space holds nothing (Antigravity's empty `mcp_config.json`); a file
-    /// with anything in it, a large one, a link to an empty file and a folder all hold something.
+    /// Only a plain file of nothing, of white space or of an empty object holds nothing (Antigravity's empty
+    /// `mcp_config.json`, Pi's `auth.json` of `{}`); a file with anything in it, a large one, a link to an empty file
+    /// and a folder all hold something.
     #[test]
     fn an_empty_settings_file_holds_nothing() {
         let dir = temp("blank");
         let login = dir.join("login");
         std::fs::write(login.join("empty.json"), "").unwrap();
         std::fs::write(login.join("blank.json"), " \n\t\r\n").unwrap();
-        std::fs::write(login.join("full.json"), "{}").unwrap();
+        std::fs::write(login.join("object.json"), "{\n}\n").unwrap();
+        std::fs::write(login.join("full.json"), r#"{"a": {}}"#).unwrap();
+        std::fs::write(login.join("list.json"), "{}{}").unwrap();
         std::fs::write(login.join("big.json"), " ".repeat(5000)).unwrap();
         std::os::unix::fs::symlink(login.join("empty.json"), login.join("link.json")).unwrap();
         std::fs::create_dir(login.join("folder.json")).unwrap();
@@ -1719,7 +1737,9 @@ mod tests {
         };
         assert!(ask("empty.json"));
         assert!(ask("blank.json"));
+        assert!(ask("object.json"));
         assert!(!ask("full.json"));
+        assert!(!ask("list.json"));
         assert!(!ask("big.json"));
         assert!(!ask("link.json"));
         assert!(!ask("folder.json"));

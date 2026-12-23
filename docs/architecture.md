@@ -85,7 +85,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    agent left at that name, and never taken back), so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
    `commit` or `config` fails with "Read-only file system". The view leaves out of `git status` the empty files the
    agent program's command sandbox puts over `.bashrc`, `.gitconfig`, `.mcp.json`, `.claude/` and the like at the top
-   of the work copy while a command runs (only files git does not track). The view is brought to the task's commit before each
+   of the work copy while a command runs (only files git does not track). Claude Code also leaves an empty `.claude/`
+   in the folder its next command starts in, so Workroom has it start every command at the top of the work copy
+   (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`, `agent/src/kinds.rs`; `flow_shell_folder.py`): below the top the
+   agent and its commands see only the project's own folders. The view is brought to the task's commit before each
    turn, in place. Nothing names it in the sandbox's environment, so a project's own test that makes a repository
    elsewhere (`git init` in /tmp) works as on any computer. A check gets the same view of the commit it checks, named
    the same way. A quick chat gets none: its repository holds every other chat, and its `.git` file names a place that
@@ -292,13 +295,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
    side, and any other call alone, so that a quick call after a slow one was not even sent until the slow one was
    answered. So the tools that change nothing are marked, those that save something are not (they keep their order), and
    one that may take long comes back within seconds while its work goes on; `wait_for` gives what came of it
-   (`engine/wait_for.rs`). `ask_user` alone stays open, for the person's answer; Workroom's own agent program makes
+   (`engine/wait_for.rs`). Only `ask_user` and the two web tools stay open while the person decides; Workroom's own agent program makes
    such a call after the others of its step. `crates/workroom/tests/flow_slow_calls.py` holds this.
    A project's setup (`engine/setup.rs`), when you give it one, runs before the agent starts in a new sandbox: on the
    agent's work copy, in a sandbox of its own made as the check's is (the project's tool folders and read-only
    folders, no network, no sign-in, no git metadata), never in the agent's sandbox, which may show the sign-in and
    has the agent's network. What it wrote is brought back into the work copy before the agent's program starts; one
-   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own.
+   that fails is said, and the agent starts without it. Every sandbox has an empty `/tmp` and `/var/tmp` of its own,
+   on the disk ([below](#scratch-files)).
    A project whose lists pin Python packages (`requirements*.txt`, `uv.lock`) can have them downloaded once, by the
    person's press of Download packages (`engine/packages.rs`): on this machine, for the Python the sandbox runs, only
    the prebuilt files the lists name, their hashes checked, so nothing of the project runs; into a folder beside
@@ -1044,7 +1048,13 @@ services and the network it is on. What is promised:
   address it leads to and can ask for that one, which comes to the rules, and to the person on a card of its own, like
   any call. Claude Code's own `WebFetch` does the same.
 - **Every redirect that is followed meets all of the checks again**, and at most 5 are followed.
-- **Limits.** 25 seconds in all, look-up and redirects included; at most 3 MB of an answer is read, and at most 28,000
+- **Limits.** A page, and a search with the person's own server, is given 25 seconds in all, look-up and redirects
+  included. A search with Exa or Parallel is three requests, given 4 seconds (opening the session), 3 (saying it is
+  ready, where the status is answer enough) and 8 (the search). When one gets no answer in its time, the whole search
+  is made once more: the same words, the same service, no new question to the person, 30 seconds for both tries at most.
+  Any answer, a refusal or a used-up limit too, is never asked for again, and a turn that was stopped has no second
+  try. When both fail, the agent and the person are told that the service did not answer; which request it was is in
+  the note's details. At most 3 MB of an answer is read, and at most 28,000
   characters of its text are given to the agent, which is told when there was more.
 - **A request says nothing of the person.** No cookie, no key, no referring page, and a `User-Agent` that names
   Workroom without a version. The place does see this machine's public address, as with any visit.
@@ -1066,8 +1076,61 @@ services and the network it is on. What is promised:
 
 A debug build can be given stand-in servers for named places (`WORKROOM_TEST_WEB_HOSTS`), so that the tests meet every
 guard with no internet; a release build does not have that code. Tests in `crates/proxy/src/tests/web.rs` fail without
-each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent, and
-`pages-web.mjs` the setting and the cards.
+each guard; `crates/workroom/tests/flow_same_tools.py` holds the two tools for every kind of agent,
+`flow_search_stalls.py` the second try, and `pages-web.mjs` the setting and the cards.
+
+### Scratch files
+
+The root of a sandbox is kept in memory. Its `/tmp` and `/var/tmp` are not: large scratch files there would take the
+computer's memory, unseen, until the sandbox ended. They are two folders on the disk (`crates/fence/src/scratch.rs`),
+made for each command that is started in a sandbox: a turn of an agent of any kind, a check, a setup, a workflow's
+command. They are in the data folder, in a folder that each run of Workroom makes for itself,
+`workroom-scratch-NUMBER/`. What is promised of them:
+
+- **New and empty, for one sandbox.** The folder is made just before the sandbox starts, under a name nothing has, and
+  the fence refuses one that has something in it, that is a link, or that others can open. No sandbox is ever shown a
+  folder another one had, and none is shown the folder above the two, so a program can change neither its bits nor put
+  a link in its place.
+- **Closed to other people on the computer.** `workroom-scratch-NUMBER/` and each folder in it are yours alone (mode 0700), so nobody
+  else reaches a file, a socket or a program with the set-user-ID bit in them. Inside the sandbox both are mounted with
+  no set-user-ID and no devices.
+- **What may be secret stays in memory.** The sandbox's home folder, `/tmp/home`, gets memory of its own over the disk.
+  An agent program keeps things there that Workroom does not know: Claude Code's holds a settings folder, one for keys
+  and caches. So does the folder of its background program (`/tmp/cc-daemon-UID`), which its own sandbox hides from its
+  commands. The sign-in itself was never in `/tmp`. Only a check, a setup and a workflow's command have their home on
+  the disk, and only while nothing they are given can hold a secret: a login folder, a way to the network, a variable
+  with the name of a credential or an address with a password, or a folder shown to them with a file at its top whose
+  name usually means a key. The fence itself reads that from what it was asked to show (`Spec::gets_a_secret`), so a
+  caller that begins to hand one over has its home in memory without having to think of it. A key under a plain name, or
+  deeper in such a folder, is not recognised; it is on your disk already.
+- **Gone at the end.** The folder is removed when the program has ended, however it ended, one name at a time and
+  following no link. What a kill or a power cut leaves is deleted at the next start.
+- **Only Workroom's own is deleted.** The data folder can be one you had files in. In `workroom-scratch-NUMBER/`
+  Workroom writes a file, `.made-by-workroom`, before anything else, and holds a lock on it for as long as it runs. A
+  start deletes only a folder with such a name and that file, word for word, and only when nobody holds the lock: the
+  folders of another Workroom that runs on the same data folder stay. A folder with such a name and without the file is
+  left as it is, and Workroom's log says so. The file goes last, so a deletion that was cut short is finished later.
+
+What a program itself writes to `/tmp` is on the disk while it runs, and deleted, not wiped, after it: a command that
+puts a key there puts it on your disk. A secret belongs in the home folder.
+
+`/tmp`, `/var/tmp` and the home folder are three mounts: a move from one to another copies. Nothing speeds up programs
+that force their writes to the disk (`fsync`): the sandbox can only turn that off for all it writes, the task's work and
+its git data with it, and those must outlast a power cut.
+
+While sandboxes run, the free space of the disk is looked at (`engine/scratch.rs`): every two seconds while far more is
+free than a disk can take in that time, or while all of them are only kept ready between turns, and more often the
+nearer it comes to the limits, up to 20 times a second. Below 2 GB, an
+agent whose scratch files take 256 MB or more is named once in its conversation. Below 512 MB, where Workroom's own
+writes begin to fail, the sandbox with the most scratch files is stopped, if they are 64 MB or more, and they are
+cleared; the turn, the check, the setup or the command says so, and how much they were. When none has that much, a
+second passes before they are measured again.
+
+The measuring can be misled. A file that a program deleted and still holds open is not counted. Nor is what lies in a
+folder that a program made unreadable (mode 0300, say): Workroom could list it only by changing the folder's mode under
+the running program. A program that hides its files in one of these ways is taken for one with few, and another task's
+sandbox may be stopped in its place. `crates/fence/tests/scratch.rs` and `crates/workroom/tests/flow_scratch.py` hold
+all of this.
 
 ### Accounts on a model server
 

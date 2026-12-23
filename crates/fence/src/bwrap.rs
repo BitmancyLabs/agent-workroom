@@ -1,7 +1,10 @@
 //! The bubblewrap backend: the hardened process fence. What it is made of:
 //!
 //! - `--unshare-all`, `--die-with-parent`, `--new-session`, `--cap-drop ALL`, `--clearenv`
-//! - an empty root (`--tmpfs /`), `/proc`, `/dev`, `/tmp` (1777), a home at `/tmp/home` (0700)
+//! - an empty root (`--tmpfs /`), `/proc`, `/dev`, `/tmp` and `/var/tmp` (1777), a home at `/tmp/home` (0700)
+//! - `/tmp` and `/var/tmp` on the disk when the request names a scratch folder (`scratch`); the home stays in memory
+//!   there, unless the request says it may go to the disk too and nothing it hands the program can hold a secret
+//!   ([`Spec::gets_a_secret`])
 //! - `/usr` read-only with the merged-`/usr` links; `/usr/local/bin` holding only `node`; `/usr/bin/gh` masked
 //! - a minimal `/etc`: the loader cache and four files handed over as descriptors (passwd, group, nsswitch, hosts)
 //! - the network reachable only through `relay.sock`, bound at `/run/workroom/relay.sock` by a relative name (the
@@ -40,7 +43,8 @@ use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::sys;
+use crate::env::{carries_credential, secret_name};
+use crate::{scratch, sys};
 
 pub const LABEL: &str = "process fence (bubblewrap)";
 pub const DEFAULT_BWRAP: &str = "/usr/bin/bwrap";
@@ -54,6 +58,8 @@ pub const SANDBOX_PROXY_URL: &str = "http://127.0.0.1:8080";
 /// a program of its own cannot listen there.
 pub const SANDBOX_WORKROOM_URL: &str = "http://127.0.0.1:8081";
 pub const SANDBOX_HOME: &str = "/tmp/home";
+/// Where a session shows its agent's sign-in, read-only (`agent::entry::FENCED_LOGIN_DIR`).
+pub const SIGN_IN_DIR: &str = "/run/workroom-login";
 /// Where Claude Code reads managed settings from, which no settings file an agent can write outranks. Workroom's say
 /// that every command runs in Claude Code's own sandbox and can make none itself (`agent::wall`). A fence that asks
 /// for [`Spec::claude_commands`] must show a folder there.
@@ -648,6 +654,15 @@ pub struct Spec {
     /// where the bubblewrap in use writes them. With it a caller can tell the exit code of the fenced program
     /// from an exit code of the fence. It must be outside every folder the fenced program can write.
     pub status_file: Option<PathBuf>,
+    /// The scratch folder made for this one start ([`crate::scratch::make`]): its `tmp` is the fence's `/tmp`, its
+    /// `var-tmp` the fence's `/var/tmp`. `None` keeps both in memory.
+    pub scratch: Option<PathBuf>,
+    /// The home folder may be on the disk with `/tmp`, which it is in. It still stays in memory where
+    /// [`Spec::gets_a_secret`] says the program is given something that can hold one.
+    pub home_on_disk: bool,
+    /// Folders below `/tmp` that stay in memory, empty and this user's alone (0700): where a program is known to put
+    /// what must not reach the disk. Only with a scratch folder; without one all of `/tmp` is in memory.
+    pub memory_dirs: Vec<String>,
 }
 
 /// Where the relay's socket is on this machine: a folder the agent cannot reach, and a plain file name in it.
@@ -665,11 +680,45 @@ impl Spec {
             .unwrap_or_else(|| PathBuf::from(DEFAULT_BWRAP))
     }
 
-    /// The folders this request's fenced program can write: its work copy and its login folder.
+    /// The folders of this machine that this request's fenced program can write: its work copy, its login folder and
+    /// its scratch folder.
     pub fn writable(&self) -> Vec<&Path> {
         let mut writable = vec![self.work_copy.as_path()];
         writable.extend(self.login_dir.as_deref());
+        writable.extend(self.scratch.as_deref());
         writable
+    }
+
+    /// Can anything this request hands the program hold a key or a sign-in? Read from the request itself, so that a
+    /// caller that begins to hand one over need not remember what follows from it: the program's home then stays in
+    /// memory ([`Spec::home_in_memory`]). Any of these is enough:
+    /// - a login folder, or a way to the network (over which a program can sign in);
+    /// - a variable with the name of a credential, or an address with a password in it;
+    /// - a read-only bind that is shown where a sign-in is ([`SIGN_IN_DIR`]), or whose file, or an entry at the top of
+    ///   whose folder, has a name that usually means a secret ([`crate::env::secret_name`]).
+    ///
+    /// What it cannot see: a secret under a plain name, or deeper in a bound folder. Such a file is on the disk already.
+    pub fn gets_a_secret(&self) -> bool {
+        let named = |path: &Path| {
+            path.file_name()
+                .is_some_and(|n| secret_name(&n.to_string_lossy()))
+        };
+        self.login_dir.is_some()
+            || self.relay.is_some()
+            || self.env.iter().any(|(n, v)| carries_credential(n, v))
+            || self.extra_ro_binds.iter().any(|(src, dst)| {
+                let (src, dst) = (Path::new(src), Path::new(dst));
+                within(dst, Path::new(SIGN_IN_DIR))
+                    || named(src)
+                    || named(dst)
+                    || std::fs::read_dir(src)
+                        .is_ok_and(|entries| entries.flatten().any(|e| named(&e.path())))
+            })
+    }
+
+    /// Is the fenced program's home folder kept in memory?
+    pub fn home_in_memory(&self) -> bool {
+        self.scratch.is_none() || !self.home_on_disk || self.gets_a_secret()
     }
 
     /// [`check_bwrap_place`] for this request's bubblewrap and the folders its fenced program can write.
@@ -732,6 +781,15 @@ impl Spec {
         if let Some(status) = &self.status_file {
             add(&["--status-file".as_ref(), status.as_os_str()]);
         }
+        if let Some(scratch) = &self.scratch {
+            add(&["--scratch".as_ref(), scratch.as_os_str()]);
+        }
+        if self.home_on_disk {
+            add(&["--home-on-disk".as_ref()]);
+        }
+        for dir in &self.memory_dirs {
+            add(&["--memory-dir".as_ref(), dir.as_ref()]);
+        }
         if let Some(scope) = &self.scope {
             add(&["--scope".as_ref()]);
             if let Some(unit) = &scope.unit {
@@ -751,6 +809,7 @@ impl Spec {
 struct Layout {
     work: PathBuf,
     login: Option<PathBuf>,
+    scratch: Option<PathBuf>,
 }
 
 /// Is `inner` the folder `outer` or somewhere inside it? Both are tidy absolute paths.
@@ -852,8 +911,10 @@ fn check_layout(spec: &Spec) -> Result<Layout, Error> {
             ));
         }
     }
+    let scratch = check_scratch(spec, &work, login.as_deref())?;
     let writable: Vec<(&str, &Path)> = std::iter::once(("work_copy", work.as_path()))
         .chain(login.iter().map(|l| ("login_dir", l.as_path())))
+        .chain(scratch.iter().map(|s| ("the scratch folder", s.as_path())))
         .collect();
     for (src, dst) in &spec.extra_ro_binds {
         for (what, text) in [("source", src), ("destination", dst)] {
@@ -946,7 +1007,62 @@ fn check_layout(spec: &Spec) -> Result<Layout, Error> {
             }
         }
     }
-    Ok(Layout { work, login })
+    Ok(Layout {
+        work,
+        login,
+        scratch,
+    })
+}
+
+/// The request's scratch folder, checked: a real folder of this user's, closed to everyone else, outside the work copy
+/// and the login folder, whose two parts are real folders with nothing in them. Bubblewrap then binds the parts by
+/// their path. No fenced program was ever shown the folder above them, and nothing has run in this one yet, so there is
+/// nobody who could put a link in their place.
+fn check_scratch(spec: &Spec, work: &Path, login: Option<&Path>) -> Result<Option<PathBuf>, Error> {
+    let Some(named) = &spec.scratch else {
+        if !spec.memory_dirs.is_empty() || spec.home_on_disk {
+            return refused(
+                "a home on the disk and folders kept in memory need a scratch folder".into(),
+            );
+        }
+        return Ok(None);
+    };
+    let dir = validate_real_dir(named, "the scratch folder")?;
+    let shown = dir.display();
+    if std::fs::symlink_metadata(&dir)?.mode() & 0o077 != 0 {
+        return refused(format!(
+            "the scratch folder must be this user's alone (mode 0700): {shown}"
+        ));
+    }
+    for other in std::iter::once(work).chain(login) {
+        if within(&dir, other) || within(other, &dir) {
+            return refused(format!(
+                "the scratch folder must not be inside a folder the fenced program can write, nor hold one: {shown} and {}",
+                other.display()
+            ));
+        }
+    }
+    for part in [scratch::TMP, scratch::VAR_TMP] {
+        let part = validate_real_dir(&dir.join(part), "the scratch folder's part")?;
+        if std::fs::read_dir(&part)?.next().is_some() {
+            return refused(format!(
+                "the scratch folder is not new: something is in {}",
+                part.display()
+            ));
+        }
+    }
+    for kept in &spec.memory_dirs {
+        let path = Path::new(kept);
+        if !is_tidy_absolute(path)
+            || path.parent() != Some(Path::new("/tmp"))
+            || kept == SANDBOX_HOME
+        {
+            return refused(format!(
+                "a folder kept in memory must lie right below /tmp and not be the home: {kept:?}"
+            ));
+        }
+    }
+    Ok(Some(dir))
 }
 
 fn push(argv: &mut Vec<OsString>, items: &[&str]) {
@@ -1001,7 +1117,11 @@ pub fn build_argv(
             bwrap
         ));
     }
-    let Layout { work, login } = check_layout(spec)?;
+    let Layout {
+        work,
+        login,
+        scratch,
+    } = check_layout(spec)?;
     let etc = fds.etc;
 
     let mut argv: Vec<OsString> = Vec::new();
@@ -1046,31 +1166,40 @@ pub fn build_argv(
     }
     push(
         &mut argv,
+        &["--tmpfs", "/", "--proc", "/proc", "--dev", "/dev"],
+    );
+    // An empty /tmp of its own, and an empty /var/tmp: tools and test suites that keep their scratch files there (a unix
+    // socket's path under it is short) find it, and nothing more of /var. A real folder, not a link to /tmp: a folder of
+    // the host's below /var/tmp that a session binds (a data folder there) keeps its own path. Both are on the disk with
+    // a scratch folder (bubblewrap mounts every bind with no set-user-ID and no devices), in memory without one.
+    for (part, at) in [(scratch::TMP, "/tmp"), (scratch::VAR_TMP, "/var/tmp")] {
+        match &scratch {
+            Some(dir) => {
+                argv.push("--bind".into());
+                argv.push(dir.join(part).into_os_string());
+                argv.push(at.into());
+            }
+            None => push(&mut argv, &["--dir", at]),
+        }
+        push(&mut argv, &["--chmod", "1777", at]);
+    }
+    // The home lies in /tmp. Where that is on the disk, a home that may hold a key gets memory of its own.
+    let over_the_disk = scratch.is_some();
+    let home = if over_the_disk && spec.home_in_memory() {
+        "--tmpfs"
+    } else {
+        "--dir"
+    };
+    push(
+        &mut argv,
+        &[home, SANDBOX_HOME, "--chmod", "0700", SANDBOX_HOME],
+    );
+    for dir in &spec.memory_dirs {
+        push(&mut argv, &["--tmpfs", dir, "--chmod", "0700", dir]);
+    }
+    push(
+        &mut argv,
         &[
-            "--tmpfs",
-            "/",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--dir",
-            "/tmp",
-            "--chmod",
-            "1777",
-            "/tmp",
-            "--dir",
-            SANDBOX_HOME,
-            "--chmod",
-            "0700",
-            SANDBOX_HOME,
-            // An empty /var/tmp of its own, as /tmp: tools and test suites that keep their scratch files there (a unix
-            // socket's path under it is short) find it, and nothing more of /var. A real folder, not a link to /tmp: a
-            // folder of the host's below /var/tmp that a session binds (a data folder there) keeps its own path.
-            "--dir",
-            "/var/tmp",
-            "--chmod",
-            "1777",
-            "/var/tmp",
             "--ro-bind",
             "/usr",
             "/usr",
@@ -1472,6 +1601,198 @@ mod tests {
                 .any(|w| w[0].ends_with("bind") && w[1].starts_with("/var")),
             "{argv:?}"
         );
+    }
+
+    /// A request with a new scratch folder in `base`, and the folder, which is gone when it is dropped.
+    fn with_scratch(base: &Path) -> (Spec, scratch::Scratch) {
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).expect("a folder");
+        let made = scratch::make(&base.join("scratch"), "s").expect("made");
+        let asked = Spec {
+            scratch: Some(made.dir()),
+            ..spec(&work)
+        };
+        (asked, made)
+    }
+
+    /// What is mounted or made at `at`: the option, and what stands between it and the place.
+    fn put_at<'a>(argv: &'a [String], at: &str) -> Vec<&'a str> {
+        let i = argv.iter().position(|a| a == at).expect("the place");
+        let from = (0..i).rev().find(|&n| argv[n].starts_with("--"));
+        argv[from.expect("an option")..i]
+            .iter()
+            .map(String::as_str)
+            .collect()
+    }
+
+    #[test]
+    fn scratch_files_are_on_the_disk_and_the_home_stays_in_memory() {
+        let base = scratch("scratch-binds");
+        let (asked, made) = with_scratch(&base);
+        let argv = list(&asked, &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        for (part, at) in [("tmp", "/tmp"), ("var-tmp", "/var/tmp")] {
+            let from = made.dir().join(part).to_string_lossy().into_owned();
+            assert_eq!(put_at(&argv, at), ["--bind", from.as_str()]);
+            assert!(argv.windows(3).any(|w| w == ["--chmod", "1777", at]));
+        }
+        assert_eq!(put_at(&argv, SANDBOX_HOME), ["--tmpfs"]);
+        assert!(argv
+            .windows(3)
+            .any(|w| w == ["--chmod", "0700", SANDBOX_HOME]));
+        // The folder above the two parts is never shown.
+        let above = made.dir().to_string_lossy().into_owned();
+        assert!(!argv.contains(&above), "{argv:?}");
+        // A folder a program is known to keep such things in stays in memory too.
+        let kept = Spec {
+            memory_dirs: vec!["/tmp/kept-1000".into()],
+            ..asked.clone()
+        };
+        let argv = list(&kept, &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+        assert_eq!(put_at(&argv, "/tmp/kept-1000"), ["--tmpfs"]);
+        for bad in [
+            "/tmp",
+            "/tmp/a/b",
+            "/etc",
+            "tmp/a",
+            "/tmp/../etc",
+            SANDBOX_HOME,
+        ] {
+            let bad = Spec {
+                memory_dirs: vec![bad.into()],
+                ..asked.clone()
+            };
+            assert!(why(list(&bad, &["/bin/true"], &fds(), &Caps::default()))
+                .contains("right below /tmp"));
+        }
+    }
+
+    #[test]
+    fn a_home_goes_to_the_disk_only_where_nothing_given_can_hold_a_secret() {
+        let base = scratch("scratch-home");
+        let (asked, _made) = with_scratch(&base);
+        let (keys, plain) = (base.join("keys"), base.join("plain"));
+        for dir in [&keys, &plain, &base.join("login"), &base.join("sock")] {
+            std::fs::create_dir(dir).expect("a folder");
+        }
+        std::fs::write(keys.join("deploy.pem"), "").expect("a file");
+        std::fs::write(plain.join("table.csv"), "").expect("a file");
+        let _socket = UnixListener::bind(base.join("sock/relay.sock")).expect("a socket");
+        let text = |p: &Path| p.to_string_lossy().into_owned();
+        let bind = |src: &Path, dst: &str| vec![(text(src), dst.to_string())];
+        let env = |n: &str, v: &str| BTreeMap::from([(n.to_string(), v.to_string())]);
+        let may = Spec {
+            home_on_disk: true,
+            env: env("PIP_FIND_LINKS", "/srv/packages"),
+            extra_ro_binds: bind(&plain, "/opt/ref/plain"),
+            ..asked.clone()
+        };
+        let home = |spec: &Spec| {
+            let argv = list(spec, &["/bin/true"], &fds(), &Caps::default()).expect("a list");
+            put_at(&argv, SANDBOX_HOME)[0].to_string()
+        };
+        assert_eq!(home(&may), "--dir", "in /tmp, which is on the disk");
+        let not_asked = Spec {
+            home_on_disk: false,
+            ..may.clone()
+        };
+        assert_eq!(home(&not_asked), "--tmpfs", "never without being asked for");
+        for (what, given) in [
+            (
+                "a login folder",
+                Spec {
+                    login_dir: Some(base.join("login")),
+                    ..may.clone()
+                },
+            ),
+            (
+                "a way to the network",
+                Spec {
+                    relay: Some(Relay {
+                        dir: base.join("sock"),
+                        name: "relay.sock".into(),
+                    }),
+                    ..may.clone()
+                },
+            ),
+            (
+                "a key in a variable",
+                Spec {
+                    env: env("DEPLOY_API_KEY", "x"),
+                    ..may.clone()
+                },
+            ),
+            (
+                "a password in an address",
+                Spec {
+                    env: env("DATABASE_URL", "postgres://me:word@db/x"),
+                    ..may.clone()
+                },
+            ),
+            (
+                "the sign-in's place",
+                Spec {
+                    extra_ro_binds: bind(&plain, SIGN_IN_DIR),
+                    ..may.clone()
+                },
+            ),
+            (
+                "a key file",
+                Spec {
+                    extra_ro_binds: bind(&keys.join("deploy.pem"), "/opt/ref/d"),
+                    ..may.clone()
+                },
+            ),
+            (
+                "a folder with a key file in it",
+                Spec {
+                    extra_ro_binds: bind(&keys, "/opt/ref/keys"),
+                    ..may.clone()
+                },
+            ),
+        ] {
+            assert_eq!(home(&given), "--tmpfs", "{what}");
+        }
+    }
+
+    #[test]
+    fn a_scratch_folder_that_is_not_new_private_and_apart_is_refused() {
+        let base = scratch("scratch-rules");
+        let (asked, made) = with_scratch(&base);
+        let refusal = |s: &Spec| why(list(s, &["/bin/true"], &fds(), &Caps::default()));
+        let at = |dir: PathBuf| Spec {
+            scratch: Some(dir),
+            ..asked.clone()
+        };
+        assert!(list(&asked, &["/bin/true"], &fds(), &Caps::default()).is_ok());
+        // Nothing of the machine's is bound from or run out of it, as with the work copy.
+        let inside = made.dir().join("tmp/x").to_string_lossy().into_owned();
+        let bound = Spec {
+            extra_ro_binds: vec![(inside, "/opt/x".into())],
+            ..asked.clone()
+        };
+        assert!(refusal(&bound).contains("must not be inside the scratch folder"));
+        assert!(asked.writable().contains(&made.dir().as_path()));
+        // One that was used, or is shared with others, or lies where the program can write.
+        std::fs::write(made.dir().join("tmp/old"), "x").expect("a file");
+        assert!(refusal(&asked).contains("is not new"));
+        std::fs::remove_file(made.dir().join("tmp/old")).expect("removed");
+        std::fs::set_permissions(made.dir(), std::fs::Permissions::from_mode(0o755)).expect("mode");
+        assert!(refusal(&asked).contains("this user's alone"));
+        std::fs::set_permissions(made.dir(), std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let in_work = scratch::make(&base.join("work/s"), "s").expect("made");
+        assert!(refusal(&at(in_work.dir())).contains("must not be inside a folder"));
+        // A link in the place of the folder, or of one of its parts.
+        std::os::unix::fs::symlink(made.dir(), base.join("link")).expect("a link");
+        assert!(refusal(&at(base.join("link"))).contains("symlink"));
+        std::fs::remove_dir(made.dir().join("var-tmp")).expect("removed");
+        std::os::unix::fs::symlink("/etc", made.dir().join("var-tmp")).expect("a link");
+        assert!(refusal(&asked).contains("symlink"));
+        let none = Spec {
+            scratch: None,
+            home_on_disk: true,
+            ..asked.clone()
+        };
+        assert!(refusal(&none).contains("need a scratch folder"));
     }
 
     #[test]
