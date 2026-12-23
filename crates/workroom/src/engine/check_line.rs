@@ -81,8 +81,9 @@ struct Run {
     /// The project's quick check (`quick_check.rs`), not a check.
     quick: bool,
     stage: Stage,
-    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. Only a
-    /// quick check is ended so ([`Lines::stop_quick`]).
+    /// Set when it is to end now, and there from the moment it joins, so that no stop comes too early for it. A
+    /// quick check is ended so with its turn ([`Lines::stop_quick`]), any run when a person stops the task's work
+    /// ([`Lines::stop_every`]).
     stop: Arc<AtomicBool>,
 }
 
@@ -314,9 +315,18 @@ impl Lines {
 
     /// End the quick check of `task` that goes, if one does, however short a time ago it began.
     pub(super) fn stop_quick(&self, task: i64) {
+        self.stop_going(task, |r| r.quick);
+    }
+
+    /// End the run of `task` that goes, whichever it is.
+    pub(super) fn stop_every(&self, task: i64) {
+        self.stop_going(task, |_| true);
+    }
+
+    fn stop_going(&self, task: i64, which: impl Fn(&Run) -> bool) {
         if let Some(l) = lock(&self.lines).get(&task) {
             for r in &l.runs {
-                if r.quick && matches!(r.stage, Stage::Going { .. }) {
+                if which(r) && matches!(r.stage, Stage::Going { .. }) {
                     r.stop.store(true, Ordering::SeqCst);
                 }
             }
@@ -940,6 +950,9 @@ mod tests {
         lines.stop_quick(2);
         assert!(lines.stop_of(1, quick).load(Ordering::SeqCst));
         assert!(!lines.stop_of(2, check).load(Ordering::SeqCst));
+        // A person's stop ends any run that goes.
+        lines.stop_every(2);
+        assert!(lines.stop_of(2, check).load(Ordering::SeqCst));
         // The task's next one is not stopped with it.
         lines.end(1, quick, passed("quick"));
         let next = lines.join_as(1, "quick", true).unwrap();
