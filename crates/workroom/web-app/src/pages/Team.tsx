@@ -23,7 +23,8 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { CHAT_WORDS } from "../lib/chats";
 import { Choose } from "../lib/Choose";
-import { projectsIn } from "../lib/here";
+import { projectsIn, useHere } from "../lib/here";
+import { useRooms } from "../lib/rooms";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
@@ -44,7 +45,6 @@ import { Page } from "./Page";
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean; asks_folder: boolean };
 type Line = { id: number; who: "person" | "agent" | "workroom"; task_id: number; text: string; ts: number; name?: string; agent?: string; extra: any };
 type Room = { room: { id: number; name: string; org: string; created_ts: number; turns_left: number; max_round_turns: number; project: { id: number; name: string } | null }; agents: Member[]; lines: Line[]; next: string[]; answering: string | null; files: ChatFile[]; more_files: number; files_at: string };
-type RoomRow = { id: number; name: string; org: string; busy: boolean; last_ts: number; agents: { id: string; name: string }[] };
 
 const MAX_SAY = 16000;
 const MIN_MEMBERS = 2;
@@ -52,9 +52,6 @@ const MAX_MEMBERS = 6;
 
 // The rooms and the open room are read again when Workroom says one changed, or when one of its agents' chats moves:
 // its state, a request it makes of the person ("ask") or the answer to one. The requests are read again with them.
-export function useRooms() {
-  return useQuery<{ rooms: RoomRow[] }>({ queryKey: ["rooms"], queryFn: () => api("GET", "/api/rooms") });
-}
 let listening = false;
 function listenOnce() {
   if (listening) return;
@@ -77,7 +74,8 @@ export default function TeamPage() {
     if (route.query.new) { setMaking(true); replace(place("team", route.path)); }
   }, [route.query.new, route.path]);
   const rooms = useRooms();
-  const list = rooms.data?.rooms ?? [];
+  const here = useHere();
+  const list = here ? (rooms.data?.rooms ?? []).filter((r) => here.holdsOrg(r.org)) : [];
   const showList = !phone || open === null;
   // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
   // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.

@@ -5,7 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
+  Archive, ArchiveRestore, Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
   LogOut, Moon, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Target, Users, Wand2,
 } from "lucide-react";
 import {
@@ -13,25 +13,26 @@ import {
   SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, useSidebar,
 } from "@/components/ui/sidebar";
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { logAction } from "@/components/workbench/log";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { reloadSoon, useAppState } from "../lib/appState";
-import { orgName, switchOrg, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
+import { needsCount, orgName, useHere, useNewOrgs, useOrgOfPlace, type Here } from "../lib/here";
 import { useOrg } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place, useRoute, type View } from "../lib/route";
 import { isDark, setTheme } from "../lib/theme";
-import { plural, stageOf, waitsOnYou } from "../lib/words";
+import { plural, stageOf } from "../lib/words";
 import { clockTime } from "../lib/time";
 import { SIDE_KEY, SIDE_KEYS_WORDS, useKeptOpen } from "../lib/panels";
 import { live, type LiveStatus } from "../live";
 import { TaskView } from "../task/TaskView";
 import { StatePill } from "../task/pills";
 import { BellPhone, BellRow } from "./Bell";
+import { OrgMenu, WAITS } from "./OrgMenu";
 import { NotWritten } from "./NotWritten";
 import { Restarting } from "./Restarting";
 import { Updated } from "./Updated";
@@ -58,7 +59,7 @@ import { SettingsDialog } from "../views/settings/SettingsDialog";
 import { openSetup, Setup } from "../views/Setup";
 import { KIT_PAGES } from "../pages/registry";
 import { forgetDrafts } from "../chat/drafts";
-import { useRooms } from "../pages/Team";
+import { useRooms } from "../lib/rooms";
 
 type Task = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Icon = ComponentType<{ className?: string }>;
@@ -96,7 +97,7 @@ export function Shell() {
   useNewOrgs();
   useOrgOfPlace();
   const openId = route.view === "task" ? route.task : null;
-  useNoticeWaiting(st, openId);
+  useNoticeWaiting(st, here, openId);
 
   // The record is checked again a few seconds after a step that writes to it.
   useEffect(() => live.listen({ event: (e) => {
@@ -175,7 +176,7 @@ export function Shell() {
           </div>
         </main>
         <div id="toast" ref={toastRef} className="legacy" hidden>{toast && <Toast el={toast} />}</div>
-        <TabBar st={st} view={route.view} />
+        <TabBar here={here} view={route.view} />
       </div>
       {banner && createPortal(<ConsentBanner el={banner} />, banner)}
       {els.taskDialog && createPortal(<NewTask el={els.taskDialog} />, els.taskDialog)}
@@ -343,10 +344,11 @@ function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no
     [Wand2, "Run setup again", "The first-run steps", () => openSetup()],
   ];
 }
-function matchTasks(st: any, raw: string, projectName: (id: number) => string, openOnly = false): Task[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+// The open organization's alone, as every list.
+function matchTasks(here: Here | null, raw: string, projectName: (id: number) => string, openOnly = false): Task[] {
   const q = raw.trim().toLowerCase();
   const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const all: Task[] = st?.tasks ?? [];
+  const all: Task[] = here?.tasks ?? [];
   const filtered = q
     ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
     // With nothing typed, the open tasks not archived; typed words find archived ones too.
@@ -356,10 +358,10 @@ function matchTasks(st: any, raw: string, projectName: (id: number) => string, o
 type Item = { task?: Task; cmd?: Cmd };
 function jumpResults(st: any, here: Here | null, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
-  const tasks = matchTasks(st, raw, projectName, true).slice(0, q ? 8 : 6);
+  const tasks = matchTasks(here, raw, projectName, true).slice(0, q ? 8 : 6);
   // Typed words find a project too, by its name: its own page opens.
-  const projects: Cmd[] = !q ? [] : (st?.projects ?? []).filter((p: any) => p.id !== st?.chats_project && p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
-    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, [here?.otherOf(p.id), "The project's page: its tasks, its instructions, its coordinator"].filter(Boolean).join(" · "), () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const projects: Cmd[] = !q ? [] : (here?.projects ?? []).filter((p: any) => p.name.toLowerCase().includes(q)) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .slice(0, 4).map((p: any): Cmd => [FolderGit2, p.name, "The project's page: its tasks, its instructions, its coordinator", () => go(place("project", [String(p.id)]))]); // eslint-disable-line @typescript-eslint/no-explicit-any
   const cmds = [...projects, ...commands(st).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)))];
   return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
 }
@@ -425,10 +427,6 @@ function Jump({ st, here, projectName }: { st: any; here: Here | null; projectNa
 }
 
 // ------------------------------------------------------------------ the side column and a phone's tab bar
-
-function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter(waitsOnYou).length + (st?.held_messages?.length ?? 0) + (st?.proposals?.length ?? 0) + (st?.shares?.length ?? 0);
-}
 
 // A place in the side column. On a phone, going there also closes the column.
 function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: View; now: View; icon: Icon; words: string; count?: number | string; countId?: string; warn?: boolean }) {
@@ -503,16 +501,12 @@ function LeadLink({ t, openId }: { t: Task; openId: number | null }) {
   );
 }
 
-// How many wait on the person in another organization.
-const WAITS = "flex-none rounded-full bg-wb-s-amber-bg px-1.5 font-mono text-[11px] text-wb-s-amber wb-num";
 // The organization this browser looks at, and the others to switch to, with a mark where something waits on the person
 // in one of them. With only one there is nothing to switch, and it is not there (Settings says how to add another).
 function OrgSwitcher({ here }: { here: Here | null }) {
   const { org, orgs } = useOrg();
-  const { setOpenMobile } = useSidebar();
   if (orgs.length < 2) return null;
-  const waitingIn = (id: string) => here?.others.find((o) => o.org.id === id)?.waiting ?? 0;
-  const waiting = orgs.reduce((n, o) => n + waitingIn(o.id), 0);
+  const waiting = here?.waitingElsewhere ?? 0;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger id="org-switch" className="wb-press mt-3 flex w-full items-center gap-2 rounded-xl border bg-background/60 px-2.5 py-2 text-left text-sm transition-colors duration-(--wb-dur-micro) hover:bg-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -524,20 +518,7 @@ function OrgSwitcher({ here }: { here: Here | null }) {
         {waiting ? <span id="org-waiting" className={WAITS} title={`${waiting} in other organizations ${waiting === 1 ? "waits" : "wait"} on you`}><span className="sr-only">Waiting in other organizations: </span>{waiting}</span> : null}
         <ChevronsUpDown className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="w-60">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Organizations</DropdownMenuLabel>
-          {orgs.map((o) => (
-            <DropdownMenuItem key={o.id} data-org={o.id} onClick={() => { logAction("org.switch", { id: o.id }); switchOrg(o.id); }}>
-              <Building2 className="size-4" /><span className="flex-1 truncate">{orgName(o)}</span>{waitingIn(o.id) ? <span className={WAITS} data-waiting={waitingIn(o.id)} title="Waiting on you">{waitingIn(o.id)}</span> : null}{o.id === org?.id ? <Check className="size-4 text-primary" /> : null}
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem id="orgs-open" onClick={() => { logAction("nav.open", { id: "orgs" }); setOpenMobile(false); go("orgs"); }}>
-          <Settings2 className="size-4" />Manage organizations
-        </DropdownMenuItem>
-      </DropdownMenuContent>
+      <OrgMenu manage="orgs-open" />
     </DropdownMenu>
   );
 }
@@ -546,7 +527,7 @@ function OrgSwitcher({ here }: { here: Here | null }) {
 // project, with a dot for where each stands; Settings and the rest at the bottom left. On a phone it is a sheet.
 function Side({ st, here, view, openId }: { st: any; here: Here | null; view: View; openId: number | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile, isMobile } = useSidebar();
-  const needs = needsOf(st);
+  const needs = needsCount(here);
   // The open organization's. An archived project leaves the column with its tasks; the search and the Tasks list still
   // find it.
   const projects: any[] = (here?.projects ?? []).filter((p: any) => !(p.archived_ts > 0)); // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -570,7 +551,7 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
             </div>
           </div>
           <OrgSwitcher here={here} />
-          {isMobile && <PhoneFind st={st} here={here} />}
+          {isMobile && <PhoneFind here={here} />}
           <div className="flex gap-2 pt-3">
             <Button id="task-new" className="wb-glow wb-press h-9 flex-1 rounded-full" onClick={() => { close(); newTask(); }}><Plus />New task</Button>
             <Button id="chat-new" variant="outline" className="wb-press h-9 rounded-full" title="New quick chat, with no project" aria-label="New quick chat" onClick={() => { close(); newTask(CHAT); }}><MessageSquare />Chat</Button>
@@ -648,8 +629,9 @@ function Side({ st, here, view, openId }: { st: any; here: Here | null; view: Vi
 
 // The team chats, newest first, with a dot on one where an agent is answering; + makes a new one.
 function TeamChats({ view, close }: { view: View; close: () => void }) {
-  const rooms = useRooms().data?.rooms ?? [];
   const here = useHere();
+  const list = useRooms().data?.rooms ?? [];
+  const rooms = here ? list.filter((r) => here.holdsOrg(r.org)) : [];
   const route = useRoute();
   const open = view === "team" ? Number(route.path[0] ?? 0) : 0;
   return (
@@ -660,7 +642,7 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
         {rooms.length ? rooms.slice(0, 6).map((r) => (
           <SidebarMenuItem key={r.id}>
             <SidebarMenuButton isActive={r.id === open} data-room={r.id} onClick={() => { close(); go(place("team", [String(r.id)])); }}>
-              <Users className="size-4" /><span className="truncate">{[r.name, here?.otherOrg(r.org)].filter(Boolean).join(" · ")}</span>
+              <Users className="size-4" /><span className="truncate">{r.name}</span>
               {r.busy ? <span className="wb-live ml-auto size-2 flex-none rounded-full bg-primary" aria-label="An agent is answering" /> : null}
             </SidebarMenuButton>
           </SidebarMenuItem>
@@ -677,12 +659,12 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
 }
 
 // On a phone, where the top bar has no room for the jump box: find a task by its words.
-function PhoneFind({ st, here }: { st: any; here: Here | null }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function PhoneFind({ here }: { here: Here | null }) {
   const { setOpenMobile } = useSidebar();
   const [find, setFind] = useState("");
   const q = find.trim();
-  const nameOf = here?.nameOf ?? ((id: number) => placeName(st, id));
-  const hits = q ? matchTasks(st, q, nameOf).slice(0, 8) : [];
+  const nameOf = here?.nameOf ?? (() => "");
+  const hits = q ? matchTasks(here, q, nameOf).slice(0, 8) : [];
   return (
     <div className="pt-3">
       <label className="flex h-10 items-center gap-2 rounded-full border bg-background px-3.5 text-muted-foreground focus-within:border-ring">
@@ -760,9 +742,9 @@ function Logo() {
 }
 
 // A phone's tab bar: what needs you, the Overview, a new task, the tasks, and More, which opens the side column.
-function TabBar({ st, view }: { st: any; view: View }) { // eslint-disable-line @typescript-eslint/no-explicit-any
+function TabBar({ here, view }: { here: Here | null; view: View }) {
   const { setOpenMobile, openMobile } = useSidebar();
-  const needs = needsOf(st);
+  const needs = needsCount(here);
   const tab = (v: View, Ic: Icon, words: string, extra?: ReactNode) =>
     <button className={v === view ? "on" : ""} data-view={v} type="button" onClick={() => { logAction("tab.open", { id: v }); go(v); }}><Ic className="size-5" />{words}{extra}</button>;
   return (

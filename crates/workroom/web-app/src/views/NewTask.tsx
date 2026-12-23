@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { asked, askFns, CHAT, type Carry } from "../lib/newTask";
-import { loadState, useAppState } from "../lib/appState";
+import { loadState } from "../lib/appState";
 import { byId, hide, useOpen } from "../lib/overlay";
 import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
@@ -164,7 +164,9 @@ export function promptMissing(prompt: string, carried?: string): string | null {
 }
 
 export function NewTask({ el }: { el: HTMLElement }) {
-  const st = useAppState();
+  // The open organization's part: its projects, and what its quick chats can run as.
+  const here = useHere();
+  const st = here?.st;
   const open = useOpen(el);
   const [prompt, setPrompt] = useState("");
   const [title, setTitle] = useState("");
@@ -177,11 +179,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const here = useHere();
-  // The open organization's projects, and the one this was opened for, should it be in another. A paused or archived
-  // project takes no new task: it is not offered (pages/ProjectControls.tsx).
-  const [askedFor, setAskedFor] = useState("");
-  const projects: any[] = [...(here?.projects ?? []), ...(st?.projects ?? []).filter((p: any) => String(p.id) === askedFor && here?.otherOf(p.id))]
+  // A paused or archived project takes no new task: it is not offered (pages/ProjectControls.tsx).
+  const projects: any[] = (here?.projects ?? [])
     .filter((p: any) => !(p.paused_ts > 0) && !(p.archived_ts > 0));
   const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects, here?.nameOf)];
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
@@ -224,7 +223,6 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        setAskedFor(asked.project ?? "");
         seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry?.from ? asked.carry : null); setMissing(null); held.clear();
         putBack();
         if (asked.carry && !asked.carry.from) offer.current = { prompt: asked.carry.prompt, title: asked.carry.title, was: now.current };
@@ -252,7 +250,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
       box?.focus(); box?.setSelectionRange(box.value.length, box.value.length);
       return;
     }
-    const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
+    // A quick chat is no project's, so it says which organization it is begun in: its notes, limits and list are that one's.
+    const body = chat ? { title: title.trim(), prompt, ...(here ? { org: here.id } : {}), ...agentModelBody(st, chosen, kind, model), mode: modeNow }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
     const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);

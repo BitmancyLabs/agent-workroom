@@ -11,6 +11,7 @@ import { ConsentNote } from "@/components/app/consent";
 import { api } from "../../lib/api";
 import { loadState, useAppState } from "../../lib/appState";
 import { useHere } from "../../lib/here";
+import { ScopeLine, useScope } from "@/components/app/scope";
 import { hide } from "../../lib/overlay";
 import { go } from "../../lib/route";
 import { GONE_WORDS, restartWorkroom } from "../../lib/restart";
@@ -60,21 +61,26 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 // a project's own are every project's.
 function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelOf: (key: string) => string }) {
   const st = useAppState();
-  const projects: any[] = st?.projects ?? [];
   const here = useHere();
-  if (!projects.length) return <p className="dim small">No projects yet.</p>;
+  const scope = useScope();
+  const all: any[] = st?.projects ?? [];
+  const projects = scope.all ? all : here?.projects ?? [];
+  if (!all.length) return <p className="dim small">No projects yet.</p>;
   return (
+    <>
+    <div className="kit"><ScopeLine id="settings-projects-scope" scope={scope} more={all.length - (here?.projects.length ?? 0)} /></div>
     <ul className="plain own-list">{projects.map((p) => {
       const own: string[] = p.own_settings ?? [];
       return (
         <li key={p.id} data-project={p.id}>
-          <div className="row"><b className="grow">{here?.nameOf(p.id) || p.path}</b>
+          <div className="row"><b className="grow">{p.name || p.path}</b>
             <button type="button" className="link" data-open-project={p.id} onClick={() => onOpen(p.id)}>Settings of this project</button></div>
           <div className="mono small dim">{p.path}</div>
           <div className="small">{own.length ? `Its own: ${own.map(labelOf).join(", ")}. The rest as every project.` : "Nothing of its own: as every project."}</div>
         </li>
       );
     })}</ul>
+    </>
   );
 }
 

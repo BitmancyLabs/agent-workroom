@@ -194,13 +194,13 @@ try {
     "a browser with no organization chosen opens the one of the project in use, without choosing it for good", await b.text("#named-agents"));
   // Default chosen: the page says where the rest are, and switches there.
   await b.evaluate("localStorage.setItem('workroom.org', 'default'); location.hash = 'agents'"); await b.reload(); await b.wait("#ag-elsewhere", 20000);
-  ok(/Showing Default\. 1 more in other organizations\./.test(await b.text("#ag-elsewhere")) && /Switch to Text Tools \(1\)/.test(await b.text("#ag-elsewhere")),
-    "Agents of Default says how many agents the other organizations have", await b.text("#ag-elsewhere"));
-  await b.click("#ag-elsewhere [data-switch-org=text-tools]");
+  ok(/Showing Default\. 1 more in other organizations\./.test(await b.text("#ag-elsewhere")) && !/Text Tools/.test(await b.text("#ag-elsewhere")),
+    "Agents of Default says how many agents the other organizations have, and names none", await b.text("#ag-elsewhere"));
+  await b.click("#ag-elsewhere [data-switch]"); await b.click("[role=menuitem][data-org=text-tools]");
   await until("/Editor/.test(document.querySelector('#named-agents')?.innerText ?? '')", "the switch", 10000);
   ok((await b.evaluate("localStorage.getItem('workroom.org')")) === "text-tools", "its switch chooses the other organization");
   await b.evaluate("localStorage.setItem('workroom.org', 'default'); location.hash = 'workflows'"); await b.reload(); await b.wait("#wf-elsewhere", 20000);
-  ok(/Showing Default\. 1 more in other organizations\./.test(await b.text("#wf-elsewhere")) && /Switch to Text Tools \(1\)/.test(await b.text("#wf-elsewhere")),
+  ok(/Showing Default\. 1 more in other organizations\./.test(await b.text("#wf-elsewhere")) && !/Text Tools/.test(await b.text("#wf-elsewhere")),
     "Workflows of Default says how many workflows of their own the other organizations have", await b.text("#wf-elsewhere"));
 
   // ---------------------------------------------------------------------------------------------- a flagged item
