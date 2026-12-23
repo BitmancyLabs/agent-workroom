@@ -115,7 +115,7 @@ try {
     only(await b.text("#project-table"), "its table of projects lists", [mine[0]]);
     ok(await has("#tasks-elsewhere") && await fits(), `${at}, Tasks says the same of the other, and fits`, await b.text("#tasks-elsewhere"));
     if (name === "Default") await w.shot(`tasks-${at.replace(/\W+/g, "-")}.png`);
-    await w.open("board"); await b.wait("#board-bar button", 10000); await b.until("!!document.querySelector('#board-lanes')", "the board");
+    await w.open("board"); await b.wait("#board-bar button", 10000); await b.until("!!document.querySelector('#board-lanes [data-card]')", "the board's cards");
     ok((await all("#board-lanes [data-card]")).includes(mine[1]), `${at}, the board opens on its project`, await all("#board-lanes [data-card]"));
     await b.click("#board-bar button"); await b.wait(MENU_ITEM, 5000);
     only(await all(MENU_ITEM), "the board's menu offers", [mine[0]]);

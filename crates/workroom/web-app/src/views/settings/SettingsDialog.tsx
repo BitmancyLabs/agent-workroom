@@ -25,6 +25,7 @@ import { NothingFound, SettingsSearch } from "@/components/app/settings-search";
 import { SettingsChanges } from "../SettingsChanges";
 import { afterSave, closeSettings, Unusable } from "./bothWindows";
 import { defaultOf, SettingRow, useSaver, type Scope } from "./controls";
+import { COPIES_WORDS, DatabaseCopies } from "./DatabaseCopies";
 import { REACH_WORDS, reachLines, ReachRows } from "./Reach";
 
 // Start Workroom again from the page. While an agent or a check is at work the restart waits for them, and the line
@@ -150,7 +151,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const found = (k: string): any[] => rowsFound(words, v.settings.filter((r: any) => r.section === k), (r: any) => [r.label, r.help, r.key], [titleOf(k)]);
   const browserFound = browserKeys().filter((k) => finds(words, titleOf("general"), "This browser", k, ...BROWSER_SETTINGS[k]));
   const orgsFound = finds(words, titleOf("general"), ...ORGS_WORDS);
-  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment");
+  const reachFound = reachLines(st).length > 0 && finds(words, titleOf("network"), REACH_WORDS), changesFound = finds(words, "Changes history record of the settings"), extraFound = finds(words, titleOf("advanced"), "Settings file Projects of its own Decided by the environment", COPIES_WORDS);
   const foundIn = (k: string): number => found(k).length + (k === "general" ? browserFound.length + (orgsFound ? 1 : 0) : 0)
     + (k === "network" && reachFound ? 1 : 0) + (k === "changes" && changesFound ? 1 : 0) + (k === "advanced" && extraFound ? 1 : 0);
   const rows = (k: string) => found(k).map((r: any) => {
@@ -213,6 +214,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
                 <div className="setting-label spaced">Projects</div>
                 <div className="setting-help">Each project stays in its own folder. Workroom keeps its tasks' working copies in the data folder above, under worktrees, never in the project's folder.</div>
                 <ProjectsOwn onOpen={(id) => { hide("settings"); void openProjectSettings(id); }} labelOf={(k) => v.settings.find((r: any) => r.key === k)?.label ?? k} />
+                <DatabaseCopies made={v.database_copies} />
                 <div className="setting-label spaced">Decided by the environment</div>              </div> : null}
             </section>
           ))}

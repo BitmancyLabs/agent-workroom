@@ -1,0 +1,9 @@
+{
+  "date": "2026-12-23",
+  "time": "03:05",
+  "kind": "new",
+  "title": "A way back after an update",
+  "body": "When a new version has to change how Workroom keeps its data, it now makes a copy first and says so on the page. If you want to go back, one command does it. Settings, Files and projects, lists the copies.",
+  "open": "settings",
+  "moved": []
+}

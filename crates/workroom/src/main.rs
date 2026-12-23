@@ -18,6 +18,7 @@ mod config_cli;
 mod consent;
 mod copy_size;
 mod cron;
+mod database;
 mod db;
 mod doctor;
 mod engine;
@@ -88,6 +89,7 @@ const COMMANDS: &[(&str, Option<&str>, Run)] = &[
     ("usage", Some("usage"), usage_cli::main),
     ("password", Some("password COMMAND"), password::main), // leak-gate: allow subcommand name
     ("record", Some("record COMMAND"), record_main),
+    ("database", Some("database COMMAND"), database::cli::main),
     (
         "wall-settings",
         Some("wall-settings [--home DIR]"),
@@ -181,7 +183,7 @@ mod tests {
     fn the_usage_line_names_every_command_a_person_types_in_its_order() {
         assert_eq!(
             usage_line(),
-            "usage: workroom --version | setup | start | task COMMAND | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | password COMMAND | record COMMAND | wall-settings [--home DIR]"
+            "usage: workroom --version | setup | start | task COMMAND | doctor | service COMMAND | consent COMMAND | config COMMAND | usage | password COMMAND | record COMMAND | database COMMAND | wall-settings [--home DIR]"
         );
         let names: Vec<&str> = COMMANDS.iter().map(|c| c.0).collect();
         for (i, name) in names.iter().enumerate() {
