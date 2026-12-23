@@ -177,9 +177,10 @@ fn tool_start(args: &[String]) -> ExitCode {
 }
 
 /// `hold-ports -- PROGRAM WORDS...`: hold the Node debugger's port (`fence::bwrap::INSPECTOR_PORT`) on the fence's
-/// loopback, then become PROGRAM. A Node runtime's inspector, which a command can open with `SIGUSR1`, then cannot bind
-/// the port, and a command cannot free it, since the socket lives in this process. A port that cannot be held ends this
-/// with 70: the agent is not started with the port open for a command to use (docs/architecture.md).
+/// loopback, then become PROGRAM. A Node runtime's inspector, which a command can ask to open with `SIGUSR1`, is then
+/// refused the port. It stops the signal-only path; it rests on the agent not passing the inherited socket on to the
+/// programs it runs (see `fence::sys::hold_port` for what it does and does not guarantee). A port that cannot be held
+/// ends this with 70: the agent is not started with the port open (docs/architecture.md).
 fn hold_ports(args: &[String]) -> ExitCode {
     use std::os::unix::process::CommandExt;
     let [dashes, program, words @ ..] = args else {

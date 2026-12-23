@@ -730,11 +730,12 @@ pub struct Spec {
     /// what must not reach the disk. Only with a scratch folder; without one all of `/tmp` is in memory.
     pub memory_dirs: Vec<String>,
     /// Before the fenced program begins, hold the Node debugger's port on the fence's loopback, so that a Node runtime's
-    /// inspector cannot open it and a command the program runs cannot use it to drive the agent out with its sign-in.
-    /// The value is the absolute path, as it is inside the fence, of the `workroom` binary that does the hold: it is run
-    /// as `PATH hold-ports -- <program> <args>`, binds [`INSPECTOR_PORT`] on `127.0.0.1`, keeps that socket open and
-    /// then becomes the program (`sys::hold_port`). Only for a start with egress, where the door is real; harmless for a
-    /// program that is not Node and for Claude Code, which ends at the signal. `None` holds nothing.
+    /// inspector is refused it and the signal-only path a command could use to drive the agent out with its sign-in is
+    /// shut. The value is the absolute path, as it is inside the fence, of the `workroom` binary that does the hold: it
+    /// is run as `PATH hold-ports -- <program> <args>`, binds [`INSPECTOR_PORT`] on `127.0.0.1`, keeps that socket open
+    /// and then becomes the program (`sys::hold_port`, whose doc says what the hold rests on and does not by itself
+    /// guarantee). Only for a start with egress, where the door leads somewhere; harmless for a program that is not Node
+    /// and for Claude Code, which ends at the signal. `None` holds nothing.
     pub hold_inspector: Option<String>,
 }
 
@@ -1453,10 +1454,10 @@ pub fn build_argv(
         push(&mut argv, &["/bin/sh", "-c", &wrapper, "_"]);
     }
     // Hold the Node debugger's port before the program begins: run it under `<workroom> hold-ports -- …`, which binds
-    // the port inside the fence (right loopback, right netns) and keeps it so past the exec into the program. A Node
-    // inspector then cannot open it, and a command the program runs cannot free it. The holder is the last thing the
-    // bridge wrapper execs (`$@`), or the program bubblewrap execs when there is no wrapper, so the port is held in the
-    // fence's own network either way.
+    // the port inside the fence (right loopback, right netns) and keeps it so past the exec into the program, so a Node
+    // inspector is refused it (what the hold rests on is in `sys::hold_port`). The holder is the last thing the bridge
+    // wrapper execs (`$@`), or the program bubblewrap execs when there is no wrapper, so the port is held in the fence's
+    // own network either way.
     if let Some(holder) = &spec.hold_inspector {
         argv.push(holder.into());
         push(&mut argv, &[HOLD_PORTS, "--"]);

@@ -1,5 +1,4 @@
-- The sandbox now closes a side door for every agent with a way out to the network: a program written with Node opens a
-  debugger on `127.0.0.1:9229` when it gets the signal SIGUSR1, which any command of the same person could send and then
-  use to have the agent itself make a request with its sign-in. Workroom now holds that port inside the sandbox before
-  the agent begins, so the debugger cannot open there and a command cannot free it. It is harmless where the program is
-  not Node or ends at the signal ([architecture.md](../architecture.md), [agents.md](../agents.md#who-gets-to-the-network)).
+- For an agent with a way out to the network, the sandbox now holds the Node debugger's port (`127.0.0.1:9229`) before
+  the agent starts, so a command cannot open the debugger with a signal and ride the agent's sign-in out. A side effect:
+  in an agent's own shell `node --inspect` (and `--inspect-brk`, `--inspect-wait`) can no longer open the debugger on
+  9229 and runs on without it; give the program another port (`--inspect=0` or `--inspect=<port>`) to debug it.

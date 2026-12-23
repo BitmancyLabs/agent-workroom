@@ -146,19 +146,24 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Copilot's is refused when a file of the project would have it connect to such a place (`engine/own_lists.rs`).
    What this does not hold: it says which program connects, not who had it connect. A command that gets the agent program
    to make a request (a server it runs on `localhost`; its memory, where `kernel.yama.ptrace_scope` is 0) is not seen,
-   nor is your own sign-in used in a public place. One such door needed no cooperation from the agent and is now shut: a
-   Node program opens a debugger on `127.0.0.1:9229` when it is sent `SIGUSR1`, which any command sharing its loopback
-   could send, and could then drive the agent out with its sign-in (Copilot CLI opens it; Claude Code ends at the signal
-   instead). So for an agent with a way out, Workroom binds that port inside the sandbox before the agent begins
-   (`workroom hold-ports`, which runs `fence::sys::hold_port` and then becomes the agent): the inspector cannot bind the
-   port, and a command cannot free it, since the socket lives in the agent's own process. It is held for every agent,
-   harmless where the program is not Node or ends at the signal. [agents.md](agents.md#who-gets-to-the-network) has the
-   whole list. Tests hold it:
+   nor is your own sign-in used in a public place. One such door is now narrowed: a Node program opens a debugger on
+   `127.0.0.1:9229` when it is sent `SIGUSR1`, which any command sharing its loopback could send, and could then drive
+   the agent out with its sign-in (Copilot CLI opens it; Claude Code ends at the signal instead). So for an agent with a
+   way out, Workroom binds that port inside the sandbox before the agent begins (`workroom hold-ports`, which runs
+   `fence::sys::hold_port` and then becomes the agent): the inspector is refused the port, so a command that merely sends
+   the signal cannot open it. The hold rests on the agent not passing the held socket on to the programs it runs — the
+   socket is inheritable, since it must survive the one step into the agent, so a program that still held it could
+   release the port; the agents tried do not pass it on, and Node keeps its own inspector socket close-on-exec so an
+   agent's own commands never inherit that one. A Node program that replaces its image with `execve` drops the hold.
+   Holding the socket in a process wholly outside the agent would remove that dependency, and is a follow-up. It is held
+   for every agent with egress, harmless where the program is not Node or ends at
+   the signal. [agents.md](agents.md#who-gets-to-the-network) has the whole list. Tests hold it:
    `crates/fence/tests/opener.rs` in the real sandbox (a connection handed on or inherited, the relay's socket used
    straight, a second copy of the program, a command that hides itself in a network of its own, many at once, a program
    that ends before its first byte; the same tries get out where the place is open, so the tests see a leak) and
-   `crates/workroom/tests/flow_own_login.py` with whole turns. The debugger-port hold has its own tests
-   (`crates/workroom/tests/hold_ports.rs` against the real subcommand, and `fence::sys` and `fence::bwrap` units).
+   `crates/workroom/tests/flow_own_login.py` with whole turns — where a whole turn of an agent with egress also finds
+   the debugger port already held. The hold itself has `crates/workroom/tests/hold_ports.rs` against the real
+   subcommand, and `fence::sys` and `fence::bwrap` units.
    An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address

@@ -151,12 +151,19 @@ pub fn kernel_release() -> String {
         .into_owned()
 }
 
-/// Hold a TCP port on loopback for the life of this process and everything it becomes: bind and listen on
-/// `127.0.0.1:port`, keep the socket open past exec (its close-on-exec flag is cleared), and never accept. A program
-/// the process then execs into inherits the bound socket, so its own attempt to bind the same port fails
-/// (`EADDRINUSE`): a Node runtime's debugger, which opens on `127.0.0.1:9229` at `SIGUSR1`, cannot open there, and a
-/// command the program runs cannot free the port, since the socket lives in a process it may not touch. The returned
-/// error is the kernel's when the port cannot be taken; the caller fails closed on it.
+/// Hold a TCP port on loopback: bind and listen on `127.0.0.1:port`, keep the socket open past exec (its
+/// close-on-exec flag is cleared), and never accept. The program this process then execs into inherits the bound
+/// socket, so its own attempt to bind the same port fails (`EADDRINUSE`): a Node runtime's debugger, which opens on
+/// `127.0.0.1:9229` at `SIGUSR1`, is refused the port.
+///
+/// What this rests on, and does not by itself guarantee: because the socket is inheritable (so it can survive the one
+/// exec into the agent), a child the agent then starts inherits it too, and a child that still holds that handle could
+/// release the port. It stops the signal-only path — a program that merely sends the signal cannot open the inspector —
+/// and real agents do not pass this handle on to the programs they run (Node keeps its own inspector socket
+/// close-on-exec, so an agent's own children never inherit that one). A program that replaces its own image with
+/// `execve` drops the hold. Holding the socket in a process wholly outside the agent would remove the dependency on the
+/// agent's handling; that is a follow-up. The returned error is the kernel's when the port cannot be taken; the caller
+/// fails closed on it.
 pub fn hold_port(port: u16) -> io::Result<()> {
     use std::net::{Ipv4Addr, TcpListener};
     use std::os::fd::AsFd;
